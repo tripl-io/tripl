@@ -204,7 +204,7 @@ name** puts it in the name field.
   A line that would be created shows its best match and its first lint hint in
   one compact line; there is no **Mark as replacement** there. It never changes
   the line's status: a warned line is still `will be created`.
-- **The shadow events inbox** (Govern › Reconciliation): **Accept** first checks
+- **The shadow events inbox** (More › Checks › Reconciliation): **Accept** first checks
   the candidate. If it looks like an event already in the plan, a dialog
   *Accept a possible duplicate?* lists the matches, and you choose **Accept
   anyway** or cancel. If the check fails, the accept goes ahead as before.
@@ -219,7 +219,7 @@ reads the catalog and writes nothing.
 
 ## The Duplicates view
 
-**Govern › Duplicates** (`/p/<project>/duplicates`) lists the likely duplicate
+**More › Checks › Duplicates** (`/p/<project>/duplicates`) lists the likely duplicate
 clusters already in the catalog. It looks at events that are `live`,
 `implemented` or `ready_for_dev` on the current branch and compares **only
 events of the same event type**, scored the same way as above. Pairs at or above

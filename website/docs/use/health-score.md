@@ -149,7 +149,7 @@ least healthy events (lowest score first, then by name).
 ## Trend and weekly digest
 
 Every day at 05:55 UTC tripl stores a snapshot of each project's plan score, and
-keeps snapshots for 400 days. The **Plan health** panel on the Overview draws
+keeps snapshots for 400 days. The **Plan health** panel on Home draws
 its trend from these snapshots and compares today's score with the snapshot
 from 7 days earlier.
 
@@ -162,4 +162,4 @@ leaves the health lines out rather than print a stale number.
 ## Freshness of the numbers
 
 Event scores are computed when you ask for them. The project summary behind the
-Overview panel is cached for up to two minutes. The trend changes once a day.
+Home panel is cached for up to two minutes. The trend changes once a day.

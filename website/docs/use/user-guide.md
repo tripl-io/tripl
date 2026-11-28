@@ -31,11 +31,14 @@ The four steps build on each other:
 | **Govern** | Keep the plan honest against reality, and control who can change what. |
 | **Connect** | Point tripl at the warehouse it reads from. |
 
-Inside a project, the left sidebar groups your work into three areas — **Plan**,
-**Observe**, and **Govern**. **Connect** is the odd one out: wiring up a
-warehouse is done once in the organization's settings rather than per project, so it
-isn't a sidebar group. You will usually set things up in the order **Connect →
-Plan → Observe → Govern**, but explore them in any order. Press `⌘K` (or
+Inside a project, the left sidebar starts with four pages — **Home**,
+**Events**, **Alerts** and **Data** — and folds the rest under **More**, in three
+sub-headings: **Plan**, **Checks** and **Admin**. The menu is the same for every
+role. More opens by itself when the page you are on, or the page the demo guide
+or the product tour points at, is inside it, and it remembers whether you left it
+open. **Connect** is not in the sidebar: wiring up a warehouse is done once in the
+organization's settings rather than per project. You will usually set things up
+in the order **Connect → Plan → Observe → Govern**, but explore them in any order. Press `⌘K` (or
 `Ctrl-K`) anywhere to search or jump. The palette's **Actions** group also
 starts common tasks: New event, New metric, New branch, switching branch,
 Invite member (owners) and the theme toggle.
@@ -103,8 +106,8 @@ Generate the demo project and open it. You now have a realistic catalog with
 events, collected metrics, detector-produced anomalies, and schema/distribution
 drift — all read from the **demo warehouse**, and kept fresh over time.
 
-![The demo project on first open: the demo banner, the welcome panel and the Overview](/img/screenshots/demo-welcome.light.webp#gh-light-mode-only)
-![The demo project on first open: the demo banner, the welcome panel and the Overview](/img/screenshots/demo-welcome.dark.webp#gh-dark-mode-only)
+![The demo project on first open: the demo banner, the welcome panel and Home](/img/screenshots/demo-welcome.light.webp#gh-light-mode-only)
+![The demo project on first open: the demo banner, the welcome panel and Home](/img/screenshots/demo-welcome.dark.webp#gh-dark-mode-only)
 
 :::note The demo project is not your data
 The demo's data lives in the **demo warehouse** — a database of generated
@@ -136,14 +139,14 @@ tour** walks the same surfaces without asking you to do anything.)
 
 Then a good order to look around:
 
-- **Plan → Events** — browse the catalog. Open an event to see its fields,
+- **Events** — browse the catalog. Open an event to see its fields,
   values, tags, status, and recent change history.
-- **Observe → Overview** — the health of the whole project at a glance.
-- **Observe → Alerting → Rules** — see which alert rules are firing and
+- **Home** — the health of the whole project at a glance.
+- **Alerts → Rules** — see which alert rules are firing and
   where they route. Then open an event that is showing a signal and study its
   monitoring detail: the volume chart, the forecast, the heatmap, and the
   breakdown of what moved.
-- **Govern → Reconciliation** — see what is documented-but-dead and
+- **More → Checks → Reconciliation** — see what is documented-but-dead and
   live-but-undocumented.
 
 Once that makes sense, the sections below show how to build the same thing from
@@ -320,7 +323,7 @@ it is what populates monitoring later.
 
 ### Reuse values with properties
 
-Create a property under **Plan → Properties**, document the values the team
+Create a property under **More → Plan → Properties**, document the values the team
 expects, and add the warehouse column or dotted JSON path that supplies it. Use
 `${variable_name}` in event field or meta values; the event form shows matching
 properties, documented values, and warnings for unknown tokens. A JSON field
@@ -499,7 +502,7 @@ If an event type has **owners**, merging a branch that adds, removes, or edits
 the type itself (display name, description, color, order) requires a sign-off
 from one of them. Changing only its fields or events does not.
 
-Owners can make review stricter under **Plan → Plan branches → Merge policy**:
+Owners can make review stricter under **More → Plan → Plan branches → Merge policy**:
 require several distinct approvals and block authors from approving their own
 branch. Approvals are tied to the reviewed plan hash, so any later content edit
 makes them stale and requires review again. **Settings → Project → Plan rules**
@@ -688,7 +691,7 @@ metrics or history. Post-merge recovery is manual.
 
 If something lands on main that shouldn't have:
 
-- **A wrong edit or merge** — open the **Audit log** (under Govern) to see
+- **A wrong edit or merge** — open the **Audit log** (under **More › Admin**) to see
   exactly who changed what and when, then make a follow-up branch that sets the
   values back and merge it through review. An action older than the first page
   is still reachable: page back with **Older** (or narrow the filter first).
@@ -711,7 +714,7 @@ If something lands on main that shouldn't have:
 
 Some knowledge does not fit in an event definition: which warehouse table
 double-counts retries, how to query a checkout funnel, why a field is in cents.
-**Plan › Docs** keeps it as Markdown notes next to the plan, for people and for
+**More › Plan › Docs** keeps it as Markdown notes next to the plan, for people and for
 AI agents (they read the same notes through MCP and `tripl docs`).
 
 ![A note in Docs, with links to events and the language switch above it](/img/screenshots/docs-note.light.webp#gh-light-mode-only)
@@ -750,7 +753,7 @@ learns the normal rhythm of every event — including time-of-day and weekday
 patterns — and raises a **signal** on an unexpected spike, drop, or change of
 shape. That detection is automatic and needs no setup.
 
-- **Overview** — start here for the state of the whole project.
+- **Home** — start here for the state of the whole project.
 - **Alert rules** (Alerting › Rules) — the list of your alert rules, each attached to a scope, with
   the condition it watches for, where it routes, and its live state.
 - **Metrics** — define project-wide metrics of three kinds: **From tracked
@@ -872,7 +875,7 @@ counts as "abnormal" in the project's **Detection settings**.
 
 ## Alerting: get the right person notified
 
-A signal only helps if someone hears about it. Open **Observe → Alerting**. It is
+A signal only helps if someone hears about it. Open **Alerts**. It is
 split into four tabs: **Inbox** (incidents to triage, and where an alert link
 lands you), **Rules** (every alert rule with its live firing state — replay,
 mute, edit and delete sit behind each row's **…** menu), **Destinations** (the channels rules route to), and
@@ -978,8 +981,8 @@ Replaying the rule against recent data is the quickest way to confirm whether it
 
 ## Govern: keep plan and reality honest
 
-![Govern → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![Govern → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![More → Checks → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![More → Checks → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 - **Reconciliation** — run this regularly. It's your gap checklist:
   documented-but-dead events to retire, and live-but-undocumented events to add

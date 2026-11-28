@@ -323,9 +323,11 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **Tailwind CSS 4** with **shadcn**-style UI primitives.
 - **TanStack Query** for server state, **Recharts** for charts, **dnd-kit** for
   drag-and-drop reordering.
-- The project information architecture is three job-based groups — **Plan /
-  Observe / Govern** — defined once in `src/lib/navigation.ts` and consumed by
-  both the sidebar and breadcrumbs. Data sources, members, API keys, personal
+- The project information architecture is four main pages — **Home, Events,
+  Alerts, Data** — and a folded **More** with three sub-headings (**Plan,
+  Checks, Admin**), the same for every role, defined once in
+  `src/lib/navigation.ts` and consumed by the sidebar, the breadcrumbs, the
+  command palette and the product tour. Data sources, members, API keys, personal
   security, and instance controls live in the separate Settings surface.
 - **Serving.** In development the **Vite dev server** serves the SPA with HMR and
   proxies `/api` to the backend (`backend/Dockerfile` and `frontend/Dockerfile`

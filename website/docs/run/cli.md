@@ -512,7 +512,7 @@ pressing **Run now** in the app can neither trigger the backoff nor clear it.
 
 | Finding | What it means | What to do |
 |---------|---------------|------------|
-| `scan_config_not_dispatchable` (fail) | The config has an interval but **no time column**, so the scheduler's query never selects it. It is not failing; it is invisible. The app shows the same config with a **Needs a time column** badge on its row in **Govern → Scans**. | Open the scan's configuration in the app and set a time column. Nothing will ever collect until you do. |
+| `scan_config_not_dispatchable` (fail) | The config has an interval but **no time column**, so the scheduler's query never selects it. It is not failing; it is invisible. The app shows the same config with a **Needs a time column** badge on its row in **Data**. | Open the scan's configuration in the app and set a time column. Nothing will ever collect until you do. |
 | `scan_config_failing` (fail) | *N* consecutive scheduled runs failed. | See the walkthrough below. |
 | `scan_backoff_active` (warn) | The scheduler has **deliberately** deferred the next attempt. | Nothing. This is expected behaviour — see [The retry backoff is not a hang](#the-retry-backoff-is-not-a-hang). |
 | `scan_watermark_stale` (warn) | Collection is *succeeding*, but the last run only wrote data through `evidence.time_to`, more than three intervals behind now. Not raised for a demo project, whose watermark freezes while the demo is paused. | The query works and the source table is producing no rows in the scan window. Check the upstream pipeline that fills that table, and the scan's filters. This is the shape of "events frozen with no error". |

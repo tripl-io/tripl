@@ -55,7 +55,7 @@ a slow Sunday don't page you.
 
 ## What a week looks like
 
-**Monday.** You open the project and the Overview shows one open signal:
+**Monday.** You open the project and Home shows one open signal:
 `add_to_cart` on iOS dropped 40% yesterday afternoon. You click it, see the
 chart, and recognize the shape — it starts exactly when the 4.2 release rolled
 out. You mute the signal for a day, note the release, and ping the mobile team

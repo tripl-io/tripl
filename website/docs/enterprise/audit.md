@@ -6,7 +6,7 @@ sidebar_position: 2
 # Organization audit log
 
 :::info Enterprise
-This page describes a feature of the [Enterprise edition](../editions.md). A project's own audit history is part of Community: its **Govern › Audit log** tab and `GET /api/v1/projects/{slug}/audit`.
+This page describes a feature of the [Enterprise edition](../editions.md). A project's own audit history is part of Community: its **More › Admin › Audit log** tab and `GET /api/v1/projects/{slug}/audit`.
 :::
 
 ## Exporting the audit log {#audit-export}

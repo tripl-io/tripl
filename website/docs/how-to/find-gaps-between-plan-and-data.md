@@ -13,10 +13,10 @@ send that nobody wrote down, and events in the plan that no longer arrive.
 **You need:** a scan that has run at least once. Accepting and archiving need an
 **editor**.
 
-Open **Govern → Reconciliation**.
+Open **More → Checks → Reconciliation**.
 
-![Govern → Reconciliation: data match, the shadow events inbox and dead events](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![Govern → Reconciliation: data match, the shadow events inbox and dead events](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![More → Checks → Reconciliation: data match, the shadow events inbox and dead events](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![More → Checks → Reconciliation: data match, the shadow events inbox and dead events](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 ## Read the headline
 
