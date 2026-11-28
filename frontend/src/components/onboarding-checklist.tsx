@@ -10,9 +10,8 @@ import {
   type OnboardingStep,
   type OnboardingStepId,
 } from '@/components/onboarding-steps'
-import { useAuth } from '@/components/auth-context'
 import type { ProjectSummary } from '@/types'
-import { isOwner as isOwnerRole, useCanWriteProject } from '@/lib/permissions'
+import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
 import { setOnboardingDismissed, useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
@@ -96,7 +95,10 @@ export function OnboardingChecklist({
   metricCount,
   isDemo,
 }: OnboardingChecklistProps) {
-  const { user } = useAuth()
+  // The role in the organization on screen, read from the memberships:
+  // `user.role` is the default organization's wherever ActiveOrgProvider
+  // has not rewritten it.
+  const isOwner = useIsOwner()
   const canWriteHere = useCanWriteProject()
   const stepsId = useId()
   // Follows every write of the flag, not only this card's own: the toast's
@@ -123,7 +125,6 @@ export function OnboardingChecklist({
   // dismissed — so it is simply not theirs.
   if (!canWriteHere) return null
 
-  const isOwner = isOwnerRole(user?.role)
   const steps = buildOnboardingSteps(slug, summary, sourceCount, metricCount)
   // Owner-only steps don't count toward a non-owner's progress: an editor can't
   // action them, so counting them would leave the checklist permanently short of

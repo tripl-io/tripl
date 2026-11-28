@@ -69,7 +69,7 @@ import {
   projectsQueryOptions,
 } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import { canWriteProject, isOwner as isOwnerRole, isPlatformAdmin as isPlatformAdminUser } from '@/lib/permissions'
+import { canWriteProject, isPlatformAdmin as isPlatformAdminUser, useIsOwner } from '@/lib/permissions'
 import { usePublicDemo } from '@/lib/deploymentMode'
 
 
@@ -554,7 +554,10 @@ export default function CommandPalette({
     onSelect: () => goTo(path),
   })
 
-  const isOwner = isOwnerRole(auth.user?.role)
+  // The role in the organization on screen, read from the memberships:
+  // `user.role` is the default organization's wherever ActiveOrgProvider
+  // has not rewritten it.
+  const isOwner = useIsOwner()
   const isPlatformAdmin = isPlatformAdminUser(auth.user)
   const publicDemo = usePublicDemo()
   // Read-only is a project matter (a viewer member), so the create actions ask

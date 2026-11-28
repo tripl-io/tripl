@@ -33,7 +33,7 @@ import {
   type UnsavedWork,
 } from './unsaved-changes'
 import type { Project } from '@/types'
-import { isOwner as isOwnerRole, isPlatformAdmin as isPlatformAdminUser } from '@/lib/permissions'
+import { isPlatformAdmin as isPlatformAdminUser, useIsOwner } from '@/lib/permissions'
 import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 import { useActiveOrg } from '@/components/active-org-context'
 
@@ -93,7 +93,10 @@ export function SettingsLayout({
   const auth = useAuth()
   const navigate = useNavigate()
   const { confirm, dialog } = useConfirm()
-  const isOwner = isOwnerRole(auth.user?.role)
+  // The role in the organization on screen, read from the memberships:
+  // `user.role` is the default organization's wherever ActiveOrgProvider
+  // has not rewritten it.
+  const isOwner = useIsOwner()
   // The operator sections (security, observability, system) are the platform
   // admin's alone, whatever their organization role (F20 PR4).
   const isPlatformAdmin = isPlatformAdminUser(auth.user)

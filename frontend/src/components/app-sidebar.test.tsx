@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from './auth-context'
 import { AppSidebar } from './app-sidebar'
 import { BranchContext } from './branch-context-internal'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
 
 function mockJsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -126,13 +127,17 @@ function mockProjectsFetch() {
   })
 }
 
-function renderSidebar(initialEntry = '/p/demo/events', role: 'owner' | 'admin' | 'member' = 'owner') {
+function renderSidebar(
+  initialEntry = '/p/demo/events',
+  role: 'owner' | 'admin' | 'member' = 'owner',
+  auth: AuthContextValue = makeAuth(role),
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={makeAuth(role)}>
+      <AuthContext.Provider value={auth}>
         <MemoryRouter initialEntries={[initialEntry]}>
           <Routes>
             <Route path="/p/:slug/events" element={<AppSidebar />} />
@@ -160,6 +165,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  setCurrentOrgSlug(null)
 })
 
 describe('AppSidebar', () => {
@@ -257,6 +263,29 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('link', { name: /Reconciliation/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Coverage/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Scans/ })).toBeInTheDocument()
+  })
+
+  it('reads owner-only items by the role in the organization on screen, not the default one', async () => {
+    mockProjectsFetch()
+    // `/auth/me` answers `role` for the default organization, where this user
+    // is the owner; in `acme`, the one on screen, they are a member.
+    const base = makeAuth('owner')
+    const auth: AuthContextValue = {
+      ...base,
+      user: {
+        ...base.user!,
+        orgs: [
+          { slug: 'default', name: 'Default', role: 'owner' },
+          { slug: 'acme', name: 'Acme', role: 'member' },
+        ],
+      },
+    }
+    setCurrentOrgSlug('acme')
+
+    renderSidebar('/p/demo/events', 'owner', auth)
+    await screen.findByText('Events')
+
+    expect(screen.queryByRole('link', { name: /Audit log/ })).toBeNull()
   })
 
   it('marks the active event type link based on the current route', async () => {

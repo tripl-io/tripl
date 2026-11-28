@@ -45,7 +45,7 @@ import { usePublicDemo } from '@/lib/deploymentMode'
 import { commandPaletteShortcutLabel } from '@/lib/platform'
 import type { Project } from '@/types'
 import { eventTypesKey, projectsQueryOptions } from '@/lib/queryKeys'
-import { canWrite, isOwner as isOwnerRole } from '@/lib/permissions'
+import { canWrite, useIsOwner } from '@/lib/permissions'
 import { LAST_PROJECT_SLUG_KEY, orgStorageKey } from '@/lib/activeOrg'
 
 const SIDEBAR_STORAGE_KEY = 'tripl-sidebar-collapsed'
@@ -191,7 +191,10 @@ export function AppSidebar({
   // Owner-only items are dropped rather than shown-and-denied: the routes behind
   // them 403 for everyone else, and a nav entry that always fails reads as a
   // broken app rather than a permission boundary.
-  const isOwner = isOwnerRole(auth.user?.role)
+  // The role in the organization on screen, read from the memberships:
+  // `user.role` is the default organization's wherever ActiveOrgProvider
+  // has not rewritten it.
+  const isOwner = useIsOwner()
   // The Plan counts come from the project summary, which is main's. On a
   // branch the Events page lists the branch's rows, so "Events 12" beside a
   // list of 13 was a claim about a different plan: the counts step aside
