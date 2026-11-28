@@ -191,6 +191,16 @@ export const ITEM_TEMPLATE_VARIABLE_OPTIONS = [
   { name: 'percent_delta', description: 'Percent delta as a bare number. Prints 0 when there was no baseline, so prefer percent_delta_label unless you need the raw number' },
   { name: 'percent_delta_label', description: 'Percent delta with its "%" sign, or "no baseline" when expected is 0' },
   { name: 'bucket', description: 'Anomaly bucket timestamp' },
+  {
+    name: 'bucket_label',
+    description:
+      'The bucket as a short time in the project timezone: "03:00", "Nov 26 03:00" when the digest window covers more than one day, "Nov 26" for a daily bucket',
+  },
+  {
+    name: 'scope_timeline',
+    description:
+      'In a digest, when the scope both dropped and spiked in the window: its incidents in time order with a leading space, e.g. " ↕ dropped at 03:00, spiked at 14:00", each linked on formats that support links; empty otherwise',
+  },
   { name: 'details_url', description: 'Details URL' },
   { name: 'monitoring_url', description: 'Monitoring URL' },
   { name: 'details_line', description: 'Rendered details line with leading newline when URL exists' },

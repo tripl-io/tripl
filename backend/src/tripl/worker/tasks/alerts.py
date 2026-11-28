@@ -86,6 +86,7 @@ from tripl.worker.tasks.alerts_messages import (
     _is_telegram_markdown_parse_error,
     _is_telegram_message_too_long_error,
     _render_delivery_message,
+    resolve_bucket_intervals,
     split_telegram_messages,
 )
 from tripl.worker.tasks.alerts_pagerduty import (
@@ -902,6 +903,12 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
         # Same idea for metric units: resolved once (one batched query) and
         # reused by the session-less fallback render below.
         metric_units_cache: dict[str, str | None] = {}
+        # Which items have a daily bucket, so their lines show a date and no
+        # time. Resolved here, with the session, for the same reason: every
+        # render below, the session-less fallback included, writes one label.
+        bucket_intervals = resolve_bucket_intervals(
+            session, list(delivery.items), scan_config.interval
+        )
 
         # Resume point for a Telegram delivery that a previous attempt got
         # part-way through. Telegram is the only channel that may need several
@@ -972,6 +979,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                 item_context_cache=item_context_cache,
                 session=session,
                 max_items=DIGEST_AI_EXPLANATION_MAX_ITEMS,
+                project_timezone=project.timezone if project else None,
             )
 
         text, message_format = _render_delivery_message(
@@ -990,6 +998,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
             digest=is_digest,
             ai_explanation=digest_ai,
             project_timezone=project.timezone if project else None,
+            bucket_intervals=bucket_intervals,
         )
         # AI explanation is generated once (LLM round-trip) and appended after
         # template rendering so custom templates stay untouched; the Telegram
@@ -1015,6 +1024,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                 # Lets the explanation build on what this rule already sent for
                 # these scopes rather than restating it.
                 session=session,
+                project_timezone=project.timezone if project else None,
             )
         if ai_explanation:
             text = _append_ai_explanation(text, ai_explanation, message_format)
@@ -1095,6 +1105,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                     # reader's screen.
                     part_offset=already_delivered_parts,
                     project_timezone=project.timezone if project else None,
+                    bucket_intervals=bucket_intervals,
                 )
             )
             if len(parts) > 1:
@@ -1172,6 +1183,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                         digest=is_digest,
                         ai_explanation=digest_ai if not delivered_items else None,
                         project_timezone=project.timezone if project else None,
+                        bucket_intervals=bucket_intervals,
                     )
                     # The note went out with the first message; do not repeat it.
                     fallback_note = None if delivered_items else ai_explanation
@@ -1206,6 +1218,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                             # numbering instead of opening a second sequence.
                             part_offset=_read_delivered_part_count(payload_snapshot),
                             project_timezone=project.timezone if project else None,
+                            bucket_intervals=bucket_intervals,
                         )
                         for part_text, part_items in fallback_parts:
                             _send_telegram_message(

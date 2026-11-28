@@ -94,6 +94,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         _build_ai_explanation,
         _build_email_subject,
         _render_delivery_message,
+        resolve_bucket_intervals,
     )
 
     session = _get_sync_session()
@@ -221,6 +222,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                             if is_digest
                             else _AI_EXPLANATION_MAX_ITEMS
                         ),
+                        project_timezone=project.timezone if project else None,
                     )
                 text, message_format = _render_delivery_message(
                     delivery,
@@ -234,6 +236,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     digest=is_digest,
                     ai_explanation=ai_explanation if is_digest else None,
                     project_timezone=project.timezone if project else None,
+                    bucket_intervals=resolve_bucket_intervals(
+                        session, list(delivery.items), scan_config.interval
+                    ),
                 )
                 if ai_explanation and not is_digest:
                     text = _append_ai_explanation(text, ai_explanation, message_format)

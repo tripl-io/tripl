@@ -161,6 +161,15 @@ ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
     ),
     "percent_delta_label": 'Percent delta with its "%" sign, or "no baseline" when expected is 0',
     "bucket": "Anomaly bucket timestamp",
+    "bucket_label": (
+        'The bucket as a short time in the project timezone: "03:00", "Nov 26 03:00" when '
+        'the digest window covers more than one day, "Nov 26" for a daily bucket'
+    ),
+    "scope_timeline": (
+        "In a digest, when the scope both dropped and spiked in the window: its incidents "
+        'in time order with a leading space, e.g. " ↕ dropped at 03:00, spiked at 14:00", '
+        "each linked on formats that support links; empty otherwise"
+    ),
     "details_url": "Event details URL",
     "monitoring_url": "Monitoring URL",
     "details_line": "Rendered details line with leading newline when URL exists",
@@ -229,33 +238,52 @@ DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
 # ``${direction_arrow}`` leads the line rather than trailing it: with the items
 # grouped, direction is otherwise carried only by the group heading, and a
 # reader who scrolls past the heading loses it entirely.
+#
+# ``${bucket_label}`` follows it. A digest is up to a day behind its data and
+# one scope can fire more than once in it, so without a time two lines about one
+# event ("0 vs 520.8" under down, "581 vs 110.4" under up) read as a
+# contradiction rather than as a drop and the spike an hour after it.
+# ``${scope_timeline}`` is the cross-reference between those two lines, which
+# sit under different headings; it is empty for every other scope.
+#
+# MarkdownV2 escapes the literal parentheses: Telegram rejects the whole message
+# over a single unescaped reserved character.
 DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "${direction_arrow} ${scope_name} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${details_line}"
+        "${direction_arrow} ${bucket_label} ${scope_name} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${scope_timeline}${details_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "${direction_arrow} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})"
+        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${scope_timeline}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "${direction_arrow} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})"
+        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${scope_timeline}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "${direction_arrow} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})"
+        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "\\(${percent_delta_label}\\)${scope_timeline}"
     ),
 }
 
 # A drift in a digest: its kind and scope, under the drift group's heading
 # (``alerts_messages._digest_groups``). No "actual vs expected": for a drift
-# those are row counts, not what changed — the link carries that.
+# those are row counts, not what changed — the link carries that. The time,
+# like every digest line's, so the drift group reads in the same clock.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
-    ALERT_MESSAGE_FORMAT_PLAIN: "${direction_arrow} ${scope_label} ${scope_name}${details_line}",
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: "${direction_arrow} ${scope_label} ${scope_link}",
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: "${direction_arrow} ${scope_label} ${scope_link}",
-    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: "${direction_arrow} ${scope_label} ${scope_link}",
+    ALERT_MESSAGE_FORMAT_PLAIN: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${details_line}"
+    ),
+    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+    ),
+    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+    ),
+    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+    ),
 }
 
 # Formats whose syntax can hide a URL behind a label. ``plain`` cannot, which is

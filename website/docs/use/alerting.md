@@ -142,7 +142,10 @@ every collection until the moment the digest is sent. A scope that has been
 dropping all day is one line carrying its *latest* numbers, not twenty-four
 lines carrying its first. A scope that **dropped in the morning and spiked in
 the afternoon is two lines**, one in each of the digest's two groups — two real
-movements are two incidents, and you can acknowledge them separately. Nothing is
+movements are two incidents, and you can acknowledge them separately. Each line
+says when its reading was taken, and both carry the same short timeline
+(`↕ dropped at 03:00, spiked at 14:00`), so the pair reads as one story rather
+than as a contradiction. Nothing is
 dropped and nothing is sent twice: an alert that arrives while a digest is being
 assembled simply lands in the next one.
 
@@ -182,13 +185,58 @@ URL takes up the line, and the items grouped.
   and it is what your phone shows in the notification preview.
 - The window the digest covers is stated in the project's timezone, because a
   digest is separated from its data by up to a whole day.
+- **Every line says when**, drift lines included. The time of the bucket the
+  line's numbers come from follows the arrow, in the same zone as the window:
+  `03:00` when the window is one calendar day, `Nov 26 03:00` when it spans more
+  than one. A scope collected daily shows its date alone (`Nov 26`), the UTC day
+  the bucket counts; a digest of daily buckets only names those UTC days as its
+  window (`Nov 26 UTC`). On the night the clocks go back, the hour that happens
+  twice carries its offset (`02:00 UTC+2`, then `02:00 UTC+1`).
+- **One scope's lines stay together.** Inside a group, a scope is ranked by its
+  biggest move and its repeat lines follow it, oldest first. A scope that both
+  dropped and spiked in the window keeps one line under each heading — the
+  summary counts incidents per direction, and the groups count the same — and
+  both lines end with its timeline, each part linking to that incident. A
+  timeline shows at most four incidents, always including the line's own, and
+  says how many more there are (`+2 earlier`, `+2 more`):
+
+  ```text
+  *3 down*
+  ▼ Nov 26 13:00 custom_price_middle_choose 0 vs 520.8 (100.0%) ↕ dropped at Nov 26 13:00, spiked at 14:00
+  ▼ Nov 26 10:00 custom_price_low_choose 0 vs 87.3 (100.0%)
+
+  *8 up*
+  ▲ Nov 26 14:00 custom_price_middle_choose 581 vs 110.4 (426.3%) ↕ dropped at Nov 26 13:00, spiked at 14:00
+  ▲ Nov 26 14:00 map_show_buoy_details 278 vs 102.1 (172.2%)
+  ```
 - **A digest that needs more than one message is still one digest.** Every part
   repeats the same summary and the same window — they describe the digest, not
   the part — and the window line carries a `2/3` marker so the alert count and
   the number of lines under it are not read as items lost.
 
 The AI note, when the rule has one enabled, is written over **all** the
-window's events at once and sits above the list.
+window's events at once and sits above the list. Its times are in the project's
+timezone, like the lines under it. Two shapes are worked out before the model
+sees the items and handed to it as facts:
+
+- a scope that **fell to near zero and then spiked by about what it had
+  missed**: at most a tenth of the expected volume arrived, at least 10 events
+  went missing, and the scope's next spike, no more than 12 hours later, came in
+  above its expectation by between half and twice the shortfall;
+- **one bucket in which three or more different scopes of one kind spiked
+  together** (events with events, event types with event types, metrics with
+  metrics), each by at least half its expectation. One kind at a time, because
+  a surge in one event also lifts its event type and the project total, and
+  those are one surge, not three.
+
+The model is told the first shape, and a shared spike that comes within 12
+hours after some scope fell to near zero, often mean the data arrived late — a
+delivery delay, or a backfill landing in one bucket — rather than a change in
+the app. A shared spike with no drop before it is listed too, but the model is
+told it also looks like a campaign or a seasonal peak and not to call it late
+data on that alone. Either way, late data is offered as a possibility, not a
+finding, and the model is told not to name a release, platform, time or cause
+the items do not show.
 
 :::tip
 **Links need a format that has them.** On `plain` there is no link syntax, so
@@ -1158,7 +1206,9 @@ is never emailed for it again.
 
 **Digests.** On a rule whose destination collects matches into a
 [digest](#delivery-schedule), owners are emailed when the digest is sent, each
-with the digest's items they own — not once per match. Owner emails are sent
+with the digest's items they own — not once per match. Its lines carry the same
+times as the digest's, in the project's timezone, under a `Times are in <zone>.`
+line, since the email has no window line to say so. Owner emails are sent
 per **rule delivery**, so a digest that batches two rules can send an owner two
 emails, one for each rule.
 
@@ -1215,11 +1265,21 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   `${direction}`, `${direction_label}`, `${actual_count}`, `${expected_count}`,
   `${expected_basis}`,
   `${absolute_delta}`, `${percent_delta}`, `${percent_delta_label}`,
-  `${bucket}`, `${details_url}`,
+  `${bucket}`, `${bucket_label}`, `${scope_timeline}`, `${details_url}`,
   `${monitoring_url}`, `${drift_field}`, `${drift_type}`, `${sample_value}`,
   `${sparkline}`, `${top_movers}`, `${attribution}`, plus pre-formatted
   `*_line` variants (`${details_line}`, `${monitoring_line}`, `${drift_line}`,
   `${attribution_line}`, `${sparkline_line}`, `${top_movers_line}`).
+
+  `${bucket}` is the full UTC timestamp; `${bucket_label}` is the short form a
+  digest line shows, in the project's timezone: `03:00`, `Nov 26 03:00` when the
+  message covers more than one calendar day, or `Nov 26` for a daily bucket.
+  `${scope_timeline}` is empty except in a digest where the scope both dropped
+  and spiked in the window; there it is the scope's incidents in time order,
+  with a leading space, e.g. ` ↕ dropped at 03:00, spiked at 14:00`, each part
+  linked to its incident on formats that have links. Both are single-line, so
+  they are safe in a one-line digest template. A template you saved before they
+  existed renders exactly as it did: nothing is added to it.
   `${attribution}` is the bare [attribution](#attribution-line) sentence;
   `${attribution_line}` is the same text on its own line, prefixed `why: `.
   Both are empty when the item has no attribution.

@@ -151,7 +151,9 @@ def test_the_arrow_leads_the_line_because_the_heading_scrolls_away() -> None:
         digest=True,
     )
 
-    assert "▼ checkout:complete:annual" in text
+    heading, line = text.split("\n", 1)
+    assert heading == "1 down"
+    assert line.startswith("▼ 12:00 checkout:complete:annual 42 vs 310")
     assert "▲" not in text
 
 
@@ -194,7 +196,8 @@ def test_a_digest_names_a_drift_s_kind_and_quotes_no_counts() -> None:
 
     heading, line = text.split("\n", 1)
     assert heading == "1 drift"
-    assert line.startswith("◆ Distribution drift screen_view.platform\n  details: ")
+    # The time comes first, as on every digest line (UTC with no zone given).
+    assert line.startswith("◆ 12:00 Distribution drift screen_view.platform\n  details: ")
     assert "1200" not in text
     assert "▲" not in text
 
