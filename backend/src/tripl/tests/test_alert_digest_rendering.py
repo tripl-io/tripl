@@ -151,7 +151,9 @@ def test_the_arrow_leads_the_line_because_the_heading_scrolls_away() -> None:
         digest=True,
     )
 
-    assert "▼ checkout:complete:annual" in text
+    heading, line = text.split("\n", 1)
+    assert heading == "1 down"
+    assert line.startswith("▼ 12:00 checkout:complete:annual 42 vs 310")
     assert "▲" not in text
 
 

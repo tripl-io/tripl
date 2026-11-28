@@ -29,6 +29,8 @@ const PREVIEW_VALUES: Readonly<Record<string, string>> = {
   percent_delta: '-42.0',
   percent_delta_label: '-42.0%',
   bucket: '2026-09-24 09:00',
+  bucket_label: '09:00',
+  scope_timeline: ' ↕ dropped at 09:00, spiked at 14:00',
   details_url: 'https://tripl.example/p/demo-shop/events/…',
   monitoring_url: 'https://tripl.example/p/demo-shop/monitoring/…',
   details_line: '\nDetails: https://tripl.example/p/demo-shop/events/…',
