@@ -56,6 +56,8 @@ from tripl.alert_timeline import (
     bucket_clock,
     find_catch_ups,
     find_shared_spikes,
+    is_recurring,
+    recurrence_text,
     reversing_scopes,
     scope_key,
 )
@@ -95,6 +97,7 @@ from tripl.models.schema_drift import SchemaDrift
 from tripl.services import app_settings_service, llm_service
 from tripl.services.attribution_text import attribution_line_for_scope
 from tripl.services.project_links import project_org_slugs_sync
+from tripl.worker.tasks.alerts_ai_grounding import grounding_lines, history_clause
 from tripl.worker.tasks.alerts_health_digest import _health_digest_lines
 
 logger = logging.getLogger(__name__)
@@ -381,7 +384,9 @@ def _build_item_template_context(
     digest.
     """
     scope_label = alert_scope_label(item.scope_type)
-    bucket_label = (clock or bucket_clock([item], None)).item_label(item)
+    item_clock = clock or bucket_clock([item], None)
+    bucket_label = item_clock.item_label(item)
+    recurrence = recurrence_text(item, item_clock.zone)
     # An event's catalog entry and its charts are one page: `/events/detail/<id>`
     # redirects to `/monitoring/event/<id>`, and that view carries the field
     # values, meta fields AND the charts. So for event-scoped rows both builders
@@ -477,6 +482,9 @@ def _build_item_template_context(
         "bucket_label": escape_alert_value(bucket_label, message_format),
         # Already-escaped markup carrying its own links, like ``scope_link``.
         "scope_timeline": scope_timeline,
+        # The separator rides inside the variable, so a first delivery leaves
+        # no dangling " · " at the end of the line.
+        "recurrence": escape_alert_value(f" · {recurrence}" if recurrence else "", message_format),
         "details_url": escape_alert_value(item.details_path or "", message_format),
         "monitoring_url": escape_alert_value(item.monitoring_path or "", message_format),
         "details_line": escape_alert_value(details_line, message_format),
@@ -567,8 +575,19 @@ def _digest_headline(items: list[AlertDeliveryItem], total: int) -> str:
     counted = ", ".join(part for part in counts if part)
     if counted:
         parts.append(counted)
-    worst = max(downs, key=lambda i: abs(i.percent_delta), default=None) or max(
-        ups, key=lambda i: abs(i.percent_delta), default=None
+    # A drop before a spike, and a first-time incident before a recurring one:
+    # a scope that has fired every day for months is the least likely line to
+    # be the news, and naming it here made a routine morning read like an
+    # outage. A recurring item is still named when nothing else moved.
+    fresh_downs = [item for item in downs if not is_recurring(item)]
+    fresh_ups = [item for item in ups if not is_recurring(item)]
+    worst = next(
+        (
+            max(group, key=lambda i: abs(i.percent_delta))
+            for group in (fresh_downs, fresh_ups, downs, ups)
+            if group
+        ),
+        None,
     )
     if worst is not None:
         arrow = "down" if worst.direction != "spike" else "up"
@@ -636,6 +655,12 @@ def _digest_groups(
     heading — the headline counts incidents per direction and the groups must
     count the same — and the two lines name each other through
     ``${scope_timeline}``.
+
+    RECURRING SCOPES GO LAST INSIDE EACH GROUP. A scope whose incident was
+    delivered before (``alert_timeline.is_recurring``) is listed after every
+    first-time one, so what is new this morning is read first. It stays under
+    its direction's heading, so the counts do not move, and its line carries
+    ``${recurrence}`` to say why it sits low.
     """
     drops, spikes, drifts, unbaselined = _digest_split(items)
 
@@ -660,18 +685,24 @@ def _by_scope_then_time(
 ) -> list[AlertDeliveryItem]:
     """``group`` ordered by each scope's best ``rank``, then each scope's lines by time.
 
-    Ties between scopes keep the delivery's order, which is what the drift
-    group, ranked by nothing, relies on.
+    First-time scopes come before recurring ones; a scope counts as recurring
+    only when every line of it in ``group`` is. Ties between scopes keep the
+    delivery's order, which is what the drift group, ranked by nothing,
+    relies on.
     """
     best: dict[tuple[str, str], float] = {}
     first_seen: dict[tuple[str, str], int] = {}
+    fresh: set[tuple[str, str]] = set()
     for index, item in enumerate(group):
         key = scope_key(item)
         best[key] = min(best.get(key, rank(item)), rank(item))
         first_seen.setdefault(key, index)
+        if not is_recurring(item):
+            fresh.add(key)
     return sorted(
         group,
         key=lambda item: (
+            scope_key(item) not in fresh,
             best[scope_key(item)],
             first_seen[scope_key(item)],
             to_utc(item.bucket),
@@ -1372,6 +1403,10 @@ def _build_ai_explanation(
         sparkline, top_movers, attribution = _unpack_item_context(
             item_context_cache.get(item.id, ())
         )
+        # Whether this incident was delivered before, from the item's own
+        # snapshot. Without it the model read a months-old daily pattern as
+        # something that broke this morning.
+        prior = history_clause(item, zone)
         if item.scope_type == SCOPE_RELEASE_REGRESSION:
             # Same basis clause as the rendered message. Without it the model
             # writes the note from "observed 345 vs expected 715.7" alone and
@@ -1380,25 +1415,26 @@ def _build_ai_explanation(
                 f"- [release regression] {item.scope_name}: "
                 f"{release_regression_basis(_drift_facts(item))}; observed "
                 f"{plain_alert_number(item.actual_count)} vs adoption-adjusted "
-                f"expected {plain_alert_number(item.expected_count)}"
+                f"expected {plain_alert_number(item.expected_count)}{prior}"
             )
             continue
         if item.scope_type == SCOPE_SOURCE_FRESHNESS:
             # A delay, not a volume move: quoting "actual 7 vs expected 3" as
             # counts would have the model explain a traffic drop that is really
             # a late warehouse load.
-            lines.append(f"- [source freshness] {source_freshness_line(_drift_facts(item))}")
+            lines.append(f"- [source freshness] {source_freshness_line(_drift_facts(item))}{prior}")
             continue
         if item.scope_type == SCOPE_LIFECYCLE:
             # A catalog-lifecycle fact (GH #258), not a volume move against a
             # baseline: "actual 1240 vs expected 0" would read as a spike.
-            lines.append(f"- [event lifecycle] {lifecycle_line(_drift_facts(item))}")
+            lines.append(f"- [event lifecycle] {lifecycle_line(_drift_facts(item))}{prior}")
             continue
         if item.scope_type == SCOPE_PROPERTY_DRIFT:
             # A plan-versus-data fact (F23), not a volume move: the presence
             # rates ride actual/expected only for the audit row.
             lines.append(
-                f"- [property drift] {item.scope_name}: {property_drift_line(_drift_facts(item))}"
+                f"- [property drift] {item.scope_name}: "
+                f"{property_drift_line(_drift_facts(item))}{prior}"
             )
             continue
         if item.scope_type in {"schema", "distribution"}:
@@ -1411,13 +1447,15 @@ def _build_ai_explanation(
                 )
                 if part
             )
-            lines.append(f"- [{item.scope_type} drift] {item.scope_name}: {drift_bits}")
+            lines.append(f"- [{item.scope_type} drift] {item.scope_name}: {drift_bits}{prior}")
             continue
         if item.scope_type == SCOPE_VARIABLE_VALUE_DRIFT:
             # Values a variable had not taken before, not a volume move: its
             # "actual" is how many there are, against an expected 0.
             observed = f" observed {item.sample_value}" if item.sample_value else ""
-            lines.append(f"- [value drift] {item.scope_name}: ${{{item.drift_field}}}{observed}")
+            lines.append(
+                f"- [value drift] {item.scope_name}: ${{{item.drift_field}}}{observed}{prior}"
+            )
             continue
         # "no baseline" rather than "+0%" for a zero-expected item: the note the
         # model writes from this prompt is what the reader receives, and "+0%"
@@ -1437,12 +1475,16 @@ def _build_ai_explanation(
             line += f", attribution: {attribution}"
         if top_movers:
             line += f", top movers: {top_movers}"
+        line += prior
         if cofiring_sizes.get((item.bucket, item.direction), 0) > 1:
             line += " [co-fired with other items]"
         lines.append(line)
     # Over EVERY item, not the capped list above: a pattern is a fact about the
     # window, and its second half may sit past the cap.
     lines.extend(_ai_window_patterns(delivery.items, zone))
+    # The stream each item belongs to, and what recurring items mean: the two
+    # facts that keep the note from calling routine noise one common failure.
+    lines.extend(grounding_lines(session, delivery.scan_config_id, delivery.items, zone))
     # What was already said about these scopes, so a recurring drift reads as
     # "still going, now worse" instead of the same paragraph again.
     # Best-effort: a history lookup must never cost the reader their alert.

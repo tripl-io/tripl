@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -1119,6 +1119,42 @@ def _prepare_alert_deliveries(
     return delivery_ids
 
 
+def _incident_history(
+    session: Session,
+    group_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, tuple[int, datetime | None]]:
+    """``{group: (earlier sent deliveries, when the first was sent)}``.
+
+    Only ``sent`` deliveries count: a failed one never reached a reader, so a
+    line calling the incident "recurring" on its strength would claim a
+    history nobody saw. Every destination counts, the way the inbox's delivery
+    count does, so the mark and the incident card agree. A group absent from
+    the result has never been delivered.
+    """
+    if not group_ids:
+        return {}
+    history: dict[uuid.UUID, tuple[int, datetime | None]] = {}
+    sent_at = func.coalesce(AlertDelivery.sent_at, AlertDelivery.created_at)
+    for batch in chunked(sorted(group_ids)):
+        rows = session.execute(
+            select(
+                AlertDeliveryItem.correlation_group_id,
+                func.count(func.distinct(AlertDelivery.id)),
+                func.min(sent_at),
+            )
+            .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
+            .where(
+                AlertDeliveryItem.correlation_group_id.in_(batch),
+                AlertDelivery.status == AlertDeliveryStatus.sent.value,
+            )
+            .group_by(AlertDeliveryItem.correlation_group_id)
+        ).all()
+        for group_id, count, first in rows:
+            if group_id is not None:
+                history[group_id] = (int(count), optional_to_utc(first))
+    return history
+
+
 def _create_deliveries(
     session: Session,
     config: ScanConfig,
@@ -1131,8 +1167,14 @@ def _create_deliveries(
     correlation_by_anomaly: dict[int, uuid.UUID],
     scan_job_id: uuid.UUID | None,
     chunk_items: bool = True,
+    detected_at_by_anomaly: dict[int, datetime] | None = None,
 ) -> list[uuid.UUID]:
     """Mint the AlertDelivery + AlertDeliveryItem rows for one (rule, destination).
+
+    ``detected_at_by_anomaly`` says when each candidate's numbers were scored,
+    keyed like ``correlation_by_anomaly``. The immediate path leaves it out:
+    it delivers what this collection just scored, so the moment is now. The
+    digest flush passes the time each buffered line was last updated.
 
     Extracted verbatim from ``_prepare_alert_deliveries`` so the immediate path
     and the scheduled flush (``worker/tasks/alert_flush.py``) mint deliveries
@@ -1173,6 +1215,11 @@ def _create_deliveries(
     org_slug = _get_org_slug(session, config.project_id)
     # One read for every chunk, before any delivery row is added (GH #255).
     attribution_lines = _build_attribution_lines(session, config, list(anomalies))
+    # Read before any delivery of this call is added, so a delivery minted here
+    # never counts itself (and none is ``sent`` yet anyway).
+    group_history = _incident_history(session, set(correlation_by_anomaly.values()))
+    minted_at = datetime.now(UTC)
+    detected_at_of = detected_at_by_anomaly or {}
     delivery_ids: list[uuid.UUID] = []
     for chunk in _delivery_chunks(anomalies, channel=destination.type, chunk_items=chunk_items):
         delivery = AlertDelivery(
@@ -1275,6 +1322,12 @@ def _create_deliveries(
                 delivery_id=delivery.id,
                 correlation_group_id=correlation_by_anomaly.get(id(anomaly)),
             )
+            item_group_id = correlation_by_anomaly.get(id(anomaly))
+            prior_deliveries, first_delivered_at = (
+                group_history.get(item_group_id, (0, None))
+                if item_group_id is not None
+                else (None, None)
+            )
             session.add(
                 AlertDeliveryItem(
                     delivery_id=delivery.id,
@@ -1300,10 +1353,12 @@ def _create_deliveries(
                     # are deleted on every recalculation, so an Inbox
                     # retry would otherwise render an unqualified line.
                     window_from=getattr(anomaly, "window_from", None),
-                    correlation_group_id=correlation_by_anomaly.get(id(anomaly)),
+                    correlation_group_id=item_group_id,
+                    detected_at=detected_at_of.get(id(anomaly), minted_at),
+                    group_prior_deliveries=prior_deliveries,
+                    group_first_delivered_at=first_delivered_at,
                 )
             )
-            item_group_id = correlation_by_anomaly.get(id(anomaly))
             if item_group_id is not None:
                 _touch_correlation_state(
                     session,

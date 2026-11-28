@@ -49,6 +49,15 @@ from tripl.schemas.alert_owner import AlertOwnerNotificationResponse, AlertOwner
 from tripl.schemas.integers import INT32_MAX
 from tripl.schemas.time_guards import require_future_instant
 
+# Said in the contract because the field cannot say it itself: a destination
+# with a delivery schedule holds every firing for its next digest, and the
+# schedule is its rate limit (``dispatch._prepare_alert_deliveries``).
+COOLDOWN_MINUTES_DESCRIPTION = (
+    "Minutes before the same scope may alert again. Applies to destinations that send "
+    "immediately only: a destination with a delivery schedule (a digest) ignores it, and "
+    "each digest lists every incident that fired since the previous one."
+)
+
 # ``note`` is the only member that does NOT change the incident's status: it
 # documents one. Saving a note used to require taking an action, so writing down
 # why something was a false positive meant first undoing the false positive.
@@ -122,7 +131,9 @@ class AlertRuleBase(BaseModel):
     min_percent_delta: float | None = Field(None, ge=0)
     min_absolute_delta: float | None = Field(None, ge=0)
     min_expected_count: float | None = Field(None, ge=0)
-    cooldown_minutes: int | None = Field(None, ge=1, le=INT32_MAX)
+    cooldown_minutes: int | None = Field(
+        None, ge=1, le=INT32_MAX, description=COOLDOWN_MINUTES_DESCRIPTION
+    )
     message_template: str | None = None
     items_template: str | None = None
     message_format: AlertMessageFormat | None = None
@@ -195,7 +206,9 @@ class AlertRuleCreate(AlertRuleBase):
     min_percent_delta: float = Field(DEFAULT_MIN_PERCENT_DELTA, ge=0)
     min_absolute_delta: float = Field(0, ge=0)
     min_expected_count: float = Field(0, ge=0)
-    cooldown_minutes: int = Field(1440, ge=1, le=INT32_MAX)
+    cooldown_minutes: int = Field(
+        1440, ge=1, le=INT32_MAX, description=COOLDOWN_MINUTES_DESCRIPTION
+    )
     message_template: str | None = None
     items_template: str | None = None
     message_format: AlertMessageFormat = AlertMessageFormat.plain
@@ -315,7 +328,7 @@ class AlertRuleResponse(BaseModel):
     min_percent_delta: float
     min_absolute_delta: float
     min_expected_count: float
-    cooldown_minutes: int
+    cooldown_minutes: int = Field(description=COOLDOWN_MINUTES_DESCRIPTION)
     message_template: str | None
     items_template: str | None
     message_format: AlertMessageFormat
@@ -1147,6 +1160,24 @@ class AlertDeliveryItemResponse(BaseModel):
     # is the peer COUNT within a delivery, not the presence of this id. NULL
     # only on rows written by older releases.
     correlation_group_id: uuid.UUID | None = None
+    # When the collection that produced the delivered numbers scored them. The
+    # numbers, the direction and the bucket on this row are what was delivered,
+    # whatever a later collection decides about the same bucket. NULL on rows
+    # written before it was recorded.
+    detected_at: datetime | None = None
+    # The incident's history when this row was minted: earlier sent deliveries
+    # carrying the same ``correlation_group_id`` (every destination), and when
+    # the first went out. NULL on rows written before it was recorded.
+    group_prior_deliveries: int | None = None
+    group_first_delivered_at: datetime | None = None
+    # Whether the stored anomaly series STILL flags this bucket in this
+    # direction. Anomaly rows are rewritten on every collection, so a bucket
+    # that was delivered can stop being flagged once late data or a longer
+    # history re-scores it; ``false`` says exactly that. ``null`` where the
+    # question has no answer: a scope without a stored anomaly series (drifts,
+    # release regressions, freshness, lifecycle) or a bucket past the anomaly
+    # retention horizon. Filled by ``GET /alert-deliveries/{id}`` only.
+    still_flagged: bool | None = None
 
     model_config = {"from_attributes": True}
 

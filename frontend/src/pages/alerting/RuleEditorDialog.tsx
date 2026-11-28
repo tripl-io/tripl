@@ -581,6 +581,16 @@ export function RuleEditorDialog({
                   </Select>
                 </div>
                 <FieldError inputId="rule-cooldown" message={numericError('cooldown_minutes')} />
+                {/* A scheduled destination holds every firing for its next
+                    digest and sends each incident once per digest, so the
+                    cooldown never gates it. Said here because the field
+                    otherwise promises something the send does not do. */}
+                {destination?.delivery_schedule_cron && (
+                  <p role="note" className="m-0 text-caption text-fg-subtle">
+                    Not applied to {destination.name}: it sends on a schedule, and each digest
+                    lists every incident that fired since the last one.
+                  </p>
+                )}
               </div>
             </EditorSection>
 

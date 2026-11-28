@@ -170,6 +170,10 @@ ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
         'in time order with a leading space, e.g. " ↕ dropped at 03:00, spiked at 14:00", '
         "each linked on formats that support links; empty otherwise"
     ),
+    "recurrence": (
+        "When this incident was delivered before: a leading separator and how often since when, "
+        'e.g. " · recurring: 34 deliveries since Aug 8"; empty for a first delivery'
+    ),
     "details_url": "Event details URL",
     "monitoring_url": "Monitoring URL",
     "details_line": "Rendered details line with leading newline when URL exists",
@@ -246,24 +250,29 @@ DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
 # ``${scope_timeline}`` is the cross-reference between those two lines, which
 # sit under different headings; it is empty for every other scope.
 #
+# ``${recurrence}`` closes the line when the incident was delivered before:
+# " · recurring: 34 deliveries since Aug 8". A digest reads like one incident
+# under one headline, and without the mark a scope that has fired every day for
+# months looks exactly as new as one that broke this morning.
+#
 # MarkdownV2 escapes the literal parentheses: Telegram rejects the whole message
 # over a single unescaped reserved character.
 DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
         "${direction_arrow} ${bucket_label} ${scope_name} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${scope_timeline}${details_line}"
+        "(${percent_delta_label})${scope_timeline}${recurrence}${details_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
         "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${scope_timeline}"
+        "(${percent_delta_label})${scope_timeline}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
         "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${scope_timeline}"
+        "(${percent_delta_label})${scope_timeline}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
         "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "\\(${percent_delta_label}\\)${scope_timeline}"
+        "\\(${percent_delta_label}\\)${scope_timeline}${recurrence}"
     ),
 }
 
@@ -273,16 +282,17 @@ DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 # like every digest line's, so the drift group reads in the same clock.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${details_line}"
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${recurrence}"
+        "${details_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
     ),
 }
 

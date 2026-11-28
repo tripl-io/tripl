@@ -213,6 +213,40 @@ def bucket_clock(
     )
 
 
+def is_recurring(item: AlertDeliveryItem) -> bool:
+    """Was this item's incident delivered before it was minted?
+
+    Read from the history the item snapshotted (``group_prior_deliveries``),
+    so a row written before that column existed is never called recurring.
+    """
+    return (item.group_prior_deliveries or 0) > 0
+
+
+def _short_date(moment: datetime, zone: tzinfo, *, reference: datetime | None) -> str:
+    """ "Aug 8", or "Aug 8 2025" when the year is not the reference's."""
+    local = to_utc(moment).astimezone(zone)
+    text = f"{local:%b} {local.day}"
+    if reference is not None and to_utc(reference).astimezone(zone).year != local.year:
+        text += f" {local.year}"
+    return text
+
+
+def recurrence_text(item: AlertDeliveryItem, zone: tzinfo) -> str:
+    """ "recurring: 34 deliveries since Aug 8", or "" for a first delivery.
+
+    The count is the earlier sent deliveries of the same incident, every
+    destination counted, as of when this item was minted. The date is the first
+    of them in ``zone``, with the year only when it differs from the bucket's.
+    """
+    if not is_recurring(item):
+        return ""
+    count = item.group_prior_deliveries or 0
+    text = f"recurring: {count} {'delivery' if count == 1 else 'deliveries'}"
+    if item.group_first_delivered_at is not None:
+        text += f" since {_short_date(item.group_first_delivered_at, zone, reference=item.bucket)}"
+    return text
+
+
 def _by_time(item: AlertDeliveryItem) -> datetime:
     return to_utc(item.bucket)
 
