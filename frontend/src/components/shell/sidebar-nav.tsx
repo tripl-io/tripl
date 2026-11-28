@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ChevronRight, Ellipsis } from 'lucide-react'
 import { CountBadge } from '@/components/primitives/count-badge'
 import { Dot } from '@/components/primitives/dot'
 import type { NavGroup, NavItem } from '@/lib/navigation'
+import { cn } from '@/lib/utils'
 import type { EventType } from '@/types'
+import { useNavMoreOpen } from './nav-more-state'
+import { useSidebarReveal } from './nav-reveal'
 import {
   hasNavCount,
   isUrgentCount,
@@ -57,11 +61,14 @@ export function NavGroupSection({
 }) {
   return (
     <div className="mb-3">
-      <div
-        className="px-2 pb-1 micro-label text-fg-tertiary"
-      >
-        {group.label}
-      </div>
+      {/* The main pages sit under no heading: they are the menu. */}
+      {group.label && (
+        <div
+          className="px-2 pb-1 micro-label text-fg-tertiary"
+        >
+          {group.label}
+        </div>
+      )}
       <div className="flex flex-col gap-px">
         {group.items.map((item) => {
           if (item.id === 'events' && navSlug) {
@@ -78,6 +85,88 @@ export function NavGroupSection({
           return <NavRow key={item.id} item={item} active={item.match(currentPath)} />
         })}
       </div>
+    </div>
+  )
+}
+
+/**
+ * What a folded More hides that wants a look: the counts that carry a tone
+ * (open signals on Anomalies) and the attention sentences (open property
+ * drift). Said on the More row, so folding the rest away hides no news.
+ */
+function foldedNews(groups: NavGroup[]): string | null {
+  const news = groups.flatMap((group) =>
+    group.items.flatMap((item) => [
+      ...(item.tone && hasNavCount(item) ? [`${item.label} ${item.count}`] : []),
+      ...(item.attention ? [item.attention] : []),
+    ]),
+  )
+  return news.length > 0 ? news.join(', ') : null
+}
+
+/**
+ * The pages past the main four, folded under one row with their groups as
+ * sub-headings (Plan, Checks, Admin). The same for every role: a newcomer meets
+ * four pages, and nothing is taken away from anyone.
+ *
+ * It unfolds itself when the page on screen is inside it, and when a guide
+ * (the demo guide, the product tour) points at a page inside it; it remembers
+ * the reader's own toggle; and on the first load it is unfolded for a browser
+ * that used the product before, so nobody's pages vanish overnight.
+ */
+export function NavMoreSection({
+  groups,
+  currentPath,
+  eventTypes,
+  navSlug,
+}: {
+  groups: NavGroup[]
+  currentPath: string
+  eventTypes: EventType[]
+  navSlug: string | undefined
+}) {
+  const panelId = useId()
+  const revealPath = useSidebarReveal()
+  const inside = (path: string) => groups.some((group) => group.items.some((item) => item.match(path)))
+  const activeInside = inside(currentPath)
+  const revealInside = revealPath !== null && inside(revealPath)
+  const [open, toggle] = useNavMoreOpen(
+    activeInside || revealInside,
+    `${activeInside ? currentPath : ''}|${revealInside ? revealPath : ''}`,
+  )
+  if (groups.length === 0) return null
+  const news = open ? null : foldedNews(groups)
+  return (
+    <div className="mb-3">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className={cn(navLinkClass(false, 'w-full text-body-sm'), 'text-left')}
+        style={navLinkStyle(false)}
+      >
+        <Ellipsis className="size-3.5 shrink-0" style={{ color: navIconColor(false) }} aria-hidden="true" />
+        <span className="flex-1 truncate">More</span>
+        {news && <Dot tone="warning" size={6} label={news} />}
+        <ChevronRight
+          className={cn('size-3 shrink-0 text-fg-tertiary transition-transform', open && 'rotate-90')}
+          aria-hidden="true"
+        />
+      </button>
+      {open && (
+        <div id={panelId} className="mt-2">
+          {groups.map((group) => (
+            <NavGroupSection
+              key={group.id}
+              group={group}
+              currentPath={currentPath}
+              eventTypes={eventTypes}
+              navSlug={navSlug}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

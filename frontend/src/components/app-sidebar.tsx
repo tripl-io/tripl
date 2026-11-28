@@ -26,7 +26,7 @@ import { CollapsedSidebar } from '@/components/shell/collapsed-sidebar'
 import { hasMoreBelow, revealCurrentRow } from '@/components/shell/nav-scroll'
 import { OrgSwitcherSlot } from '@/components/shell/org-switcher-slot'
 import { ProjectSwitcher } from '@/components/shell/project-switcher'
-import { EmptyNav, NavGroupSection } from '@/components/shell/sidebar-nav'
+import { EmptyNav, NavGroupSection, NavMoreSection } from '@/components/shell/sidebar-nav'
 import {
   capitalize,
   navLinkClass,
@@ -39,7 +39,7 @@ import { initialsOf } from '@/components/ui/initials'
 import { UserAvatar } from '@/components/ui/user-avatar'
 import { TrifoldMark } from '@/components/states/brand-mark'
 import { useActiveBranchId } from '@/hooks/useBranch'
-import { buildNavGroups, currentOrgSlug, type NavGroup, projectPath, settingsPath, stripOrgPrefix, switchProjectPath, workspacePath } from '@/lib/navigation'
+import { buildNavGroups, currentOrgSlug, type NavGroup, type NavItem, projectPath, settingsPath, stripOrgPrefix, switchProjectPath, workspacePath } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
 import { usePublicDemo } from '@/lib/deploymentMode'
 import { commandPaletteShortcutLabel } from '@/lib/platform'
@@ -60,6 +60,7 @@ const SIDEBAR_STORAGE_KEY = 'tripl-sidebar-collapsed'
  */
 function workspaceNavGroup(): NavGroup {
   return {
+  id: 'workspace',
   label: 'Workspace',
   items: [
     {
@@ -85,6 +86,14 @@ function workspaceNavGroup(): NavGroup {
     },
   ],
   }
+}
+
+/**
+ * The plan's own content, whose counts are main's: Events, and the Plan
+ * group under More (event types, properties).
+ */
+function isPlanContent(group: NavGroup, item: NavItem): boolean {
+  return group.id === 'plan' || item.id === 'events'
 }
 
 function useSidebarCollapsed() {
@@ -201,13 +210,19 @@ export function AppSidebar({
   // while a branch is active (#243).
   const onBranch = branchId !== null
   const navGroups: NavGroup[] = slug
-    ? buildNavGroups(slug, project?.summary).map((group) => ({
-        ...group,
-        items: group.items
-          .filter((item) => !item.ownerOnly || isOwner)
-          .map((item) => (onBranch && group.label === 'Plan' ? { ...item, count: undefined, attention: undefined } : item)),
-      }))
+    ? buildNavGroups(slug, project?.summary)
+        .map((group) => ({
+          ...group,
+          items: group.items
+            .filter((item) => !item.ownerOnly || isOwner)
+            .map((item) => (onBranch && isPlanContent(group, item) ? { ...item, count: undefined, attention: undefined } : item)),
+        }))
+        // Admin holds only the owner-only Audit log: a heading over nothing
+        // is not shown.
+        .filter((group) => group.items.length > 0)
     : [workspaceNavGroup()]
+  const mainGroups = navGroups.filter((group) => !group.more)
+  const moreGroups = navGroups.filter((group) => group.more)
   const eventTypesQuery = useQuery({
     queryKey: eventTypesKey(slug, branchId),
     queryFn: () => eventTypesApi.list(slug!, branchId),
@@ -361,15 +376,23 @@ export function AppSidebar({
       >
         <div>
           {navGroups.length > 0 ? (
-            navGroups.map((group) => (
-              <NavGroupSection
-                key={group.label}
-                group={group}
+            <>
+              {mainGroups.map((group) => (
+                <NavGroupSection
+                  key={group.id}
+                  group={group}
+                  currentPath={currentPath}
+                  eventTypes={eventTypes}
+                  navSlug={slug}
+                />
+              ))}
+              <NavMoreSection
+                groups={moreGroups}
                 currentPath={currentPath}
                 eventTypes={eventTypes}
                 navSlug={slug}
               />
-            ))
+            </>
           ) : (
             <EmptyNav loading={projectsQuery.isLoading || projectsQuery.isError} />
           )}

@@ -11,9 +11,9 @@ import {
 } from '@/lib/navigation'
 
 /**
- * One top-bar crumb. With `to` it is a link to that surface ("Observe ›
- * Alerting › Rules" where Alerting and Rules open their lists); a nav
- * group ("Plan", "Observe") is not a page and stays plain text.
+ * One top-bar crumb. With `to` it is a link to that surface ("Alerts › Rules"
+ * where Alerts and Rules open their lists); a nav group ("Plan", "Checks") is
+ * not a page and stays plain text.
  */
 export type Crumb = { label: string; to?: string }
 
@@ -48,24 +48,24 @@ const DETAIL_PENDING_TITLE = ''
 
 // Workspace-level surfaces: the portfolio dashboard reachable at three paths.
 // None of them is inside a project, so none gets a project root crumb — `/`
-// already rendered a bare "Overview" and `/workspace` is the identical page.
+// already rendered a bare title and `/workspace` is the identical page.
 const WORKSPACE_PATHS: readonly string[] = ['/', '/workspace', '/projects']
 // The page's own name, the sidebar's and the palette's: one name per route.
-// It used to be "Overview" here, a word a project page also uses.
+// It used to be "Overview" here, a word a project page used too.
 const WORKSPACE_TITLE = 'All projects'
 
 // Old top-level addresses that only redirect into Settings, which mounts
 // outside the shell; their one frame in it is named for where they go.
 const SETTINGS_REDIRECT_ROUTE = /^\/(?:data-sources|users|account)(?:\/|$)/
 
-// Concepts sits below the sidebar divider rather than inside the Plan / Observe
-// / Govern nav, so `resolveNavLocation` cannot name it. Without this it fell
-// through to the catch-all and claimed to be "Overview". The
+// Concepts sits in the sidebar's footer rather than in the nav model, so
+// `resolveNavLocation` cannot name it. Without this it fell
+// through to the catch-all and claimed to be the project's home. The
 // area label matches the page's own eyebrow (ConceptsPage `PageHead`).
 const CONCEPTS_AREA = 'Help & reference'
 
 // One row of a list surface — a plan branch, an event type, a property, a
-// scan, a note: "Plan › Event types › <name>", the page naming the row once it
+// scan, a note: "Plan › Event types › <name>" or "Data › <name>", the page naming the row once it
 // has loaded (#243). Without it the list's crumb was the one replaced by the
 // row's name, and the trail skipped the list ("Plan › Screen View").
 const LIST_ROW_ROUTE = /^\/p\/[^/]+\/(?:branches|event-types|variables|scans|docs)\/[^/]/
@@ -88,8 +88,11 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
   // template leaking into the UI.
   // Plain strings are nav groups (not pages); a surface passes a Crumb with
   // its link. The project crumb opens the project's home.
-  const withProject = (...rest: (string | Crumb)[]): Crumb[] => {
-    const trail = rest.map((crumb) => (typeof crumb === 'string' ? { label: crumb } : crumb))
+  // A null area is a main page's (Home, Events, Alerts, Data): no heading.
+  const withProject = (...rest: (string | Crumb | null)[]): Crumb[] => {
+    const trail = rest
+      .filter((crumb): crumb is string | Crumb => crumb !== null)
+      .map((crumb) => (typeof crumb === 'string' ? { label: crumb } : crumb))
     if (!projectName) return trail
     return [{ label: projectName, ...(slug ? { to: projectHomePath(slug) } : {}) }, ...trail]
   }
@@ -100,40 +103,41 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
   // usePageTitle, and until it has, the crumb stays blank rather than flash
   // a generic "Detail"; the area's page then stands in as the title. An
   // event's catalog detail is served under /monitoring/event/<id> (the
-  // canonical event route), but it belongs to Plan › Events — only
+  // canonical event route), but it belongs to Events — only
   // project-total/event-type signal detail falls through to the generic
   // branch. Check the event scope first.
   if (pathname.includes('/monitoring/event/') || pathname.includes('/events/detail/')) {
-    return { crumbs: withProject('Plan', nav('Events')), title: DETAIL_PENDING_TITLE }
+    return { crumbs: withProject(nav('Events')), title: DETAIL_PENDING_TITLE }
   }
   // Catalog-metric drilldowns belong to the Metrics surface, so their
-  // breadcrumb reads "… › Observe › Metrics" (matching the metrics list nav).
+  // breadcrumb reads "… › Checks › Metrics" (matching the metrics list nav).
   // Check before the generic /monitoring/ branch.
   if (pathname.includes('/monitoring/metric/')) {
-    return { crumbs: withProject('Observe', nav('Metrics')), title: DETAIL_PENDING_TITLE }
+    return { crumbs: withProject('Checks', nav('Metrics')), title: DETAIL_PENDING_TITLE }
   }
   // What is left — event-type and project-total volume drilldowns — is named
   // from the entity, not from the route the reader happened to arrive by: the
-  // trail said "Observe › Anomalies" even when the page was opened from the
+  // trail said "Anomalies" even when the page was opened from the
   // sidebar or an event type (#241). An event type's volume sits under
   // "Plan › Event types", where the nav files Event types; the project total
   // is its own page ("Total volume").
   if (pathname.includes('/monitoring/event-type/')) {
     return { crumbs: withProject('Plan', nav('Event types')), title: DETAIL_PENDING_TITLE }
   }
+  // The project total sits where detection does, under Checks.
   if (pathname.includes('/monitoring/')) {
-    return { crumbs: withProject('Observe'), title: DETAIL_PENDING_TITLE }
+    return { crumbs: withProject('Checks'), title: DETAIL_PENDING_TITLE }
   }
-  // An alert rule's history: "Observe › Alerting › Rules › <rule>", the tab
-  // the rule lives on, instead of "Observe › <rule>" (#241, #238).
+  // An alert rule's history: "Alerts › Rules › <rule>", the tab the rule
+  // lives on, instead of a bare "<rule>" (#241, #238).
   if (/^\/p\/[^/]+\/monitors\/[^/]+/.test(pathname)) {
-    const alerting = nav('Alerting')
-    const rules: Crumb = alerting.to ? { label: 'Rules', to: `${alerting.to}?section=monitors` } : { label: 'Rules' }
-    return { crumbs: withProject('Observe', alerting, rules), title: DETAIL_PENDING_TITLE }
+    const alerts = nav('Alerts')
+    const rules: Crumb = alerts.to ? { label: 'Rules', to: `${alerts.to}?section=monitors` } : { label: 'Rules' }
+    return { crumbs: withProject(alerts, rules), title: DETAIL_PENDING_TITLE }
   }
 
-  // Map the route to its grouped-nav area (Plan / Observe / Govern) using the
-  // same model the sidebar renders from.
+  // Map the route to its nav area (none for a main page; Plan, Checks or
+  // Admin under More) using the same model the sidebar renders from.
   const navLocation = slug ? resolveNavLocation(slug, pathname) : null
   if (navLocation) {
     const surface = nav(navLocation.label)
@@ -170,7 +174,7 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
   }
   // Nothing claimed this path, which is exactly what the catch-all route renders
   // NotFoundPage for — so the trail says so, in the page's own words, instead
-  // of naming a page ("Overview", "Settings") the user is not on.
+  // of naming a page ("Home", "Settings") the user is not on.
   return { crumbs: withProject(), title: NOT_FOUND_TITLE_LABEL }
 }
 
@@ -178,7 +182,7 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
  * The trail and title the top bar shows once the page has named its entity
  * (usePageTitle), or not. A detail route whose entity has not named itself —
  * still loading, or it failed to load — promotes its last crumb to the title:
- * "Plan › Events" rather than "Plan › Events ›" with nothing after the
+ * "Plan › Properties" rather than "Plan › Properties ›" with nothing after the
  * chevron, and a page name on phones, where the crumbs are hidden. An editor
  * that has named its entity reads "… › <entity> › Edit".
  */
