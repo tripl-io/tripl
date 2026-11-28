@@ -506,13 +506,14 @@ def _replace_scope_baselines(
             "bucket": baseline.bucket,
             "expected_count": baseline.expected_count,
             "effective_stddev": baseline.effective_stddev,
+            "unflagged_reason": baseline.unflagged_reason,
         }
         for baseline in baselines
         if evaluation_start <= baseline.bucket < evaluation_end
     ]
     if not rows:
         return
-    updatable = ["expected_count", "effective_stddev"]
+    updatable = ["expected_count", "effective_stddev", "unflagged_reason"]
     if session.bind is not None and session.bind.dialect.name == "sqlite":
         sqlite_stmt = sqlite_insert(MetricBaseline).values(rows)
         sqlite_stmt = sqlite_stmt.on_conflict_do_update(

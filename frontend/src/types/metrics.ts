@@ -23,7 +23,9 @@ export type MetricScopeType = Schemas['MetricScopeType']
  * One bucket of an event-volume series. `baseline_expected` and
  * `baseline_stddev` are the baseline the detector scored the bucket against,
  * flagged or not (the band is `baseline_expected ± sigma_threshold *
- * baseline_stddev`), null where none was stored. Only a flagged bucket
+ * baseline_stddev`), null where none was stored. `unflagged_reason` says
+ * why a bucket outside that band was deliberately not flagged (a sparse,
+ * bursty series whose history calls it ordinary). Only a flagged bucket
  * carries `verdict` (#254) and, when a planned event expected it,
  * `planned_event_id` (F18).
  */

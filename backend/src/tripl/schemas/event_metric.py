@@ -19,6 +19,10 @@ from tripl.models.project_anomaly_settings import DEFAULT_SIGMA_THRESHOLD
 from tripl.schemas.alert_owner import AlertOwnerRef
 
 SignalVerdictSource = Literal["signal", "incident"]
+# Why a scored bucket outside its band carries no anomaly: the series is sparse
+# and a low or empty bucket is ordinary for it, or the bucket is no larger than
+# the bursts the series usually produces.
+UnflaggedReason = Literal["sparse_low", "usual_burst"]
 
 
 class SignalVerdictInfo(BaseModel):
@@ -87,6 +91,14 @@ class EventMetricPoint(BaseModel):
     # payload has no use for two nulls on every point.
     baseline_expected: float | None = Field(default=None, exclude_if=lambda value: value is None)
     baseline_stddev: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Set when this bucket sits outside its band but the detector deliberately
+    # did not flag it, and says why: ``sparse_low`` (the series is often empty
+    # at hours that are normally busy, so a low or empty bucket is ordinary for
+    # it) or ``usual_burst`` (the bucket is no larger than the bursts the series
+    # usually produces). Only where a baseline is served; omitted when NULL.
+    unflagged_reason: UnflaggedReason | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PlatformParityAnomaly(BaseModel):

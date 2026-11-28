@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import lru_cache
 from math import ceil, isfinite, sqrt
@@ -11,6 +11,12 @@ from statistics import fmean, median
 import numpy as np
 from statsmodels.tsa.seasonal import MSTL, STL
 
+from tripl.core.analyzers._sparse_series import (
+    SPARSE_LOW,
+    USUAL_BURST,
+    SparseProfile,
+    sparse_profile,
+)
 from tripl.models.domain_enums import MetricScopeType
 
 SCOPE_PROJECT_TOTAL = MetricScopeType.project_total.value
@@ -183,6 +189,12 @@ class BaselinePoint:
     bucket: datetime
     expected_count: float
     effective_stddev: float
+    # Set when the bucket sits outside its band but was deliberately not
+    # flagged, and says why: ``"sparse_low"`` (the series is often empty at
+    # normally-busy hours, so a low or empty bucket is ordinary for it) or
+    # ``"usual_burst"`` (the bucket is no larger than the bursts the series
+    # usually produces). See ``_sparse_series``.
+    unflagged_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1105,6 +1117,80 @@ def _outage_anchor(
     return expanded[start].bucket
 
 
+def _spare_ordinary_sparse_points(
+    primary: list[DetectedAnomaly],
+    counts: Sequence[float],
+    slots: Sequence[int],
+    *,
+    index_by_bucket: Mapping[datetime, int],
+    interval: timedelta,
+    settings: AnomalyDetectionSettings,
+) -> tuple[list[DetectedAnomaly], dict[datetime, str]]:
+    """Drop the per-bucket rows that a sparse, bursty series' history calls ordinary.
+
+    Returns the rows to keep and, for each row dropped, why (the reason is
+    stored with the bucket's baseline so the chart and the API can show it).
+    COUNT-shaped per-bucket rows only; the trend path is left alone. See
+    ``_sparse_series`` for what makes a series sparse.
+
+    Each row is judged against the history BEFORE it, and an empty bucket
+    against the history before the empty run it belongs to, so an outage's own
+    empty buckets never argue that being empty is normal:
+
+    * a drop to a non-empty value is ordinary for a sparse series, which is
+      often lower than that (it is often empty);
+    * a drop to zero is ordinary while the run of empty buckets it belongs to is
+      no longer, in normally-busy buckets, than the series' usual empty runs.
+      Past that, it is flagged, and the outage collapse announces the run once;
+    * a spike is ordinary while it is no larger than the series' usual bursts.
+
+    A dense series is never sparse, so every row on it is kept unchanged.
+    """
+    profiles: dict[int, SparseProfile | None] = {}
+    busy_floor = max(settings.min_expected_count, 1.0)
+
+    def profile_before(cut: int) -> SparseProfile | None:
+        # Several rows of one pass usually share a cut (the empty run they sit
+        # in), and a profile reads the whole history, so compute each once.
+        if cut not in profiles:
+            period = _select_phase_period(interval, slots[cut])
+            profiles[cut] = (
+                None
+                if period is None
+                else sparse_profile(counts, slots, cut=cut, period=period, busy_floor=busy_floor)
+            )
+        return profiles[cut]
+
+    kept: list[DetectedAnomaly] = []
+    reasons: dict[datetime, str] = {}
+    for anomaly in primary:
+        idx = index_by_bucket[anomaly.bucket]
+        reason: str | None = None
+        if anomaly.direction == "spike":
+            profile = profile_before(idx)
+            if profile is not None and anomaly.actual_count <= profile.largest_usual_burst:
+                reason = USUAL_BURST
+        elif counts[idx] > 0:
+            if profile_before(idx) is not None:
+                reason = SPARSE_LOW
+        else:
+            run_start = idx
+            while run_start > 0 and counts[run_start - 1] <= 0:
+                run_start -= 1
+            profile = profile_before(run_start)
+            if (
+                profile is not None
+                and profile.busy_buckets(slots, run_start, idx + 1)
+                <= profile.longest_usual_empty_run
+            ):
+                reason = SPARSE_LOW
+        if reason is None:
+            kept.append(anomaly)
+        else:
+            reasons[anomaly.bucket] = reason
+    return kept, reasons
+
+
 def _merge_anomalies(*anomaly_lists: list[DetectedAnomaly]) -> list[DetectedAnomaly]:
     anomalies_by_bucket: dict[datetime, DetectedAnomaly] = {}
     for anomaly_list in anomaly_lists:
@@ -1358,6 +1444,28 @@ def detect_anomalies(
         anomaly = _score_against_baseline(point, baseline, settings, kind=kind)
         if anomaly is not None:
             primary.append(anomaly)
+
+    if is_count_shaped and primary:
+        # A sparse, bursty series (empty in many normally-busy buckets, bursts
+        # of hundreds otherwise) makes the phase baseline flag its ordinary
+        # empty buckets and bursts every day. Its own history says which of
+        # those rows are ordinary; they are dropped here, before the trend and
+        # outage passes see them, and their baseline says why.
+        primary, unflagged = _spare_ordinary_sparse_points(
+            primary,
+            counts,
+            slots,
+            index_by_bucket={point.bucket: index for index, point in enumerate(expanded)},
+            interval=interval,
+            settings=settings,
+        )
+        if unflagged:
+            baselines = [
+                replace(baseline, unflagged_reason=unflagged[baseline.bucket])
+                if baseline.bucket in unflagged
+                else baseline
+                for baseline in baselines
+            ]
 
     components = _fit_components(counts, interval=interval) if has_phase_period else None
     if components is None:
