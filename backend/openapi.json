@@ -34077,7 +34077,7 @@
   "info": {
     "description": "Analytics tracking plan service. Authenticate with an API key in `Authorization: Bearer tk_...`. Guide: https://docs.tripl.io/integrate/agent-api-guide",
     "title": "tripl",
-    "version": "0.3.3"
+    "version": "0.3.4"
   },
   "openapi": "3.1.0",
   "paths": {
