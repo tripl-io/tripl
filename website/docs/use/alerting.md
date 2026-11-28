@@ -182,7 +182,10 @@ URL takes up the line, and the items grouped.
 - **The first line is a summary you can trust**, e.g. `24 alerts · 7 down,
   17 up · worst checkout:complete:annual down 86%`. It is computed, never
   written by the AI, so it is correct on the morning the model is off or slow —
-  and it is what your phone shows in the notification preview.
+  and it is what your phone shows in the notification preview. The "worst" it
+  names is a first-time incident whenever there is one (a drop before a spike,
+  as everywhere in a digest); a recurring incident is named only when nothing
+  new moved.
 - The window the digest covers is stated in the project's timezone, because a
   digest is separated from its data by up to a whole day.
 - **Every line says when**, drift lines included. The time of the bucket the
@@ -202,13 +205,33 @@ URL takes up the line, and the items grouped.
 
   ```text
   *3 down*
-  ▼ Nov 26 13:00 custom_price_middle_choose 0 vs 520.8 (100.0%) ↕ dropped at Nov 26 13:00, spiked at 14:00
-  ▼ Nov 26 10:00 custom_price_low_choose 0 vs 87.3 (100.0%)
+  ▼ Nov 26 13:00 slider_moved 0 vs 520.8 (100.0%) ↕ dropped at Nov 26 13:00, spiked at 14:00
+  ▼ Nov 26 10:00 slider_reset 0 vs 87.3 (100.0%)
 
   *8 up*
-  ▲ Nov 26 14:00 custom_price_middle_choose 581 vs 110.4 (426.3%) ↕ dropped at Nov 26 13:00, spiked at 14:00
-  ▲ Nov 26 14:00 map_show_buoy_details 278 vs 102.1 (172.2%)
+  ▲ Nov 26 14:00 slider_moved 581 vs 110.4 (426.3%) ↕ dropped at Nov 26 13:00, spiked at 14:00
+  ▲ Nov 26 14:00 screen_view 278 vs 102.1 (172.2%)
   ```
+- **A recurring incident says so, and sits below the new ones.** An incident
+  (one rule, one scope, one direction) that was delivered before ends its line
+  with how often and since when, counted over every destination when the line
+  was put together:
+
+  ```text
+  *2 down*
+  ▼ 10:00 checkout_open 60 vs 100 (40.0%)
+  ▼ 13:00 slider_moved 0 vs 520.8 (100.0%) ↕ dropped at 13:00, spiked at 15:00 · recurring: 34 deliveries since Aug 8
+  ```
+
+  A digest reads like one incident under one headline, and without the mark a
+  scope that has fired every day for months — a rarely used screen whose hourly
+  count is either 0 or a burst of hundreds from one device, say — looks exactly
+  as new as one that broke this morning. Inside each group, scopes whose every
+  line is recurring are listed after the first-time ones; they stay under their
+  direction's heading, so the counts in the summary do not change. Only
+  deliveries that were **sent** count, so a failed send never makes an incident
+  look older than anyone saw it. The date carries its year when it is not the
+  bucket's year (`since Dec 30 2025`).
 - **A digest that needs more than one message is still one digest.** Every part
   repeats the same summary and the same window — they describe the digest, not
   the part — and the window line carries a `2/3` marker so the alert count and
@@ -237,6 +260,20 @@ told it also looks like a campaign or a seasonal peak and not to call it late
 data on that alone. Either way, late data is offered as a possibility, not a
 finding, and the model is told not to name a release, platform, time or cause
 the items do not show.
+
+Two more facts go with the items, so the note does not call several unrelated
+lines "one common failure":
+
+- **Each item's incident history**: `delivered 34 times before, first on
+  2026-08-08`, or `first delivery`. When any item has a history, the model is
+  told that a recurring item is that scope's usual behaviour unless its numbers
+  are unusual even for it, and to say which items are new.
+- **The total of the stream each item belongs to**, at the alerted bucket and
+  at the same hour a week earlier: an event's event type, and for an event type
+  all event types together, read from the counts the scan already stored. The
+  model is told not to describe items as one outage, restart or re-send unless
+  these totals show the whole stream moved. Metrics, drifts and the other kinds
+  have no parent series and get no total.
 
 :::tip
 **Links need a format that has them.** On `plain` there is no link syntax, so
@@ -1055,7 +1092,9 @@ about it once and it stays quiet for the cooldown however many scans the project
 runs, rather than once per scan. It applies to destinations that deliver
 **immediately**; on
 a destination with a [delivery schedule](#delivery-schedule) the cadence is the
-rate limit instead. A rule fires when the anomaly first opens, when it re-opens
+rate limit instead. The rule editor says so under the field when the chosen
+destination has a schedule, and the API describes `cooldown_minutes` the same
+way. A rule fires when the anomaly first opens, when it re-opens
 after recovering, or when a newer anomaly bucket appears — in every case only
 once the cooldown has elapsed. A scope that recovers and relapses within the
 cooldown is still recorded as firing; you just aren't told twice.
@@ -1265,7 +1304,7 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   `${direction}`, `${direction_label}`, `${actual_count}`, `${expected_count}`,
   `${expected_basis}`,
   `${absolute_delta}`, `${percent_delta}`, `${percent_delta_label}`,
-  `${bucket}`, `${bucket_label}`, `${scope_timeline}`, `${details_url}`,
+  `${bucket}`, `${bucket_label}`, `${scope_timeline}`, `${recurrence}`, `${details_url}`,
   `${monitoring_url}`, `${drift_field}`, `${drift_type}`, `${sample_value}`,
   `${sparkline}`, `${top_movers}`, `${attribution}`, plus pre-formatted
   `*_line` variants (`${details_line}`, `${monitoring_line}`, `${drift_line}`,
@@ -1277,9 +1316,13 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   `${scope_timeline}` is empty except in a digest where the scope both dropped
   and spiked in the window; there it is the scope's incidents in time order,
   with a leading space, e.g. ` ↕ dropped at 03:00, spiked at 14:00`, each part
-  linked to its incident on formats that have links. Both are single-line, so
-  they are safe in a one-line digest template. A template you saved before they
-  existed renders exactly as it did: nothing is added to it.
+  linked to its incident on formats that have links. `${recurrence}` is empty
+  for an incident delivered for the first time; for one delivered before it is
+  ` · recurring: 34 deliveries since Aug 8`, separator included, so it can close
+  a line with nothing left dangling. All three are single-line, so they are safe
+  in a one-line digest template, and the default digest templates use them. A
+  template you saved before they existed renders exactly as it did: nothing is
+  added to it.
   `${attribution}` is the bare [attribution](#attribution-line) sentence;
   `${attribution_line}` is the same text on its own line, prefixed `why: `.
   Both are empty when the item has no attribution.
