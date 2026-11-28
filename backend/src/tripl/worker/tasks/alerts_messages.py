@@ -58,7 +58,6 @@ from tripl.alert_timeline import (
     find_shared_spikes,
     reversing_scopes,
     scope_key,
-    spans_several_days,
 )
 from tripl.alerting_matching import (
     SCOPE_LIFECYCLE,
@@ -577,24 +576,20 @@ def _digest_headline(items: list[AlertDeliveryItem], total: int) -> str:
     return " · ".join(parts)
 
 
-def _digest_window_label(items: list[AlertDeliveryItem], timezone_name: str | None) -> str:
+def _digest_window_label(
+    items: list[AlertDeliveryItem],
+    timezone_name: str | None,
+    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
+) -> str:
     """The period the digest covers, in the PROJECT's clock.
 
     The reader set "daily at 10:00" as a wall-clock time in their own zone;
     telling them the window in UTC would make them do the arithmetic the
-    schedule already did for them.
+    schedule already did for them. Written by the same clock as each line's
+    ``${bucket_label}`` (see :meth:`BucketClock.window_label`), so the lines
+    never disagree with the window above them.
     """
-    buckets = [item.bucket for item in items if item.bucket is not None]
-    if not buckets:
-        return ""
-    zone = resolve_timezone(timezone_name)
-    start = to_utc(min(buckets)).astimezone(zone)
-    end = to_utc(max(buckets)).astimezone(zone)
-    # The same test that decides whether a line's ``${bucket_label}`` carries a
-    # date, so the lines never disagree with the window above them.
-    if not spans_several_days(buckets, zone):
-        return f"{start:%b %d, %H:%M}–{end:%H:%M} {zone.key}"
-    return f"{start:%b %d %H:%M} – {end:%b %d %H:%M} {zone.key}"
+    return bucket_clock(items, timezone_name, bucket_intervals).window_label(items)
 
 
 _WINDOW_LABEL_SEPARATOR = " · "
@@ -708,7 +703,14 @@ def _scope_timeline(
     incidents = timelines.get(scope_key(item))
     if not incidents:
         return ""
-    shown = incidents[:_SCOPE_TIMELINE_MAX_INCIDENTS]
+    # A scope with more incidents than fit shows the run that holds this
+    # line's own incident, so no line points only at the others.
+    own = next((index for index, other in enumerate(incidents) if other.id == item.id), 0)
+    start = min(
+        max(own - _SCOPE_TIMELINE_MAX_INCIDENTS + 1, 0),
+        max(len(incidents) - _SCOPE_TIMELINE_MAX_INCIDENTS, 0),
+    )
+    shown = incidents[start : start + _SCOPE_TIMELINE_MAX_INCIDENTS]
     parts = [
         format_alert_link(
             f"{_SCOPE_TIMELINE_VERBS.get(incident.direction, incident.direction)} "
@@ -718,8 +720,11 @@ def _scope_timeline(
         )
         for index, incident in enumerate(shown)
     ]
-    if len(incidents) > len(shown):
-        parts.append(escape_alert_value(f"+{len(incidents) - len(shown)} more", message_format))
+    if start:
+        parts.insert(0, escape_alert_value(f"+{start} earlier", message_format))
+    later = len(incidents) - start - len(shown)
+    if later:
+        parts.append(escape_alert_value(f"+{later} more", message_format))
     separator = escape_alert_value(", ", message_format)
     return f" {escape_alert_value('↕', message_format)} {separator.join(parts)}"
 
@@ -901,7 +906,7 @@ def _build_template_context(
         # needs to be told the other fifteen are in the neighbouring messages.
         "window_label": escape_alert_value(
             _join_window_label(
-                _digest_window_label(summarised_items, project_timezone) if digest else "",
+                clock.window_label(summarised_items) if digest else "",
                 part_label,
             ),
             message_format,
@@ -1156,19 +1161,36 @@ def _prompt_time(bucket: datetime, zone: tzinfo) -> str:
 # always the full one.
 _AI_SHARED_SPIKE_MAX_NAMES = 8
 
-# Said once, under the patterns, and only when there are any. These two shapes
-# are what a late warehouse load or a backfill produces, and a note written
+# Said once, under the patterns, and only the sentences that fit what was found.
+# A late warehouse load or a backfill produces these shapes, and a note written
 # from the numbers alone reached for a release instead — a cause nothing in the
-# items showed. The last sentence is the guard against that: the model may
-# weigh the patterns against other evidence, but not invent the evidence.
-_AI_PATTERN_GUIDANCE = (
-    "A drop to near zero followed by a spike of about the same size, and many "
-    "unrelated scopes spiking in one bucket, usually mean the data arrived late "
-    "(a delivery delay, or a backfill landing in one bucket) rather than a change "
-    "in the app. Say that, unless something above (an attribution naming a "
-    "release, a trend) points elsewhere. Do not name a release, platform, time or "
-    "cause that these lines do not show."
+# items showed. But a shared spike alone is also what a campaign or a seasonal
+# peak looks like, so only one that follows a drop is offered as late data.
+_AI_CATCH_UP_GUIDANCE = (
+    "A drop to near zero followed by a spike of about the same size in the same "
+    "scope often means the data arrived late (a delivery delay, or a backfill "
+    "landing in one bucket) rather than a change in the app."
 )
+_AI_SHARED_AFTER_GAP_GUIDANCE = (
+    "Many scopes spiking in one bucket shortly after others fell to near zero "
+    "often means delayed data landing at once."
+)
+_AI_SHARED_ALONE_GUIDANCE = (
+    "Many scopes spiking in one bucket with no drop before it can be late data, "
+    "but it is also what a campaign or a seasonal peak looks like; do not call it "
+    "late data on this alone."
+)
+_AI_PATTERN_CAVEAT = (
+    "Offer late data as a possibility, not a finding, and prefer anything above "
+    "that points elsewhere (an attribution naming a release, a trend). Do not name "
+    "a release, platform, time or cause that these lines do not show."
+)
+
+_SHARED_SPIKE_KIND_NAMES = {
+    "event": "events",
+    "event_type": "event types",
+    "metric": "metrics",
+}
 
 
 def _catch_up_line(pair: CatchUp, zone: tzinfo) -> str:
@@ -1187,9 +1209,12 @@ def _shared_spike_line(spike: SharedSpike, zone: tzinfo) -> str:
     names = [item.scope_name for item in spike.items]
     shown = ", ".join(names[:_AI_SHARED_SPIKE_MAX_NAMES])
     more = len(names) - _AI_SHARED_SPIKE_MAX_NAMES
+    kind = _SHARED_SPIKE_KIND_NAMES.get(spike.scope_type, "scopes")
+    after = ", shortly after other scopes fell to near zero" if spike.after_gap else ""
     return (
-        f"- {len(names)} different scopes spiked in the same bucket, "
-        f"{_prompt_time(spike.bucket, zone)}: {shown}" + (f" and {more} more" if more > 0 else "")
+        f"- {len(names)} different {kind} spiked in the same bucket, "
+        f"{_prompt_time(spike.bucket, zone)}{after}: {shown}"
+        + (f" and {more} more" if more > 0 else "")
     )
 
 
@@ -1205,12 +1230,18 @@ def _ai_window_patterns(items: list[AlertDeliveryItem], zone: tzinfo) -> list[st
     shared_spikes = find_shared_spikes(items)
     if not catch_ups and not shared_spikes:
         return []
+    guidance = [
+        *([_AI_CATCH_UP_GUIDANCE] if catch_ups else []),
+        *([_AI_SHARED_AFTER_GAP_GUIDANCE] if any(s.after_gap for s in shared_spikes) else []),
+        *([_AI_SHARED_ALONE_GUIDANCE] if any(not s.after_gap for s in shared_spikes) else []),
+        _AI_PATTERN_CAVEAT,
+    ]
     return [
         "",
         "Patterns across this window (computed from all the items, not guessed):",
         *(_catch_up_line(pair, zone) for pair in catch_ups),
         *(_shared_spike_line(spike, zone) for spike in shared_spikes),
-        _AI_PATTERN_GUIDANCE,
+        " ".join(guidance),
     ]
 
 

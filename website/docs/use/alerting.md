@@ -185,15 +185,20 @@ URL takes up the line, and the items grouped.
   and it is what your phone shows in the notification preview.
 - The window the digest covers is stated in the project's timezone, because a
   digest is separated from its data by up to a whole day.
-- **Every line says when.** The time of the bucket the line's numbers come from
-  follows the arrow, in the same zone as the window: `03:00` when the window is
-  one calendar day, `Nov 26 03:00` when it spans more than one. A scope
-  collected daily shows its date alone (`Nov 26`), the UTC day the bucket counts.
+- **Every line says when**, drift lines included. The time of the bucket the
+  line's numbers come from follows the arrow, in the same zone as the window:
+  `03:00` when the window is one calendar day, `Nov 26 03:00` when it spans more
+  than one. A scope collected daily shows its date alone (`Nov 26`), the UTC day
+  the bucket counts; a digest of daily buckets only names those UTC days as its
+  window (`Nov 26 UTC`). On the night the clocks go back, the hour that happens
+  twice carries its offset (`02:00 UTC+2`, then `02:00 UTC+1`).
 - **One scope's lines stay together.** Inside a group, a scope is ranked by its
   biggest move and its repeat lines follow it, oldest first. A scope that both
   dropped and spiked in the window keeps one line under each heading — the
   summary counts incidents per direction, and the groups count the same — and
-  both lines end with its timeline, each part linking to that incident:
+  both lines end with its timeline, each part linking to that incident. A
+  timeline shows at most four incidents, always including the line's own, and
+  says how many more there are (`+2 earlier`, `+2 more`):
 
   ```text
   *3 down*
@@ -212,14 +217,26 @@ URL takes up the line, and the items grouped.
 The AI note, when the rule has one enabled, is written over **all** the
 window's events at once and sits above the list. Its times are in the project's
 timezone, like the lines under it. Two shapes are worked out before the model
-sees the items and handed to it as facts: a scope that **fell to near zero and
-then spiked by about what it had missed** (at most a tenth of the expected
-volume arrived, and the later excess is between half and twice the shortfall),
-and **one bucket in which three or more different scopes spiked together**. The
-model is told these usually mean the data arrived late — a delivery delay, or a
-backfill landing in one bucket — rather than a change in the app, unless
-something else in the items points elsewhere, and not to name a release,
-platform, time or cause the items do not show.
+sees the items and handed to it as facts:
+
+- a scope that **fell to near zero and then spiked by about what it had
+  missed**: at most a tenth of the expected volume arrived, at least 10 events
+  went missing, and the scope's next spike, no more than 12 hours later, came in
+  above its expectation by between half and twice the shortfall;
+- **one bucket in which three or more different scopes of one kind spiked
+  together** (events with events, event types with event types, metrics with
+  metrics), each by at least half its expectation. One kind at a time, because
+  a surge in one event also lifts its event type and the project total, and
+  those are one surge, not three.
+
+The model is told the first shape, and a shared spike that comes within 12
+hours after some scope fell to near zero, often mean the data arrived late — a
+delivery delay, or a backfill landing in one bucket — rather than a change in
+the app. A shared spike with no drop before it is listed too, but the model is
+told it also looks like a campaign or a seasonal peak and not to call it late
+data on that alone. Either way, late data is offered as a possibility, not a
+finding, and the model is told not to name a release, platform, time or cause
+the items do not show.
 
 :::tip
 **Links need a format that has them.** On `plain` there is no link syntax, so
@@ -1189,7 +1206,9 @@ is never emailed for it again.
 
 **Digests.** On a rule whose destination collects matches into a
 [digest](#delivery-schedule), owners are emailed when the digest is sent, each
-with the digest's items they own — not once per match. Owner emails are sent
+with the digest's items they own — not once per match. Its lines carry the same
+times as the digest's, in the project's timezone, under a `Times are in <zone>.`
+line, since the email has no window line to say so. Owner emails are sent
 per **rule delivery**, so a digest that batches two rules can send an owner two
 emails, one for each rule.
 

@@ -258,8 +258,12 @@ def test_a_daily_bucket_shows_its_utc_date_alone() -> None:
         bucket_intervals={daily.id: "1d", hourly.id: "1h"},
     )
 
-    assert "▼ Nov 26 revenue 10 vs 100 (90.0%)" in text
-    assert "▼ Nov 26 10:00 login 20 vs 100 (80.0%)" in text
+    lines = text.splitlines()
+    assert "▼ Nov 26 revenue 10 vs 100 (90.0%)" in lines
+    # The daily bucket's midnight is no moment, so it does not stretch the
+    # window: in Los Angeles it would fall on Nov 25 and date every line.
+    assert lines[1] == "Nov 26, 10:00–10:00 America/Los_Angeles"
+    assert "▼ 10:00 login 20 vs 100 (80.0%)" in lines
 
 
 def test_a_metric_with_its_own_daily_interval_is_dated_in_an_hourly_scan() -> None:
@@ -623,8 +627,13 @@ def test_the_ai_prompt_carries_both_patterns_in_the_project_clock(
         "at 2026-11-26 14:00, close to the 520.8 that went missing"
     ) in prompt
     assert "custom_price_high_choose fell to" not in prompt
-    assert "- 7 different scopes spiked in the same bucket, 2026-11-26 14:00: " in prompt
-    assert "usually mean the data arrived late" in prompt
+    assert (
+        "- 7 different events spiked in the same bucket, 2026-11-26 14:00, "
+        "shortly after other scopes fell to near zero: "
+    ) in prompt
+    assert "often means the data arrived late" in prompt
+    assert "often means delayed data landing at once" in prompt
+    assert "Offer late data as a possibility, not a finding" in prompt
     assert "Do not name a release, platform, time or cause" in prompt
 
 
@@ -650,3 +659,161 @@ def test_the_ai_prompt_claims_no_pattern_the_items_do_not_show(
     # No zone given: the times are UTC and the prompt says so.
     assert "Times are in UTC." in prompt
     assert "bucket 2026-11-26 09:00" in prompt
+
+
+# ── what is NOT late data ─────────────────────────────────────────────────
+
+
+def test_one_surge_seen_at_three_levels_is_not_three_scopes_spiking() -> None:
+    """A surge in one event also lifts its event type and the project total.
+    Those three nest; they are one surge, not three scopes agreeing."""
+    hour = datetime(2026, 11, 26, 11, tzinfo=UTC)
+    items = [
+        _item("all", "spike", 1300, 1000, bucket=hour, scope_type="project_total"),
+        _item("purchase_type", "spike", 400, 100, bucket=hour, scope_type="event_type"),
+        _item("purchase", "spike", 400, 100, bucket=hour),
+    ]
+
+    assert find_shared_spikes(items) == []
+
+
+def test_small_rises_do_not_make_a_shared_spike() -> None:
+    hour = datetime(2026, 11, 26, 11, tzinfo=UTC)
+    items = [_item(name, "spike", 120, 100, bucket=hour) for name in ("a", "b", "c")]
+
+    assert find_shared_spikes(items) == []
+
+
+def test_a_shared_spike_with_no_drop_before_it_is_not_called_late_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three events up 60% in one morning hour is also what a campaign looks
+    like. The prompt lists it, and tells the model not to call it late data."""
+    captured = _capture_prompt(monkeypatch)
+    hour = datetime(2026, 11, 26, 6, tzinfo=UTC)
+    items = [
+        _item(name, "spike", 160, 100, bucket=hour) for name in ("open_app", "view_map", "search")
+    ]
+
+    am._build_ai_explanation(
+        _fixtures(items, ALERT_MESSAGE_FORMAT_PLAIN)["delivery"],
+        scan_name="s",
+        project_name="p",
+        item_context_cache={},
+        project_timezone=_MOSCOW,
+    )
+
+    prompt = captured["user_prompt"]
+    assert "- 3 different events spiked in the same bucket, 2026-11-26 09:00: " in prompt
+    assert "shortly after" not in prompt
+    assert "do not call it late data on this alone" in prompt
+    assert "often means" not in prompt
+    assert "Say that" not in prompt
+
+
+def test_a_catch_up_must_follow_the_drop_within_hours() -> None:
+    items = [
+        _item("a", "drop", 0, 300, bucket=datetime(2026, 11, 26, 1, tzinfo=UTC)),
+        _item("a", "spike", 700, 400, bucket=datetime(2026, 11, 27, 9, tzinfo=UTC)),
+    ]
+
+    assert find_catch_ups(items) == []
+
+
+def test_a_catch_up_needs_more_than_a_handful_of_missing_events() -> None:
+    """0 vs 3 at night, then 8 vs 4 an hour later, passes the ratio by chance."""
+    items = [
+        _item("a", "drop", 0, 3, bucket=datetime(2026, 11, 26, 1, tzinfo=UTC)),
+        _item("a", "spike", 8, 4, bucket=datetime(2026, 11, 26, 2, tzinfo=UTC)),
+    ]
+
+    assert find_catch_ups(items) == []
+
+
+# ── edges of the clock ────────────────────────────────────────────────────
+
+
+def test_a_digest_of_daily_buckets_names_their_utc_day_in_the_window() -> None:
+    """West of Greenwich the bucket's midnight is the evening before; the
+    window must name the day the line does."""
+    daily = _item("revenue", "drop", 10, 100, bucket=datetime(2026, 11, 26, tzinfo=UTC))
+
+    lines = _render_digest(
+        [daily],
+        ALERT_MESSAGE_FORMAT_PLAIN,
+        timezone="America/Los_Angeles",
+        bucket_intervals={daily.id: "1d"},
+    ).splitlines()
+
+    assert lines[1] == "Nov 26 UTC"
+    assert "▼ Nov 26 revenue 10 vs 100 (90.0%)" in lines
+
+
+def test_the_hour_the_clocks_go_back_is_told_apart_by_its_offset() -> None:
+    """02:00 happens twice in Berlin on Oct 25; without the offset the timeline
+    read "dropped at 02:00, spiked at 02:00"."""
+    items = [
+        _item("a", "drop", 0, 100, bucket=datetime(2026, 10, 25, 0, tzinfo=UTC)),
+        _item("a", "spike", 200, 100, bucket=datetime(2026, 10, 25, 1, tzinfo=UTC)),
+    ]
+
+    lines = _render_digest(items, ALERT_MESSAGE_FORMAT_PLAIN, timezone="Europe/Berlin").splitlines()
+
+    assert lines[1] == "Oct 25, 02:00 UTC+2–02:00 UTC+1 Europe/Berlin"
+    assert (
+        "▼ 02:00 UTC+2 a 0 vs 100 (100.0%) ↕ dropped at 02:00 UTC+2, spiked at 02:00 UTC+1" in lines
+    )
+    # An ordinary hour carries no offset.
+    assert bucket_clock(items, "Europe/Berlin").label(datetime(2026, 10, 25, 3, tzinfo=UTC)) == (
+        "04:00"
+    )
+
+
+def test_drift_lines_in_a_digest_carry_their_time_too() -> None:
+    drift = _item("ev", "spike", 1, 1, bucket=datetime(2026, 11, 26, 9, tzinfo=UTC))
+    drift.scope_type = "property_drift"
+
+    text = _render_digest([drift], ALERT_MESSAGE_FORMAT_PLAIN)
+
+    assert any(line.startswith("◆ 12:00 ") for line in text.splitlines())
+
+
+def test_a_scope_with_many_incidents_shows_each_line_its_own() -> None:
+    """Past four incidents the timeline is cut, but never so that a line's own
+    incident is the one left out."""
+    items = [
+        _item(
+            "a",
+            "drop" if hour % 2 else "spike",
+            0 if hour % 2 else 200,
+            100,
+            bucket=datetime(2026, 11, 26, hour, tzinfo=UTC),
+            incident=f"i{hour}",
+        )
+        for hour in range(3, 9)
+    ]
+    last = items[-1]
+
+    text = am._build_items_text(
+        [last],
+        message_format=ALERT_MESSAGE_FORMAT_PLAIN,
+        items_template=None,
+        digest=True,
+        clock=bucket_clock(items, "UTC"),
+        timeline_items=items,
+    )
+
+    assert (
+        "↕ +2 earlier, dropped at 05:00, spiked at 06:00, dropped at 07:00, spiked at 08:00" in text
+    )
+    first = am._build_items_text(
+        [items[0]],
+        message_format=ALERT_MESSAGE_FORMAT_PLAIN,
+        items_template=None,
+        digest=True,
+        clock=bucket_clock(items, "UTC"),
+        timeline_items=items,
+    )
+    assert (
+        "↕ dropped at 03:00, spiked at 04:00, dropped at 05:00, spiked at 06:00, +2 more" in first
+    )

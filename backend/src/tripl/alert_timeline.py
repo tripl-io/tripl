@@ -21,7 +21,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
+from zoneinfo import ZoneInfo
 
 from tripl.alert_templates import has_baseline, scope_has_direction
 from tripl.core.alert_schedule import resolve_timezone
@@ -55,9 +56,20 @@ NEAR_ZERO_SHARE = 0.1
 # real surge — and the prompt must not call it a catch-up.
 CATCH_UP_RATIO_MIN = 0.5
 CATCH_UP_RATIO_MAX = 2.0
-# "Many unrelated scopes spiked together": at least this many distinct scopes
-# spiked in one bucket.
+# Late data lands within hours. A spike more than this long after the drop is
+# not that drop's missing events arriving, whatever its size.
+CATCH_UP_MAX_GAP = timedelta(hours=12)
+# Below this many missing events the ratio test means nothing: at night a scope
+# that expects 3 and gets 0, then 8 against 4 a day later, passes it by chance.
+CATCH_UP_MIN_SHORTFALL = 10.0
+# "Many unrelated scopes spiked together": at least this many distinct scopes OF
+# ONE KIND spiked in one bucket. One kind, because the kinds nest: a surge in one
+# event also lifts its event type and the project total, and those three are
+# one surge, not three scopes agreeing.
 SHARED_SPIKE_MIN_SCOPES = 3
+# ...each by at least this share of its expectation. A scope a little above its
+# baseline is the everyday noise that co-fires with anything.
+SHARED_SPIKE_MIN_RISE = 0.5
 
 ScopeKey = tuple[str, str]
 
@@ -76,15 +88,36 @@ def spans_several_days(buckets: Iterable[datetime], zone: tzinfo) -> bool:
     return len({to_utc(bucket).astimezone(zone).date() for bucket in buckets}) > 1
 
 
+def _offset_label(offset: timedelta | None) -> str:
+    """ "UTC+2", "UTC+5:30", "UTC-3"."""
+    minutes = int((offset or timedelta()).total_seconds() // 60)
+    sign = "-" if minutes < 0 else "+"
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{sign}{hours}" + (f":{rest:02d}" if rest else "")
+
+
+def _wall_time(local: datetime) -> str:
+    """``local`` as "02:00", or "02:00 UTC+2" when the zone shows that time twice.
+
+    On the night the clocks go back one wall-clock hour happens twice, and two
+    buckets an hour apart would print the same label: "dropped at 02:00,
+    spiked at 02:00". The offset is the only thing that tells them apart.
+    """
+    text = f"{local:%H:%M}"
+    if local.replace(fold=1 - local.fold).utcoffset() != local.utcoffset():
+        text += f" {_offset_label(local.utcoffset())}"
+    return text
+
+
 @dataclass(frozen=True)
 class BucketClock:
     """How one message writes its items' bucket times.
 
-    Built once per message from the items its header describes, so every line
-    and every part of a split digest uses the same style.
+    Built once per message from the items its header describes, so every line,
+    the window line and every part of a split digest use the same style.
     """
 
-    zone: tzinfo
+    zone: ZoneInfo
     with_date: bool
     date_only_items: frozenset[uuid.UUID] = frozenset()
 
@@ -94,7 +127,7 @@ class BucketClock:
         if date_only:
             return f"{moment:%b %d}"
         local = moment.astimezone(self.zone)
-        return f"{local:%b %d %H:%M}" if self.with_date else f"{local:%H:%M}"
+        return f"{local:%b %d} {_wall_time(local)}" if self.with_date else _wall_time(local)
 
     def item_label(self, item: AlertDeliveryItem, *, after: AlertDeliveryItem | None = None) -> str:
         """``item``'s label; with ``after``, the date is left out when it repeats.
@@ -113,8 +146,36 @@ class BucketClock:
             and after.id not in self.date_only_items
             and self._local_day(after.bucket) == self._local_day(item.bucket)
         ):
-            return f"{to_utc(item.bucket).astimezone(self.zone):%H:%M}"
+            return _wall_time(to_utc(item.bucket).astimezone(self.zone))
         return self.label(item.bucket, date_only=date_only)
+
+    def window_label(self, items: Iterable[AlertDeliveryItem]) -> str:
+        """The period ``items`` cover, written the way their lines are.
+
+        The lines with a time of day set it, in the project's zone, and carry a
+        date exactly when it does. A digest of daily buckets alone names their
+        UTC dates, the dates its lines show: the same midnight converted to a
+        zone west of Greenwich would put the window on the day before.
+        """
+        timed: list[datetime] = []
+        dated: list[datetime] = []
+        for item in items:
+            if item.bucket is not None:
+                (dated if item.id in self.date_only_items else timed).append(to_utc(item.bucket))
+        if timed:
+            start = min(timed).astimezone(self.zone)
+            end = max(timed).astimezone(self.zone)
+            if not self.with_date:
+                return f"{start:%b %d}, {_wall_time(start)}–{_wall_time(end)} {self.zone.key}"
+            return (
+                f"{start:%b %d} {_wall_time(start)} – {end:%b %d} {_wall_time(end)} {self.zone.key}"
+            )
+        if not dated:
+            return ""
+        first, last = min(dated), max(dated)
+        if first.date() == last.date():
+            return f"{first:%b %d} UTC"
+        return f"{first:%b %d} – {last:%b %d} UTC"
 
     def _local_day(self, bucket: datetime) -> date:
         return to_utc(bucket).astimezone(self.zone).date()
@@ -128,18 +189,27 @@ def bucket_clock(
     """The clock for a message describing ``items`` in the project's zone.
 
     ``bucket_intervals`` maps an item id to the interval its bucket was
-    collected at; an item it does not name gets a time of day.
+    collected at; an item it does not name gets a time of day. Whether the times
+    carry a date is decided by the items that show a time: a daily bucket's
+    midnight is not a moment, and in a zone west of Greenwich it would add a
+    calendar day that no line shows.
     """
     zone = resolve_timezone(timezone_name)
     intervals = bucket_intervals or {}
+    date_only_items = frozenset(
+        item.id for item in items if intervals.get(item.id) in DATE_ONLY_INTERVALS
+    )
     return BucketClock(
         zone=zone,
         with_date=spans_several_days(
-            (item.bucket for item in items if item.bucket is not None), zone
+            (
+                item.bucket
+                for item in items
+                if item.bucket is not None and item.id not in date_only_items
+            ),
+            zone,
         ),
-        date_only_items=frozenset(
-            item.id for item in items if intervals.get(item.id) in DATE_ONLY_INTERVALS
-        ),
+        date_only_items=date_only_items,
     )
 
 
@@ -197,12 +267,20 @@ def _near_zero(item: AlertDeliveryItem) -> bool:
 
 
 def find_catch_ups(items: Iterable[AlertDeliveryItem]) -> list[CatchUp]:
-    """Every drop-to-near-zero followed, in the same scope, by a similar spike."""
+    """Every drop-to-near-zero followed, in the same scope, by a similar spike.
+
+    The spike is the scope's next one, within :data:`CATCH_UP_MAX_GAP` of the
+    drop, and the drop must have missed at least :data:`CATCH_UP_MIN_SHORTFALL`.
+    """
     found: list[CatchUp] = []
     for group in reversing_scopes(item for item in items if is_volume(item)).values():
         used: set[uuid.UUID] = set()
         for index, drop in enumerate(group):
-            if drop.direction != AnomalyDirection.drop.value or not _near_zero(drop):
+            if (
+                drop.direction != AnomalyDirection.drop.value
+                or not _near_zero(drop)
+                or drop.expected_count - drop.actual_count < CATCH_UP_MIN_SHORTFALL
+            ):
                 continue
             for spike in group[index + 1 :]:
                 if (
@@ -212,6 +290,8 @@ def find_catch_ups(items: Iterable[AlertDeliveryItem]) -> list[CatchUp]:
                     or _by_time(spike) <= _by_time(drop)
                 ):
                     continue
+                if _by_time(spike) - _by_time(drop) > CATCH_UP_MAX_GAP:
+                    break
                 pair = CatchUp(drop=drop, spike=spike)
                 if CATCH_UP_RATIO_MIN <= pair.excess / pair.shortfall <= CATCH_UP_RATIO_MAX:
                     found.append(pair)
@@ -222,25 +302,57 @@ def find_catch_ups(items: Iterable[AlertDeliveryItem]) -> list[CatchUp]:
 
 @dataclass(frozen=True)
 class SharedSpike:
-    """One bucket in which many different scopes spiked together."""
+    """One bucket in which many different scopes of one kind spiked together.
+
+    ``after_gap``: some volume scope fell to near zero in an earlier bucket not
+    more than :data:`CATCH_UP_MAX_GAP` before. That is what makes a shared spike
+    look like late data landing at once; without it, a campaign or a seasonal
+    peak has the same shape.
+    """
 
     bucket: datetime
+    scope_type: str
     items: tuple[AlertDeliveryItem, ...]
+    after_gap: bool = False
+
+
+def _rose_enough(item: AlertDeliveryItem) -> bool:
+    return (
+        has_baseline(item.expected_count)
+        and item.expected_count > 0
+        and item.actual_count - item.expected_count >= item.expected_count * SHARED_SPIKE_MIN_RISE
+    )
 
 
 def find_shared_spikes(
     items: Iterable[AlertDeliveryItem], *, min_scopes: int = SHARED_SPIKE_MIN_SCOPES
 ) -> list[SharedSpike]:
-    """Buckets where at least ``min_scopes`` distinct volume scopes spiked."""
-    by_bucket: dict[datetime, dict[ScopeKey, AlertDeliveryItem]] = {}
-    for item in items:
-        if is_volume(item) and item.direction == AnomalyDirection.spike.value:
-            by_bucket.setdefault(_by_time(item), {}).setdefault(scope_key(item), item)
+    """Buckets where at least ``min_scopes`` distinct volume scopes of one kind spiked.
+
+    Counted per kind (events with events, event types with event types,
+    metrics with metrics) because the kinds nest, and only spikes of at least
+    :data:`SHARED_SPIKE_MIN_RISE` count. The project total is one scope, so it
+    never makes a group.
+    """
+    materialised = [item for item in items if is_volume(item) and item.bucket is not None]
+    gap_times = [
+        _by_time(item)
+        for item in materialised
+        if item.direction == AnomalyDirection.drop.value and _near_zero(item)
+    ]
+    by_bucket: dict[tuple[datetime, str], dict[ScopeKey, AlertDeliveryItem]] = {}
+    for item in materialised:
+        if item.direction == AnomalyDirection.spike.value and _rose_enough(item):
+            by_bucket.setdefault((_by_time(item), item.scope_type), {}).setdefault(
+                scope_key(item), item
+            )
     return [
         SharedSpike(
             bucket=bucket,
+            scope_type=scope_type,
             items=tuple(sorted(scopes.values(), key=lambda item: item.scope_name)),
+            after_gap=any(timedelta() < bucket - gap <= CATCH_UP_MAX_GAP for gap in gap_times),
         )
-        for bucket, scopes in sorted(by_bucket.items())
+        for (bucket, scope_type), scopes in sorted(by_bucket.items())
         if len(scopes) >= min_scopes
     ]

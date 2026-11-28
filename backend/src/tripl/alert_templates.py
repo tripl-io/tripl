@@ -269,12 +269,21 @@ DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 
 # A drift in a digest: its kind and scope, under the drift group's heading
 # (``alerts_messages._digest_groups``). No "actual vs expected": for a drift
-# those are row counts, not what changed — the link carries that.
+# those are row counts, not what changed — the link carries that. The time,
+# like every digest line's, so the drift group reads in the same clock.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
-    ALERT_MESSAGE_FORMAT_PLAIN: "${direction_arrow} ${scope_label} ${scope_name}${details_line}",
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: "${direction_arrow} ${scope_label} ${scope_link}",
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: "${direction_arrow} ${scope_label} ${scope_link}",
-    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: "${direction_arrow} ${scope_label} ${scope_link}",
+    ALERT_MESSAGE_FORMAT_PLAIN: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${details_line}"
+    ),
+    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+    ),
+    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+    ),
+    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}"
+    ),
 }
 
 # Formats whose syntax can hide a URL behind a label. ``plain`` cannot, which is

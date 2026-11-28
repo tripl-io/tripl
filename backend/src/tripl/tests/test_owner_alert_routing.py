@@ -499,6 +499,33 @@ def test_the_digest_path_notifies_the_owners_of_its_items(
     assert [tuple(mail["recipients"]) for mail in harness.emails] == [("anna@example.com",)]  # type: ignore[arg-type]
 
 
+def test_a_digest_owner_email_writes_times_in_the_project_zone_like_the_channel(
+    factory: sessionmaker[Session], harness: Harness
+) -> None:
+    """The channel digest says 12:00 Europe/Moscow for a 09:00 UTC bucket. The
+    owner's email for the same incident must not say 09:00 with no zone."""
+    with factory() as session:
+        world = _build_world(session)
+        project = session.get(Project, world.project_id)
+        assert project is not None
+        project.timezone = "Europe/Moscow"
+        session.commit()
+        delivery_id = _delivery(
+            session,
+            world,
+            [("event_type", str(world.event_type_id), {"event_type_id": world.event_type_id})],
+            digest=True,
+        )
+
+    alert_digest_send.send_alert_digest.run([delivery_id])
+    assert "▼ 12:00 " in harness.slack[0]
+    assert alert_owner_notify.notify_owners.run(delivery_id)["sent"] == 1
+
+    body = str(harness.emails[0]["body"])
+    assert "Times are in Europe/Moscow.\n1 down\n▼ 12:00 " in body
+    assert "09:00" not in body
+
+
 def test_a_rule_disabled_after_its_delivery_sends_no_owner_email(
     factory: sessionmaker[Session], harness: Harness
 ) -> None:
