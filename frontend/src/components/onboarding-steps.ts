@@ -11,7 +11,7 @@ import type { ProjectSummary } from '@/types'
 import { hasExecutedScanJob } from '@/components/onboarding-utils'
 import { currentOrgSlug, projectPath, settingsPath, stripOrgPrefix } from '@/lib/navigation'
 
-export type OnboardingStepId = 'source' | 'scan' | 'review' | 'metric' | 'alert'
+export type OnboardingStepId = 'source' | 'scan' | 'review' | 'alert'
 
 export interface OnboardingStep {
   id: OnboardingStepId
@@ -33,15 +33,21 @@ export interface OnboardingStep {
 
 /**
  * The fastest path first: a newcomer with a warehouse connects it, a
- * scan imports the plan, they review what came in, then define the metric
- * that detection and alerts are built on. Adding events by hand is the
- * alternative on the review step, for someone with no warehouse yet.
+ * scan imports the plan, they review what came in, then route what detection
+ * finds to the team. Adding events by hand is the alternative on the review
+ * step, for someone with no warehouse yet.
+ *
+ * There is no "define a key metric" step. An alert rule needs none: a new
+ * rule watches the project total, event types and events, whose volume a
+ * Catalog + monitoring scan collects by itself (`AlertRuleCreate` in
+ * backend/src/tripl/schemas/alerting.py; catalog metrics are opt-in through
+ * `include_metrics`). The step told an owner that alerts were built on
+ * metrics, which they are not, and stood between them and the first alert.
  */
 export const ONBOARDING_STEP_ORDER: readonly OnboardingStepId[] = [
   'source',
   'scan',
   'review',
-  'metric',
   'alert',
 ]
 
@@ -49,7 +55,6 @@ export const ONBOARDING_STEP_TITLES: Readonly<Record<OnboardingStepId, string>> 
   source: 'Connect a data source',
   scan: 'Run a catalog + monitoring scan',
   review: 'Review imported events',
-  metric: 'Define a key metric',
   alert: 'Set up alerting',
 }
 
@@ -64,7 +69,7 @@ function isStepId(value: string | null): value is OnboardingStepId {
 
 /**
  * A step's link, tagged so the page it opens can show where the reader came
- * from: the step, its place in the list the reader saw ("2-of-5"), and — for
+ * from: the step, its place in the list the reader saw ("2-of-4"), and — for
  * links outside the project, such as the data-sources settings — the project
  * slug, since their URL does not carry it.
  */
@@ -112,17 +117,6 @@ export function parseOnboardingReturn(pathname: string, search: string): Onboard
 }
 
 /**
- * A caller that knows the metric count passes it; otherwise the project
- * summary's `metric_count` answers. With neither — a summary built
- * before the field — the metric step is left out rather than shown as a step
- * that can never tick off.
- */
-function knownMetricCount(summary: ProjectSummary, metricCount: number | undefined): number | undefined {
-  if (metricCount !== undefined) return metricCount
-  return typeof summary.metric_count === 'number' ? summary.metric_count : undefined
-}
-
-/**
  * Derive the core-loop steps with auto-computed done-state.
  *
  * "Review imported events" ticks once at least one event has left the review
@@ -136,10 +130,8 @@ export function buildOnboardingSteps(
   slug: string,
   summary: ProjectSummary,
   sourceCount: number,
-  metricCount?: number,
 ): OnboardingStep[] {
   const base = projectPath(currentOrgSlug(), slug)
-  const metrics = knownMetricCount(summary, metricCount)
   const steps: OnboardingStep[] = [
     {
       id: 'source',
@@ -179,15 +171,6 @@ export function buildOnboardingSteps(
       },
     },
   ]
-  if (metrics !== undefined) {
-    steps.push({
-      id: 'metric',
-      title: ONBOARDING_STEP_TITLES.metric,
-      hint: 'Anomaly detection and alerts watch metrics, so start with the one you care about most.',
-      href: `${base}/metrics/new`,
-      done: metrics > 0,
-    })
-  }
   steps.push({
     id: 'alert',
     title: ONBOARDING_STEP_TITLES.alert,
@@ -198,12 +181,12 @@ export function buildOnboardingSteps(
     href: `${base}/alerting`,
     // Both halves, because a destination with no enabled rule delivers
     // nothing: ticking this off on the destination alone let a user stop
-    // half-way and read 5 of 5 while no anomaly could reach anyone.
+    // half-way and read 4 of 4 while no anomaly could reach anyone.
     // `alert_rule_count` counts ENABLED rules only.
     done: summary.alert_destination_count > 0 && summary.alert_rule_count > 0,
   })
   // Tag every link with its step and place, so the page it opens can say
-  // "Step 2 of 5" and lead back to the checklist.
+  // "Step 2 of 4" and lead back to the checklist.
   return steps.map((step, index) => {
     const position = { number: index + 1, total: steps.length }
     return {

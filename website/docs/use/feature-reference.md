@@ -1507,19 +1507,39 @@ surfaces never disagree silently. On a working branch the Event volume chart app
 the page's tag, status and search filters to the branch's own events — the ones
 the table lists — and charts the volume their main-branch counterparts collected,
 so a tag or status changed on the branch selects the same events in the chart as
-in the table. A new project also shows a **Get started**
+in the table. The first card on the Overview depends on who is reading it.
+Whoever manages the project (an owner or admin of the organization, or the
+editor who created it) sees a **Get started**
 checklist (with a **What is this?** link to Concepts) that ticks steps off
 automatically from real project state and hides itself once you are set up. Its
-steps are **Connect a data source** → **Run a catalog + monitoring scan** →
+four steps are **Connect a data source** → **Run a catalog + monitoring scan** →
 **Review imported events** (with **Add events by hand** as the other way to
-finish it) → **Define a key metric** (shown once the project reports a metric
-count) → **Set up alerting**. A step's link opens its page with a **Back to
+finish it) → **Set up alerting**. There is no metric step: an alert rule watches
+the project total, event types and events out of the box, and catalog metrics
+are opt-in. A step's link opens its page with a **Back to
 checklist** bar above it. The bare project address `/p/<slug>` opens this
 Overview. It is role-aware: connecting a
-data source is owner-only, so for an editor that step is shown as **Owner only**
-with an ask-an-owner hint and is excluded from progress — a non-owner's checklist
-can still reach done without it. Dismissing it offers **Undo**, and the command
+data source is owner-only, so for a creator who is not an organization owner
+that step is shown as **Owner only** with an ask-an-owner hint and is excluded
+from progress. Dismissing it offers **Undo**, and the command
 palette's **Show getting started** row brings a dismissed checklist back.
+
+An editor or a viewer in a project someone else set up sees a welcome card
+instead: **You are a viewer in** the project's name (or an editor), the
+organization's owners by name (and, for a viewer, the project's editors), and
+three ways in: **Find an event** (opens the command palette, `Ctrl+K` / `⌘K`),
+**Open the latest incident** (the Alerting Inbox, newest first) and **Watch the
+events you work with**, with one sentence on the difference: the project's
+channel posts every alert for everyone, **Watch** on an event sends its
+signals, comments and changes to you alone. When the project has a **Start
+here** note in Docs (`start-here.md`, or a project note titled "Start here")
+that the reader may open, the card links to it. The card closes per person and
+per project, with **Undo**.
+
+A member who sees only the projects they were added to, and has none yet, opens
+the workspace on **You see a project here once you are added to it**, naming
+the organization's owners and admins to ask, with **Try a demo project** and
+**Start a project of your own** as links under it.
 
 ### Top-bar bell {#top-bar-alerts-bell}
 

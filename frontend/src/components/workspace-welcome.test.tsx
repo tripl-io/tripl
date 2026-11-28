@@ -75,16 +75,42 @@ describe('WorkspaceWelcome', () => {
     }
   })
 
-  it("tells a member the team's projects may exist, and keeps both ways in", () => {
-    renderWelcome({ memberSeesOnlyAddedProjects: true })
+  it("tells a member the team's projects may exist, first, and keeps both ways in as links", () => {
+    const props = renderWelcome({ memberSeesOnlyAddedProjects: true })
 
-    expect(screen.getByText(/You see a project here once you are added to it/)).toHaveTextContent(
+    const note = screen.getByRole('heading', { name: 'You see a project here once you are added to it' })
+    // The first thing on the screen, above the product story.
+    expect(note.compareDocumentPosition(screen.getByText('Keep your product analytics honest'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(screen.getByText(/If your team already has projects/)).toHaveTextContent(
       'ask an organization owner or admin to add you under Settings › Project › Access',
     )
-    // Members may create projects of their own (F20 PR4): the note does not
-    // take the buttons away.
-    expect(screen.getByRole('button', { name: /Generate demo project/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /New project/i })).toBeInTheDocument()
+    // Members may create projects of their own (F20 PR4): the note keeps both
+    // ways in, as quiet links under it rather than the hero's big buttons.
+    expect(screen.queryByRole('button', { name: /Generate demo project/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^New project$/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Try a demo project/i }))
+    expect(props.onGenerateDemo).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: /Start a project of your own/i }))
+    expect(props.onCreateProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('names who a member asks to be added', () => {
+    renderWelcome({ memberSeesOnlyAddedProjects: true, ownerNames: ['Ana', 'Ben'] })
+
+    expect(screen.getByText(/If your team already has projects/)).toHaveTextContent(
+      'ask Ana or Ben to add you under Settings › Project › Access',
+    )
+  })
+
+  it("keeps the member's demo link busy while a demo is being generated", () => {
+    const props = renderWelcome({ memberSeesOnlyAddedProjects: true, isProvisioningDemo: true })
+
+    const generating = screen.getByRole('button', { name: /Generating…/ })
+    expect(generating).toBeDisabled()
+    fireEvent.click(generating)
+    expect(props.onGenerateDemo).not.toHaveBeenCalled()
   })
 
   it('says nothing about access to someone who sees every project', () => {

@@ -1362,6 +1362,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           }
           focusDeliveryId={focusDeliveryId}
           focusItemKey={focusItemKey}
+          focusIncidentId={focusIncidentId}
         />
         {/* Fixed to the viewport, so its position in the DOM is free — and it
             belongs INSIDE the Inbox panel, because a bulk bar reachable from
