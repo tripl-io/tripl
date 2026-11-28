@@ -446,7 +446,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
           SIGNALS; alert rules are layered on top. The shared page header gives
           it a real h1. */}
       <PageHeader
-        eyebrow="Observe"
+        eyebrow="Checks"
         title="Detection settings"
         description="How tripl detects signals — spikes and drops in volume — across every scan in this project."
       />

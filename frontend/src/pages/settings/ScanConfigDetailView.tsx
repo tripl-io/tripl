@@ -175,10 +175,10 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     <PageContainer className="space-y-4">
       {unsaved.dialog}
       {/* The shared page header: the scan's name is the page's h1 under
-          the "Govern · Scan" eyebrow, with its run status beside it. */}
+          the "Data · Scan" eyebrow, with its run status beside it. */}
       <PageHeader
         back={backLink}
-        eyebrow="Govern · Scan"
+        eyebrow="Data · Scan"
         title={sc.name}
         titleAddon={
           <span className="inline-flex items-center gap-1.5">

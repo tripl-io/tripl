@@ -300,7 +300,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
     advance(MISSING_TARGET_DELAY_MS * 2)
 
     const note = screen.getByRole('note', { name: 'Demo hint' })
-    // "Click Properties in the sidebar" already is the way there.
+    // "Click More in the sidebar, then Properties" already is the way there.
     expect(within(note).getByText(cueOf(OPEN_VARIABLES))).toBeInTheDocument()
     expect(takeMeThere()).toHaveAttribute('href', `/p/${SLUG}/variables`)
     // A visit step has no control to go missing.

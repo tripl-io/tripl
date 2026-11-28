@@ -246,7 +246,7 @@ export default function DuplicatesPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Govern"
+        eyebrow="Checks"
         title="Duplicates"
         description="Events that look like the same thing under different names. Keep one, and retire the others with it as their successor."
         actions={

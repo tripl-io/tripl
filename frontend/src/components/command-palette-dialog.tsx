@@ -50,7 +50,7 @@ import { PROJECT_GROUPS, WORKSPACE_GROUPS, itemVisible } from '@/components/sett
 import { useTheme } from '@/components/theme-provider'
 import { eventNameLabel } from '@/lib/eventName'
 import { DOCS_SITE_URL } from '@/lib/docsSite'
-import { buildNavGroups, currentOrgSlug, projectHomePath, projectPath, settingsPath, switchProjectPath, withActiveOrg, workspacePath } from '@/lib/navigation'
+import { buildNavGroups, currentOrgSlug, navGroupPlace, projectHomePath, projectPath, settingsPath, switchProjectPath, withActiveOrg, workspacePath } from '@/lib/navigation'
 import { isOnboardingDismissed, setOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { useBranchContext, useBranchLinkProps } from '@/hooks/useBranch'
 import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
@@ -276,15 +276,17 @@ const STALE_RESULT_OPACITY = 0.55
  * names pages had before a rename, and the object nouns other screens use.
  */
 const NAV_KEYWORDS: Record<string, string[]> = {
-  overview: ['live activity', 'home', 'dashboard', 'kpi'],
+  // The sidebar's main pages under their names before they were Home,
+  // Alerts and Data: the words people learned still find them.
+  overview: ['overview', 'live activity', 'dashboard', 'kpi'],
   schema: ['schema & fields', 'schema', 'custom properties'],
   // The destinations by name too: a PagerDuty or Slack destination is set up
   // on this page in every edition, so "pagerduty" must not find only the
   // Enterprise escalation settings.
-  alerting: ['monitors', 'alert rules', 'incidents', 'inbox', 'destinations', 'slack', 'telegram', 'teams', 'pagerduty', 'webhook'],
+  alerting: ['alerting', 'monitors', 'alert rules', 'incidents', 'inbox', 'destinations', 'slack', 'telegram', 'teams', 'pagerduty', 'webhook'],
   anomalies: ['signals', 'spikes', 'drops'],
   metrics: ['fact tables', 'kpi'],
-  scans: ['data source', 'sql'],
+  scans: ['scans', 'data source', 'sql', 'freshness'],
   branches: ['review', 'merge'],
   history: ['snapshots', 'revisions'],
   duplicates: ['merge', 'near-duplicates', 'naming', 'successor'],
@@ -293,7 +295,7 @@ const NAV_KEYWORDS: Record<string, string[]> = {
 
 /**
  * Settings rows whose rail label collides with a project page in the same
- * list: the project's Govern › Audit log is filtered to the project, the
+ * list: the project's Audit log (More › Admin) is filtered to the project, the
  * organization's is not. The settings palette lists no project pages, so it
  * keeps the rail label.
  */
@@ -616,12 +618,17 @@ export default function CommandPalette({
   // app-sidebar.tsx does — offering a non-owner the Audit log row would walk
   // them into the 403 the sidebar is careful not to show them.
   const projectNavGroups: PaletteGroup[] = activeProject
-    ? buildNavGroups(activeProject.slug, activeProject.summary).map(group => ({
-        heading: `${group.label} — ${activeProject.name}`,
-        rows: group.items
-          .filter(item => !item.ownerOnly || isOwner)
-          .map(item => navRow(item.href, item.label, item.icon, NAV_KEYWORDS[item.id])),
-      }))
+    ? buildNavGroups(activeProject.slug, activeProject.summary).map(group => {
+        // Where the sidebar files the rows: the project alone for its main
+        // pages, "More › Checks — <project>" for a group folded under More.
+        const place = navGroupPlace(group)
+        return {
+          heading: place ? `${place} — ${activeProject.name}` : activeProject.name,
+          rows: group.items
+            .filter(item => !item.ownerOnly || isOwner)
+            .map(item => navRow(item.href, item.label, item.icon, NAV_KEYWORDS[item.id])),
+        }
+      })
     : []
 
   // The project destinations that exist outside the nav model: two the sidebar
@@ -776,11 +783,12 @@ export default function CommandPalette({
   const menuGroups = visibleStaticGroups(query, [
     // The current project first, then the workspace (#238): the list
     // used to open on Data sources, Members, Profile and Runtime.
-    // Plan / Observe / Govern, in the sidebar's order and under the sidebar's
-    // headings, so the palette reads as the same map of the product.
+    // The main pages, then More's Plan / Checks / Admin, in the sidebar's
+    // order and under the sidebar's headings, so the palette reads as the same
+    // map of the product. Never folded: a search has to find every page.
     ...projectNavGroups,
     ...(activeProject
-      ? [{ heading: `More — ${activeProject.name}`, rows: projectExtraRows }]
+      ? [{ heading: `Settings & help — ${activeProject.name}`, rows: projectExtraRows }]
       : []),
     { heading: 'Actions', rows: actionRows },
     { heading: 'Workspace', rows: navigateRows },

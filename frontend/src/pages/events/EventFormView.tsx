@@ -957,7 +957,7 @@ export function EventForm({
       >
         <PageHeader
           className="mb-[18px]"
-          eyebrow="Plan · Event"
+          eyebrow="Events · Event"
           // The edited event is named, as the metric editor names its metric:
           // a generic "Edit event" left the page without the event's name.
           title={isNew ? 'New event' : `${canWrite ? 'Edit' : 'Event'} · ${event!.name}`}

@@ -1169,8 +1169,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
     <PageContainer>
       {dialog}
       <PageHead
-        eyebrow="Observe"
-        title="Alerting"
+        title="Alerts"
         // A demo can only reach the local sink, so promising Slack/Telegram
         // delivery at the top of the page sells something this project cannot
         // do — the honest note used to appear only below the destination cards.

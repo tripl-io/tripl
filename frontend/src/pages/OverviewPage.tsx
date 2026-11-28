@@ -248,14 +248,14 @@ export default function OverviewPage() {
 
   return (
     <PageContainer>
-      {/* Header. The eyebrow is the nav group, never the project name: the
-          top bar's breadcrumb already carries that. The title
-          is "Overview", what the nav and the URL call the project home; "Live
-          activity" named it after one of its cards. The one-line
+      {/* Header. No eyebrow: Home is one of the sidebar's main pages, which
+          sit under no heading, and the project name is the top bar's. The
+          title is "Home", what the nav calls the project home; "Live
+          activity" named it after one of its cards, and "Overview" did not
+          say it was where you start. The one-line
           status under it answers "is everything OK?" before any panel. */}
       <PageHeader
-        eyebrow="Observe"
-        title="Overview"
+        title="Home"
         description={
           slug && summary && !isBlankProject ? (
             <OverviewStatus
@@ -293,7 +293,7 @@ export default function OverviewPage() {
       {isBlankProject ? (
         <EmptyState
           icon={Database}
-          title="Overview fills in after your first scan"
+          title="Home fills in after your first scan"
           description="Connect a data source and run a scan. Volume, top events, anomalies and source health then show up here."
           action={
             offerConnectSource ? <ConnectDataSourceButton /> : undefined
@@ -304,7 +304,7 @@ export default function OverviewPage() {
       {/* KPI strip. The exception tiles link where the work is. */}
       {projectQuery.isError ? (
         <ErrorState
-          title="Overview unavailable"
+          title="Home unavailable"
           error={projectQuery.error}
           onRetry={() => {
             void projectQuery.refetch()

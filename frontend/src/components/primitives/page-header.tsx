@@ -7,11 +7,12 @@ type PageHeaderProps = {
   title: ReactNode
   /**
    * Small uppercase label above the title. One rule:
-   * on a list or dashboard page it is the sidebar nav group ("Plan",
-   * "Observe", "Govern", "Settings", "Help & reference"); on a detail or
-   * create page it is the group and the parent collection ("Observe · Metric",
-   * "Plan · Event"). It is never the project name: the top bar's breadcrumb
-   * already carries that.
+   * on a list or dashboard page it is the sidebar heading the page sits under
+   * ("Plan", "Checks", "Admin" under More, "Settings", "Help & reference"), and
+   * none for the main pages (Home, Events, Alerts, Data), which sit under no
+   * heading; on a detail or create page it is that heading, or the main page,
+   * and the parent collection ("Checks · Metric", "Events · Event"). It is
+   * never the project name: the top bar's breadcrumb already carries that.
    */
   eyebrow?: string
   /** Inline after the title: badges, identity chips. */

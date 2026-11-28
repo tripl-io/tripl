@@ -310,14 +310,13 @@ export function ScansTab({ slug }: { slug: string }) {
 
   return (
     <PageContainer>
-      {/* The shared page header: a real h1 under the Govern
-          eyebrow, like Reconciliation and Coverage, instead of an h2 text-heading
-          with a 14px paragraph. The description says what a scan PRODUCES and
+      {/* The shared page header: a real h1, named Data as the sidebar names
+          it, with no eyebrow (a main page sits under no heading), instead of an
+          h2 text-heading with a 14px paragraph. The description says what a scan PRODUCES and
           what consumes it, because a scan's output reaches the user as
           anomalies and alerts. */}
       <PageHeader
-        eyebrow="Govern"
-        title="Scans"
+        title="Data"
         titleAddon={<TermHint slug={slug} {...TERM_HINTS.scans} />}
         description="Scans read your warehouse into your tracking plan; monitoring scans also record the metric points that anomalies and alerts are built on."
         actions={

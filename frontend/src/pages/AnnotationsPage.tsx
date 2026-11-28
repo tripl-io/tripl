@@ -118,7 +118,7 @@ export default function AnnotationsPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Observe"
+        eyebrow="Checks"
         title="Annotations"
         description="Every chart marker in the project — deploys, releases and notes — and the expected windows, in which anomalies are drawn but never become a signal or an alert."
       />

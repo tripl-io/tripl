@@ -141,7 +141,7 @@ function EventDetailHeader({
   const typeLabel = eventType?.display_name ?? event.event_type?.display_name ?? 'Event'
   return (
     <PageHeader
-      eyebrow="Plan · Event"
+      eyebrow="Events · Event"
       // Never an empty top-level heading: a blank name gave the whole page no
       // accessible title. The status dot is decoration.
       title={

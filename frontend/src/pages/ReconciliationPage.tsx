@@ -538,7 +538,7 @@ export default function ReconciliationPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Govern"
+        eyebrow="Checks"
         title="Reconciliation"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.reconciliation} />}
         description="Compare what your plan defines against what your data sources actually send."

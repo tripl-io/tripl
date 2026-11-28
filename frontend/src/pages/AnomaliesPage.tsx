@@ -424,7 +424,7 @@ export default function AnomaliesPage() {
       className={isEmpty ? 'flex min-h-[calc(100vh-7rem)] flex-col gap-6 space-y-0 pb-0' : undefined}
     >
       <PageHeader
-        eyebrow="Observe"
+        eyebrow="Checks"
         title="Anomalies"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.scopes} />}
         // Two queues that looked alike: say which one owes work.
