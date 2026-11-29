@@ -362,7 +362,7 @@ describe('OverviewPage', () => {
     // On all three production projects the whole rest of the page was rendered
     // while this card read a bare "Loading…" in an empty box — pending, but
     // reading as broken, and growing a subtitle line when the series landed.
-    mockFetch({ holdVolume: true })
+    mockFetch({ holdVolume: true, summary: { latest_scan_job: SCANNED_JOB } })
     renderOverview()
 
     // The rest of the page has settled...
@@ -495,7 +495,7 @@ describe('OverviewPage', () => {
 
   it('keeps the open-signals headline in agreement with the signals panel', async () => {
     // monitoring_signal_count is 5, but the canonical signals array is empty.
-    mockFetch()
+    mockFetch({ summary: { latest_scan_job: SCANNED_JOB } })
     renderOverview()
 
     expect(await screen.findByText('Open signals')).toBeInTheDocument()
