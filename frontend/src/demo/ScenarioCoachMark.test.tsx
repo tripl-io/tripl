@@ -204,6 +204,8 @@ const runScanMark = (
 beforeEach(() => {
   vi.spyOn(scansApi, 'getJob').mockResolvedValue(scanJob('running'))
   vi.spyOn(metricsCatalogApi, 'get').mockResolvedValue(metricDefinition('running'))
+  // A fresh demo opens on Find what broke; these marks sit on live-loop's steps.
+  writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
 })
 
 afterEach(() => {
@@ -1190,7 +1192,7 @@ describe('ScenarioCoachMark — the way back to a step', () => {
 
   it('keeps speaking on its own step while something covers the control', () => {
     // Only the way back stands down: the ring goes, the guide stays.
-    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan'))
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     stubAnchorRect(IN_VIEWPORT_RECT)
     const restore = stubCoveringLayer()
     try {

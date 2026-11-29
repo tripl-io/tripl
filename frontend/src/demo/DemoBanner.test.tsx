@@ -418,9 +418,9 @@ describe('DemoBanner — the way back into the guided onboarding', () => {
 
     await waitFor(() => expect(resetSpy).toHaveBeenCalledWith('demo-1', expect.any(AbortSignal), expect.any(Function)))
     await waitFor(() => expect(window.localStorage.getItem(WELCOME_DISMISS_KEY)).toBeNull())
-    expect(readScenarioState('demo-1').chapters['live-loop']).toEqual({
+    expect(readScenarioState('demo-1').chapters['find-what-broke']).toEqual({
       status: 'active',
-      step: 'live-loop/run-scan',
+      step: 'find-what-broke/open-mismatch',
     })
   })
 })
@@ -599,9 +599,9 @@ describe('DemoBanner — a reset that never answers', () => {
 
     await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(window.localStorage.getItem(WELCOME_DISMISS_KEY)).toBeNull())
-    expect(readScenarioState('demo-1').chapters['live-loop']).toEqual({
+    expect(readScenarioState('demo-1').chapters['find-what-broke']).toEqual({
       status: 'active',
-      step: 'live-loop/run-scan',
+      step: 'find-what-broke/open-mismatch',
     })
     // Nothing left to say, and nothing left to race.
     await waitFor(() =>
