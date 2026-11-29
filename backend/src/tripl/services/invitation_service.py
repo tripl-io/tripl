@@ -339,10 +339,12 @@ def display_name(user: User | None) -> str | None:
 async def invitation_sender(
     session: AsyncSession, invitation: Invitation
 ) -> tuple[str | None, str | None]:
-    """``(inviter's display name, organization name)`` of ``invitation``.
+    """``(inviter's name, organization name)`` of ``invitation``.
 
-    What the email already told the invitee, so the redeem screen may say it
-    too: who asked them to join, and where.
+    Who asked them to join, and where, for a caller who is not signed in. Only
+    the inviter's NAME: the address is not given out by an unauthenticated
+    endpoint (a link handed over by hand never carried it), so an inviter with
+    no name is ``None`` and the screen says "You were invited".
     """
     inviter = (
         await session.get(User, invitation.invited_by_user_id)
@@ -352,7 +354,8 @@ async def invitation_sender(
     organization_name = await session.scalar(
         select(Organization.name).where(Organization.id == invitation.organization_id)
     )
-    return display_name(inviter), organization_name
+    inviter_name = (inviter.name or "").strip() if inviter is not None else ""
+    return inviter_name or None, organization_name
 
 
 async def get_valid_invitation(session: AsyncSession, raw_token: str) -> Invitation:

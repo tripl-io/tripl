@@ -85,6 +85,32 @@ describe('InvitePage', () => {
     }
   })
 
+  it('gives an invited admin only what tripl is, not the member facts', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = urlOf(input)
+      if (url.includes(`/auth/invitations/${TOKEN}`)) {
+        return Promise.resolve(
+          jsonResponse({
+            email: 'invitee@example.com',
+            role: 'admin',
+            expires_at: '2026-08-01T00:00:00Z',
+            inviter_name: 'Ann Lee',
+            organization_name: 'Acme',
+          }),
+        )
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderInvitePage()
+
+    expect(await screen.findByText(WHAT_TRIPL_IS)).toBeInTheDocument()
+    expect(screen.queryByText(/nothing for you to set up/)).not.toBeInTheDocument()
+    for (const fact of INVITED_FACTS) {
+      expect(screen.queryByText(fact.title)).not.toBeInTheDocument()
+    }
+  })
+
   it('says "You were invited" when the inviter can no longer be named', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       const url = urlOf(input)

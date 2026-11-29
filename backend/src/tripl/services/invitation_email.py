@@ -39,14 +39,13 @@ INVITED_FACTS: tuple[tuple[str, str], ...] = (
     ),
     (
         "What will arrive",
-        "Messages in your team’s channel when an event moves away from its usual "
-        "level, each with a link to the event. A quiet day sends nothing.",
+        "Messages in your team’s channel when something breaks in your project’s "
+        "events. A quiet day sends nothing.",
     ),
     (
         "What is expected of you",
-        "Open the event from the link, look at the chart and say what it was. If nobody "
-        "does, the alert closes on its own once the event is back to normal. A viewer "
-        "only reads; an editor acts.",
+        "Read what broke. If you know the cause, an editor marks it on the incident in "
+        "tripl and a viewer tells an editor. An incident nobody handles stays open.",
     ),
 )
 
@@ -61,6 +60,9 @@ class InvitationMail:
     email_config: app_settings_service.EmailConfig
     # ``None`` when the inviter cannot be named; the text then says "You were invited".
     inviter_name: str | None = None
+    # The organization role granted. An admin or an owner is invited to run
+    # tripl, so their email carries only what tripl is, not the member's facts.
+    role: str = "member"
 
 
 async def prepare(
@@ -70,6 +72,7 @@ async def prepare(
     organization_id: uuid.UUID,
     accept_path: str,
     inviter_name: str | None = None,
+    role: str = "member",
 ) -> InvitationMail | None:
     """The mail to send, or ``None`` when the operator has no working SMTP.
 
@@ -87,6 +90,7 @@ async def prepare(
         link=mail.link(accept_path),
         email_config=mail.config,
         inviter_name=inviter_name,
+        role=role,
     )
 
 
@@ -98,11 +102,14 @@ def build(mail: InvitationMail) -> tuple[str, str]:
         if mail.inviter_name
         else f"You're invited to {mail.organization_name} on tripl"
     )
-    facts = "\n".join(f"{title}: {text}" for title, text in INVITED_FACTS)
+    if mail.role in ("admin", "owner"):
+        about = f"{WHAT_TRIPL_IS}\n\n"
+    else:
+        facts = "\n".join(f"{title}: {text}" for title, text in INVITED_FACTS)
+        about = f"{WHAT_TRIPL_IS} {NOTHING_TO_SET_UP}\n\n{facts}\n\n"
     body = (
         f"{who} to join {mail.organization_name} on tripl.\n\n"
-        f"{WHAT_TRIPL_IS} {NOTHING_TO_SET_UP}\n\n"
-        f"{facts}\n\n"
+        f"{about}"
         f"Accept the invitation here (valid for {invitation_service.INVITATION_TTL_HOURS} "
         f"hours):\n{mail.link}\n\n"
         "If you already have a tripl account with this address, sign in first and the "

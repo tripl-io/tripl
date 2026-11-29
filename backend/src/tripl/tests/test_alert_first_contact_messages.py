@@ -181,7 +181,7 @@ def test_the_default_markdownv2_message_is_valid_with_hostile_names(digest: bool
             AlertDestinationType.telegram.value, ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2
         )
     )
-    assert "usual level\\." in text
+    assert "something breaks\\." in text
 
 
 @pytest.mark.parametrize("digest", [False, True])
@@ -276,6 +276,42 @@ def test_a_combined_digest_says_the_footer_once() -> None:
     assert body.count(ALERT_FOOTER_TEXT) == 1
     assert body.endswith(footer)
     assert body.count("[tripl · Shop]") == 3
+
+
+def test_a_combined_digest_keeps_the_footer_when_the_last_rule_has_a_saved_template() -> None:
+    footer = render_footer_line(AlertDestinationType.slack.value, ALERT_MESSAGE_FORMAT_PLAIN)
+
+    body = alert_digest_send._join_sections([f"default{footer}", "saved"], footer)
+
+    assert body == f"default\n\nsaved{footer}"
+
+
+def test_the_ai_note_goes_above_the_footer() -> None:
+    footer = render_footer_line(AlertDestinationType.slack.value, ALERT_MESSAGE_FORMAT_PLAIN)
+
+    text = am._append_ai_explanation(f"items{footer}", "late data", ALERT_MESSAGE_FORMAT_PLAIN)
+
+    assert text == f"items\n\nAI: late data{footer}"
+    # So a combined digest still says the footer once.
+    body = alert_digest_send._join_sections([text, text], footer)
+    assert body.count(ALERT_FOOTER_TEXT) == 1
+
+
+def test_the_ai_note_is_appended_where_there_is_no_footer() -> None:
+    text = am._append_ai_explanation("items", "late data", ALERT_MESSAGE_FORMAT_PLAIN)
+
+    assert text == "items\n\nAI: late data"
+
+
+def test_split_telegram_parts_carry_the_footer_on_the_last_only() -> None:
+    footer = render_footer_line(AlertDestinationType.telegram.value, ALERT_MESSAGE_FORMAT_PLAIN)
+    parts: list[tuple[str, list[AlertDeliveryItem]]] = [
+        (f"part {index}{footer}", []) for index in range(3)
+    ]
+
+    texts = [text for text, _items in am._footer_on_last_part(parts, ALERT_MESSAGE_FORMAT_PLAIN)]
+
+    assert texts == ["part 0", "part 1", f"part 2{footer}"]
 
 
 def test_a_combined_digest_without_a_footer_joins_as_before() -> None:

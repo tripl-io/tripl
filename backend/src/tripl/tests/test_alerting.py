@@ -1541,8 +1541,9 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
             "  monitoring: https://app.example.com/monitoring/1\n\n"
             "Rule: <b>Main Rule</b> · Scan: <code>Runtime Scan</code> · "
             "Sent to telegram: Ops Bot\n\n"
-            "tripl watches this project&#x27;s events in the warehouse and posts here when one "
-            "moves away from its usual level. Open the link, look at the chart and say what it was."
+            "tripl checks this project&#x27;s tracking plan against the events that arrive in "
+            "the warehouse and posts here when something breaks. If you know the cause, an "
+            "editor marks it on the incident in tripl, under Alerts."
         ),
         "disable_web_page_preview": True,
         "parse_mode": "HTML",
@@ -1560,8 +1561,9 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
             "  monitoring: https://app.example.com/monitoring/1\n\n"
             "Rule: <b>Main Rule</b> · Scan: <code>Runtime Scan</code> · "
             "Sent to telegram: Ops Bot\n\n"
-            "tripl watches this project&#x27;s events in the warehouse and posts here when one "
-            "moves away from its usual level. Open the link, look at the chart and say what it was."
+            "tripl checks this project&#x27;s tracking plan against the events that arrive in "
+            "the warehouse and posts here when something breaks. If you know the cause, an "
+            "editor marks it on the incident in tripl, under Alerts."
         )
 
     Base.metadata.drop_all(engine)

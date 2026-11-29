@@ -20,6 +20,6 @@ describe('renderTemplatePreview', () => {
     const lines = renderTemplatePreview(DEFAULT_MESSAGE_TEMPLATES.plain).split('\n')
 
     expect(lines[0]).toBe('[tripl · Demo shop] 2 alerts')
-    expect(lines.at(-1)).toMatch(/^tripl watches this project's events/)
+    expect(lines.at(-1)).toMatch(/^tripl checks this project's tracking plan/)
   })
 })

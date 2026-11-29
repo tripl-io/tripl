@@ -71,8 +71,10 @@ def _join_sections(texts: list[str], footer: str) -> str:
     templates' ``${footer_line}``; three rules on one channel would otherwise
     explain what tripl is three times in one message.
     """
-    if footer:
-        texts = [text.removesuffix(footer) for text in texts[:-1]] + texts[-1:]
+    # Whichever section carries it (a rule with a saved template has none), the
+    # footer goes once after the last one.
+    if footer and any(text.endswith(footer) for text in texts):
+        return _SECTION_SEPARATOR.join(text.removesuffix(footer) for text in texts) + footer
     return _SECTION_SEPARATOR.join(texts)
 
 

@@ -312,7 +312,7 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
             {!publicDemo && (
               <InviteMessageField
                 key={`message-${acceptUrl}`}
-                value={inviteMessage({ organizationName: membership?.name, link: acceptUrl })}
+                value={inviteMessage({ organizationName: membership?.name, link: acceptUrl, role })}
                 onCopied={() => setEverCopied(true)}
               />
             )}

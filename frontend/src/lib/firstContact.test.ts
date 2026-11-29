@@ -8,9 +8,18 @@ describe('inviteMessage', () => {
 
     expect(text.split('\n\n')).toEqual([
       'I’ve invited you to join Acme on tripl.',
-      `${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP} You get those messages, each with a link to the event.`,
+      `${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP} You get those messages.`,
       'Accept the invitation here (the link works once): https://tripl.example/invite/t',
     ])
+  })
+
+  it('tells an admin or an owner only what tripl is: they are invited to run it', () => {
+    for (const role of ['admin', 'owner']) {
+      const text = inviteMessage({ organizationName: 'Acme', link: 'L', role })
+
+      expect(text.split('\n\n')[1]).toBe(WHAT_TRIPL_IS)
+      expect(text).not.toContain(NOTHING_TO_SET_UP)
+    }
   })
 
   it('says just "tripl" when the organization is not known', () => {
@@ -27,5 +36,9 @@ describe('INVITED_FACTS', () => {
       'What will arrive',
       'What is expected of you',
     ])
+  })
+
+  it('never says an incident closes by itself: an untouched one stays open', () => {
+    for (const fact of INVITED_FACTS) expect(fact.body).not.toMatch(/on its own/)
   })
 })

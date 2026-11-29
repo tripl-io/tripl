@@ -10,7 +10,9 @@ tripl gets two different answers to "what is this for me".
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
+from tripl.services import invitation_email
 from tripl.services.invitation_email import INVITED_FACTS, NOTHING_TO_SET_UP, WHAT_TRIPL_IS
 
 _FIRST_CONTACT_TS = Path(__file__).resolve().parents[4] / "frontend/src/lib/firstContact.ts"
@@ -36,3 +38,37 @@ def test_the_three_facts_match_in_order() -> None:
         assert f"'{text}'" in source, title
         positions.append(source.index(f"title: '{title}'"))
     assert positions == sorted(positions)
+
+
+def _mail(role: str) -> invitation_email.InvitationMail:
+    return invitation_email.InvitationMail(
+        recipient="new@example.com",
+        organization_name="Acme",
+        link="https://tripl.example.com/invite/x",
+        email_config=cast(Any, None),  # build() never reads it
+        inviter_name="Ann",
+        role=role,
+    )
+
+
+def test_a_member_is_told_there_is_nothing_to_set_up() -> None:
+    _, body = invitation_email.build(_mail("member"))
+
+    assert f"{WHAT_TRIPL_IS} {NOTHING_TO_SET_UP}" in body
+    for title, _text in INVITED_FACTS:
+        assert f"{title}: " in body
+
+
+def test_an_admin_or_owner_is_invited_to_run_tripl_not_to_use_it() -> None:
+    for role in ("admin", "owner"):
+        _, body = invitation_email.build(_mail(role))
+
+        assert WHAT_TRIPL_IS in body
+        assert NOTHING_TO_SET_UP not in body
+        assert all(title not in body for title, _text in INVITED_FACTS)
+
+
+def test_no_fact_claims_an_incident_closes_by_itself() -> None:
+    # An untouched incident stays open (alerting.md, the Inbox caption).
+    for _title, text in INVITED_FACTS:
+        assert "on its own" not in text

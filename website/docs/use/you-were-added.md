@@ -29,8 +29,8 @@ exists under another name. See [Searching events](./searching-events.md).
 ## What will arrive
 
 Messages in your team's channel (Slack, Telegram, Microsoft Teams or email) when
-an event moves away from its usual level. Each one names the project first,
-lists what moved with a link to each, and ends with a line that says what tripl
+something breaks in your project's events. Each one names the project first,
+lists what moved, with a link to each when tripl knows its own address, and ends with a line that says what tripl
 is and what to do:
 
 ```text
@@ -41,7 +41,7 @@ is and what to do:
 
 Rule: Checkout drops · Scan: Production events · Sent to slack: #analytics-alerts
 
-tripl watches this project's events in the warehouse and posts here when one moves away from its usual level. Open the link, look at the chart and say what it was.
+tripl checks this project's tracking plan against the events that arrive in the warehouse and posts here when something breaks. If you know the cause, an editor marks it on the incident in tripl, under Alerts.
 ```
 
 The last-but-one line is for whoever set the alert up: which rule fired, which
@@ -57,10 +57,11 @@ and anything urgent arrives as a separate alert.
 
 ## What is expected of you
 
-Open the event from the link, look at the chart and say what it was.
+Read what broke. If you know the cause, say so: an editor marks it on the
+incident, a viewer tells an editor.
 
-The link opens the incident in **Alerts → Inbox**, with the chart. If you are
-an **editor** of the project, you choose what happened:
+The link opens the incident in **Alerts › Inbox**, one click from the chart. If
+you are an **editor** of the project, you choose what happened:
 
 | You think | Press | What it does |
 | --- | --- | --- |
@@ -69,8 +70,7 @@ an **editor** of the project, you choose what happened:
 | Don't tell me before a given time, whatever happens | **Mute 1h / 24h / 7d** | No messages for exactly that long. |
 | The alert was wrong | **False positive** | Silences it and makes detection stricter for that event, for good. |
 
-**If nobody does anything, the incident closes on its own** once the event is
-back to its usual level. Nobody has to clean up after a blip.
+**An incident nobody handles stays open**, and the rule can alert again.
 
 If you are a **viewer**, you only read: the Inbox shows the incident without the
 buttons, and an editor of the project, or an owner or admin of the

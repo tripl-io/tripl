@@ -30,6 +30,7 @@ from tripl.alert_templates import (
     alert_scope_label,
     build_drift_line,
     escape_alert_value,
+    footer_suffix,
     format_alert_bold,
     format_alert_link,
     format_metric_alert_value,
@@ -1167,8 +1168,8 @@ def split_telegram_messages(
     # majority of digests — UNLESS the reader already holds earlier ones, where
     # the marker is the only thing telling them this is the last.
     if not digest or (len(parts) == 1 and not part_offset):
-        return parts
-    return [
+        return _footer_on_last_part(parts, message_format)
+    relabelled = [
         (
             render_part(
                 part_items,
@@ -1179,6 +1180,7 @@ def split_telegram_messages(
         )
         for index, (_text, part_items) in enumerate(parts)
     ]
+    return _footer_on_last_part(relabelled, message_format)
 
 
 def _prompt_time(bucket: datetime, zone: tzinfo) -> str:
@@ -1505,7 +1507,29 @@ def _build_ai_explanation(
 
 
 def _append_ai_explanation(text: str, explanation: str, message_format: str) -> str:
-    return f"{text}\n\nAI: {escape_alert_value(explanation, message_format)}"
+    """``text`` with the AI note, above the footer when it ends with one.
+
+    The footer closes the default messages; a note after it would make it a
+    line in the middle.
+    """
+    note = f"\n\nAI: {escape_alert_value(explanation, message_format)}"
+    footer = footer_suffix(message_format)
+    if text.endswith(footer):
+        return text.removesuffix(footer) + note + footer
+    return text + note
+
+
+def _footer_on_last_part(
+    parts: list[tuple[str, list[AlertDeliveryItem]]], message_format: str
+) -> list[tuple[str, list[AlertDeliveryItem]]]:
+    """``parts`` with the footer kept on the last message only.
+
+    Every part renders the whole default template, footer included; read in a
+    row, one explanation of what tripl is is enough. Removing it only shortens
+    a part, so each still clears the ceiling it was measured against.
+    """
+    footer = footer_suffix(message_format)
+    return [(text.removesuffix(footer), items) for text, items in parts[:-1]] + parts[-1:]
 
 
 def _build_email_subject(
@@ -1801,7 +1825,7 @@ def _build_plan_digest_message(
             if scan_name is None
             else anomaly.scope_ref
         )
-        # No ``z=``: the score still ranks the list, but a reader who did not
+        # No ``z=``: the score only breaks ties between buckets, and a reader who did not
         # set tripl up cannot read it, and actual against expected says the same.
         top_lines.append(
             f"- {source} {anomaly.scope_type}:{scope_label} "

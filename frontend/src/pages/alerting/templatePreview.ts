@@ -18,7 +18,7 @@ const PREVIEW_VALUES: Readonly<Record<string, string>> = {
   ai_explanation_block: '',
   // MIRRORS backend `alert_templates.ALERT_FOOTER_TEXT`, after its blank line.
   footer_line:
-    "\n\ntripl watches this project's events in the warehouse and posts here when one moves away from its usual level. Open the link, look at the chart and say what it was.",
+    "\n\ntripl checks this project's tracking plan against the events that arrive in the warehouse and posts here when something breaks. If you know the cause, an editor marks it on the incident in tripl, under Alerts.",
   scope_name: 'checkout_started',
   scope_type: 'event',
   scope_label: 'Event',

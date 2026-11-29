@@ -64,8 +64,9 @@ DEFAULT_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
 # format by ``render_footer_line``, never pasted raw: MarkdownV2 rejects the
 # whole message over one unescaped full stop.
 ALERT_FOOTER_TEXT = (
-    "tripl watches this project's events in the warehouse and posts here when one "
-    "moves away from its usual level. Open the link, look at the chart and say what it was."
+    "tripl checks this project's tracking plan against the events that arrive in the "
+    "warehouse and posts here when something breaks. If you know the cause, an editor "
+    "marks it on the incident in tripl, under Alerts."
 )
 
 # Where a person reads the message as it arrives. A ticket (Jira, Linear), a
@@ -398,6 +399,15 @@ def render_footer_line(destination_type: str | None, message_format: str) -> str
     """
     if destination_type not in FOOTER_DESTINATION_TYPES:
         return ""
+    return footer_suffix(message_format)
+
+
+def footer_suffix(message_format: str) -> str:
+    """The footer as a default message ends with it in ``message_format``.
+
+    What the senders look for when something must go ABOVE the footer (an AI
+    note) or the footer must be said once (a split or combined message).
+    """
     return "\n\n" + escape_alert_value(ALERT_FOOTER_TEXT, message_format)
 
 

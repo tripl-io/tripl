@@ -20,19 +20,18 @@
 
 ---
 
-**tripl checks your event descriptions against what really arrives in the
-warehouse, and posts to your channel when the two disagree or the numbers jump,
-so you hear about a broken event before anyone builds a report on it.**
+**tripl checks your team's tracking plan against the events that arrive in the
+warehouse and posts to your channel when something breaks, so you hear about a
+broken event before anyone builds a report on it.**
 
-tripl keeps your **tracking plan** — the events, fields, and values your
-product is supposed to send — and checks it continuously against the events
-that actually land in your warehouse. When the two diverge, it tells you.
+The **tracking plan** is the events, fields, and values your product is
+supposed to send.
 
 **Added to a project someone else set up?** There is nothing for you to set up.
 tripl is the reference for your project's events (what an event means, whether
-it is arriving, who owns it); you get messages in your team's channel when an
-event moves away from its usual level; and you open the link, look at the chart
-and say what it was. See
+it is arriving, who owns it); you get messages in your team's channel when
+something breaks; and if you know the cause, an editor marks it on the incident.
+See
 [You were added to a project](website/docs/use/you-were-added.md).
 
 - **Plan as code.** One tracking plan for every event, field, and value; changes are

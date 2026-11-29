@@ -25,7 +25,7 @@ import { AUTH_QUERY_KEY } from '@/components/auth-context'
 import { orgHomePath } from '@/lib/activeOrg'
 import { PasswordInput } from '@/components/ui/password-input'
 import { authStatusQueryOptions, isPublicDemoStatus } from '@/lib/deploymentMode'
-import { INVITED_FACTS, NOTHING_TO_SET_UP, WHAT_TRIPL_IS } from '@/lib/firstContact'
+import { INVITED_FACTS, NOTHING_TO_SET_UP, WHAT_TRIPL_IS, invitedToUse } from '@/lib/firstContact'
 
 /**
  * What each ORGANIZATION role can do, in the words of the Concepts page's Roles
@@ -203,16 +203,22 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                 )}
               </p>
               <p className="text-body-sm text-fg-tertiary">
-                {`${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP}`}
+                {invitedToUse(preview.role)
+                  ? `${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP}`
+                  : WHAT_TRIPL_IS}
               </p>
-              <dl className="space-y-1 pt-1 text-body-sm">
-                {INVITED_FACTS.map((fact) => (
-                  <div key={fact.title}>
-                    <dt className="font-medium">{fact.title}</dt>
-                    <dd className="m-0 text-fg-tertiary">{fact.body}</dd>
-                  </div>
-                ))}
-              </dl>
+              {/* An admin or an owner is invited to run tripl: the member's
+                  facts ("nothing to set up") are not theirs. */}
+              {invitedToUse(preview.role) && (
+                <dl className="space-y-1 pt-1 text-body-sm">
+                  {INVITED_FACTS.map((fact) => (
+                    <div key={fact.title}>
+                      <dt className="font-medium">{fact.title}</dt>
+                      <dd className="m-0 text-fg-tertiary">{fact.body}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
             </div>
           )}
 

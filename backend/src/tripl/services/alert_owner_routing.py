@@ -67,7 +67,8 @@ OWNER_EMAIL_REASON = (
 )
 # What is asked of the owner, and how to stop it, at the end.
 OWNER_EMAIL_ASK = (
-    "What to do: open the link, look at the chart and say what it was. "
+    "What to do: open the link and see what moved; if you know the cause, an editor "
+    "marks it on the incident. "
     "To stop these emails, change the owner of the event type or metric in tripl, "
     "or ask an editor of the project to."
 )
