@@ -6,10 +6,13 @@ import { ThemeProvider } from '@/components/theme-provider'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { ActivityPanel } from '@/components/activity-panel'
 import { ActiveProjectContext } from '@/components/active-project-context'
+import { BranchContext } from '@/components/branch-context-internal'
 import { setOnboardingDismissed } from '@/lib/onboardingDismissal'
 import OverviewPage from './OverviewPage'
 import { formatNumber } from '@/lib/format'
 import type { Project } from '@/types'
+
+type LatestScanJob = NonNullable<Project['summary']>['latest_scan_job']
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -37,7 +40,7 @@ const PROJECT = {
     // Superset, event-scope-inclusive count. The Overview must NOT use this for
     // "Open signals" — it has to follow the (empty) signals array instead (H1).
     monitoring_signal_count: 5,
-    latest_scan_job: null,
+    latest_scan_job: null as LatestScanJob,
     latest_signal: null,
   },
 }
@@ -166,7 +169,8 @@ function mockFetch(opts?: MockOpts) {
         computed_at: '2026-01-01T00:00:00Z',
       })
     }
-    if (url.endsWith('/projects/demo')) {
+    // A working branch asks for the project with its branch in the query.
+    if (url.endsWith('/projects/demo') || url.includes('/projects/demo?')) {
       return jsonResponse({
         ...PROJECT,
         ...opts?.project,
@@ -1252,6 +1256,18 @@ function makeDrift(overrides: Record<string, unknown>) {
   }
 }
 
+const SCANNED_JOB: LatestScanJob = {
+  id: 'job-1',
+  scan_config_id: 'scan-1',
+  scan_name: 'Warehouse scan',
+  status: 'completed',
+  started_at: '2026-07-01T00:00:00Z',
+  completed_at: '2026-07-01T00:05:00Z',
+  created_at: '2026-07-01T00:00:00Z',
+  error_message: null,
+  result_summary: null,
+}
+
 describe('OverviewPage — what disagrees', () => {
   it('counts each bucket by its full list and shows at most five rows of it', async () => {
     const fetchSpy = mockFetch({
@@ -1341,7 +1357,7 @@ describe('OverviewPage — what disagrees', () => {
   })
 
   it('says when nothing disagrees', async () => {
-    mockFetch()
+    mockFetch({ summary: { latest_scan_job: SCANNED_JOB } })
     renderOverview()
 
     expect(
@@ -1349,6 +1365,65 @@ describe('OverviewPage — what disagrees', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('No undocumented events.')).toBeInTheDocument()
     expect(screen.getByText('No missing events.')).toBeInTheDocument()
+  })
+
+  it('gives no all-clear before any scan has run', async () => {
+    // A tracking plan, no scan yet: every list is empty because nothing was read.
+    mockFetch()
+    renderOverview()
+
+    expect(
+      await screen.findByText('No scan has run yet, so nothing has been compared.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Nothing undocumented, missing or changed sharply.'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Undocumented' })).not.toBeInTheDocument()
+  })
+
+  it('puts no zero over property changes when nothing else changed sharply', async () => {
+    mockFetch({ drifts: { items: [makeDrift({})], total: 1 } })
+    renderOverview()
+
+    const changed = await screen.findByRole('region', { name: 'Changed sharply' })
+    expect(
+      await within(changed).findByRole('link', { name: /checkout_started lost property plan_id/ }),
+    ).toBeInTheDocument()
+    expect(within(changed).getByRole('link', { name: '1 property change' })).toBeInTheDocument()
+    expect(within(changed).queryByRole('link', { name: /^View all/ })).not.toBeInTheDocument()
+    expect(within(changed).getByRole('heading')).toHaveTextContent(/^Changed sharply$/)
+  })
+
+  it('leaves property changes out on a branch, where Properties does not list them', async () => {
+    const fetchSpy = mockFetch({
+      drifts: { items: [makeDrift({})], total: 1 },
+      summary: { latest_scan_job: SCANNED_JOB },
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={AUTH_VALUE}>
+          <ThemeProvider>
+            <BranchContext.Provider value={{ branchId: 'branch-1', setBranchId: () => {}, slug: 'demo' }}>
+              <MemoryRouter initialEntries={['/p/demo/overview']}>
+                <Routes>
+                  <Route path="/p/:slug/overview" element={<OverviewPage />} />
+                </Routes>
+              </MemoryRouter>
+            </BranchContext.Provider>
+          </ThemeProvider>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(within(missing).getByText(/, on the main branch\.$/)).toBeInTheDocument()
+    const changed = screen.getByRole('region', { name: 'Changed sharply' })
+    expect(await within(changed).findByText('Nothing changed sharply.')).toBeInTheDocument()
+    expect(within(changed).queryByText(/lost property/)).not.toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/property-drifts'))).toBe(
+      false,
+    )
   })
 })
 
@@ -1402,8 +1477,10 @@ describe('OverviewPage — mine', () => {
     expect(mineCalls.sort()).toEqual([
       '/api/v1/projects/demo/event-type-owners',
       '/api/v1/projects/demo/event-types',
-      '/api/v1/projects/demo/events?owner=me&limit=20',
-      '/api/v1/projects/demo/events?watched=true&limit=20',
+      // The list endpoint's own default page, so catalog order cannot hide an
+      // owned event with open signals behind twenty quiet ones.
+      '/api/v1/projects/demo/events?owner=me&limit=200',
+      '/api/v1/projects/demo/events?watched=true&limit=200',
       '/api/v1/projects/demo/subscriptions?entity_type=event_type',
     ])
   })

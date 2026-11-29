@@ -13,7 +13,11 @@ import { ErrorState } from '@/components/error-state'
 import { AuthContext } from '@/components/auth-context'
 import { NewcomerCard, type NewcomerRole } from '@/components/newcomer-card'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
-import { countRealSources, isDemoSource } from '@/components/onboarding-utils'
+import {
+  countRealSources,
+  hasExecutedScanJob,
+  isDemoSource,
+} from '@/components/onboarding-utils'
 import { DemoSourceBadge } from '@/demo/capabilityBadges'
 import { DemoHistoryFillNotice } from '@/demo/DemoHistoryFillNotice'
 import { DemoWelcomePanel } from '@/demo/DemoWelcomePanel'
@@ -328,6 +332,7 @@ export default function OverviewPage() {
           signals={signals}
           signalsPending={isSignalsPending}
           signalsError={signalsQuery.isError}
+          scanned={!!summary && hasExecutedScanJob(summary)}
         />
       )}
 
@@ -770,7 +775,7 @@ export default function OverviewPage() {
  *
  * The panel is the first content under the KPI strip, and it sat on a bare
  * "Loading…" in an empty box for 2.2 s after the KPI numbers, the 14d sparkline,
- * Top events, Active signals and Recent activity had all rendered — pending, but
+ * Top events, the open signals and Recent activity had all rendered — pending, but
  * reading as broken. The blocks match the loaded layout (figure + caption beside
  * a 48px chart that fills the row) so the card reserves its height.
  */

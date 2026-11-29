@@ -62,9 +62,12 @@ export function OverviewBuckets({
   signals,
   signalsPending,
   signalsError,
+  scanned,
 }: {
   slug: string
   branchId: string | null
+  /** A scan has run, so the counts below compare something. */
+  scanned: boolean
   /** The significant open signals: the Anomalies page's default view. */
   signals: MonitoringSignal[]
   signalsPending: boolean
@@ -83,16 +86,21 @@ export function OverviewBuckets({
     queryFn: () => reconciliationApi.deadEvents(slug, DEAD_EVENT_DAYS),
     staleTime: 60_000,
   })
-  // The Properties page's list of open drifts, under its key.
+  // The Properties page's list of open drifts, under its key. Properties
+  // lists drifts on the main branch only, so a branch leaves them out here.
+  const onMain = branchId === null
   const driftsQuery = useQuery({
     queryKey: activePropertyDriftsKey(slug),
     queryFn: () => propertyDriftsApi.list(slug, { activeOnly: true }),
     staleTime: 60_000,
+    enabled: onMain,
   })
+  const driftsPending = onMain && driftsQuery.isPending
 
   const shadow = shadowQuery.data
   const dead = deadQuery.data
-  const drifts = driftsQuery.data?.items ?? []
+  const drifts = onMain ? (driftsQuery.data?.items ?? []) : []
+  const driftTotal = onMain ? driftsQuery.data?.total : undefined
   // A lost property is the break an analyst hears about first, so it leads.
   const sortedDrifts = [...drifts].sort(
     (a, b) => Number(b.kind === 'missing_required') - Number(a.kind === 'missing_required'),
@@ -106,22 +114,36 @@ export function OverviewBuckets({
   const reconciliationPath = projectPath(org, slug, '/reconciliation')
   const anomaliesPath = projectPath(org, slug, '/anomalies')
   const propertiesPath = projectPath(org, slug, '/variables')
+  const loading = shadowQuery.isPending || deadQuery.isPending || driftsPending || signalsPending
+  // Before any scan every list is empty because nothing was read, not because
+  // the plan matches the warehouse; the panel must not say it does.
+  const notCompared =
+    !scanned &&
+    !loading &&
+    shadow?.total === 0 &&
+    dead?.total === 0 &&
+    !signalsError &&
+    signals.length === 0 &&
+    drifts.length === 0
 
   return (
     <Panel
       title="What disagrees"
       subtitle={
-        <BucketsSummary
-          loading={
-            shadowQuery.isPending || deadQuery.isPending || driftsQuery.isPending || signalsPending
-          }
-          undocumented={shadow?.total}
-          missing={dead?.total}
-          changed={signalsError ? undefined : signals.length}
-          brokenProperties={driftsQuery.data?.total}
-        />
+        notCompared ? (
+          <span>No scan has run yet, so nothing has been compared.</span>
+        ) : (
+          <BucketsSummary
+            loading={loading}
+            undocumented={shadow?.total}
+            missing={dead?.total}
+            changed={signalsError ? undefined : signals.length}
+            brokenProperties={driftTotal}
+          />
+        )
       }
     >
+      {!notCompared && (
       <div className="divide-y border-border-subtle">
         <Bucket
           title="Undocumented"
@@ -147,7 +169,9 @@ export function OverviewBuckets({
         </Bucket>
         <Bucket
           title="Missing"
-          caption={`In the tracking plan but not arriving in the last ${DEAD_EVENT_DAYS} days.`}
+          caption={`In the tracking plan but not arriving in the last ${DEAD_EVENT_DAYS} days${
+            onMain ? '' : ', on the main branch'
+          }.`}
           count={dead?.total}
           href={reconciliationPath}
           pending={deadQuery.isPending}
@@ -174,16 +198,16 @@ export function OverviewBuckets({
         </Bucket>
         <Bucket
           title="Changed sharply"
-          caption="Open anomalies, and properties that broke."
+          caption="Open anomalies and property changes."
           count={signalsPending || signalsError ? undefined : signals.length}
           href={anomaliesPath}
           pending={signalsPending}
           error={signalsError}
           empty={drifts.length > 0 ? undefined : 'Nothing changed sharply.'}
           extraLink={
-            driftsQuery.data && driftsQuery.data.total > 0 ? (
+            driftTotal ? (
               <Link to={propertiesPath} className={linkClass}>
-                {countOf(driftsQuery.data.total, 'property change', 'property changes')}
+                {countOf(driftTotal, 'property change', 'property changes')}
               </Link>
             ) : undefined
           }
@@ -203,6 +227,7 @@ export function OverviewBuckets({
           ))}
         </Bucket>
       </div>
+      )}
     </Panel>
   )
 }
@@ -264,20 +289,23 @@ function Bucket({
   extraLink?: ReactNode
   children: ReactNode
 }) {
+  // A zero over rows of another kind (property changes under no anomalies)
+  // would contradict them, so the count and its link step aside.
+  const shown = count !== undefined && (count > 0 || empty !== undefined) ? count : undefined
   return (
     <section aria-label={title} className="px-4 py-3">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h3 className="text-body-sm font-semibold">
           {title}
-          {count !== undefined && (
-            <span className="tnum ml-1.5 text-fg-tertiary">{formatNumber(count)}</span>
+          {shown !== undefined && (
+            <span className="tnum ml-1.5 text-fg-tertiary">{formatNumber(shown)}</span>
           )}
         </h3>
         <span className="flex-1 text-caption text-fg-tertiary">{caption}</span>
         {extraLink}
-        {count !== undefined && (
+        {shown !== undefined && (
           <Link to={href} className={linkClass}>
-            View all ({formatNumber(count)})
+            View all ({formatNumber(shown)})
           </Link>
         )}
       </div>

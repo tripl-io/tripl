@@ -1524,7 +1524,9 @@ X lost property Y*, *event X sends a new property Y*, *property Y changed
 type*). Each bucket's number is the total of the list its **View all** link
 opens, read through the same endpoint and filters, so the two always agree;
 property drift has its own count and link to Properties, as it is not an
-anomaly. Each signal row reads *&lt;actual&gt; vs &lt;expected&gt; expected*
+anomaly, and is left out on a working branch, where Properties does not list
+it. Until a scan has run the panel says nothing has been compared yet instead
+of an all-clear. Each signal row reads *&lt;actual&gt; vs &lt;expected&gt; expected*
 and names the bucket it counts. **Mine** follows: the events and event types
 you own or watch, each with its open signals, those with signals first, and an
 **Events I own** link to the Events list filtered to **Owner: me**.

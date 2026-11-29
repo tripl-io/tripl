@@ -18,8 +18,12 @@ import {
 } from '@/lib/queryKeys'
 import type { MonitoringSignal } from '@/types'
 
-/** Events asked for per list; the block shows at most MINE_ROWS of them. */
-const MINE_FETCH = 20
+/**
+ * Events asked for per list: the list endpoint's own default page, so an
+ * owned event with open signals is not cut off by catalog order before the
+ * sort puts it first. The block shows at most MINE_ROWS of them.
+ */
+const MINE_FETCH = 200
 const MINE_ROWS = 8
 
 interface MineEntry {
