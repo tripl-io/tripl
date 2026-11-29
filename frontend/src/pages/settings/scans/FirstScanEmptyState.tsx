@@ -3,7 +3,14 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { ConnectDataSourceButton } from '@/components/first-scan-actions'
+import { OwnerInstructionsButton } from '@/components/OwnerInstructionsButton'
 import { SectionSkeleton } from '@/components/states'
+import { ownerConnectSourceInstructions, ownerFirstScanInstructions } from './ownerSetupInstructions'
+
+/** This page's address, for a hand-off pasted outside tripl. */
+function pageUrl(): string {
+  return `${window.location.origin}${window.location.pathname}`
+}
 
 /** What setting up a scan involves, in the order the product asks for it. */
 const SETUP_STEPS = [
@@ -88,9 +95,13 @@ export function FirstScanEmptyState({
         action={
           <div className="flex flex-col items-center gap-4">
             <SetupSteps from={1} />
-            {/* Data sources are owner-only: anyone else gets the steps and no
-                button they cannot use. */}
-            {isOwner && <ConnectDataSourceButton />}
+            {/* Data sources are owner-only: anyone else gets the steps and,
+                instead of a button they cannot use, the steps as text for the owner. */}
+            {isOwner ? (
+              <ConnectDataSourceButton />
+            ) : (
+              <OwnerInstructionsButton instructions={ownerConnectSourceInstructions(pageUrl())} />
+            )}
           </div>
         }
       />
@@ -116,7 +127,9 @@ export function FirstScanEmptyState({
               New scan
             </Button>
           </div>
-        ) : undefined
+        ) : (
+          <OwnerInstructionsButton instructions={ownerFirstScanInstructions(pageUrl())} />
+        )
       }
     />
   )

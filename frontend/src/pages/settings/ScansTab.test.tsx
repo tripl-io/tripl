@@ -1031,6 +1031,23 @@ describe('ScansTab — data layer and feedback', () => {
     expect(await screen.findByRole('heading', { name: 'No scans yet' })).toBeInTheDocument()
     expect(screen.getByText(/An owner creates scans/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /New scan/ })).not.toBeInTheDocument()
+
+    // In place of the button, the steps as text to hand to an owner.
+    fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
+    const text = (screen.getByRole('textbox', { name: 'Instructions for the owner' }) as HTMLTextAreaElement).value
+    expect(text).toContain('Could you create the first scan in tripl?')
+    expect(text).toContain('"New scan"')
+  })
+
+  it('gives a viewer of a project with no data source the connection steps to send an owner', async () => {
+    setupEmptyProject([])
+    renderTab('viewer')
+
+    expect(await screen.findByText(/An owner has to connect a data source first/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
+    expect(
+      (screen.getByRole('textbox', { name: 'Instructions for the owner' }) as HTMLTextAreaElement).value,
+    ).toContain('Could you connect our warehouse to tripl?')
   })
 
   it('tones the Failing tile when a scan is failing (#247)', async () => {
