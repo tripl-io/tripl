@@ -234,19 +234,22 @@ describe('DemoWelcomePanel — the one way in (#251)', () => {
     renderWithScenario(<DemoWelcomePanel project={demoProject()} />, demoProject())
 
     fireEvent.click(
-      screen.getByRole('button', { name: `Start: ${CHAPTER_TITLES['live-loop']}` }),
+      screen.getByRole('button', { name: `Start: ${CHAPTER_TITLES['find-what-broke']}` }),
     )
 
-    expect(path()).toBe(`/p/${SLUG}/scans`)
-    expect(readScenarioState(SLUG).activeChapter).toBe('live-loop')
+    expect(path()).toBe(`/p/${SLUG}/anomalies`)
+    expect(readScenarioState(SLUG).activeChapter).toBe('find-what-broke')
   })
 
   it('offers the next unfinished chapter once one is done', () => {
-    writeScenarioState(SLUG, liveLoopState('live-loop/see-chart', { status: 'completed' }))
+    writeScenarioState(
+      SLUG,
+      chapterState('find-what-broke', 'find-what-broke/give-verdict', 'completed'),
+    )
     renderWithScenario(<DemoWelcomePanel project={demoProject()} />, demoProject())
 
     expect(
-      screen.getByRole('button', { name: `Start: ${CHAPTER_TITLES['edit-event']}` }),
+      screen.getByRole('button', { name: `Start: ${CHAPTER_TITLES['added-to-project']}` }),
     ).toBeInTheDocument()
   })
 
@@ -287,8 +290,10 @@ describe('ChapterPicker — status', () => {
 
     const rows = within(picker()).getAllByRole('button')
     expect(rows).toHaveLength(CHAPTER_IDS.length)
-    expect(rows[0]).toHaveTextContent(CHAPTER_TITLES['live-loop'])
-    expect(rows[rows.length - 1]).toHaveTextContent(CHAPTER_TITLES.explore)
+    // The point of the product first, the machinery behind it last.
+    expect(rows[0]).toHaveTextContent(CHAPTER_TITLES['find-what-broke'])
+    expect(rows[1]).toHaveTextContent(CHAPTER_TITLES['added-to-project'])
+    expect(rows[rows.length - 1]).toHaveTextContent(CHAPTER_TITLES['live-loop'])
   })
 
   it('marks what is done and leaves a chapter not started plain (#251)', () => {
