@@ -20,7 +20,7 @@ import type { MonitoringSignal } from '@/types'
 import { SignalRow } from './OverviewSignalRow'
 
 /** Rows a bucket shows before its "View all" link takes over. */
-export const BUCKET_ROWS = 5
+const BUCKET_ROWS = 5
 /** Of those, the rows held for broken properties when there are some. */
 const DRIFT_ROWS = 2
 
@@ -34,7 +34,7 @@ const rowClass =
  * The sampler cannot tell which event carried a type change, so that one
  * names the property alone.
  */
-export function propertyDriftSentence(drift: PropertyDrift): string {
+function propertyDriftSentence(drift: PropertyDrift): string {
   const event = drift.event_name ?? 'An event'
   switch (drift.kind) {
     case 'missing_required':

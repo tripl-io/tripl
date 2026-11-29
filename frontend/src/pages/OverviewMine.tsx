@@ -20,9 +20,9 @@ import type { MonitoringSignal } from '@/types'
 
 /** Events asked for per list; the block shows at most MINE_ROWS of them. */
 const MINE_FETCH = 20
-export const MINE_ROWS = 8
+const MINE_ROWS = 8
 
-export interface MineEntry {
+interface MineEntry {
   kind: 'event' | 'event_type'
   id: string
   name: string
@@ -37,7 +37,7 @@ export interface MineEntry {
  * counted from the signals Home already holds. Things with open signals
  * come first, so the block leads with what needs a look.
  */
-export function buildMineEntries({
+function buildMineEntries({
   ownedEvents,
   watchedEvents,
   ownedEventTypeIds,

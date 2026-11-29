@@ -1201,3 +1201,204 @@ describe('OverviewPage — source freshness in Source health (F16, #269)', () =>
     expect(within(late).getByRole('link', { name: 'App events' })).toHaveAttribute('href', '/p/demo/scans/scan-1')
   })
 })
+
+function makeShadow(index: number) {
+  return {
+    id: `shadow-${index}`,
+    scan_config_id: 'scan-1',
+    scan_config_name: 'App events',
+    event_type_id: null,
+    event_type_name: null,
+    event_name: `undocumented_${index}`,
+    observed_count: 10,
+    first_seen_at: '2026-07-01T00:00:00Z',
+    last_seen_at: '2026-07-02T00:00:00Z',
+    status: 'new',
+    accepted_event_id: null,
+  }
+}
+
+function makeDead(index: number) {
+  return {
+    event_id: `dead-${index}`,
+    name: `missing_${index}`,
+    event_type_id: 'type-1',
+    event_type_name: 'Screen',
+    last_seen_at: null,
+    created_at: '2026-01-01T00:00:00Z',
+  }
+}
+
+function makeDrift(overrides: Record<string, unknown>) {
+  return {
+    id: 'drift-1',
+    variable_id: 'var-1',
+    variable_name: 'plan_id',
+    event_id: 'event-1',
+    event_name: 'checkout_started',
+    scan_config_id: 'scan-1',
+    kind: 'missing_required',
+    detail: {},
+    status: 'open',
+    resolution_note: null,
+    snoozed_until: null,
+    resolved_at: null,
+    resolved_by: null,
+    detected_at: '2026-07-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+describe('OverviewPage — what disagrees', () => {
+  it('counts each bucket by its full list and shows at most five rows of it', async () => {
+    const fetchSpy = mockFetch({
+      // The server's first page of five, out of twelve new ones.
+      shadow: { items: Array.from({ length: 5 }, (_, i) => makeShadow(i)), total: 12, new_count: 12 },
+      // The dead-events endpoint returns its whole list; Home shows five.
+      dead: { items: Array.from({ length: 7 }, (_, i) => makeDead(i)), total: 7, days: 30 },
+      signals: Array.from({ length: 6 }, (_, index) => ({
+        ...makeEventSignal(`event-${index}`),
+        scope_name: `event_${index}`,
+      })),
+    })
+    renderOverview()
+
+    const undocumented = await screen.findByRole('region', { name: 'Undocumented' })
+    expect(
+      await within(undocumented).findByRole('link', { name: 'View all (12)' }),
+    ).toHaveAttribute('href', '/p/demo/reconciliation')
+    expect(within(undocumented).getAllByRole('link', { name: /^undocumented_/ })).toHaveLength(5)
+
+    const missing = screen.getByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByRole('link', { name: 'View all (7)' })).toHaveAttribute(
+      'href',
+      '/p/demo/reconciliation',
+    )
+    expect(within(missing).getAllByRole('link', { name: /^missing_/ })).toHaveLength(5)
+
+    // The Anomalies page's own number: the significant open signals.
+    const changed = screen.getByRole('region', { name: 'Changed sharply' })
+    expect(await within(changed).findByRole('link', { name: 'View all (6)' })).toHaveAttribute(
+      'href',
+      '/p/demo/anomalies',
+    )
+    expect(within(changed).getAllByText(/^Spike on Event · event_/)).toHaveLength(5)
+
+    expect(
+      await screen.findByText('12 undocumented events · 7 missing events · 6 changed sharply'),
+    ).toBeInTheDocument()
+    // One short page of undocumented events, asked for with the list's filter.
+    const shadowCalls = fetchSpy.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.includes('/reconciliation/shadow-events'))
+    expect(shadowCalls).toEqual(['/api/v1/projects/demo/reconciliation/shadow-events?status=new&limit=5'])
+  })
+
+  it('says a broken property as "event X lost property Y", ahead of the signals', async () => {
+    mockFetch({
+      drifts: {
+        items: [
+          makeDrift({ id: 'drift-new', kind: 'new_property', variable_name: 'coupon' }),
+          makeDrift({}),
+        ],
+        total: 2,
+      },
+      signals: [makeEventSignal('event-9')],
+    })
+    renderOverview()
+
+    const changed = await screen.findByRole('region', { name: 'Changed sharply' })
+    const lost = await within(changed).findByRole('link', {
+      name: /checkout_started lost property plan_id/,
+    })
+    expect(lost).toHaveAttribute('href', '/p/demo/variables')
+    expect(within(changed).getByText('checkout_started sends a new property coupon')).toBeInTheDocument()
+    expect(within(changed).getByRole('link', { name: '2 property changes' })).toHaveAttribute(
+      'href',
+      '/p/demo/variables',
+    )
+    // The bucket's own count stays the Anomalies page's.
+    expect(within(changed).getByRole('link', { name: 'View all (1)' })).toBeInTheDocument()
+    const rows = within(changed).getAllByRole('link').map((link) => link.textContent ?? '')
+    expect(rows.findIndex((text) => text.includes('lost property'))).toBeLessThan(
+      rows.findIndex((text) => text.includes('Spike on')),
+    )
+  })
+
+  it('says when nothing disagrees', async () => {
+    mockFetch()
+    renderOverview()
+
+    expect(
+      await screen.findByText('Nothing undocumented, missing or changed sharply.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('No undocumented events.')).toBeInTheDocument()
+    expect(screen.getByText('No missing events.')).toBeInTheDocument()
+  })
+})
+
+describe('OverviewPage — mine', () => {
+  it('lists what I own or watch with its open signals, in a fixed number of requests', async () => {
+    const fetchSpy = mockFetch({
+      ownedEvents: [{ id: 'event-1', name: 'checkout_started' }],
+      watchedEvents: [
+        { id: 'event-1', name: 'checkout_started' },
+        { id: 'event-2', name: 'search_opened' },
+      ],
+      watchedTypes: [
+        { entity_type: 'event_type', entity_id: 'type-2', watching: true, muted: false, reasons: ['manual'] },
+      ],
+      typeOwners: [
+        { id: 'o1', event_type_id: 'type-1', user_id: 'user-1', user_email: 'a@example.com', user_name: 'A', granted_by: null, created_at: '2026-01-01T00:00:00Z' },
+        { id: 'o2', event_type_id: 'type-3', user_id: 'someone-else', user_email: 'b@example.com', user_name: 'B', granted_by: null, created_at: '2026-01-01T00:00:00Z' },
+      ],
+      eventTypes: [
+        { id: 'type-1', name: 'Screen' },
+        { id: 'type-2', name: 'Purchase' },
+        { id: 'type-3', name: 'Not mine' },
+      ],
+      signals: [
+        makeEventSignal('event-1'),
+        { ...makeEventSignal('event-1'), bucket: '2026-07-01T01:00:00Z' },
+      ],
+    })
+    renderOverview()
+
+    const list = await screen.findByRole('list', { name: 'Mine' })
+    const links = within(list).getAllByRole('link')
+    // The event with open signals leads; the owner entry counts once.
+    expect(links[0]).toHaveTextContent('checkout_started')
+    expect(links[0]).toHaveTextContent('Event · owner')
+    expect(links[0]).toHaveTextContent('2 open signals')
+    expect(links[0]).toHaveAttribute('href', '/p/demo/events/all/event-1')
+    expect(within(list).getByRole('link', { name: /search_opened/ })).toHaveTextContent('No open signals')
+    expect(within(list).getByRole('link', { name: /^Screen/ })).toHaveAttribute('href', '/p/demo/event-types/type-1')
+    expect(within(list).getByRole('link', { name: /^Purchase/ })).toHaveTextContent('Event type · watching')
+    expect(within(list).queryByText('Not mine')).not.toBeInTheDocument()
+    expect(links).toHaveLength(4)
+    expect(screen.getByRole('link', { name: 'Events I own (1)' })).toHaveAttribute(
+      'href',
+      '/p/demo/events?owner=me',
+    )
+
+    const mineCalls = fetchSpy.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => /\/events\?|\/subscriptions|\/event-type-owners|\/event-types$/.test(url))
+    expect(mineCalls.sort()).toEqual([
+      '/api/v1/projects/demo/event-type-owners',
+      '/api/v1/projects/demo/event-types',
+      '/api/v1/projects/demo/events?owner=me&limit=20',
+      '/api/v1/projects/demo/events?watched=true&limit=20',
+      '/api/v1/projects/demo/subscriptions?entity_type=event_type',
+    ])
+  })
+
+  it('says how to fill it when I own and watch nothing', async () => {
+    mockFetch()
+    renderOverview()
+
+    expect(
+      await screen.findByText(/Watch an event or an event type, or become its owner/),
+    ).toBeInTheDocument()
+  })
+})
