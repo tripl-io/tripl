@@ -75,8 +75,9 @@ A file can be up to 2 MB and 5,000 rows. A larger plan can be split into
 several files and imported one by one: a later file matches what an earlier one
 created.
 
-## Exporting back to CSV
+## Exporting to CSV
 
-The Events page's **More › Export CSV** writes the catalog back out. Cells that
+The Events page's **More › Export CSV** writes a report with other columns, so
+it cannot be imported again. Cells that
 start with `=`, `+`, `-` or `@` are written so that a spreadsheet shows them as
 text rather than running them as formulas.

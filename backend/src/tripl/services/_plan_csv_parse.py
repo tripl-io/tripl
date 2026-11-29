@@ -180,10 +180,13 @@ def parse_plan_csv(text: str) -> ParsedCsv:
     problems: list[CsvProblem] = []
     data_rows = 0
     while True:
+        # line_num is where a record ends; a quoted cell can span lines, so a
+        # row is reported at the line where it starts.
+        line = reader.line_num + 1
         try:
             record = next(reader, None)
         except csv.Error as exc:
-            problems.append(CsvProblem(line=reader.line_num, message=f"Cannot read the row: {exc}"))
+            problems.append(CsvProblem(line=line, message=f"Cannot read the row: {exc}"))
             break
         if record is None:
             break
@@ -198,7 +201,6 @@ def parse_plan_csv(text: str) -> ParsedCsv:
                     "parts one by one."
                 ),
             )
-        line = reader.line_num
         if len(record) > len(keys):
             problems.append(
                 CsvProblem(

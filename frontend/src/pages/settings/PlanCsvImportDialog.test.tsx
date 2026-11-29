@@ -100,6 +100,21 @@ describe('PlanCsvImportDialog', () => {
     expect(screen.getByRole('button', { name: 'Apply import' })).toBeDisabled()
   })
 
+  it('takes the same file again after it was fixed', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      jsonResponse({ ...PREVIEW, errors: [{ line: 3, message: 'The event name is empty.' }] }),
+    )
+    renderDialog()
+    const input = screen.getByLabelText('CSV file')
+    pickFile('event,event_type\n,Screen\n')
+    await screen.findByText('1 row error. Fix it in the file and pick it again.')
+    // A browser fires no change event for a file input that still holds the
+    // same file, so the dialog gives a fresh, empty input after each pick.
+    expect(screen.getByLabelText('CSV file')).not.toBe(input)
+    pickFile('event,event_type\nfixed_event,Screen\n')
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  })
+
   it('shows a refused file reason', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       jsonResponse({ detail: 'Line 1: Missing column(s): event_type.' }, 422),

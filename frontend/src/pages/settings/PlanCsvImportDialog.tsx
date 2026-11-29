@@ -49,6 +49,9 @@ export function PlanCsvImportDialog({
   const queryClient = useQueryClient()
   const [file, setFile] = useState<{ name: string; text: string } | null>(null)
   const [preview, setPreview] = useState<PlanCsvPreview | null>(null)
+  // A file input that still holds a file fires no change event when the same
+  // file is picked again, so every pick gets a fresh input.
+  const [inputKey, setInputKey] = useState(0)
 
   const previewMutation = useMutation({
     mutationFn: (text: string) => planImportApi.preview(slug, text, branchId),
@@ -83,6 +86,7 @@ export function PlanCsvImportDialog({
 
   async function pick(picked: File | undefined) {
     reset()
+    setInputKey((key) => key + 1)
     if (!picked) return
     const text = await picked.text()
     setFile({ name: picked.name, text })
@@ -109,6 +113,7 @@ export function PlanCsvImportDialog({
               CSV file
             </label>
             <input
+              key={inputKey}
               id={inputId}
               type="file"
               accept=".csv,text/csv,text/plain"

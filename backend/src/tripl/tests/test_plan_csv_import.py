@@ -13,6 +13,8 @@ from sqlalchemy import select
 from tripl.main import app
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
+from tripl.models.organization import Organization
+from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services import _plan_csv_parse
@@ -152,6 +154,31 @@ async def test_preview_lists_changes_and_apply_writes_them(client: AsyncClient) 
 
 
 @pytest.mark.asyncio
+async def test_the_import_stays_in_the_callers_organization(client: AsyncClient) -> None:
+    # Another organization holds a project with the same slug, created first.
+    other_org_id = uuid.uuid4()
+    other_project_id = uuid.uuid4()
+    async with TestSessionLocal() as session:
+        session.add(Organization(id=other_org_id, slug="other-org", name="Other org"))
+        await session.flush()
+        session.add(
+            Project(
+                id=other_project_id, name="Shared", slug="csv-shared", organization_id=other_org_id
+            )
+        )
+        await session.commit()
+    project_id = await _project(client, "csv-shared")
+    csv_text = "\n".join([HEADER, "own_event,Screen,,,,,"])
+
+    preview = await client.post(_url("csv-shared", preview=True), json={"csv": csv_text})
+    assert preview.status_code == 200, preview.text
+    applied = await client.post(_url("csv-shared"), json={"csv": csv_text})
+    assert applied.status_code == 200, applied.text
+    assert set((await _plan_rows(project_id))["events"]) == {"own_event"}  # type: ignore[arg-type]
+    assert (await _plan_rows(other_project_id))["events"] == {}
+
+
+@pytest.mark.asyncio
 async def test_a_file_with_one_bad_row_writes_nothing(client: AsyncClient) -> None:
     project_id = await _project(client, "csv-bad")
     csv_text = "\n".join(
@@ -243,6 +270,16 @@ async def test_semicolons_a_byte_order_mark_and_header_aliases_are_read(
     names = {(c["kind"], c["name"], c["detail"]) for c in body["changes"]}
     assert ("event", "opened_app", "") in names
     assert ("event_property", "opened_app / os", "required") in names
+
+
+def test_a_row_with_a_multiline_cell_is_reported_at_its_first_line() -> None:
+    csv_text = (
+        "event,event_type,description,property_type\n"
+        'a_event,Screen,"line one\nline two\nline three",bogus\n'
+        "b_event,Screen,,bogus\n"
+    )
+    parsed = _plan_csv_parse.parse_plan_csv(csv_text)
+    assert sorted({problem.line for problem in parsed.problems}) == [2, 5]
 
 
 @pytest.mark.asyncio

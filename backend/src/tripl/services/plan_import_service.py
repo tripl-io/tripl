@@ -44,6 +44,7 @@ from tripl.services.event_service import (
     _subscribe_authors_and_owners,
 )
 from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.project_lookup import resolve_project
 from tripl.services.search_service import _queue_embedding_refresh, _reindex_branch_documents
 
 # The pattern a new property name must match, the same one the property form uses.
@@ -441,9 +442,7 @@ async def _prepare(
     session: AsyncSession, slug: str, text: str, branch_id: uuid.UUID | None
 ) -> tuple[_Plan, _Context, PlanCsvPreview]:
     parsed = parse_plan_csv(text)
-    project = await session.scalar(select(Project).where(Project.slug == slug))
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await resolve_project(session, slug)
     resolved_branch_id = await resolve_branch_id(session, project.id, branch_id)
     ctx = await _load_context(session, project, resolved_branch_id, parsed.rows)
     plan = _build_plan(parsed.rows, ctx)
