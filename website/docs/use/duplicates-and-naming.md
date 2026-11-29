@@ -204,7 +204,7 @@ name** puts it in the name field.
   A line that would be created shows its best match and its first lint hint in
   one compact line; there is no **Mark as replacement** there. It never changes
   the line's status: a warned line is still `will be created`.
-- **The undocumented events inbox** (More › Checks › Reconciliation): **Accept** first checks
+- **The undocumented events inbox** (Reconciliation): **Accept** first checks
   the candidate. If it looks like an event already in the plan, a dialog
   *Accept a possible duplicate?* lists the matches, and you choose **Accept
   anyway** or cancel. If the check fails, the accept goes ahead as before.

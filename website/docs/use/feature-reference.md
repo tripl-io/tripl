@@ -38,15 +38,15 @@ platform admin's alone. Owner-only command-palette entries (such as
 
 ## Navigation model
 
-The project sidebar starts with four pages and folds the rest under **More**.
+The project sidebar starts with five pages and folds the rest under **More**.
 The menu is the same for every role; the addresses are the ones the pages
 always had.
 
 | Where | Surfaces |
 |------|----------|
-| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans) |
+| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans), **Reconciliation** |
 | **More › Plan** | Event types, Properties, Meta fields, Relations, Docs, Plan branches, Plan history |
-| **More › Checks** | Reconciliation, Anomalies, Duplicates, Coverage, Metrics, Annotations |
+| **More › Checks** | Anomalies, Duplicates, Coverage, Metrics, Annotations |
 | **More › Admin** | Audit log (owners only; the heading is hidden with it) |
 
 **More** opens by itself when the page on screen is inside it, and when the demo
@@ -2286,8 +2286,8 @@ delivery log rather than a permanently empty one.
 
 ### Reconciliation
 
-**Where:** More › Checks › Reconciliation. **Data match** shows the share of planned
-events actually seen in your data over a fixed 14-day window (named by the
+**Where:** Reconciliation, one of the sidebar's main pages. **Data match** shows
+the share of planned events actually seen in your data over a fixed 14-day window (named by the
 "Last 14 days" label on the panel). The per-day bars sit on a fixed 0–100% scale;
 a day with no data is drawn as an empty dashed outline rather than as 0%, and a
 match that never changes is stated in words ("Stable at 94% in every hour with
