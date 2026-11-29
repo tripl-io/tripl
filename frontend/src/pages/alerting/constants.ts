@@ -56,6 +56,9 @@ export type DestinationFormState = {
   // The cadence as a cron string, or '' for immediate. The form edits it
   // through the presets in ./deliverySchedule; this is the value that ships.
   delivery_schedule_cron: string
+  // Whether this destination also gets the weekly plan digest. Only Slack and
+  // email destinations are ever sent one.
+  weekly_digest_enabled: boolean
 }
 
 export type RuleFilterDraft = {
@@ -374,6 +377,7 @@ export function defaultDestinationForm(type: DestinationChannel): DestinationFor
     pagerduty_severity: type === 'pagerduty' ? DEFAULT_PAGERDUTY_SEVERITY : '',
     teams_webhook_url: '',
     delivery_schedule_cron: '',
+    weekly_digest_enabled: true,
   }
 }
 

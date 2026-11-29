@@ -1,5 +1,5 @@
 import type { alertingApi } from '@/api/alerting'
-import type { AlertDestination, AlertDestinationDraftTestRequest } from '@/types'
+import type { AlertDestination, AlertDestinationDraftTestRequest, AlertDestinationType } from '@/types'
 
 import { DEFAULT_PAGERDUTY_SEVERITY, type DestinationFormState } from './constants'
 
@@ -26,6 +26,11 @@ export const DESTINATION_FIELD_MAX_LENGTH = {
   linear_label_ids: 1024,
   pagerduty_routing_key: 64,
 } as const satisfies Partial<Record<keyof DestinationFormState, number>>
+
+/** Whether a destination of this type is sent the weekly plan digest at all. */
+export function receivesWeeklyDigest(type: AlertDestinationType): boolean {
+  return type === 'slack' || type === 'email'
+}
 
 /** The form a stored destination opens the edit dialog with. Secrets start empty: they are write-only. */
 export function destinationToForm(destination: AlertDestination): DestinationFormState {
@@ -56,6 +61,7 @@ export function destinationToForm(destination: AlertDestination): DestinationFor
       destination.type === 'pagerduty' ? destination.pagerduty_severity ?? DEFAULT_PAGERDUTY_SEVERITY : '',
     teams_webhook_url: '',
     delivery_schedule_cron: destination.delivery_schedule_cron ?? '',
+    weekly_digest_enabled: destination.weekly_digest_enabled,
   }
 }
 
@@ -109,6 +115,9 @@ export function destinationFormToPayload(
     enabled: form.enabled,
     // '' is the form's way of saying immediate; the API wants null.
     delivery_schedule_cron: form.delivery_schedule_cron || null,
+    // Only Slack and email destinations are sent the weekly digest, so only
+    // they carry its switch.
+    ...(receivesWeeklyDigest(form.type) ? { weekly_digest_enabled: form.weekly_digest_enabled } : {}),
   }
   const channel = channelFields(form, existing, removeWebhookHeader)
   if (existing) return { ...common, ...channel }
@@ -146,7 +155,7 @@ function channelFields(
   form: DestinationFormState,
   existing: AlertDestination | null,
   removeWebhookHeader: boolean,
-): Omit<UpdateDestinationBody, 'name' | 'enabled' | 'delivery_schedule_cron'> {
+): Omit<UpdateDestinationBody, 'name' | 'enabled' | 'delivery_schedule_cron' | 'weekly_digest_enabled'> {
   const editing = existing !== null
   switch (form.type) {
     case 'slack':
@@ -246,6 +255,7 @@ export const DESTINATION_FIELD_LABELS: Readonly<Record<string, string>> = {
   name: 'Name',
   enabled: 'Destination enabled',
   delivery_schedule_cron: 'Delivery schedule',
+  weekly_digest_enabled: 'Weekly digest',
   webhook_url: 'Webhook URL',
   bot_token: 'Bot token',
   chat_id: 'Chat ID',

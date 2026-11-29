@@ -35,6 +35,7 @@ import {
   destinationFormToPayload,
   destinationFormToTestBody,
   destinationToForm,
+  receivesWeeklyDigest,
 } from './destinationForm'
 import { DestinationTestResult } from './DestinationTestResult'
 import { attachDestinationServerErrors } from './destinationServerErrors'
@@ -606,6 +607,16 @@ export function DestinationDialog({
               />
               Destination enabled
             </label>
+
+            {receivesWeeklyDigest(form.type) && (
+              <label className="flex items-center gap-2 text-body">
+                <Checkbox
+                  checked={form.weekly_digest_enabled}
+                  onCheckedChange={checked => set('weekly_digest_enabled', !!checked)}
+                />
+                Also send the weekly digest here
+              </label>
+            )}
 
             {alertMessage && (
               <p role="alert" className="text-body text-destructive">{alertMessage}</p>

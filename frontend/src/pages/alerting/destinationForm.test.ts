@@ -39,6 +39,7 @@ function makeDestination(overrides: Partial<AlertDestination> = {}): AlertDestin
     pagerduty_routing_key_set: false,
     pagerduty_severity: null,
     teams_webhook_set: false,
+    weekly_digest_enabled: true,
     is_local: false,
     delivery_count: 0,
     incident_count: 0,
@@ -59,9 +60,13 @@ describe('destinationFormToPayload — create', () => {
   const cases: [DestinationChannel, Partial<DestinationFormState>, Record<string, unknown>][] = [
     ['slack', { webhook_url: 'https://hooks.slack.com/services/T/B/X' }, {
       webhook_url: 'https://hooks.slack.com/services/T/B/X',
+      weekly_digest_enabled: true,
     }],
     ['webhook', { target_url: 'https://example.com/hook' }, { target_url: 'https://example.com/hook' }],
-    ['email', { email_recipients: 'a@example.com' }, { email_recipients: 'a@example.com' }],
+    ['email', { email_recipients: 'a@example.com' }, {
+      email_recipients: 'a@example.com',
+      weekly_digest_enabled: true,
+    }],
     ['jira', {
       jira_base_url: 'https://acme.atlassian.net',
       jira_auth_email: 'a@example.com',
@@ -207,6 +212,28 @@ describe('destinationFormToPayload — edit', () => {
       enabled: false,
       delivery_schedule_cron: null,
     })
+  })
+})
+
+describe('the weekly digest switch', () => {
+  it('turns the weekly digest off for a Slack destination and keeps its alerts', () => {
+    const existing = makeDestination({ type: 'slack' })
+    const form = destinationToForm(existing)
+    expect(form.weekly_digest_enabled).toBe(true)
+
+    const body = destinationFormToPayload({ ...form, weekly_digest_enabled: false }, existing)
+
+    expect(body).toMatchObject({ enabled: true, weekly_digest_enabled: false })
+  })
+
+  it('opens a destination with the digest off as off', () => {
+    const existing = makeDestination({ type: 'email', weekly_digest_enabled: false })
+    expect(destinationToForm(existing).weekly_digest_enabled).toBe(false)
+  })
+
+  it('leaves the switch out for a channel that never gets the digest', () => {
+    const body = destinationFormToPayload(filled('telegram', { bot_token: 't', chat_id: '1' }), null)
+    expect(body).not.toHaveProperty('weekly_digest_enabled')
   })
 })
 
