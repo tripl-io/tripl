@@ -8,6 +8,7 @@ import { useCanWriteProject } from '@/lib/permissions'
 import { cn } from '@/lib/utils'
 
 import type { ChannelMeta } from './channelMeta'
+import { QuickAlertsCard } from './QuickAlertsCard'
 import type { DestinationChannel } from './constants'
 
 interface AlertingGuidedSetupProps {
@@ -113,6 +114,14 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
             You have the viewer role in this project, so the first destination is created by an
             editor or owner. Once one exists, incidents and their deliveries show up here for everyone.
           </ReadOnlyNotice>
+        )}
+
+        {/* With a scan in place the common case is one step: a channel, and
+            a digest of volume and release changes on it. The checklist below
+            stays for every other channel and for a rule built by hand. */}
+        {hasScans && <QuickAlertsCard slug={slug} canWrite={canWrite} />}
+        {hasScans && (
+          <p className="m-0 text-body-sm text-fg-subtle">Or pick any channel and build the alert rule yourself:</p>
         )}
 
         <ol className="m-0 grid list-none gap-5 p-0">
