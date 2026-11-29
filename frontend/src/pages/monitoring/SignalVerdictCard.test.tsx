@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MonitoringSignal, SignalVerdictInfo } from '@/types'
+import { DemoScenarioActionsContext, INERT_ACTIONS } from '@/demo/demoScenarioContext'
 import { SignalVerdictCard } from './SignalVerdictCard'
 
 vi.mock('@/api/eventMetrics', () => ({
@@ -224,5 +225,40 @@ describe('SignalVerdictCard owners (F07, #260)', () => {
   it('offers no button to a viewer', () => {
     renderCard({ signal: makeSignal({ owners }), canWrite: false })
     expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
+  })
+})
+
+describe('SignalVerdictCard in the demo scenario', () => {
+  function renderWithNotify(notifyStepCompleted: () => void) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DemoScenarioActionsContext.Provider value={{ ...INERT_ACTIONS, notifyStepCompleted }}>
+            <SignalVerdictCard slug="demo" signal={makeSignal()} canWrite />
+          </DemoScenarioActionsContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('completes "give a verdict" once the verdict is saved', async () => {
+    const notifyStepCompleted = vi.fn()
+    renderWithNotify(notifyStepCompleted)
+    fireEvent.click(screen.getByRole('button', { name: 'Tracking bug' }))
+    expect(notifyStepCompleted).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save verdict' }))
+    await waitFor(() => expect(notifyStepCompleted).toHaveBeenCalledWith('find-what-broke/give-verdict'))
+  })
+
+  it('does not complete it when the save fails', async () => {
+    vi.mocked(eventMetricsApi.setSignalVerdict).mockRejectedValue(new Error('boom'))
+    const notifyStepCompleted = vi.fn()
+    renderWithNotify(notifyStepCompleted)
+    fireEvent.click(screen.getByRole('button', { name: 'Tracking bug' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save verdict' }))
+    await waitFor(() => expect(eventMetricsApi.setSignalVerdict).toHaveBeenCalled())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(notifyStepCompleted).not.toHaveBeenCalled()
   })
 })
