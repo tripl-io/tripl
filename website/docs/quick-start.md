@@ -221,8 +221,12 @@ monitored tracking plan.
      run it, nothing more. No schedule, so no metric points, no anomalies and no
      alerts. It can still take a **time column**, which bounds each run to the
      lookback window rather than reading the whole query.
-3. Point it at your data: pick the **data source** and give the **base query** —
-   typically just selecting from the table where your events land.
+3. Point it at your data: pick the **data source**, then the **Table** where
+   your events land. Picking a table writes `SELECT * FROM <table>` into the
+   **base query**; edit the query by hand when you need more than one table.
+   Everything the first read does not need (event names and grouping, app
+   version, metrics, new events, limits) sits under **Advanced**, closed, with
+   its defaults.
 4. **Load the preview.** It reads a few rows from your query so the pickers
    below it can offer your real columns instead of a blank box. Nothing is
    written.
@@ -397,6 +401,17 @@ event's monitoring detail.
 ## Step 8 — Set up your first alert
 
 A signal only helps if someone hears about it. Open **Alerts**:
+
+On a project with a scan and no alerts yet, the page opens on **Where should
+alerts go?**. Pick Slack, Telegram or email, fill in the channel, and press
+**Create alerts**: tripl creates the destination and an alert rule on it in one
+step. The rule sends volume changes and release regressions only, as a digest
+every morning at 09:00 in the project's time zone. Everything else stays off
+until you turn it on in the rule. Creating a destination needs the editor or
+owner role; anyone else gets **Send instructions to the owner**, which gives
+them the steps as text to paste to an owner (tripl sends nothing itself).
+
+To build it by hand instead, or for any other channel:
 
 1. **Add a destination** — where alerts go: Slack, Telegram, email, a generic
    webhook, Jira, Linear, PagerDuty, or Microsoft Teams. Mark it **enabled**.

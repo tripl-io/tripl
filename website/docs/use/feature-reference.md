@@ -2599,7 +2599,13 @@ bookmarks and links keep working.
 
 **New scan** opens its own page at `/p/<slug>/scans/new` (owners only), so
 **Back** returns to the list and a reload keeps you on the form; creating the
-scan takes you to its page, where **Run now** is. A scan's page remembers its
+scan takes you to its page, where **Run now** is. The page reads source, table,
+preview: picking a **Table** from the source's schema writes
+`SELECT * FROM <table>` into the base query (it steps aside once you edit the
+query by hand), and the optional sections (event names and grouping, app
+version, metrics, new events, limits) sit under one closed **Advanced** toggle
+with their defaults unchanged. A saved scan's Configuration tab keeps its own
+sections. A scan's page remembers its
 tab in the address (`?tab=configuration`), so a reload stays on the tab you
 were reading.
 
@@ -3033,6 +3039,17 @@ hours back — so its defaults are always accepted. A period reaching into the
 interval still filling is refused when you submit it, with a message naming the
 latest end that would be accepted, instead of being accepted and turning into a
 failed run minutes later.
+
+**Filling in the last 30 days.** After a monitoring scan's first completed read,
+its page offers **Fill in the last 30 days?**, so charts and baselines do not
+start empty. **Replay the last 30 days…** opens the same replay dialog with the
+period starting 30 days back. tripl has no cost estimate for a replay, so the
+offer quotes how many rows the first read went through instead. The offer goes
+away once any replay has run, once something is queued or running, or when you
+dismiss it. Replaying is for owners: anyone else gets **Send instructions to the
+owner**, which opens the steps as text to copy and send (tripl sends nothing
+itself). The same action stands in for **Connect a data source** and **New
+scan** on the Data page of a project that has neither yet.
 
 The scan list heads four figures: **Scans**, **Monitoring** (scans that have
 both a time column and a schedule, so the dispatcher actually picks them up),
