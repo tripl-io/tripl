@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Literal, Self
@@ -31,15 +32,25 @@ INVITATION_NOTE_MAX_LENGTH = 500
 InvitationProjectRole = Literal["viewer", "editor"]
 
 
+_NOTE_JOINERS = frozenset("\u200c\u200d")
+
+
+def _kept_in_note(ch: str) -> bool:
+    if ch in "\n\t" or ch in _NOTE_JOINERS:
+        return True
+    return ch.isprintable() or unicodedata.category(ch) == "Zs"
+
+
 def clean_note(value: str | None) -> str | None:
     """The note as stored: plain text, trimmed, ``None`` when empty.
 
-    Control characters other than line breaks and tabs are dropped, so a note
-    cannot carry terminal escapes or invisible text into an email.
+    Control and format characters are dropped, so a note cannot carry terminal
+    escapes, direction overrides or invisible text into an email. Line breaks,
+    tabs, every kind of space and the joiners emoji are built with stay.
     """
     if value is None:
         return None
-    kept = "".join(ch for ch in value if ch in "\n\t" or ch.isprintable())
+    kept = "".join(ch for ch in value if _kept_in_note(ch))
     return kept.strip() or None
 
 

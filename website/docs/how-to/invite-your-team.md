@@ -31,6 +31,7 @@ Three optional fields save the second step and the explaining:
   them to it and opens its Home, so they never land on an empty screen.
 - **Project role**: **Viewer** or **Editor** in that project. You can grant
   only a role you could give them under **Project settings → Access** yourself.
+  It never lowers the organization's default access to projects.
 - **Note**: a few words from you (up to 500 characters), such as which events
   are theirs. It is shown as plain text, marked as your note, on the invitation
   page and in the invitation email.

@@ -286,7 +286,7 @@ async def add_member(
                 entity_id=event_type_id,
                 reason=SubscriptionReason.manual.value,
             )
-        await _announce_added(session, project, user_id=user_id, role=role, added_by=added_by)
+        await _announce_added(session, project, user_id=user_id, added_by=added_by)
     await session.commit()
     await session.refresh(member)
     return _serialize(member, user)
@@ -322,9 +322,9 @@ async def _event_types_to_watch(
     return wanted
 
 
-def added_title(project_name: str, role: ProjectMemberRole) -> str:
+def added_title(project_name: str, role: str) -> str:
     """The notice's one line: ``You were added to <project> as <role>``."""
-    return f"You were added to {project_name} as {role.value}"
+    return f"You were added to {project_name} as {role}"
 
 
 async def _announce_added(
@@ -332,7 +332,6 @@ async def _announce_added(
     project: Project,
     *,
     user_id: uuid.UUID,
-    role: ProjectMemberRole,
     added_by: uuid.UUID | None,
 ) -> None:
     """Tell ``user_id`` in the bell (and by email) that they were added. No commit.
@@ -341,8 +340,12 @@ async def _announce_added(
     role, says in one sentence what tripl is, and links to the project's Home.
     It is emailed as directly as an @mention is (``notification_email``), since
     nobody would wait for a digest to learn they can now open a project. Adding
-    oneself announces nothing.
+    oneself announces nothing. The role named is the one the person now holds
+    there: an organization owner or admin is ``owner`` whatever the row says.
     """
+    role = await project_access._member_role(session, user_id, project.id, fenced=False)
+    if role is None:  # pragma: no cover - add_member announces only rows that grant access
+        return
     await notification_service.notify(
         session,
         project_id=project.id,

@@ -29,11 +29,11 @@ from tripl.config import settings
 from tripl.main import app
 from tripl.models.invitation import Invitation
 from tripl.models.notification import Notification
-from tripl.models.organization import OrganizationMember
+from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.subscription import Subscription
-from tripl.services import invitation_service
+from tripl.services import invitation_service, project_access
 from tripl.services.first_contact import WHAT_TRIPL_IS
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
@@ -479,3 +479,68 @@ async def test_an_opt_out_row_watches_nothing(world: World) -> None:
     )
     assert added.status_code == 422, added.text
     assert await _watched(world.alice_id) == {}
+
+
+async def _set_default_project_role(world: World, role: str) -> None:
+    async with TestSessionLocal() as session:
+        await session.execute(
+            update(Organization)
+            .where(Organization.id == world.acme_id)
+            .values(default_project_role=role)
+        )
+        await session.commit()
+
+
+async def _reach(user_id: uuid.UUID, project_id: uuid.UUID) -> str | None:
+    async with TestSessionLocal() as session:
+        return await project_access._member_role(session, user_id, project_id, fenced=False)
+
+
+async def test_naming_a_project_never_narrows_the_organization_default(world: World) -> None:
+    # Every member already edits Web: an invitation naming it as a viewer must
+    # not leave its invitee below a colleague invited without a project.
+    await _set_default_project_role(world, "editor")
+    created = await _invite(world, "alice@example.com", project_id=str(world.web_id))
+    joined = await world.alice.post(
+        f"{API}/auth/invitations/{_token(created.json())}/accept", json={}
+    )
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["project_path"] == "/o/acme/p/web/overview"
+    assert await _project_role(world.web_id, world.alice_id) is None
+    assert await _reach(world.alice_id, world.web_id) == "editor"
+
+
+async def test_a_project_role_above_the_default_is_still_granted(world: World) -> None:
+    await _set_default_project_role(world, "viewer")
+    created = await _invite(
+        world, "alice@example.com", project_id=str(world.web_id), project_role="editor"
+    )
+    joined = await world.alice.post(
+        f"{API}/auth/invitations/{_token(created.json())}/accept", json={}
+    )
+    assert joined.status_code == 200, joined.text
+    assert await _project_role(world.web_id, world.alice_id) == "editor"
+
+
+async def test_an_organization_admin_is_told_their_real_role(world: World) -> None:
+    await _org_member(world, world.alice_id, role="admin")
+    added = await world.root.post(
+        f"{ACME_URL}/projects/web/members", json={"user_id": str(world.alice_id), "role": "viewer"}
+    )
+    assert added.status_code == 201, added.text
+    async with TestSessionLocal() as session:
+        [notice] = list(
+            await session.scalars(
+                select(Notification).where(Notification.user_id == world.alice_id)
+            )
+        )
+    assert notice.title == "You were added to Web as owner"
+
+
+async def test_a_note_keeps_its_spaces_and_joined_emoji(world: World) -> None:
+    note = "Bonjour ! See you at 10 am \U0001f469‍\U0001f4bb"
+    created = await _invite(world, "newbie@example.com", note=note)
+    assert created.json()["invitation"]["note"] == note
+    # Direction overrides and other invisible format characters still go.
+    hidden = await _invite(world, "other@example.com", note="abc‮def ghi")
+    assert hidden.json()["invitation"]["note"] == "abcdefghi"

@@ -13,7 +13,10 @@ to look at instead of an empty workspace. The rules:
 * at acceptance the grant is read again: the project must still exist in the
   invitation's organization, and the inviter must still manage its members at
   a role not below the one granted. Otherwise the person joins the
-  organization only, which is what the invitation granted on its own.
+  organization only, which is what the invitation granted on its own;
+* naming a project only ever adds access: when the organization's default
+  already gives the person that role or more there, no row is written, since
+  a row would decide over the wider default.
 """
 
 from __future__ import annotations
@@ -132,6 +135,11 @@ async def grant_invited_project(
     )
     if inviter is None or not await _may_grant(session, inviter, project, invitation.project_role):
         return None
+    reach = await project_access._member_role(
+        session, user.id, project.id, fenced=False, with_grants=False
+    )
+    if reach is not None and _within(invitation.project_role, reach):
+        return project.id
     await project_member_service.grant_membership(
         session,
         project_id=project.id,
