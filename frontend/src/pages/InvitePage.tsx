@@ -228,7 +228,7 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
               {/* The inviter's own words, as plain text: React escapes it, and
                   it is labelled so it cannot pass for tripl's text. */}
               {preview.note && (
-                <figure className="m-0 rounded-card border border-border-subtle px-3 py-2">
+                <figure className="rounded-card border border-border-subtle px-3 py-2">
                   <figcaption className="text-caption text-fg-tertiary">
                     {preview.inviter_name ? `Note from ${preview.inviter_name}` : 'Note from the inviter'}
                   </figcaption>
