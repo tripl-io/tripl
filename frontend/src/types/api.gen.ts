@@ -11321,6 +11321,8 @@ export interface components {
             planned_event_id?: string | null;
             /** Stddev */
             stddev?: number | null;
+            /** Unflagged Reason */
+            unflagged_reason?: ("sparse_low" | "usual_burst") | null;
             verdict?: components["schemas"]["SignalVerdictInfo"] | null;
             /** Z Score */
             z_score?: number | null;

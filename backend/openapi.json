@@ -13153,6 +13153,21 @@
             ],
             "title": "Stddev"
           },
+          "unflagged_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sparse_low",
+                  "usual_burst"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unflagged Reason"
+          },
           "verdict": {
             "anyOf": [
               {

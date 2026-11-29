@@ -172,6 +172,10 @@ sends. A break anywhere in that chain produces silence.
    `min_history_buckets` of data, and low-volume series below `min_expected_count`
    are skipped entirely so noise doesn't flood you. Brand-new scans, sparse data,
    or a too-high `sigma_threshold` all legitimately produce zero anomalies.
+   An event that is often empty at normally busy hours and otherwise arrives
+   in bursts is not flagged for the empty buckets and bursts its own history
+   calls ordinary; the chart tooltip on such a bucket says so (see
+   [A sparse, bursty event is judged by its own history](anomaly-detection.md#sparse-bursty-series)).
    Review the project's anomaly settings (baseline window, sigma threshold,
    minimum expected count) and let more history accumulate. If you have marked
    incidents on this scope a **false positive**, check **Settings → Monitoring →
