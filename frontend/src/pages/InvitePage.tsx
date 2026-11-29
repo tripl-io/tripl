@@ -25,6 +25,7 @@ import { AUTH_QUERY_KEY } from '@/components/auth-context'
 import { orgHomePath } from '@/lib/activeOrg'
 import { PasswordInput } from '@/components/ui/password-input'
 import { authStatusQueryOptions, isPublicDemoStatus } from '@/lib/deploymentMode'
+import { INVITED_FACTS, NOTHING_TO_SET_UP, WHAT_TRIPL_IS } from '@/lib/firstContact'
 
 /**
  * What each ORGANIZATION role can do, in the words of the Concepts page's Roles
@@ -149,7 +150,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
     ? 'This invite link no longer works'
     : checkFailed
       ? 'Could not check this invitation'
-      : 'Join this organization on tripl'
+      : preview?.organization_name
+        ? `Join ${preview.organization_name} on tripl`
+        : 'Join this organization on tripl'
 
   return (
     // The sign-in page's shell — accent wash, the product mark, one card — so
@@ -176,6 +179,42 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           className="space-y-4 rounded-card border p-6 shadow-lg border-border bg-bg-elevated"
         >
           <PageHeader title={title} />
+
+          {/* Who sent this and what tripl is, before any form: the invitee
+              did not choose the tool, and a link from an unnamed sender to an
+              unknown product is the shape of phishing. The public demo's
+              invitee only looks around, so the "channel" sentence is not theirs. */}
+          {preview && !publicDemo && (
+            <div className="space-y-1">
+              <p className="text-body">
+                {preview.inviter_name ? (
+                  <>
+                    <strong>{preview.inviter_name}</strong> invited you
+                  </>
+                ) : (
+                  'You were invited'
+                )}
+                {preview.organization_name ? (
+                  <>
+                    {' '}to <strong>{preview.organization_name}</strong>.
+                  </>
+                ) : (
+                  '.'
+                )}
+              </p>
+              <p className="text-body-sm text-fg-tertiary">
+                {`${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP}`}
+              </p>
+              <dl className="space-y-1 pt-1 text-body-sm">
+                {INVITED_FACTS.map((fact) => (
+                  <div key={fact.title}>
+                    <dt className="font-medium">{fact.title}</dt>
+                    <dd className="m-0 text-fg-tertiary">{fact.body}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
 
           {previewQuery.isLoading && (
             <p className="text-body text-fg-tertiary">

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import InvitationsSection from './settings-area/InvitationsSection'
 import UsersPage from './UsersPage'
+import { WHAT_TRIPL_IS } from '@/lib/firstContact'
 
 /**
  * Role changes and invite links on Members (#207): owner grants and demotions
@@ -226,6 +227,29 @@ describe('UsersPage — invite links', () => {
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: 'Invite link' })).not.toBeInTheDocument(),
     )
+  })
+
+  it('offers a paste-ready message that says what tripl is and carries the link', async () => {
+    // The link is often handed over by hand (no SMTP), and a bare link from a
+    // colleague says nothing about why to open it.
+    mockApi()
+    renderUsersPage()
+
+    await mint('newcomer@example.com')
+
+    const link = (await screen.findByRole('textbox', { name: 'Invite link' })) as HTMLInputElement
+    const message = screen.getByRole('textbox', { name: 'Message to send with it' })
+    expect((message as HTMLTextAreaElement).value).toContain(WHAT_TRIPL_IS)
+    expect((message as HTMLTextAreaElement).value).toContain('There is nothing for you to set up.')
+    expect((message as HTMLTextAreaElement).value.endsWith(link.value)).toBe(true)
+
+    // Copying the message copies the link: dismissing no longer asks.
+    fireEvent.copy(message)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Invite link' })).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   it('warns before dismissing a link nobody copied', async () => {

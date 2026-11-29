@@ -219,4 +219,4 @@ def test_weekly_dead_count_uses_status_and_thirty_day_cutoff(digest_rows) -> Non
             )
         )
     session.flush()
-    assert "- Dead implemented events: 2" in _message(session, project)
+    assert "- Missing events (in the plan, no data for 30 days): 2" in _message(session, project)

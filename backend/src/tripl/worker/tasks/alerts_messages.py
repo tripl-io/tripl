@@ -46,6 +46,7 @@ from tripl.alert_templates import (
     property_drift_line,
     release_regression_basis,
     render_alert_template,
+    render_footer_line,
     scope_has_direction,
     source_freshness_line,
 )
@@ -94,7 +95,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.services import app_settings_service, llm_service
 from tripl.services.attribution_text import attribution_line_for_scope
-from tripl.services.project_links import project_org_slugs_sync
+from tripl.services.project_links import project_org_slugs_sync, project_url
 from tripl.worker.tasks.alerts_health_digest import _health_digest_lines
 
 logger = logging.getLogger(__name__)
@@ -741,6 +742,7 @@ def _build_items_text(
     digest: bool = False,
     clock: BucketClock | None = None,
     timeline_items: list[AlertDeliveryItem] | None = None,
+    group_notes: bool = False,
 ) -> str:
     """Render every item it is given, whole.
 
@@ -757,6 +759,10 @@ def _build_items_text(
     ``clock`` writes each item's ``${bucket_label}``; None writes them in UTC.
     ``timeline_items`` is the whole digest when ``items`` is one message's
     share of it, so a drop in this message still names the spike in the next.
+
+    ``group_notes`` adds ``_digest_group_note`` beside a digest's headings. Only
+    the default templates ask for it: a template the user saved renders exactly
+    as it did before the notes existed.
     """
     metric_units = _resolve_metric_units(session, items, metric_units_cache)
     item_clock = clock or bucket_clock(items, None)
@@ -801,8 +807,26 @@ def _build_items_text(
         if not rendered:
             continue
         label = format_alert_bold(escape_alert_value(heading, message_format), message_format)
-        blocks.append("\n".join([label, *rendered]))
+        note = (
+            escape_alert_value(_digest_group_note(group[0]), message_format) if group_notes else ""
+        )
+        blocks.append("\n".join([label + note, *rendered]))
     return "\n\n".join(blocks)
+
+
+def _digest_group_note(item: AlertDeliveryItem) -> str:
+    """What a drift or "new" group means, said beside its heading; "" for up and down.
+
+    For the reader who did not set the rule up: "3 new" alone reads as three
+    breakages, when a scope with no earlier volume is usually something that
+    just shipped, and "2 drifts" says nothing about what moved. "down" and "up"
+    need no note. Bucketed exactly as ``_digest_split``.
+    """
+    if not scope_has_direction(item.scope_type):
+        return " (the data changed shape, not volume)"
+    if not has_baseline(item.expected_count):
+        return " (usually a launch, not a breakage)"
+    return ""
 
 
 def _org_slug_of(project: Project | None, session: Session | None = None) -> str:
@@ -886,6 +910,9 @@ def _build_template_context(
             digest=digest,
             clock=clock,
             timeline_items=summarised_items,
+            group_notes=(
+                items_template is None and normalize_message_template(rule.message_template) is None
+            ),
         ),
         # A deterministic summary line, computed here and never by the model.
         # It is what lands in the phone's notification preview, so it has to be
@@ -920,6 +947,7 @@ def _build_template_context(
             if ai_explanation
             else ""
         ),
+        "footer_line": render_footer_line(destination.type, message_format),
     }
     return AlertTemplateContext(variables=variables, message_format=message_format)
 
@@ -1632,6 +1660,21 @@ def _build_webhook_payload(
     }
 
 
+def _plan_digest_link_lines(session: Session, project: Project) -> list[str]:
+    """``["Open the project: <url>"]``, or nothing on an instance without a base URL.
+
+    The weekly summary is plain text to Slack and email, and both turn a bare
+    URL into a link. An unconfigured ``app_base_url`` is ``""``, and a relative
+    path is no use outside the app, so the line is left out rather than printed
+    broken.
+    """
+    base_url = app_settings_service.get_runtime_config_sync(session).app_base_url
+    org_slug = _org_slug_of(project, session)
+    if not base_url or not org_slug:
+        return []
+    return [f"Open the project: {project_url(org_slug, project.slug, base_url=base_url)}"]
+
+
 def _build_plan_digest_message(
     session: Session,
     *,
@@ -1758,22 +1801,30 @@ def _build_plan_digest_message(
             if scan_name is None
             else anomaly.scope_ref
         )
+        # No ``z=``: the score still ranks the list, but a reader who did not
+        # set tripl up cannot read it, and actual against expected says the same.
         top_lines.append(
             f"- {source} {anomaly.scope_type}:{scope_label} "
             f"{anomaly.direction} actual={anomaly.actual_count} "
-            f"expected={anomaly.expected_count:.1f} z={anomaly.z_score:.1f}"
+            f"expected={anomaly.expected_count:.1f}"
         )
 
     coverage = (live_events / total_events * 100) if total_events else 0.0
+    # The first lines say what this message is FOR, because a weekly digest in
+    # the same channel as the alerts otherwise reads as one more alert to act on.
+    # The title itself stays: the email subject (``DIGEST_SUBJECT_TITLE``) says
+    # "Weekly tripl digest", and a mail filter may match on it.
     lines = [
         f"Weekly tripl digest for {project.name}",
+        "For reading: anything urgent arrives as a separate alert.",
+        *_plan_digest_link_lines(session, project),
         f"Window: last {DIGEST_WINDOW_DAYS} days",
         "",
         f"- Active schema drifts: {schema_drifts}",
         f"- Metric anomalies: {metric_anomalies}",
         f"- Significant distribution drifts: {distribution_drifts}",
         f"- Live coverage: {live_events}/{total_events} events ({coverage:.1f}%)",
-        f"- Dead implemented events: {dead_events}",
+        f"- Missing events (in the plan, no data for {DEAD_EVENT_DAYS} days): {dead_events}",
         f"- Deprecated events still receiving data: {sunset_overdue}",
     ]
     # Plan health (F15): read from the daily snapshot, omitted when none is fresh.
