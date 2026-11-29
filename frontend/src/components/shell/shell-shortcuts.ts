@@ -16,16 +16,17 @@ export const GO_TO_TIMEOUT_MS = 1000
 /**
  * `g` then a letter: the project pages a hand reaches for most, by the first
  * letter of their sidebar name where it is free. Paths are relative to
- * `/p/:slug`, and only offered inside a project.
+ * `/p/:slug`, and only offered inside a project. The letters outlive a rename
+ * (Overview is Home, Scans is Data): a hand that learned `g o` keeps it.
  */
 export const GO_TO_SHORTCUTS: readonly { key: string; path: string; label: string }[] = [
-  { key: 'o', path: 'overview', label: 'Overview' },
+  { key: 'o', path: 'overview', label: 'Home' },
   { key: 'e', path: 'events', label: 'Events' },
   { key: 't', path: 'event-types', label: 'Event types' },
   { key: 'm', path: 'metrics', label: 'Metrics' },
   { key: 'n', path: 'anomalies', label: 'Anomalies' },
-  { key: 'a', path: 'alerting', label: 'Alerting' },
-  { key: 's', path: 'scans', label: 'Scans' },
+  { key: 'a', path: 'alerting', label: 'Alerts' },
+  { key: 's', path: 'scans', label: 'Data' },
   { key: 'b', path: 'branches', label: 'Plan branches' },
 ]
 

@@ -135,7 +135,7 @@ describe('EventsHeader', () => {
     expect(stat()?.querySelector('[data-slot="mini-stat-value"]')).toHaveAttribute('data-tone', 'danger')
   })
 
-  it('puts the nav group in the eyebrow and the stats in the boxed strip under the title', () => {
+  it('has no eyebrow, being one of the main pages, and the stats in the boxed strip under the title', () => {
     const { container } = render(
       <EventsHeader
         total={3}
@@ -144,7 +144,8 @@ describe('EventsHeader', () => {
         eventTypeSignals={new Map()}
       />,
     )
-    expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent('Plan')
+    // Events sits under no sidebar heading, so no heading tops its title.
+    expect(container.querySelector('[data-slot="page-eyebrow"]')).toBeNull()
     expect(
       container.querySelector('[data-slot="page-stats"] [data-slot="mini-stat-strip"]'),
     ).not.toBeNull()

@@ -462,7 +462,7 @@ shared one.
 Per identity it keeps the row scan traffic most recently landed on — the same
 choice a scan makes — and leaves every other row in place with its identity
 suffixed ` #duplicate-<event id>` and the tag `duplicate-identity`. Nothing is
-deleted or merged. After the deploy, filter **Plan › Events** by that tag on
+deleted or merged. After the deploy, filter **Events** by that tag on
 each project (and on an open branch, which copied the pair): an empty result
 means the database held no duplicates. For each tagged event decide whether to
 delete it or keep it as history; either way it no longer receives scan data,

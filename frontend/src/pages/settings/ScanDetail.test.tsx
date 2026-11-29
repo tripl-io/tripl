@@ -383,7 +383,7 @@ describe('ScanDetail', () => {
       const card = screen.getByText('Metric points').parentElement!
       expect(card).toHaveTextContent('17')
     })
-    // "Metric rows" collided with Observe › Metrics, the user-defined catalog.
+    // "Metric rows" collided with Checks › Metrics, the user-defined catalog.
     expect(screen.queryByText('Metric rows')).toBeNull()
   })
 

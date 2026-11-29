@@ -22,7 +22,7 @@ import { projectQueryOptions, projectsQueryOptions } from '@/lib/queryKeys'
  * The browser-tab title of every route, in one scheme. A title runs from the
  * most specific thing on the page to the least, then the app:
  *
- * - a project page:          "Overview · Demo Project · tripl"
+ * - a project page:          "Home · Demo Project · tripl"
  * - one row of a project:    "Home Screen View · Event · Demo Project · tripl"
  *                            (the row's name, what kind of row it is, the project)
  * - a settings section:      "General · Project settings · Demo Project · tripl",

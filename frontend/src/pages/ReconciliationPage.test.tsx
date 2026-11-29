@@ -182,7 +182,7 @@ describe('ReconciliationPage', () => {
     mockFetch()
     renderPage()
 
-    expect(screen.getByText('Govern')).toBeInTheDocument()
+    expect(screen.getByText('Checks')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Reconciliation' })).toBeInTheDocument()
     expect(
       screen.getByText(

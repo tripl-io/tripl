@@ -68,14 +68,14 @@ const FIRST_WORDS: readonly Term[] = [
     definition:
       'A problem tripl found, such as a spike, a drop or a schema drift, that an alert rule sent to your team. It waits in the Inbox until somebody acts on it.',
     path: '/alerting',
-    surface: 'Alerting',
+    surface: 'Alerts',
   },
   {
     term: 'Alert',
     definition:
       'The message about an incident that reaches Slack, Telegram, email or another destination. An alert rule decides which problems send one, and where.',
     path: '/alerting?section=destinations',
-    surface: 'Alerting',
+    surface: 'Alerts',
   },
 ]
 
@@ -191,7 +191,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'In review',
         definition:
-          'An event status: the event is proposed and waiting for someone to confirm it. The review count on Overview and Events counts these. Not the same as a branch that is ready for review.',
+          'An event status: the event is proposed and waiting for someone to confirm it. The review count on Home and Events counts these. Not the same as a branch that is ready for review.',
         path: '/events',
         surface: 'Events',
       },
@@ -204,8 +204,9 @@ const AREAS: readonly Area[] = [
     accent: 'var(--info)',
     terms: [
       {
-        // The project's home, named as the sidebar names it (#238).
-        term: 'Overview',
+        // The project's home, named as the sidebar names it (#238). It was
+        // "Overview" until the sidebar put it first and called it Home.
+        term: 'Home',
         definition:
           "The project's home page: event volume, open signals, top events, source health and the getting-started checklist — the first place to see what your data is doing.",
         path: '/overview',
@@ -235,7 +236,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Signals',
         definition:
-          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Overview and the sidebar count them as open signals. Signals are raised automatically by detection on every scan; no alert rule has to exist for one to appear.',
+          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Signals are raised automatically by detection on every scan; no alert rule has to exist for one to appear.',
         path: '/anomalies',
         surface: 'Anomalies',
       },
@@ -264,17 +265,18 @@ const AREAS: readonly Area[] = [
         definition:
           'Rules layered on top of detection: an alert rule decides which signals matter for a scope and where they are sent, and carries its own live state — firing, warning or healthy. A project with no alert rules still raises signals — it just does not notify anyone about them.',
         path: '/alerting?section=monitors',
-        surface: 'Alerting',
+        surface: 'Alerts',
       },
       {
         term: 'Incidents',
         definition:
           'A group of signals an alert rule routed to your team, with a triage state: open, acknowledged, resolved or false positive. Signals are what detection found; incidents are the ones somebody owes an answer on.',
         path: '/alerting',
-        surface: 'Alerting',
+        surface: 'Alerts',
       },
       {
-        term: 'Alerting',
+        // Named as the sidebar names the page; it was "Alerting".
+        term: 'Alerts',
         definition:
           'Everything that turns a signal into a notification somebody owes an answer on: the incident Inbox, the rules that route, the destinations (Slack, Microsoft Teams, Telegram, PagerDuty, email, webhooks, Jira, Linear) they route to, and the delivery log behind them.',
         path: '/alerting',
@@ -326,13 +328,22 @@ const AREAS: readonly Area[] = [
         definition:
           'Warehouse queries that add events and fields to your tracking plan. A monitoring scan also records metric points on a schedule, and those points are what anomaly detection and alerts are built on.',
         path: '/scans',
+        // The scans list is the sidebar's Data page.
+        surface: 'Data',
+      },
+      {
+        // The sidebar's name for the scans list: what tripl reads.
+        term: 'Data',
+        definition:
+          'The page that lists what tripl reads from your warehouse: every scan, when it last ran, what it found and whether it failed. Start here when a number looks stale.',
+        path: '/scans',
       },
       {
         term: 'Catalog and monitoring scans',
         definition:
           'A catalog scan only adds events and fields to the tracking plan. A monitoring scan does that and also records metric points on a schedule, which is what anomaly detection reads.',
         path: '/scans',
-        surface: 'Scans',
+        surface: 'Data',
       },
       {
         term: 'Data sources',

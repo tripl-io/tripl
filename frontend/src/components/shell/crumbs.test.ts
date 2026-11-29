@@ -10,7 +10,6 @@ describe('resolveCrumbs: one row of a list surface', () => {
     ['/p/demo/event-types/et-1', 'Plan', 'Event types', '/p/demo/event-types'],
     ['/p/demo/variables/v-1', 'Plan', 'Properties', '/p/demo/variables'],
     ['/p/demo/branches/b-1', 'Plan', 'Plan branches', '/p/demo/branches'],
-    ['/p/demo/scans/s-1', 'Govern', 'Scans', '/p/demo/scans'],
     ['/p/demo/docs/project/guides/setup', 'Plan', 'Docs', '/p/demo/docs'],
   ])('files %s under %s › %s', (path, area, list, listHref) => {
     // The list's crumb used to be the one the row's name replaced, so the trail
@@ -22,24 +21,31 @@ describe('resolveCrumbs: one row of a list surface', () => {
     expect(topBarHeading(route, null)).toEqual({ crumbs: [PROJECT, { label: area }], title: list })
   })
 
+  it('files a row of a main page under the page alone: no heading above it', () => {
+    const route = resolveCrumbs('/p/demo/scans/s-1', 'demo', 'Demo')
+    expect(route.crumbs).toEqual([PROJECT, { label: 'Data', to: '/p/demo/scans' }])
+    expect(topBarHeading(route, null)).toEqual({ crumbs: [PROJECT], title: 'Data' })
+  })
+
   it('leaves a list and its tabs on the plain nav trail', () => {
     expect(resolveCrumbs('/p/demo/event-types', 'demo', 'Demo')).toEqual({
       crumbs: [PROJECT, { label: 'Plan' }],
       title: 'Event types',
     })
     expect(resolveCrumbs('/p/demo/events/review', 'demo', 'Demo')).toEqual({
-      crumbs: [PROJECT, { label: 'Plan' }],
+      crumbs: [PROJECT],
       title: 'Events',
     })
+    expect(resolveCrumbs('/p/demo/overview', 'demo', 'Demo')).toEqual({ crumbs: [PROJECT], title: 'Home' })
   })
 })
 
 describe('resolveCrumbs: create and edit pages', () => {
   it('names the event editor under Events, and the event once it is loaded', () => {
-    // It passed for the Events list: crumb "Plan › Events", no event named.
+    // It passed for the Events list: crumb "Events", no event named.
     const route = resolveCrumbs('/p/demo/events/all/e-1/edit', 'demo', 'Demo')
     expect(route).toEqual({
-      crumbs: [PROJECT, { label: 'Plan' }, { label: 'Events', to: '/p/demo/events' }],
+      crumbs: [PROJECT, { label: 'Events', to: '/p/demo/events' }],
       title: 'Edit event',
       entityAction: 'Edit',
     })
@@ -58,7 +64,7 @@ describe('resolveCrumbs: create and edit pages', () => {
     expect(resolveCrumbs('/p/demo/metrics/fact-tables/ft-1/edit', 'demo', 'Demo')).toEqual({
       crumbs: [
         PROJECT,
-        { label: 'Observe' },
+        { label: 'Checks' },
         { label: 'Metrics', to: '/p/demo/metrics' },
         { label: 'Fact tables', to: '/p/demo/metrics/fact-tables' },
       ],
@@ -66,7 +72,7 @@ describe('resolveCrumbs: create and edit pages', () => {
       entityAction: 'Edit',
     })
     expect(resolveCrumbs('/p/demo/metrics/new', 'demo', 'Demo')).toEqual({
-      crumbs: [PROJECT, { label: 'Observe' }, { label: 'Metrics', to: '/p/demo/metrics' }],
+      crumbs: [PROJECT, { label: 'Checks' }, { label: 'Metrics', to: '/p/demo/metrics' }],
       title: 'New metric',
     })
   })

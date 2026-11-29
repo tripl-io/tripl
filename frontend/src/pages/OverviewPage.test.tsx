@@ -205,21 +205,20 @@ afterEach(() => {
 })
 
 describe('OverviewPage', () => {
-  it('names the nav group in the eyebrow, never the project', async () => {
+  it('is headed Home, as the sidebar names it, with no eyebrow and never the project', async () => {
     mockFetch()
     const { container } = renderOverview()
 
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
-    const eyebrow = container.querySelector('[data-slot="page-eyebrow"]')
-    expect(eyebrow).toHaveTextContent('Observe')
-    expect(eyebrow).not.toHaveTextContent('Demo')
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
+    // A main page sits under no sidebar heading; the project is the top bar's.
+    expect(container.querySelector('[data-slot="page-eyebrow"]')).toBeNull()
   })
 
   it('renders the KPI strip with active events and plan coverage', async () => {
     mockFetch()
     renderOverview()
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     expect(screen.getByText('Active events')).toBeInTheDocument()
 
     // active_event_count = 323 → "323"
@@ -557,7 +556,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByText('Page not found')).toBeInTheDocument()
     // The KPI strip / widgets must not render alongside the not-found page.
-    expect(screen.queryByRole('heading', { level: 1, name: 'Overview' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: 'Home' })).not.toBeInTheDocument()
   })
 
   it('labels a metric-scope signal with the name the server resolved', async () => {
@@ -840,7 +839,7 @@ describe('OverviewPage — beside the activity rail', () => {
     const rail = await screen.findByRole('complementary', { name: 'Activity feed' })
     // The rail is "Activity"; "Recent activity" is only Overview's card.
     expect(within(rail).getByText('Activity')).toBeInTheDocument()
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
     // The feed is in the rail, and not a second time in the page body.
     expect(screen.queryByText('Recent activity')).not.toBeInTheDocument()
   })
@@ -849,7 +848,7 @@ describe('OverviewPage — beside the activity rail', () => {
     mockFetch()
     renderWithRail({ inline: false })
 
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
     // The page keeps its own card (the drawer's title is "Activity").
     await waitFor(() => expect(screen.getAllByText('Recent activity')).toHaveLength(1))
   })
@@ -1004,7 +1003,7 @@ describe('OverviewPage — design review follow-ups', () => {
     renderOverview()
 
     expect(
-      await screen.findByRole('heading', { name: 'Overview fills in after your first scan' }),
+      await screen.findByRole('heading', { name: 'Home fills in after your first scan' }),
     ).toBeInTheDocument()
     // One way to connect a source: the getting-started checklist's first step.
     // The empty state under it says why the page is empty without a second

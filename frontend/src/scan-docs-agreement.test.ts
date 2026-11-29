@@ -316,9 +316,9 @@ describe('the web UI speaks the settled vocabulary feature-reference promises', 
   it('never shows a user the word "job" or the noun "scan config"', () => {
     /**
      * The other sense of "job", and the only one allowed: Plan → Observe →
-     * Govern are jobs-to-be-done — the sidebar's information architecture, not
-     * executions. feature-reference.md calls them "three job-based areas" in
-     * the same file that bans `job` for a run, so both senses are deliberate.
+     * Govern are jobs-to-be-done — the Concepts page's spine, not executions.
+     * feature-reference.md groups its sections "by job" in the same file that
+     * bans `job` for a run, so both senses are deliberate.
      */
     const JOBS_TO_BE_DONE = /Three jobs turn a tracking plan/
 

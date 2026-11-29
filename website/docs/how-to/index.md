@@ -12,8 +12,8 @@ show the screen you will be looking at and tell you what to click, what to type
 and what you should see afterwards. When you want the full detail behind a step,
 every guide ends with a link to the reference page for it.
 
-![The Overview page of a tripl project: open signals, coverage, volume and the busiest events](/img/screenshots/overview.light.webp#gh-light-mode-only)
-![The Overview page of a tripl project: open signals, coverage, volume and the busiest events](/img/screenshots/overview.dark.webp#gh-dark-mode-only)
+![The Home page of a tripl project: open signals, coverage, volume and the busiest events](/img/screenshots/overview.light.webp#gh-light-mode-only)
+![The Home page of a tripl project: open signals, coverage, volume and the busiest events](/img/screenshots/overview.dark.webp#gh-dark-mode-only)
 
 ## Your first hour
 

@@ -20,7 +20,7 @@ counts are what anomaly detection and alerts are built on.
 
 ## 1. Start a new scan
 
-In your project, open **Govern → Scans** and press **New scan**.
+In your project, open **Data** and press **New scan**.
 
 ![The New scan form: what this scan does, name, data source, base query and preview](/img/screenshots/scan-new.light.webp#gh-light-mode-only)
 ![The New scan form: what this scan does, name, data source, base query and preview](/img/screenshots/scan-new.dark.webp#gh-dark-mode-only)
@@ -69,7 +69,7 @@ charts start filling within an interval or two.
 
 ## 5. Tidy the draft
 
-Open **Plan → Events**. The scan's events are there. Work down the list: write a
+Open **Events**. The scan's events are there. Work down the list: write a
 description a newcomer would understand, set the status, flag fields that carry
 personal data, and archive the noise.
 

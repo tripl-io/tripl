@@ -397,7 +397,7 @@ export default function EventBulkForm() {
       <div>
         <PageHeader
           className="mb-[18px]"
-          eyebrow="Plan · Event"
+          eyebrow="Events · Event"
           title="Add many events"
           back={<EventsBackButton onClick={goBack} />}
         />

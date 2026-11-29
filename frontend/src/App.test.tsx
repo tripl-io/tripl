@@ -245,7 +245,7 @@ describe('App', () => {
     // rewriting the URL under a different page.
     // Exactly one heading names the page (the PageHeader h1); the list panel
     // below it is "All scans".
-    expect(await screen.findByRole('heading', { level: 1, name: 'Scans' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Data' })).toBeInTheDocument()
   })
 
   it('redirects the legacy /p/:slug/settings/scans/:id URL and keeps the scan id', async () => {

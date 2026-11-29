@@ -85,7 +85,7 @@ describe('ConceptsPage', () => {
   it('defines the nav terms it used to miss, each with an anchor (#238)', () => {
     const { container } = renderConcepts()
     for (const term of [
-      'Overview',
+      'Home',
       'Metrics',
       'Metric points',
       'Fact tables',
@@ -223,9 +223,9 @@ describe('ConceptsPage', () => {
     expect(
       screen.getByRole('link', { name: 'Open Reconciliation in the app' }),
     ).toHaveAttribute('href', '/p/demo/reconciliation')
-    // The rules section of Alerting, not the standalone page: that page
+    // The rules section of Alerts, not the standalone page: that page
     // rendered the same alert rules under a second noun and was merged in.
-    expect(screen.getByRole('link', { name: 'Open Alerting, for Alert rules' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open Alerts, for Alert rules' })).toHaveAttribute(
       'href',
       '/p/demo/alerting?section=monitors',
     )

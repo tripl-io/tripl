@@ -53,6 +53,7 @@ import {
 import { setTourDock, useTourDock } from './tourDock'
 import { buildMetricBuildingBlocks, buildTourSteps, type TourStep } from './tourSteps'
 import { setWelcomeDismissed, useWelcomeDismissed } from './welcomeDismissal'
+import { revealInSidebar } from '@/components/shell/nav-reveal'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { orgStorageKey } from '@/lib/activeOrg'
 
@@ -129,6 +130,17 @@ export function ProductTour({ slug, open, onOpenChange }: ProductTourProps) {
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   }, [slug, steps.length])
+
+  // The step names where its page sits ("More › Checks"); while the tour
+  // shows it, the sidebar unfolds More so the reader finds the row it names.
+  const revealPath = open && !step.action ? (step.to.split('?')[0] ?? null) : null
+  useEffect(() => {
+    // A closed copy says nothing: the other copy of the tour, or the demo
+    // guide, may be the one pointing.
+    if (revealPath === null) return
+    revealInSidebar(revealPath)
+    return () => revealInSidebar(null)
+  }, [revealPath])
 
   const goTo = (next: number) => {
     const clamped = Math.min(Math.max(0, next), steps.length - 1)

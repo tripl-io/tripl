@@ -26,6 +26,7 @@ import { postLoginDestination } from './lib/authRedirect'
 import { lazyWithReload } from './lib/lazyWithReload'
 import { currentOrgSlug, projectHomePath, projectPath, settingsPath } from './lib/navigation'
 import { projectsQueryOptions } from './lib/queryKeys'
+import { useIsOwner } from './lib/permissions'
 import { NotFoundState } from './components/not-found-state'
 // Static on purpose: the page is a few hundred bytes and the shell already
 // renders its NotFoundState, so a lazy split bought nothing but a warning.
@@ -432,10 +433,10 @@ function projectRoutes() {
           notes share one Suspense key and never remount the tree. */}
       <Route path="docs/:scope/*" element={withSuspense('docs', <DocsPage />, 'detail')} />
       <Route path="docs" element={withSuspense('docs', <DocsPage />, 'detail')} />
-      {/* Govern › Scans — a top-level operational surface, not a settings tab. */}
+      {/* Data (the scans) — a top-level operational surface, not a settings tab. */}
       <Route path="scans/:scanId" element={withSuspense('scans', <ProjectScansPage />, 'detail')} />
       <Route path="scans" element={withSuspense('scans', <ProjectScansPage />)} />
-      {/* Legacy Govern › Scans paths. Declared before /p/:slug/settings/:tab
+      {/* Legacy scans paths. Declared before /p/:slug/settings/:tab
           so the pair reads in precedence order; the router ranks the static
           `scans` segment above `:tab` regardless, so DELETING these lines —
           not reordering them — is what drops a bookmark onto
@@ -443,7 +444,7 @@ function projectRoutes() {
           /p/:slug/events (App.test.tsx pins this). */}
       <Route path="settings/scans/:itemId" element={<ScansRedirect />} />
       <Route path="settings/scans" element={<ScansRedirect />} />
-      {/* Plan, Observe and Govern surfaces at their own addresses (#238). One page renders them all, so they share
+      {/* The project surfaces at their own addresses (#238). One page renders them all, so they share
           a Suspense key and moving between them never remounts the page. */}
       <Route path="event-types/:itemId" element={withSuspense('project-settings', <ProjectSettingsPage surface="event-types" />, 'detail')} />
       <Route path="event-types" element={withSuspense('project-settings', <ProjectSettingsPage surface="event-types" />)} />
@@ -478,17 +479,21 @@ function projectRoutes() {
 
 /**
  * /settings index: resume the last-visited section if it's a known config path,
- * otherwise land on Members (the first workspace section).
+ * otherwise land on Members for an owner or admin (the first workspace section)
+ * and on Profile for a member, whose Members page opens on "Only owners and
+ * admins can change roles or invite people". Members stays one click away: it
+ * is where a member finds out who the admins are.
  */
 function SettingsIndexRedirect() {
   const { search } = useLocation()
+  const isOwner = useIsOwner()
   let last: string | null = null
   try {
     last = localStorage.getItem(SETTINGS_STORAGE_KEY)
   } catch {
     /* ignore */
   }
-  const target = last && /^[a-z/-]+$/.test(last) ? last : 'members'
+  const target = last && /^[a-z/-]+$/.test(last) ? last : isOwner ? 'members' : 'profile'
   // The query string carries `?org=`; dropping it would open the section in
   // whichever organization this tab used last instead of the one linked.
   return <Navigate to={`/settings/${target}${search}`} replace />
@@ -622,7 +627,8 @@ export default function App() {
               ))}
               {/* Full-takeover Settings area — its own viewport shell, so each route
                   mounts OUTSIDE the app Layout (no app sidebar) but requires auth. */}
-              <Route path="/settings" element={<SettingsIndexRedirect />} />
+              {/* Behind the session: the first section depends on the role. */}
+              <Route path="/settings" element={<RequireAuth><SettingsIndexRedirect /></RequireAuth>} />
               <Route path="/o/:org/settings/*" element={<RequireAuth><OrgSettingsRedirect /></RequireAuth>} />
               {/* Organization, Platform (`instance/<x>`) and the platform
                   console: SettingsArea answers any section, redirecting an

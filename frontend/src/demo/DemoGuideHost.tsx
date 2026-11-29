@@ -3,8 +3,8 @@
  *
  * A mark on the step's control shows the guide itself, beside its ring. The
  * rest of a running chapter used to have nothing on the page: a step whose
- * control is on another page, a step that is only a visit ("Click Coverage in
- * the sidebar"), a control filtered out of view. Visitors stood there not
+ * control is on another page, a step that is only a visit ("Click Coverage in the
+ * sidebar, under More"), a control filtered out of view. Visitors stood there not
  * knowing where to click. The host fills those moments with the same guide —
  * what the step is, the gesture, the way there (a link to the step's page and
  * a ring on its item in the sidebar, or on the page's own tab when the step
@@ -18,7 +18,7 @@
  *
  * Mounted by the shell beside the demo banner, for demo projects. It renders
  * nothing while a mark for the step is on screen (its own, or the way back to
- * it), while no chapter runs, and while the Overview's welcome panel stands in
+ * it), while no chapter runs, and while Home's welcome panel stands in
  * for the coaching.
  */
 
@@ -27,6 +27,7 @@ import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { ActiveProjectContext } from '@/components/active-project-context'
 import { MAIN_CONTENT_ID, SIDEBAR_ID } from '@/components/landmarks'
+import { revealInSidebar } from '@/components/shell/nav-reveal'
 import { Button } from '@/components/ui/button'
 import { useCanManageProject, useCanWriteProject } from '@/lib/permissions'
 import { CoachBeacon } from './CoachBeacon'
@@ -211,6 +212,13 @@ export function DemoGuideHost() {
   // sat below its fold, ringed where nobody could see it.
   const [sidebarLink, setSidebarLink] = useState<HTMLElement | null>(null)
   const pointSidebar = shown && hasPage && !onSurface
+  // A page folded under the sidebar's More has no row to ring until More
+  // unfolds: say where the guide points, and the sidebar opens itself.
+  useEffect(() => {
+    if (!pointSidebar) return
+    revealInSidebar(path)
+    return () => revealInSidebar(null)
+  }, [pointSidebar, path])
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const link = pointSidebar ? sidebarLinkFor(path, location.pathname) : null
@@ -291,7 +299,7 @@ export function DemoGuideHost() {
   if (!shown) return null
 
   // Off the step's page, the first gesture is getting there; a visit step's
-  // own gesture already is ("Click Properties in the sidebar").
+  // own gesture already is ("Click Properties in the sidebar, under More").
   const cue =
     step.coach !== undefined && !onSurface
       ? sectionTab

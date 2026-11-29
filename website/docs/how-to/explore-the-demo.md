@@ -36,11 +36,11 @@ reading it.
 
 ## 2. Follow a chapter
 
-The project opens on **Overview** with a welcome panel. Press **Start: Run the
+The project opens on **Home** with a welcome panel. Press **Start: Run the
 live loop**.
 
-![The demo project's Overview, with the demo banner and the welcome panel](/img/screenshots/demo-welcome.light.webp#gh-light-mode-only)
-![The demo project's Overview, with the demo banner and the welcome panel](/img/screenshots/demo-welcome.dark.webp#gh-dark-mode-only)
+![The demo project's Home, with the demo banner and the welcome panel](/img/screenshots/demo-welcome.light.webp#gh-light-mode-only)
+![The demo project's Home, with the demo banner and the welcome panel](/img/screenshots/demo-welcome.dark.webp#gh-dark-mode-only)
 
 A chapter is a short hands-on lesson. A strip under the banner names the next
 step, a ring and a small tag mark the button to press, and the demo guide in a
@@ -59,11 +59,11 @@ A good order, once the first chapter is done:
 
 | Open | What you will find |
 | --- | --- |
-| **Plan → Events** | The catalog: every event, its status, its fields and how busy it is. |
-| **Observe → Overview** | The state of the project on one screen. |
-| **Observe → Anomalies** | The moves detection found, waiting for a verdict. |
-| **Observe → Alerting** | The incidents alert rules raised, and what was sent. |
-| **Govern → Reconciliation** | Events in the data but not in the plan, and the reverse. |
+| **Events** | The catalog: every event, its status, its fields and how busy it is. |
+| **Home** | The state of the project on one screen. |
+| **More → Checks → Anomalies** | The moves detection found, waiting for a verdict. |
+| **Alerts** | The incidents alert rules raised, and what was sent. |
+| **More → Checks → Reconciliation** | Events in the data but not in the plan, and the reverse. |
 
 Click an event with a red dot to open its monitoring page: the volume chart, the
 incident, and *why it changed*, broken down by platform. The warehouse runs one

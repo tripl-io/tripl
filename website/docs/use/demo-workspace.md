@@ -73,7 +73,7 @@ reports.
   (`feature/meal-planner-tracking`) and one open and under review, with exactly
   one pending change.
 - **The audit trail.** The actions *you* take in the demo go through the same
-  audited service paths as a real project and show up in **Govern → Audit log**.
+  audited service paths as a real project and show up in **More → Admin → Audit log**.
   The recipe writes the plan directly rather than through those paths, so it
   also backfills a matching trail: one entry per authored event, event type,
   field, meta field, property, scan, alert destination and rule, attributed to
@@ -413,7 +413,7 @@ The demo offers two guides, and they do different jobs.
 
 - **The product tour** (the **Quick overview** stepper in the *Tour &amp;
   chapters* dialog — opened from the demo bar or the welcome panel) walks the surfaces:
-  Events, Scans, Overview, Metrics and fact tables, Alert rules, Anomalies,
+  Events, Data, Home, Metrics and fact tables, Alert rules, Anomalies,
   Coverage, Reconciliation, Branches and the alert preview, and ends by opening
   *Search by meaning* (the command palette) for you. Opening a step's surface
   advances the tour and it remembers where you were, so it can be followed across
@@ -512,17 +512,17 @@ The demo offers two guides, and they do different jobs.
   with a schedule, so a step advances only when the run or collection **you**
   started settles — a background run never ticks it forward. A run that fails, or that a reset wipes out, sends you
   back to the action with an explanation rather than leaving you waiting. The
-  current Scans page also follows that exact run to its terminal status, even if a
+  current Data page also follows that exact run to its terminal status, even if a
   realtime update is missed, so completing the step never requires a reload.
   Progress is remembered per project (in your browser), so reloading mid-scan
   resumes the watch, and two tabs on the same demo keep each other's progress.
   A viewer, who cannot run scans or edit, sees "This step needs edit access…"
   in place of the action.
-  On your first visit to the Overview the welcome panel stands in for the strip;
+  On your first visit to Home the welcome panel stands in for the strip;
   the strip appears there once you start a chapter or put the panel away.
 
   Dismiss it at any point — including after finishing. The welcome panel is a
-  single row, so the Overview leads with the product rather than with
+  single row, so Home leads with the product rather than with
   onboarding: a line saying how many short chapters there are and that the
   guide points at every click, **Start: &lt;chapter&gt;** (or **Continue: &lt;chapter&gt;** once you
   have begun), **Tour &amp; chapters**, which opens the same *Tour &amp; chapters*
@@ -533,7 +533,7 @@ The demo offers two guides, and they do different jobs.
   for that project and offers **Undo** for a few seconds. After that, the demo
   bar's **Tour &amp; chapters** button — present on every demo surface, for
   everyone — opens the same dialog, and the tour offers **Show the welcome panel
-  on Overview** while the panel is hidden.
+  on Home** while the panel is hidden.
 
 ## Lifecycle
 
@@ -578,7 +578,7 @@ The demo offers two guides, and they do different jobs.
   demo built from an older one. It re‑seeds everything in one transaction and
   takes about as long as a create; a progress dialog lists the same stages. If the
   reset has not answered after five minutes the page stops waiting and says the
-  server may still be re‑seeding. It leaves for the Overview and drops the
+  server may still be re‑seeding. It leaves for Home and drops the
   cached data and branch selection at once, then keeps checking for a few
   minutes: when the re‑seeded demo appears it finishes the reset as usual
   (fresh chapter progress, welcome panel back). Reset and Delete stay off in the

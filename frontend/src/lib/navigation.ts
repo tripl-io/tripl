@@ -1,18 +1,18 @@
 import { formatCompactNumber } from '@/lib/format'
 import { countOf } from '@/lib/plural'
 import {
-  Activity,
   AlertTriangle,
   Bell,
   Braces,
   Copy,
+  Database,
   GitBranch,
   GitCompare,
   History,
+  House,
   LineChart,
   Link2,
   NotebookText,
-  ScanLine,
   ScrollText,
   ShieldCheck,
   StickyNote,
@@ -38,9 +38,10 @@ export {
 } from '@/lib/activeOrg'
 
 /**
- * Shared navigation model for the job-based information architecture
- * (Plan / Observe / Govern). Both the sidebar (rendering) and the top-bar
- * breadcrumbs (area resolution) consume this so the two stay in sync.
+ * Shared navigation model: four pages a newcomer needs (Home, Events, Alerts,
+ * Data) and a folded More holding the rest under three sub-headings (Plan,
+ * Checks, Admin). Both the sidebar (rendering) and the top-bar breadcrumbs
+ * (area resolution) consume this so the two stay in sync.
  */
 
 export type NavTone = 'danger' | 'warning' | 'accent' | 'info'
@@ -72,15 +73,43 @@ export type NavItem = {
   ownerOnly?: boolean
 }
 
-export type NavGroup = { label: string; items: NavItem[] }
+export type NavGroup = {
+  id: string
+  /**
+   * The group's heading: the sidebar prints it above the items, the breadcrumb
+   * and the page eyebrow name the area by it. Empty for the project's main
+   * pages, which sit at the top of the sidebar under no heading.
+   */
+  label: string
+  items: NavItem[]
+  /**
+   * Folded under the sidebar's More, its label a sub-heading there. The menu
+   * is the same for every role: a newcomer meets four pages, and the rest is
+   * one click away rather than gone.
+   */
+  more?: boolean
+}
+
+/** The project's main pages: Home, Events, Alerts and Data, under no heading. */
+export const NAV_MAIN_GROUP_ID = 'main'
 
 /**
- * Build the three job-based groups for a project. Each item maps to a route that
- * already exists — the IA redesign gives every major surface a first-class home
- * instead of burying it under a flat "Settings" tab list. Counts/tones come from
- * the cheap project summary; surfaces without a backing count omit it. Data
- * sources / API keys are genuine configuration, so they live in workspace
- * Settings rather than as a top-level "Connect" nav group.
+ * Where a nav group sits, said the way a newcomer finds it: "More › Checks"
+ * for a group folded under More, its label for any other, null for the main
+ * pages, which need no directions.
+ */
+export function navGroupPlace(group: Pick<NavGroup, 'label' | 'more'>): string | null {
+  if (!group.label) return null
+  return group.more ? `More › ${group.label}` : group.label
+}
+
+/**
+ * Build the project's nav: the main pages, then the three groups folded under
+ * More. Each item maps to a route that already exists — the IA redesign gives
+ * every major surface a first-class home instead of burying it under a flat
+ * "Settings" tab list. Counts/tones come from the cheap project summary;
+ * surfaces without a backing count omit it. Data sources / API keys are genuine
+ * configuration, so they live in workspace Settings rather than in this nav.
  */
 export function buildNavGroups(slug: string, summary: ProjectSummary | undefined): NavGroup[] {
   // Built against the org-less address, then moved under the active
@@ -105,8 +134,21 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
 
   const groups: NavGroup[] = [
     {
-      label: 'Plan',
+      id: NAV_MAIN_GROUP_ID,
+      label: '',
       items: [
+        {
+          id: 'overview',
+          // The project's home (projectHomePath): KPIs, volume, signals and the
+          // get-started checklist. "Live activity" undersold it and collided
+          // with the top bar's activity feed (#238); "Overview" did not say
+          // it was where you start. The address stays /overview, and the old
+          // name stays a palette keyword.
+          label: 'Home',
+          icon: House,
+          href: `${base}/overview`,
+          match: (p) => p.startsWith(`${base}/overview`),
+        },
         {
           id: 'events',
           label: 'Events',
@@ -115,7 +157,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // The catalog-event drilldown lives under /monitoring/event/:id
           // (getMonitoringPath, scope_type 'event') but is an Events surface —
           // reached from the Events catalog, breadcrumbs read "Events › Detail" —
-          // so it activates Events here and is excluded from Monitors below,
+          // so it activates Events here and is excluded from Anomalies,
           // mirroring how the catalog-metric case is handled. The trailing slash
           // keeps /monitoring/event-type/ (a Monitors drilldown) from matching.
           match: (p) =>
@@ -125,23 +167,61 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           count: summary ? formatCompactNumber(summary.active_event_count) : undefined,
         },
         {
+          id: 'alerting',
+          // The inbox, the rules, the channels and the log of what was sent.
+          // "Alerting" stays a palette keyword.
+          label: 'Alerts',
+          icon: Bell,
+          href: `${base}/alerting`,
+          // `/monitors/:id` is the per-rule fired history, and a rule is an
+          // Alerting object — the standalone Monitors list that used to own
+          // this prefix rendered the same AlertRule rows under a second noun,
+          // and is now the Monitors SECTION of this page.
+          match: (p) =>
+            p.startsWith(`${base}/alerting`)
+            || p.startsWith(`${base}/monitors`),
+          // Badges the OPEN INCIDENT population (open_incident_count) — the
+          // backlog the inbox on that page owes an answer on — in a danger tone
+          // when any are open. It used to badge alert_destination_count, which
+          // is configuration, not work: the sidebar read "Alerting 1" (one
+          // telegram destination) directly under "Anomalies 68" while 52
+          // incidents sat open, so the one surface with a real queue looked like
+          // the quietest thing in the group. That is the third
+          // badge-parity bug in this file after the two others, and it has the
+          // same cause every time: the badge was bound to whatever count the
+          // summary already happened to carry rather than to what the page
+          // counts. The backend computes open_incident_count over the same
+          // 30-day window and mute-expiry rules as list_alert_inbox precisely so
+          // the two cannot disagree. Omitted when the inbox is clear.
+          count: openIncidents > 0 ? formatCompactNumber(openIncidents) : undefined,
+          tone: openIncidents > 0 ? 'danger' : undefined,
+          urgent: openIncidents > 0 || undefined,
+        },
+        {
+          id: 'scans',
+          // What tripl reads and how fresh it is: the scans of the warehouse
+          // tables. "Scans" stays a palette keyword.
+          label: 'Data',
+          // Not the magnifier: on the collapsed rail Scans and Search were the
+          // same icon a few rows apart (#238).
+          icon: Database,
+          href: `${base}/scans`,
+          match: (p) => p.startsWith(`${base}/scans`),
+        },
+      ],
+    },
+    {
+      id: 'plan',
+      label: 'Plan',
+      more: true,
+      items: [
+        {
           id: 'event-types',
           label: 'Event types',
           icon: Tag,
           href: `${base}/event-types`,
           match: (p) => p.startsWith(`${base}/event-types`),
           count: summary ? formatCompactNumber(summary.event_type_count) : undefined,
-        },
-        {
-          id: 'schema',
-          // Named for what the page holds: the meta fields every event
-          // carries. "Schema & fields" promised the per-type schema, which
-          // lives on each event type (#238). The old name stays a
-          // palette keyword.
-          label: 'Meta fields',
-          icon: Braces,
-          href: `${base}/meta-fields`,
-          match: (p) => p.startsWith(`${base}/meta-fields`),
         },
         {
           id: 'variables',
@@ -153,6 +233,17 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           attention: openPropertyDrifts > 0
             ? countOf(openPropertyDrifts, 'open property drift', 'open property drifts')
             : undefined,
+        },
+        {
+          id: 'schema',
+          // Named for what the page holds: the meta fields every event
+          // carries. "Schema & fields" promised the per-type schema, which
+          // lives on each event type (#238). The old name stays a
+          // palette keyword.
+          label: 'Meta fields',
+          icon: Braces,
+          href: `${base}/meta-fields`,
+          match: (p) => p.startsWith(`${base}/meta-fields`),
         },
         {
           id: 'relations',
@@ -194,30 +285,16 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
       ],
     },
     {
-      label: 'Observe',
+      id: 'checks',
+      label: 'Checks',
+      more: true,
       items: [
         {
-          id: 'overview',
-          // The project's home (projectHomePath): KPIs, volume, signals and the
-          // get-started checklist. "Live activity" undersold it and collided
-          // with the top bar's activity feed (#238).
-          label: 'Overview',
-          icon: Activity,
-          href: `${base}/overview`,
-          match: (p) => p.startsWith(`${base}/overview`),
-        },
-        {
-          id: 'metrics',
-          label: 'Metrics',
-          icon: LineChart,
-          href: `${base}/metrics`,
-          // The catalog-metric drilldown lives under /monitoring/metric/:id
-          // (getMetricMonitoringPath) but is a Metrics surface — breadcrumbs
-          // read "Metrics › Detail" — so it activates Metrics here and is
-          // excluded from Monitors below.
-          match: (p) =>
-            p.startsWith(`${base}/metrics`)
-            || p.startsWith(`${base}/monitoring/metric/`),
+          id: 'reconciliation',
+          label: 'Reconciliation',
+          icon: GitCompare,
+          href: `${base}/reconciliation`,
+          match: (p) => p.startsWith(`${base}/reconciliation`),
         },
         {
           id: 'anomalies',
@@ -233,7 +310,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           //  - the per-scope volume drilldowns under `/monitoring/`, minus the
           //    catalog-metric (`/monitoring/metric/`) and catalog-event
           //    (`/monitoring/event/`) ones, which Metrics and Events claim
-          //    above. What is left — event-type and project-total — is reached
+          //    for themselves. What is left — event-type and project-total — is reached
           //    from a signal on this page, so this is where it belongs. Note
           //    `/monitoring/event-type/` is safe from the event exclusion: it
           //    does not start with `/monitoring/event/`.
@@ -250,55 +327,6 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // when nothing is open.
           count: openSignals > 0 ? formatCompactNumber(openSignals) : undefined,
           tone: openSignals > 0 ? 'warning' : undefined,
-        },
-        {
-          // Every chart annotation and planned event in one list (F18).
-          id: 'annotations',
-          label: 'Annotations',
-          icon: StickyNote,
-          href: `${base}/annotations`,
-          match: (p) => p.startsWith(`${base}/annotations`),
-        },
-        {
-          id: 'alerting',
-          label: 'Alerting',
-          icon: Bell,
-          href: `${base}/alerting`,
-          // `/monitors/:id` is the per-rule fired history, and a rule is an
-          // Alerting object — the standalone Monitors list that used to own
-          // this prefix rendered the same AlertRule rows under a second noun,
-          // and is now the Monitors SECTION of this page.
-          match: (p) =>
-            p.startsWith(`${base}/alerting`)
-            || p.startsWith(`${base}/monitors`),
-          // Badges the OPEN INCIDENT population (open_incident_count) — the
-          // backlog the inbox on that page owes an answer on — in a danger tone
-          // when any are open. It used to badge alert_destination_count, which
-          // is configuration, not work: the sidebar read "Alerting 1" (one
-          // telegram destination) directly under "Anomalies 68" while 52
-          // incidents sat open, so the one surface with a real queue looked like
-          // the quietest thing in the group. That is the third
-          // badge-parity bug in this file after the two above, and it has the
-          // same cause every time: the badge was bound to whatever count the
-          // summary already happened to carry rather than to what the page
-          // counts. The backend computes open_incident_count over the same
-          // 30-day window and mute-expiry rules as list_alert_inbox precisely so
-          // the two cannot disagree. Omitted when the inbox is clear.
-          count: openIncidents > 0 ? formatCompactNumber(openIncidents) : undefined,
-          tone: openIncidents > 0 ? 'danger' : undefined,
-          urgent: openIncidents > 0 || undefined,
-        },
-      ],
-    },
-    {
-      label: 'Govern',
-      items: [
-        {
-          id: 'reconciliation',
-          label: 'Reconciliation',
-          icon: GitCompare,
-          href: `${base}/reconciliation`,
-          match: (p) => p.startsWith(`${base}/reconciliation`),
         },
         {
           // Likely duplicates already in the catalog, and what to keep (F12,
@@ -318,14 +346,33 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           match: (p) => p.startsWith(`${base}/coverage`),
         },
         {
-          id: 'scans',
-          label: 'Scans',
-          // Not the magnifier: on the collapsed rail Scans and Search were the
-          // same icon a few rows apart (#238).
-          icon: ScanLine,
-          href: `${base}/scans`,
-          match: (p) => p.startsWith(`${base}/scans`),
+          id: 'metrics',
+          label: 'Metrics',
+          icon: LineChart,
+          href: `${base}/metrics`,
+          // The catalog-metric drilldown lives under /monitoring/metric/:id
+          // (getMetricMonitoringPath) but is a Metrics surface — breadcrumbs
+          // read "Metrics › Detail" — so it activates Metrics here and is
+          // excluded from Anomalies.
+          match: (p) =>
+            p.startsWith(`${base}/metrics`)
+            || p.startsWith(`${base}/monitoring/metric/`),
         },
+        {
+          // Every chart annotation and planned event in one list (F18).
+          id: 'annotations',
+          label: 'Annotations',
+          icon: StickyNote,
+          href: `${base}/annotations`,
+          match: (p) => p.startsWith(`${base}/annotations`),
+        },
+      ],
+    },
+    {
+      id: 'admin',
+      label: 'Admin',
+      more: true,
+      items: [
         {
           id: 'audit',
           label: 'Audit log',
@@ -383,7 +430,7 @@ export function projectHomePath(slug: string): string {
 }
 
 /**
- * The Plan, Observe and Govern pages that used to be routed as
+ * The project pages that used to be routed as
  * `/p/:slug/settings/<surface>` and are `/p/:slug/<surface>` now
  * (#238). The sidebar presents them as first-class pages,
  * and the `settings/` in their address — echoed by the palette and the
@@ -482,25 +529,27 @@ export function switchProjectPath(
 
 /**
  * Resolve which nav area (group) and item a project-scoped pathname belongs to,
- * for breadcrumbs like "project › Plan › Events". Returns null when no grouped
- * nav item matches (e.g. project general settings, overview).
+ * for breadcrumbs like "project › Plan › Properties". `area` is null for the
+ * main pages (Home, Events, Alerts, Data), which sit under no heading: their
+ * trail is "project › Events". Returns null when no nav item matches (e.g.
+ * project general settings).
  *
  * `leaf` is set only when the matched item does not name the page you are on:
  * render it as the you-are-here terminal with `label` as a crumb above it
- * ("project › Observe › Anomalies › Detection settings"), so the trail keeps
+ * ("project › Checks › Anomalies › Detection settings"), so the trail keeps
  * naming the surface that owns the route AND the page in front of the reader.
  */
 export function resolveNavLocation(
   slug: string,
   pathname: string,
-): { area: string; label: string; leaf?: string } | null {
+): { area: string | null; label: string; leaf?: string } | null {
   const base = `/p/${slug}`
   const path = stripOrgPrefix(pathname)
   for (const group of buildNavGroups(slug, undefined)) {
     for (const item of group.items) {
       if (!item.match(path)) continue
       const leaf = NAV_SUBSURFACE_LEAVES[path.slice(base.length)]
-      return { area: group.label, label: item.label, ...(leaf ? { leaf } : {}) }
+      return { area: group.label || null, label: item.label, ...(leaf ? { leaf } : {}) }
     }
   }
   return null

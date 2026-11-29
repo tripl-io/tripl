@@ -103,3 +103,54 @@ describe('App organization addressing', () => {
     expect(window.location.pathname).toBe('/o/elsewhere/settings/members')
   })
 })
+
+describe('/settings index per organization role', () => {
+  // Owner of `default`, a plain member of `beta`: `/auth/me` answers `role`
+  // for `default` alone.
+  const TWO_ORG_ME = {
+    ...ME,
+    orgs: [
+      { slug: 'default', name: 'Default', role: 'owner' },
+      { slug: 'beta', name: 'Beta', role: 'member' },
+    ],
+  }
+
+  function twoOrgFetch(input: RequestInfo | URL) {
+    if (urlOf(input).endsWith('/api/v1/auth/me')) return Promise.resolve(jsonResponse(TWO_ORG_ME))
+    return Promise.resolve(jsonResponse({ detail: 'not mocked' }, 404))
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+    sessionStorage.clear()
+    setCurrentOrgSlug(null)
+    window.history.pushState({}, '', '/')
+  })
+
+  it('opens Profile, not Members, for a member of the organization', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(twoOrgFetch)
+
+    renderApp('/settings?org=beta')
+
+    await waitFor(() => expect(window.location.pathname).toBe('/settings/profile'))
+    expect(new URLSearchParams(window.location.search).get('org')).toBe('beta')
+  })
+
+  it('still opens Members for an owner of the organization', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(twoOrgFetch)
+
+    renderApp('/settings?org=default')
+
+    await waitFor(() => expect(window.location.pathname).toBe('/settings/members'))
+  })
+
+  it('resumes the section opened last, whatever the role', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(twoOrgFetch)
+    localStorage.setItem('tripl.settings', 'members')
+
+    renderApp('/settings?org=beta')
+
+    await waitFor(() => expect(window.location.pathname).toBe('/settings/members'))
+  })
+})

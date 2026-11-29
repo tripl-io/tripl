@@ -424,7 +424,7 @@ export default function AnomaliesPage() {
       className={isEmpty ? 'flex min-h-[calc(100vh-7rem)] flex-col gap-6 space-y-0 pb-0' : undefined}
     >
       <PageHeader
-        eyebrow="Observe"
+        eyebrow="Checks"
         title="Anomalies"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.scopes} />}
         // Two queues that looked alike: say which one owes work.
@@ -433,7 +433,7 @@ export default function AnomaliesPage() {
             <>
               Signals are what detection found. Incidents, in{' '}
               <Link to={getAlertingPath(slug)} className="text-accent">
-                Alerting
+                Alerts
               </Link>
               , are the ones an alert rule routed to your team. Give each signal a verdict —
               expected, tracking bug, false positive or real issue — from its row’s menu; on a

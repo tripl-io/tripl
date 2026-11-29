@@ -104,7 +104,7 @@ carrying **personal or sensitive data** so everyone knows to handle it carefully
 
 A **meta field** is a documentation attribute every event can carry, whatever
 its type — the owning team, a Jira ticket, a review date. You define it once at
-the project level (**Plan › Meta fields**) and fill it in per event; the fields
+the project level (**More › Plan › Meta fields**) and fill it in per event; the fields
 an event sends in its payload are defined on its event type instead.
 
 ### Property
@@ -129,7 +129,7 @@ A **relation** declares a join between event types: a field on one holds the
 same value as a field on another (for example `purchase.user_id →
 signup.user_id`), so drift and coverage can follow the join. Relations are
 created, edited in place (**Edit** on a relation's row) and deleted from
-**Plan › Relations**.
+**More › Plan › Relations**.
 
 ### Metric
 
@@ -269,7 +269,7 @@ Detection settings only tune its sensitivity.
 
 Every [alert rule](#alert-rule) attached to a scope carries a live state —
 firing, warning, or healthy (it can also be muted, which is an independent
-flag). The **Observe → Alerting → Rules** tab lists them. An alert rule doesn't
+flag). The **Alerts → Rules** tab lists them. An alert rule doesn't
 detect anything itself: it decides which signals matter and where they go. The
 API and older links call the same object a *monitor*.
 
@@ -282,7 +282,7 @@ own scope. The per-event volume drilldown — chart, forecast, heatmap — is th
 
 **Annotations** are markers on monitoring charts — a deploy, a release, a note —
 and **expected windows**: a campaign or a sale during which a spike or a drop is
-expected rather than news. **Observe › Annotations** lists every one in the
+expected rather than news. **More › Checks › Annotations** lists every one in the
 project, newest first.
 
 ### Schema drift
@@ -439,7 +439,7 @@ admin. The full table is in the admin guide's
 
 ### Duplicates
 
-**Duplicates** (**Govern › Duplicates**) are events that look like the same
+**Duplicates** (**More › Checks › Duplicates**) are events that look like the same
 thing under different names. Keep one and retire the others with it as their
 successor. See [Duplicates & naming](./duplicates-and-naming.md).
 

@@ -18,7 +18,7 @@ when something moves; alerts are sent from signals.
 
 ## 1. Add a destination
 
-Open **Observe → Alerting**, then the **Destinations** tab, and press **Add
+Open **Alerts**, then the **Destinations** tab, and press **Add
 destination**. Choose the channel and give it what it needs:
 
 | Channel | What it needs |

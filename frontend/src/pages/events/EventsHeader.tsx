@@ -207,7 +207,6 @@ export function EventsHeader({
   return (
     <PageHeader
       className="mb-3"
-      eyebrow="Plan"
       title={eventsPageTitle(activeTab, activeType)}
       titleAddon={
         slug ? (
