@@ -108,12 +108,20 @@ export function OverviewBuckets({
   const propertiesPath = projectPath(org, slug, '/variables')
 
   return (
-    <Panel title="What disagrees" subtitle={<BucketsSummary
-      undocumented={shadow?.total}
-      missing={dead?.total}
-      changed={signalsPending || signalsError ? undefined : signals.length}
-      brokenProperties={driftsQuery.data?.total}
-    />}>
+    <Panel
+      title="What disagrees"
+      subtitle={
+        <BucketsSummary
+          loading={
+            shadowQuery.isPending || deadQuery.isPending || driftsQuery.isPending || signalsPending
+          }
+          undocumented={shadow?.total}
+          missing={dead?.total}
+          changed={signalsError ? undefined : signals.length}
+          brokenProperties={driftsQuery.data?.total}
+        />
+      }
+    >
       <div className="divide-y border-border-subtle">
         <Bucket
           title="Undocumented"
@@ -199,35 +207,35 @@ export function OverviewBuckets({
   )
 }
 
-/** The one line over the buckets: their counts, or that nothing disagrees. */
+/**
+ * The one line over the buckets: their counts, or that nothing disagrees. A
+ * list that failed to load is left out of the line rather than guessed.
+ */
 function BucketsSummary({
+  loading,
   undocumented,
   missing,
   changed,
   brokenProperties,
 }: {
+  loading: boolean
   undocumented: number | undefined
   missing: number | undefined
   changed: number | undefined
   brokenProperties: number | undefined
 }) {
-  if (
-    undocumented === undefined ||
-    missing === undefined ||
-    changed === undefined ||
-    brokenProperties === undefined
-  ) {
-    return <span>Comparing the tracking plan with your warehouse…</span>
-  }
-  if (undocumented + missing + changed + brokenProperties === 0) {
+  if (loading) return <span>Comparing the tracking plan with your warehouse…</span>
+  const counts = [undocumented, missing, changed, brokenProperties]
+  if (counts.every((count) => count === 0)) {
     return <span>Nothing undocumented, missing or changed sharply.</span>
   }
-  const parts = [
-    countOf(undocumented, 'undocumented event', 'undocumented events'),
-    countOf(missing, 'missing event', 'missing events'),
-    `${formatNumber(changed)} changed sharply`,
-  ]
-  if (brokenProperties > 0) {
+  const parts: string[] = []
+  if (undocumented !== undefined) {
+    parts.push(countOf(undocumented, 'undocumented event', 'undocumented events'))
+  }
+  if (missing !== undefined) parts.push(countOf(missing, 'missing event', 'missing events'))
+  if (changed !== undefined) parts.push(`${formatNumber(changed)} changed sharply`)
+  if (brokenProperties) {
     parts.push(countOf(brokenProperties, 'property change', 'property changes'))
   }
   return <span>{parts.join(' · ')}</span>

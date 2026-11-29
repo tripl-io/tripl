@@ -73,6 +73,8 @@ interface MockOpts {
   project?: Record<string, unknown>
   shadow?: { items: unknown[]; total: number; new_count: number }
   dead?: { items: unknown[]; total: number; days: number }
+  /** The dead-events request answers 500. */
+  deadFails?: boolean
   drifts?: { items: unknown[]; total: number }
   ownedEvents?: Array<{ id: string; name: string }>
   watchedEvents?: Array<{ id: string; name: string }>
@@ -116,6 +118,7 @@ function mockFetch(opts?: MockOpts) {
       return jsonResponse(opts?.shadow ?? { items: [], total: 0, new_count: 0 })
     }
     if (url.includes('/reconciliation/dead-events')) {
+      if (opts?.deadFails) return new Response('{"detail":"boom"}', { status: 500 })
       return jsonResponse(opts?.dead ?? { items: [], total: 0, days: 30 })
     }
     if (url.includes('/property-drifts')) {
@@ -1323,6 +1326,18 @@ describe('OverviewPage — what disagrees', () => {
     expect(rows.findIndex((text) => text.includes('lost property'))).toBeLessThan(
       rows.findIndex((text) => text.includes('Spike on')),
     )
+  })
+
+  it('leaves a list that failed out of the summary line', async () => {
+    mockFetch({
+      shadow: { items: [makeShadow(0)], total: 1, new_count: 1 },
+      deadFails: true,
+    })
+    renderOverview()
+
+    expect(await screen.findByText('1 undocumented event · 0 changed sharply')).toBeInTheDocument()
+    const missing = screen.getByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByText('Could not load this list.')).toBeInTheDocument()
   })
 
   it('says when nothing disagrees', async () => {
