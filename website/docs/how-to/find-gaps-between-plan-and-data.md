@@ -15,8 +15,8 @@ send that nobody wrote down, and events in the plan that no longer arrive.
 
 Open **More → Checks → Reconciliation**.
 
-![More → Checks → Reconciliation: data match, the shadow events inbox and dead events](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![More → Checks → Reconciliation: data match, the shadow events inbox and dead events](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![More → Checks → Reconciliation: data match, undocumented events and missing events](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![More → Checks → Reconciliation: data match, undocumented events and missing events](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 ## Read the headline
 
@@ -26,7 +26,7 @@ apps send are not described anywhere. It is a good number to watch go up.
 
 ## Add what nobody documented
 
-The **Shadow events inbox** lists events seen in the data but missing from the
+**Undocumented events** lists events seen in the data but not in the tracking
 plan, with how often each arrived and when it was last seen. For each one:
 
 1. Press **Show N samples** to see a few real rows of it, so you know what it is.
@@ -40,7 +40,7 @@ the likely duplicates. Tick several rows to accept or dismiss them together.
 
 ## Retire what stopped arriving
 
-**Dead events** lists events the plan says are implemented or live, with no data
+**Missing events** lists events the plan says are implemented or live, with no data
 in the last 30 days; one that has never sent data is listed only once it has
 been in the plan for 30 days. Some are genuinely gone, and some are seasonal or rare, so check
 before you act. Tick the ones that are truly retired and press **Archive

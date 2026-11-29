@@ -10,7 +10,7 @@ every part of tripl in about a minute, without connecting a warehouse of your ow
 or sending anything anywhere. It is built the way a real project starts, and one
 rule governs it: **the plan is authored; observations are scanned.** A versioned
 recipe writes the tracking plan a team would have written by hand. Everything
-observed — volumes, anomalies, drift, release regressions, shadow events, metric
+observed — volumes, anomalies, drift, release regressions, undocumented events, metric
 values, alert deliveries — comes from tripl's own pipeline reading the **demo
 warehouse**, a database of generated traffic that every demo on the instance
 shares.
@@ -125,7 +125,7 @@ the scheduler's first live collection, up to the hour the demo was built: it
 runs the field-contract check (the GBP purchases and the zero amounts; the
 warehouse puts one of each in every hour with two purchases, so even a short
 collection finds both), files
-the two unplanned names in the reconciliation inbox and starts the source's
+the two undocumented names in the reconciliation inbox and starts the source's
 freshness watermarks; it runs last because the dispatcher alerts on an
 incident only while it heads its series. Last, the fill marks the weekly promo
 sends and tags the planned window, the steps that need the whole history.
@@ -143,14 +143,14 @@ What you land on is therefore the pipeline's: anomalies on the warehouse's
 incidents and their attributions, distribution drift on the country mix,
 release markers and regressions on the **By version** tab, the GBP currency
 and the zero amounts as schema drift (field-contract violations), the
-`results_count` string on iOS as property drift, the two unplanned names as
-shadow-event candidates, coverage, and the deliveries those signals sent.
+`results_count` string on iOS as property drift, the two undocumented names as
+undocumented event candidates, coverage, and the deliveries those signals sent.
 
 A few things are human reactions to what was observed rather than
 observations, and the recipe writes them after the pipeline, stated here so
 nothing on screen pretends otherwise:
 
-- **The dead event.** **Subscription Cancelled** was last seen 45 days ago,
+- **The missing event.** **Subscription Cancelled** was last seen 45 days ago,
   earlier than any warehouse keeps, so that date is authored. The warehouse
   never sends it, so no scan brings it back to life.
 - **The promo verdicts.** Every *Weekly promo email* send the replay flags is
@@ -320,8 +320,8 @@ Every other release also sends `properties.results_count` as a string instead of
 | *Weekly promo email* on `Paywall View` (×2.5) | every Tuesday, 10:00 UTC, 2 h | an anomaly marked *expected* |
 | The web redesign test moves screen views to the web app (`platform`) | 4 days of every 14, from day 6 of the cycle | a change in the `platform` split |
 | A TV feature in Brazil skews sign-ups and app opens to BR (`country`) | 3 days of every 14, from day 1 of the cycle | distribution drift |
-| `app_heartbeat_v1`, a name no plan documents | every 3 days (day ≡ 1), 06:00 UTC, 2 h | a shadow event candidate |
-| `legacy_deeplink_open`, a name no plan documents | every 7 days (day ≡ 4), 20:00 UTC, 1 h | a shadow event candidate |
+| `app_heartbeat_v1`, a name no plan documents | every 3 days (day ≡ 1), 06:00 UTC, 2 h | an undocumented event candidate |
+| `legacy_deeplink_open`, a name no plan documents | every 7 days (day ≡ 4), 20:00 UTC, 1 h | an undocumented event candidate |
 
 <!-- demo-calendar:end -->
 

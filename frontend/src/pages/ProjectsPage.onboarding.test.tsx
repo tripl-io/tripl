@@ -124,8 +124,8 @@ describe('ProjectsPage — an empty list for a member', () => {
     expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
     await waitFor(() => expect(orgReads).toHaveLength(1))
     expect(screen.getByText(ACCESS_NOTE)).toBeInTheDocument()
-    // The note sits beside the ways in, not in place of them.
-    expect(screen.getByRole('button', { name: /Generate demo project/i })).toBeInTheDocument()
+    // The note comes first; the ways in stay, as links under it.
+    expect(screen.getByRole('button', { name: /Try a demo project/i })).toBeInTheDocument()
   })
 
   it('says nothing where the default gives every member the projects', async () => {

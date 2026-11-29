@@ -22,7 +22,7 @@ For where each hint appears in the app, see the
 ## Warn, don't block
 
 A duplicate warning or a lint hint never stops a create. They are advice: the
-form, the bulk create, the shadow inbox and the scan preview all still go
+form, the bulk create, the undocumented events inbox and the scan preview all still go
 through when a hint is showing. The one refusal that already existed is
 unchanged: two events cannot share a scan **identity** in one event type
 (see [Event detail & editing](./feature-reference.md#event-detail--editing)).
@@ -204,7 +204,7 @@ name** puts it in the name field.
   A line that would be created shows its best match and its first lint hint in
   one compact line; there is no **Mark as replacement** there. It never changes
   the line's status: a warned line is still `will be created`.
-- **The shadow events inbox** (More › Checks › Reconciliation): **Accept** first checks
+- **The undocumented events inbox** (More › Checks › Reconciliation): **Accept** first checks
   the candidate. If it looks like an event already in the plan, a dialog
   *Accept a possible duplicate?* lists the matches, and you choose **Accept
   anyway** or cancel. If the check fails, the accept goes ahead as before.

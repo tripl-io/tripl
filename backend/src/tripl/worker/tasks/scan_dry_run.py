@@ -444,8 +444,8 @@ def build_dry_run_payload(
     new_identities = sum(1 for key in counts_by_identity if key not in existing_identities)
     if config.auto_create_events is False and new_identities:
         warnings.append(
-            f"This scan sends unplanned events to the reconciliation inbox: the "
-            f"{new_identities} new event(s) below would not be added to the catalog. "
+            f"This scan sends undocumented events to the reconciliation inbox: the "
+            f"{new_identities} new event(s) below would not be added to the tracking plan. "
             "They appear under Reconciliation once metrics are collected."
         )
         shared_warning = _shared_new_name_warning(

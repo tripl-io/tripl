@@ -129,15 +129,15 @@ surfaces without asking you to do anything.)
 
 Then look around in roughly this order:
 
-- **Events** — the catalog. Open an event to see its fields, values,
+- **Events** — the tracking plan. Open an event to see its fields, values,
   tags, status, and change history.
 - **Home** — the health of the whole project at a glance.
 - **Alerts → Rules** — the demo's alert rules, each with its
   current state and the condition it watches for. To study a signal's volume
   chart, forecast, heatmap, and the breakdown of what moved, open the event (or
   click its signal) — that opens the monitoring detail.
-- **More → Checks → Reconciliation** — what is documented-but-dead and
-  live-but-undocumented.
+- **More → Checks → Reconciliation** — missing events (in the plan, no longer
+  arriving) and undocumented events (arriving, not in the plan).
 
 Reset or delete the demo any time — it never touches real projects. What the
 demo writes, what its pipeline observes, and what is intentionally unavailable
@@ -335,7 +335,7 @@ for the manual route, and note that once the plan is live you should make
 changes on **plan branches** with review, like pull requests.
 :::
 
-## Step 6 — Watch the monitors
+## Step 6 — Watch detection come to life {#step-6--watch-the-monitors}
 
 With a scan collecting on a schedule, detection comes to life on its own — tripl
 learns every event's normal rhythm (including time-of-day and day-of-week

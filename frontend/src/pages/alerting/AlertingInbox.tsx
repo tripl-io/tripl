@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { BellRing } from 'lucide-react'
 
@@ -34,6 +34,8 @@ import {
   unmuteName,
 } from '@/lib/mutePresets'
 import { VIEWER_READ_ONLY_NOTICE, useCanWriteProject } from '@/lib/permissions'
+import { joinNames } from '@/lib/projectContacts'
+import { useProjectContacts } from '@/hooks/useProjectContacts'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { countOf } from '@/lib/plural'
 import { cn, getErrorMessage } from '@/lib/utils'
@@ -46,6 +48,7 @@ import type {
 
 import { noteBudgetLabel } from './constants'
 import { InboxFilterBar } from './InboxFilterBar'
+import { FROM_MESSAGE_LINE, INBOX_ACTION_CAPTIONS } from './inboxActionCopy'
 import { liveInboxActionError, type InboxActionFailure } from './inboxActionErrors'
 import { incidentDeltaBadge, incidentHeadline, incidentItemsLabel } from './inboxCardLabels'
 import { IncidentScopeNames } from './IncidentScopeNames'
@@ -220,6 +223,9 @@ interface AlertingInboxProps {
   onGoToMonitors: () => void
   focusDeliveryId?: string
   focusItemKey?: string
+  // The incident a link named (`?incident=`): an alert message's, the bell's
+  // or an event's alerts link. Its card gets one line above it.
+  focusIncidentId?: string
 }
 
 /**
@@ -256,6 +262,7 @@ export function AlertingInbox({
   onGoToMonitors,
   focusDeliveryId,
   focusItemKey,
+  focusIncidentId,
 }: AlertingInboxProps) {
   const items = inbox?.items ?? []
   const total = inbox?.total ?? 0
@@ -265,6 +272,11 @@ export function AlertingInbox({
   // the cards below omit their action cluster entirely rather than showing 250
   // disabled buttons with no explanation attached to any of them.
   const canWrite = useCanWriteProject()
+  // A viewer is told who CAN act, by name: the read-only notice alone said
+  // "an editor or owner", and a reader who came from Slack does not know who
+  // that is. Read only for a viewer, off the roster and the project's members.
+  const contacts = useProjectContacts(slug, { enabled: !canWrite })
+  const whoCanAct = canWrite ? '' : whoCanActLabel(contacts.owners, contacts.editors)
 
   // Which OTHER loaded incidents share a scope. Two groups on the same scope
   // are the same event seen through different detectors, and muting one leaves
@@ -379,7 +391,8 @@ export function AlertingInbox({
     return failure ? getErrorMessage(failure.error) : null
   }
 
-  const renderCard = (group: AlertInboxGroup, isPinned: boolean) => (
+  const renderCard = (group: AlertInboxGroup, isPinned: boolean) => {
+    const card = (
     <IncidentCard
       key={group.correlation_group_id}
       slug={slug}
@@ -398,14 +411,29 @@ export function AlertingInbox({
       focusDeliveryId={focusDeliveryId}
       focusItemKey={focusItemKey}
     />
-  )
+    )
+    if (!focusIncidentId || group.correlation_group_id !== focusIncidentId) return card
+    // Once, above the card the link named: what this page calls the thing a
+    // message called an alert, and what to do with it.
+    return (
+      <Fragment key={group.correlation_group_id}>
+        <p className="mb-1 text-body-sm text-fg-secondary" data-testid="incident-from-message">
+          {FROM_MESSAGE_LINE}
+        </p>
+        {card}
+      </Fragment>
+    )
+  }
 
   return (
     <div className="min-w-0 space-y-4">
       {/* Once, at the head of the section — not on each of the cards, which is
           the same sentence up to fifty times for one fact about the account. */}
       {!canWrite && (
-        <ReadOnlyNotice>{VIEWER_READ_ONLY_NOTICE}</ReadOnlyNotice>
+        <ReadOnlyNotice>
+          {VIEWER_READ_ONLY_NOTICE}
+          {whoCanAct && ` ${whoCanAct}`}
+        </ReadOnlyNotice>
       )}
       {/* Without a rule nothing can correlate, so an empty list here would
           read as "no incidents" when the truth is "nothing can produce
@@ -613,6 +641,14 @@ const NAVIGATION_DESTINATION: Record<
   },
 }
 
+/** "Owners: Ana and Ben. Editors: Ed." for a viewer; empty until the roster answers. */
+function whoCanActLabel(owners: readonly string[], editors: readonly string[]): string {
+  const parts: string[] = []
+  if (owners.length > 0) parts.push(`Owners: ${joinNames(owners)}.`)
+  if (editors.length > 0) parts.push(`Editors: ${joinNames(editors)}.`)
+  return parts.join(' ')
+}
+
 /** One shared empty list, so a card without siblings keeps a stable prop. */
 const NO_SIBLINGS: readonly AlertInboxGroup[] = []
 
@@ -760,6 +796,9 @@ const IncidentCard = memo(function IncidentCard({
     setMuteOpen(false)
     onAction({ group, action, mutedUntil })
   }
+  // Each action's caption is its description, so a screen reader hears the
+  // same few words the eye reads under the button.
+  const captionId = useId()
 
   return (
     <div
@@ -1093,36 +1132,52 @@ const IncidentCard = memo(function IncidentCard({
           )}
         </div>
 
-        <div className="order-1 flex flex-wrap items-center gap-1">
+        <div className="order-1 flex flex-wrap items-start gap-1">
           {/* FIXED SLOTS. Ack and Reopen used to be conditional, so open rows
               read [Ack][Resolve][Mute][False positive] and muted rows read
               [Resolve][Mute][False positive][Reopen] — row 1's Mute overlapped
               row 3's False positive at the same x, and clicking down the list
               turned a snooze into the destructive action. Every
-              slot now renders on every row; the inapplicable one is disabled. */}
-          <Button
-            size="sm"
-            variant="outline"
-            className="max-sm:h-9 max-sm:px-3"
-            aria-label={`Acknowledge ${target}`}
-            title="Stops re-delivery until the scope goes quiet, then this reopens by itself. Reversible."
-            disabled={isPending || group.status !== 'open'}
-            onClick={() => runAction('acknowledge')}
-          >
-            {/* The word the bulk bar uses too — one action, one label. */}
-            Acknowledge
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="max-sm:h-9 max-sm:px-3"
-            aria-label={`Resolve ${target}`}
-            title="Same suppression as Ack, different bucket in the filter. Reopens by itself once the scope goes quiet. Reversible."
-            disabled={isPending || group.status === 'resolved'}
-            onClick={() => runAction('resolve')}
-          >
-            Resolve
-          </Button>
+              slot now renders on every row; the inapplicable one is disabled.
+
+              Each slot is a fixed-width column holding its button and, under
+              it, what the action does in a few words. The words used to live
+              only in `title`, which a phone and a reader who never hovers
+              both miss. The width is the slot's, not its caption's, so the
+              buttons still sit at the same x on every row. */}
+          <ActionSlot caption={INBOX_ACTION_CAPTIONS.acknowledge} captionId={`${captionId}-ack`}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-sm:h-9 max-sm:px-3"
+              aria-label={`Acknowledge ${target}`}
+              aria-describedby={`${captionId}-ack`}
+              title="Stops re-delivery until the scope goes quiet, then this reopens by itself. Reversible."
+              disabled={isPending || group.status !== 'open'}
+              onClick={() => runAction('acknowledge')}
+            >
+              {/* The word the bulk bar uses too — one action, one label. */}
+              Acknowledge
+            </Button>
+          </ActionSlot>
+          {/* Quieter than its neighbours: it does what Acknowledge does and
+              files the incident as Resolved instead, so it is the one a reader
+              from a message least needs to weigh. Its slot stays. */}
+          <ActionSlot caption={INBOX_ACTION_CAPTIONS.resolve} captionId={`${captionId}-resolve`}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="max-sm:h-9 max-sm:px-3"
+              aria-label={`Resolve ${target}`}
+              aria-describedby={`${captionId}-resolve`}
+              title="Files this as handled. Like Acknowledge, it stops re-delivery until the scope goes quiet, then reopens by itself. Reversible."
+              disabled={isPending || group.status === 'resolved'}
+              onClick={() => runAction('resolve')}
+            >
+              Resolve
+            </Button>
+          </ActionSlot>
+          <ActionSlot caption={INBOX_ACTION_CAPTIONS.mute} captionId={`${captionId}-mute`}>
           <Button
             size="sm"
             variant="outline"
@@ -1139,12 +1194,14 @@ const IncidentCard = memo(function IncidentCard({
             // deliberate; the slot below is written the same way for the same
             // reason.
             aria-label={isMuted ? `Change mute on ${target}` : muteName(target)}
+            aria-describedby={`${captionId}-mute`}
             title="Silences this exact scan + rule + scope + signal kind + direction — for a preset duration, or until you unmute it. The only action that survives the scope going quiet."
             disabled={isPending}
             onClick={() => setMuteOpen(current => !current)}
           >
             {isMuted ? 'Change mute' : 'Mute'}
           </Button>
+          </ActionSlot>
           {/* The undo for a mute is named Unmute. The backend's `reopen` clears
               status AND `muted_until`, which is exactly un-muting — but it was
               labelled "Reopen", a word that does a second, different job on a
@@ -1157,10 +1214,17 @@ const IncidentCard = memo(function IncidentCard({
               resolve and false-positive — it is not mute vocabulary and must
               never move into the mute module, or a rename there would silently
               relabel three non-mute actions. */}
+          <ActionSlot
+            caption={isMuted ? INBOX_ACTION_CAPTIONS.unmute : INBOX_ACTION_CAPTIONS.reopen}
+            captionId={`${captionId}-reopen`}
+            // The slot and its caption hide together on an open card.
+            hidden={group.status === 'open'}
+          >
           <Button
             size="sm"
             variant="outline"
             aria-label={isMuted ? unmuteName(target) : `Reopen ${target}`}
+            aria-describedby={`${captionId}-reopen`}
             title={
               isMuted
                 ? 'Lifts the mute now — alerts for this resume immediately.'
@@ -1178,6 +1242,7 @@ const IncidentCard = memo(function IncidentCard({
           >
             {isMuted ? 'Unmute' : 'Reopen'}
           </Button>
+          </ActionSlot>
           {/* Separated and confirmed: it is the only control on the page that
               changes DETECTION, permanently, and it sat 4px from Mute. */}
           {/* On a phone it gets a row of its own: with 36px buttons the row
@@ -1187,17 +1252,23 @@ const IncidentCard = memo(function IncidentCard({
           <span
             className="mt-1 basis-full border-t pt-2 sm:ml-1 sm:mt-0 sm:basis-auto sm:border-l sm:border-t-0 sm:pl-2 sm:pt-0 border-border-subtle"
           >
+            <ActionSlot
+              caption={INBOX_ACTION_CAPTIONS.false_positive}
+              captionId={`${captionId}-fp`}
+            >
             <Button
               size="sm"
               variant="outline"
               className="text-destructive max-sm:h-9 max-sm:px-3"
               aria-label={`Mark ${target} as a false positive`}
+              aria-describedby={`${captionId}-fp`}
               title="Closes this incident and permanently makes detection stricter on its scopes only. Asks first, and reports how many scopes it actually changed."
               disabled={isPending || group.status === 'false_positive'}
               onClick={() => runAction('false_positive')}
             >
               False positive
             </Button>
+            </ActionSlot>
           </span>
         </div>
       </div>
@@ -1271,3 +1342,32 @@ const IncidentCard = memo(function IncidentCard({
     </div>
   )
 })
+
+/**
+ * One fixed-width action slot: the button, and under it what it does.
+ *
+ * The width belongs to the slot, so a longer caption wraps inside it instead of
+ * pushing the next button along: the buttons keep the same x on every row,
+ * which is what the fixed slots exist for. `hidden` keeps the space and hides
+ * both halves, as the Reopen slot does on an open card.
+ */
+function ActionSlot({
+  caption,
+  captionId,
+  hidden = false,
+  children,
+}: {
+  caption: string
+  captionId: string
+  hidden?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div className={cn('flex w-[8.5rem] flex-col items-start gap-0.5', hidden && 'invisible')}>
+      {children}
+      <span id={captionId} className="px-1 text-caption leading-snug text-fg-tertiary">
+        {caption}
+      </span>
+    </div>
+  )
+}

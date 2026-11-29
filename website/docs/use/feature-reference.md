@@ -1518,19 +1518,40 @@ surfaces never disagree silently. On a working branch the Event volume chart app
 the page's tag, status and search filters to the branch's own events — the ones
 the table lists — and charts the volume their main-branch counterparts collected,
 so a tag or status changed on the branch selects the same events in the chart as
-in the table. A new project also shows a **Get started**
+in the table. The first card on the Overview depends on who is reading it.
+Whoever manages the project (an owner or admin of the organization, or the
+editor who created it) sees a **Get started**
 checklist (with a **What is this?** link to Concepts) that ticks steps off
 automatically from real project state and hides itself once you are set up. Its
-steps are **Connect a data source** → **Run a catalog + monitoring scan** →
+four steps are **Connect a data source** → **Run a catalog + monitoring scan** →
 **Review imported events** (with **Add events by hand** as the other way to
-finish it) → **Define a key metric** (shown once the project reports a metric
-count) → **Set up alerting**. A step's link opens its page with a **Back to
+finish it) → **Set up alerting**. There is no metric step: an alert rule watches
+the project total, event types and events out of the box, and catalog metrics
+are opt-in. A step's link opens its page with a **Back to
 checklist** bar above it. The bare project address `/p/<slug>` opens this
 Home. It is role-aware: connecting a
-data source is owner-only, so for an editor that step is shown as **Owner only**
-with an ask-an-owner hint and is excluded from progress — a non-owner's checklist
-can still reach done without it. Dismissing it offers **Undo**, and the command
+data source is owner-only, so for a creator who is not an organization owner
+that step is shown as **Owner only** with an ask-an-owner hint and is excluded
+from progress. Creating a scan also takes an organization owner or admin; an
+editor runs one an owner set up. Dismissing it offers **Undo**, and the command
 palette's **Show getting started** row brings a dismissed checklist back.
+
+An editor or a viewer in a project someone else set up sees a welcome card
+instead: **You are a viewer in** the project's name (or an editor), the
+organization's owners by name (and, for a viewer, the project's editors), and
+three ways in: **Find an event** (opens the command palette, `Ctrl+K` / `⌘K`),
+**Open the incidents** (the Alerting Inbox, every status) and **Watch the
+events you work with**, which says to open an event and press **Watch**: its
+signals, comments and changes then come to you alone, not only to the project's
+channel. When the project has a **Start
+here** note in Docs (`start-here.md`, or a project note titled "Start here")
+that the reader may open, the card links to it. The card closes per person and
+per project, with **Undo**.
+
+A member who sees only the projects they were added to, and has none yet, opens
+the workspace on **You see a project here once you are added to it**, naming
+the organization's owners and admins to ask, with **Try a demo project** and
+**Start a project of your own** as links under it.
 
 ### Top-bar bell {#top-bar-alerts-bell}
 
@@ -2233,12 +2254,12 @@ a day with no data is drawn as an empty dashed outline rather than as 0%, and a
 match that never changes is stated in words ("Stable at 94% in every hour with
 data over the last 14 days") instead of as a flat line. A project where no scan
 has run yet shows **Nothing to reconcile yet** with a **Go to Scans** button
-instead of empty panels; once a scan has run, the panels (and the shadow inbox's
-Accepted / Dismissed tabs) stay even when nothing was read in the window. In the shadow events inbox each row's
+instead of empty panels; once a scan has run, the panels (and the undocumented events inbox's
+Accepted / Dismissed tabs) stay even when nothing was read in the window. In the **Undocumented events** inbox each row's
 **Accept** is an outline button, and the bulk accept is the one primary action. Screen readers get a summary (lowest, highest,
 latest, days without data) and a per-day table. An info button (reachable by keyboard and touch) beside **occurrences matched**
 spells out that it measures data match — not the Coverage page's plan coverage — so the two
-governance numbers are not read as contradictory. The **shadow events inbox** (tabs: `new` / `accepted` /
+governance numbers are not read as contradictory. The **Undocumented events** inbox (the API's shadow events; tabs: `new` / `accepted` /
 `dismissed`) lists events seen in data but missing from the plan — the ones a
 metrics collection finds that no catalog event answers to, which is every new
 event of a scan set to
@@ -2291,12 +2312,12 @@ the name *is* built from coincide. Naming the **Event type column** in the
 [What the scan form asks](#what-the-scan-form-asks)), and it usually separates
 them — but it is not a guarantee, because an event group rule that rewrites both
 names to one folds them back together anyway.
-**Dead events** (in plan, no data in the last
+**Missing events** (the API's dead events: in plan, no data in the last
 30 days) can be selected and archived. An implemented event that has never sent
 data counts only once it has been in the plan for 30 days, so a new event is not
-dead before it has had a chance to ship; the weekly plan digest's "Dead
-implemented events" line counts the same events. Archiving asks for confirmation with the
-count and reports how many events it archived. Dead events are computed on the
+missing before it has had a chance to ship; the weekly plan digest's "Missing
+events (implemented or live, no data)" line counts the same events. Archiving asks for confirmation with the
+count and reports how many events it archived. Missing events are computed on the
 project's `main` branch and archiving writes to `main`, so on a working branch
 the panel is labelled "main branch" and does not offer **Archive** — switch to
 `main` to archive. Long lists show 200 rows at a time. Accepting or archiving
@@ -2306,7 +2327,7 @@ refreshes Coverage, the event lists and the data match straight away.
 refreshing its field values, group rules can neither rewrite nor delete it, and
 its warehouse volume leaves data match on *both* sides — it counts as neither
 matched nor unmatched. So archiving a busy event does not move the percentage,
-and the archived identity never comes back through the shadow inbox as an
+and the archived identity never comes back through the undocumented events inbox as an
 "unmapped event". If an archived event is still arriving, the scan run says so:
 its **run summary** reports how many archived identities were seen and how many
 rows they carried, deliberately kept off the data-match percentage rather than
@@ -2734,7 +2755,7 @@ section that already holds a non-default value.
 | **Event names and grouping** | Reshape the names tripl derives from the essentials — rewrite them from a template, collapse high-cardinality values, or merge several into one. Leave it alone and each name is used as it is. | Event name format · Cardinality threshold · Event groups · JSON values to keep as-is |
 | **App version** | Attach an app release and platform to every event. Leave it alone if you do not ship versioned apps. | App version column · Platform column · Pre-release version pattern · Traffic share that counts as released |
 | **Metric breakdowns and drift** *(Catalog + monitoring only)* | Extra columns to split metrics by, and columns whose value mix you want watched for drift. Leave it alone to collect one series per event. | Metric breakdowns · Value limit · Distribution drift |
-| **New events** | What a run does with events your plan does not have yet. Leave it alone to add each one to the catalog for review. | Events the plan does not have: *Add them to the catalog, in review* (the default) or *Send them to the reconciliation inbox* — see [New events: catalog or inbox](#new-events-catalog-or-inbox) |
+| **New events** | What a run does with events your plan does not have yet. Leave it alone to add each one to the tracking plan for review. | Events the plan does not have: *Add them to the tracking plan, in review* (the default) or *Send them to the reconciliation inbox* — see [New events: tracking plan or inbox](#new-events-catalog-or-inbox) |
 | **Limits** | Caps on how much warehouse data each run reads. Leave them alone unless runs are slow or expensive. | Replay chunk size *(Catalog + monitoring only)* · Lookback (hours) *(needs a time column — with none, the section says each run reads the whole base query instead of offering the field)* · Row cap per run · Row cap per metrics run *(Catalog + monitoring only — a Catalog only scan has no metrics runs to cap; a cap set while monitoring is kept, not cleared, and returns if you switch back)* |
 
 Sections that need your query's columns stay empty until a preview is loaded and
@@ -2755,13 +2776,13 @@ never reserved away, and the row's own value fills the placeholder, so the
 into the name only — that column still carries no per-event field value of its
 own.
 
-#### New events: catalog or inbox {#new-events-catalog-or-inbox}
+#### New events: tracking plan or inbox {#new-events-catalog-or-inbox}
 
 **New events → Events the plan does not have** decides what a run does with an
 event no catalog event answers to (by name, or by the source identity an
-accepted shadow event recorded):
+accepted undocumented event recorded):
 
-- **Add them to the catalog, in review** (the default, and what every scan did
+- **Add them to the tracking plan, in review** (the default, and what every scan did
   before the setting existed) — the run creates each one as an `in_review`
   event, for someone to approve or archive. Stray traffic never promotes it
   further on its own (see [Going live on its own](#going-live)).
@@ -2772,18 +2793,18 @@ accepted shadow event recorded):
   usual, and a group rule merges only into a group event the plan has; the
   others are counted in the run's summary (`events_left_unplanned`), and the
   next metrics collection files each one in
-  [Reconciliation](#reconciliation)'s shadow events inbox, where **Accept**
+  [Reconciliation](#reconciliation)'s **Undocumented events** inbox, where **Accept**
   creates it and **Dismiss** keeps it out. Use this when the plan, not the
   warehouse, is the source of truth — the [demo workspace](./demo-workspace.md)
   is set up this way.
 
-Only a metrics collection files shadow events, so in **Catalog only** the
+Only a metrics collection files undocumented events, so in **Catalog only** the
 inbox never receives them: the field's hint says so, and each run only
 reports how many it left out. The [dry run](#the-dry-run--what-this-scan-would-create)
 answers for the setting the form holds: with the inbox chosen it still lists
-the new events, under the warning *This scan sends unplanned events to the
+the new events, under the warning *This scan sends undocumented events to the
 reconciliation inbox: the N new event(s) below would not be added to the
-catalog.* In a scan grouped by an event type column, a second warning names
+tracking plan.* In a scan grouped by an event type column, a second warning names
 the new event names more than one type shares: the inbox lists each such name
 once, under the type with the most volume, and the field's hint says the same. A saved scan's **Configuration** tab shows the setting as **Events
 the plan does not have**. In the API it is `auto_create_events` on the scan
@@ -3112,7 +3133,7 @@ This covers the plan writes that carry a branch — `event.*`, `field.*`,
 `event.bulk_delete`; a bulk route files one row per request, not one per event,
 with the ids — and, for a delete, the names — in the row's payload, sampled to
 the first 200 alongside the true count when the request was larger than that.
-Retiring events from **Reconciliation → Dead events** is in the log too, filed
+Retiring events from **Reconciliation → Missing events** is in the log too, filed
 as `event.bulk_update`: it is the same write, so it files the same action, with
 the ids and the chosen status in the payload. That is the action to filter on —
 there is no separate archive action.
@@ -3144,7 +3165,7 @@ recorded anywhere and are not backfilled.
 Writes made from **Reconciliation** *are* recorded, because each one is a person
 deciding something:
 
-- **Accepting** a shadow-event candidate files `event.create`, the same action
+- **Accepting** an undocumented event candidate files `event.create`, the same action
   authoring an event by hand files. The scan only *proposed* an identity;
   admitting it into the plan is your decision, and the event that results is
   indistinguishable from one you typed. The payload names the candidate, the
@@ -3160,7 +3181,7 @@ deciding something:
   run's, its chunks added up) and the span it has been seen over. Worth recording precisely because nothing is left behind otherwise:
   the candidate row is removed with the scan that found it, taking `resolved by`
   with it.
-- **Retiring dead events** files `event.bulk_update`, as above.
+- **Retiring missing events** files `event.bulk_update`, as above.
 
 The rule behind all three: the action names *what now exists*, not the screen it
 was done on. Accepting a candidate is not a different thing to search for than

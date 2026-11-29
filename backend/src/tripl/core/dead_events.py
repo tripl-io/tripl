@@ -2,7 +2,7 @@
 
 One definition for every reader. Govern -> Reconciliation -> Dead events lists
 them (``reconciliation_service.list_dead_events``, on an ``AsyncSession``) and
-the weekly plan digest counts them as "Dead implemented events"
+the weekly plan digest counts them as "Missing events (implemented or live, no data)"
 (``worker.tasks.alerts_messages``, on a sync ``Session``). The digest is the
 number a reader is mailed and the page is where they act on it, so the two
 cannot be allowed to disagree. They used to: the digest counted every

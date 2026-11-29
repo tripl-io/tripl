@@ -1722,7 +1722,7 @@ def _build_plan_digest_message(
             Event.last_seen_at.is_not(None),
         )
     ).scalar_one()
-    # The same events Govern -> Reconciliation -> Dead events lists
+    # The same events Govern -> Reconciliation -> Missing events lists
     # (``core.dead_events``), so the number mailed here is the page's count.
     dead_events = session.execute(
         select(func.count(Event.id)).where(
@@ -1773,7 +1773,7 @@ def _build_plan_digest_message(
         f"- Metric anomalies: {metric_anomalies}",
         f"- Significant distribution drifts: {distribution_drifts}",
         f"- Live coverage: {live_events}/{total_events} events ({coverage:.1f}%)",
-        f"- Dead implemented events: {dead_events}",
+        f"- Missing events (implemented or live, no data): {dead_events}",
         f"- Deprecated events still receiving data: {sunset_overdue}",
     ]
     # Plan health (F15): read from the daily snapshot, omitted when none is fresh.

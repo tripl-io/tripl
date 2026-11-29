@@ -290,6 +290,10 @@ const NAV_KEYWORDS: Record<string, string[]> = {
   branches: ['review', 'merge'],
   history: ['snapshots', 'revisions'],
   duplicates: ['merge', 'near-duplicates', 'naming', 'successor'],
+  // The app says undocumented and missing events; the old names, which the
+  // API and the CLI still use, stay findable.
+  reconciliation: ['undocumented events', 'missing events', 'shadow events', 'dead events', 'unplanned events'],
+  events: ['tracking plan', 'catalog'],
   docs: ['notes', 'wiki', 'markdown', 'catalog', 'skills', 'agents'],
 }
 
@@ -961,7 +965,7 @@ export default function CommandPalette({
             )}
             {showOpenProjectHint && (
               <div className="px-3.5 py-2 text-caption text-fg-tertiary">
-                Open a project to search its catalog and ask AI.
+                Open a project to search its tracking plan and ask AI.
               </div>
             )}
 

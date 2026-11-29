@@ -139,15 +139,15 @@ tour** walks the same surfaces without asking you to do anything.)
 
 Then a good order to look around:
 
-- **Events** — browse the catalog. Open an event to see its fields,
+- **Events** — browse the tracking plan. Open an event to see its fields,
   values, tags, status, and recent change history.
 - **Home** — the health of the whole project at a glance.
 - **Alerts → Rules** — see which alert rules are firing and
   where they route. Then open an event that is showing a signal and study its
   monitoring detail: the volume chart, the forecast, the heatmap, and the
   breakdown of what moved.
-- **More → Checks → Reconciliation** — see what is documented-but-dead and
-  live-but-undocumented.
+- **More → Checks → Reconciliation** — see the missing events (in the plan, no
+  longer arriving) and the undocumented ones (arriving, not in the plan).
 
 Once that makes sense, the sections below show how to build the same thing from
 your own data.
@@ -981,12 +981,12 @@ Replaying the rule against recent data is the quickest way to confirm whether it
 
 ## Govern: keep plan and reality honest
 
-![More → Checks → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![More → Checks → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![More → Checks → Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![More → Checks → Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 - **Reconciliation** — run this regularly. It's your gap checklist:
-  documented-but-dead events to retire, and live-but-undocumented events to add
-  to the plan.
+  missing events (in the plan, no longer arriving) to retire, and undocumented
+  events (arriving, not in the plan) to add to it.
 - **Audit log** — every meaningful change, filterable by who, what, and when,
   and paged with **Newer** / **Older** so the list is not limited to the most
   recent entries. Each entry also names the **branch** it was written in, so two

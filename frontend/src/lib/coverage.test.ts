@@ -98,7 +98,7 @@ describe('governance help', () => {
   it('names the window and the unit of data match', () => {
     const help = dataMatchHelp(14)
     expect(help).toContain('over the last 14 days')
-    expect(help).toContain('Counts occurrences (warehouse rows), not catalog entries.')
+    expect(help).toContain('Counts occurrences (warehouse rows), not tracking plan entries.')
     expect(help).toContain('plan coverage')
   })
 })

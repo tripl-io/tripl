@@ -1359,7 +1359,7 @@ describe('CommandPalette AI mode and scope', () => {
       target: { value: 'what fires on checkout' },
     })
 
-    expect(await screen.findByText('Open a project to search its catalog and ask AI.')).toBeInTheDocument()
+    expect(await screen.findByText('Open a project to search its tracking plan and ask AI.')).toBeInTheDocument()
     // Past the search debounce, so a request would have gone out by now.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300))
@@ -1415,7 +1415,7 @@ describe('CommandPalette in the shell', () => {
       const urls = fetchSpy.mock.calls.map(([input]) => String(input))
       expect(urls.some((url) => url.includes('/api/v1/projects/demo/search?'))).toBe(true)
     })
-    expect(screen.queryByText('Open a project to search its catalog and ask AI.')).toBeNull()
+    expect(screen.queryByText('Open a project to search its tracking plan and ask AI.')).toBeNull()
   })
 
   it('leaves focus on the new page’s content after navigating, not on the opener', async () => {
