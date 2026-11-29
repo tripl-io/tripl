@@ -30,13 +30,14 @@ exists under another name. See [Searching events](./searching-events.md).
 
 Messages in your team's channel (Slack, Telegram, Microsoft Teams or email) when
 something breaks in your project's events. Each one names the project first,
-lists what moved, with a link to each when tripl knows its own address, and ends with a line that says what tripl
+lists what moved, each in one plain sentence that names the event's owner when it has one, with a link to each when tripl knows its own address, and ends with a line that says what tripl
 is and what to do:
 
 ```text
 [tripl · Shop] 1 alerts
 
-- Event checkout_completed: down, actual=12, expected=520, delta=-508 (-97.7%)
+- checkout_completed arrived 98% less often than usual between 14:00 and 15:00 (owner: Ann).
+  Event checkout_completed: down, actual=12, expected=520, delta=-508 (-97.7%)
   details: https://tripl.example.com/o/acme/p/shop/alerting?incident=…
 
 Rule: Checkout drops · Scan: Production events · Sent to slack: #analytics-alerts
@@ -44,7 +45,7 @@ Rule: Checkout drops · Scan: Production events · Sent to slack: #analytics-ale
 tripl checks this project's tracking plan against the events that arrive in the warehouse and posts here when something breaks. If you know the cause, an editor marks it on the incident in tripl, under Alerts.
 ```
 
-The last-but-one line is for whoever set the alert up: which rule fired, which
+The numbers under each sentence are for whoever set the alert up, and so is the last-but-one line: which rule fired, which
 scan read the data, and where the message went. A project can also collect a
 day's alerts into one **digest**, grouped as *down*, *up*, *new* ("usually a
 launch, not a breakage") and *drift* ("the data changed shape, not volume").

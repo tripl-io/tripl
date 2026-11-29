@@ -19,6 +19,8 @@ const PREVIEW_VALUES: Readonly<Record<string, string>> = {
   // MIRRORS backend `alert_templates.ALERT_FOOTER_TEXT`, after its blank line.
   footer_line:
     "\n\ntripl checks this project's tracking plan against the events that arrive in the warehouse and posts here when something breaks. If you know the cause, an editor marks it on the incident in tripl, under Alerts.",
+  summary_sentence:
+    'checkout_started arrived 42% less often than usual between 09:00 and 10:00 (owner: Ann).',
   scope_name: 'checkout_started',
   scope_type: 'event',
   scope_label: 'Event',
@@ -51,8 +53,10 @@ const PREVIEW_VALUES: Readonly<Record<string, string>> = {
 }
 
 const PREVIEW_ITEMS_TEXT = [
-  '- Event checkout_started: down, actual=580, expected=1000, delta=-420 (-42.0%)',
-  '- Event type Purchase: up, actual=320, expected=200, delta=120 (60.0%)',
+  '- checkout_started arrived 42% less often than usual between 09:00 and 10:00 (owner: Ann).',
+  '  Event checkout_started: down, actual=580, expected=1000, delta=-420 (-42.0%)',
+  '- Events of type Purchase arrived 60% more often than usual between 09:00 and 10:00.',
+  '  Event type Purchase: up, actual=320, expected=200, delta=120 (60.0%)',
 ].join('\n')
 
 export function renderTemplatePreview(template: string): string {

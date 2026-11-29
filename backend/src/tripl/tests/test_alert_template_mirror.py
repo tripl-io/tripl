@@ -53,6 +53,17 @@ def _ts_block(source: str, opening: str) -> str:
     return source[start : source.index("\n}", start)]
 
 
+# One escape at a time, left to right, as JavaScript reads a single-quoted
+# literal: `\\-` is a backslash then "-", `\n` a newline, `\'` a quote. Replacing
+# `\\` and `\n` in two passes would misread `\\n` as a backslash and a newline.
+_TS_ESCAPE = re.compile(r"\\(.)")
+_TS_ESCAPES = {"n": "\n"}
+
+
+def _ts_unescape(literal: str) -> str:
+    return _TS_ESCAPE.sub(lambda match: _TS_ESCAPES.get(match.group(1), match.group(1)), literal)
+
+
 def _frontend_item_templates() -> dict[str, str]:
     block = _ts_block(_ts_source(), "export const DEFAULT_ITEMS_TEMPLATES")
     found: dict[str, str] = {}
@@ -63,7 +74,7 @@ def _frontend_item_templates() -> dict[str, str]:
             # single-quoted, so `\\` in the file is one backslash at runtime —
             # which is exactly what MarkdownV2's `\-` needs, and comparing the
             # raw source would report a difference that does not exist.
-            found[match.group(1)] = match.group(2).replace("\\\\", "\\").replace("\\'", "'")
+            found[match.group(1)] = _ts_unescape(match.group(2))
     return found
 
 

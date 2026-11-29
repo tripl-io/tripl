@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from tripl.alert_templates import has_baseline, scope_has_direction
 from tripl.core.alert_schedule import resolve_timezone
 from tripl.core.bucketing import to_utc
+from tripl.core.intervals import INTERVALS
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType, ScanInterval
 
@@ -128,6 +129,29 @@ class BucketClock:
             return f"{moment:%b %d}"
         local = moment.astimezone(self.zone)
         return f"{local:%b %d} {_wall_time(local)}" if self.with_date else _wall_time(local)
+
+    def span_label(self, bucket: datetime | None, interval: str | None) -> str:
+        """The bucket as a clause for a sentence: "between 14:00 and 15:00".
+
+        "on Nov 26" for a daily bucket, "in the week of Nov 24" for a weekly
+        one, and "at 14:00" when the interval is not known (the rule
+        simulator replays a bucket without one). Empty without a bucket.
+        """
+        if bucket is None:
+            return ""
+        if interval == ScanInterval.w1.value:
+            return f"in the week of {self.label(bucket, date_only=True)}"
+        if interval in DATE_ONLY_INTERVALS:
+            return f"on {self.label(bucket, date_only=True)}"
+        start = self.label(bucket)
+        spec = INTERVALS.get(interval or "")
+        if spec is None:
+            return f"at {start}"
+        end = to_utc(bucket) + spec.delta
+        end_local = end.astimezone(self.zone)
+        same_day = self._local_day(bucket) == end_local.date()
+        end_text = _wall_time(end_local) if same_day or not self.with_date else self.label(end)
+        return f"between {start} and {end_text}"
 
     def item_label(self, item: AlertDeliveryItem, *, after: AlertDeliveryItem | None = None) -> str:
         """``item``'s label; with ``after``, the date is left out when it repeats.

@@ -369,7 +369,9 @@ async def test_a_value_drift_the_pipeline_delivers_now_reaches_the_replay(
     # A drift's default item: the scope and the drift line. No direction and no
     # counts, so no "no baseline" either: there is no ratio to deny.
     assert firing["rendered_item"] == (
-        f"- Variable value drift {_EVENT_NAME}.{_VARIABLE_NAME}\n"
+        "- Property ${tier} received values the tracking plan does not list: "
+        "platinum, diamond.\n"
+        f"  Variable value drift {_EVENT_NAME}.{_VARIABLE_NAME}\n"
         "  value drift: ${tier} observed platinum, diamond"
     )
     # Only release regressions carry a window; this family leaves it null and
@@ -885,7 +887,8 @@ async def test_the_replay_names_a_project_total_firing_the_way_the_send_does(
 
     message = body["rendered_message"]
     assert isinstance(message, str)
-    assert "- Project total All events: up," in message
+    assert "- All events arrived 4 times as often as usual" in message
+    assert "\n  Project total All events: up," in message
     assert str(scan_id) not in message
 
 

@@ -172,6 +172,11 @@ export const TEMPLATE_VARIABLE_OPTIONS = [
 
 export const ITEM_TEMPLATE_VARIABLE_OPTIONS = [
   { name: 'scope_name', description: 'Matched scope name' },
+  {
+    name: 'summary_sentence',
+    description:
+      'One plain-English sentence for the item, naming its owners when it has any, e.g. "checkout_open arrived 40% less often than usual between 14:00 and 15:00 (owner: Ann)."',
+  },
   { name: 'scope_type', description: 'Matched scope type' },
   { name: 'scope_label', description: 'Matched scope label' },
   { name: 'direction', description: 'Direction: spike or drop' },
@@ -278,10 +283,10 @@ export const DEFAULT_MESSAGE_TEMPLATES: Record<AlertMessageFormat, string> = {
 // a raw-count comparison — would have been lost, along with `${top_movers_line}`
 // and `${sparkline_line}`, which had already drifted out unnoticed.
 export const DEFAULT_ITEMS_TEMPLATES: Record<AlertMessageFormat, string> = {
-  plain: '- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
-  slack_mrkdwn: '- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
-  telegram_html: '- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
-  telegram_markdownv2: '\\- ${scope_label} ${scope_name}: ${direction_label}, actual\\=${actual_count}, expected\\=${expected_count}${expected_basis}, delta\\=${absolute_delta} \\(${percent_delta_label}\\)${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
+  plain: '- ${summary_sentence}\n  ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
+  slack_mrkdwn: '- ${summary_sentence}\n  ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
+  telegram_html: '- ${summary_sentence}\n  ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
+  telegram_markdownv2: '\\- ${summary_sentence}\n  ${scope_label} ${scope_name}: ${direction_label}, actual\\=${actual_count}, expected\\=${expected_count}${expected_basis}, delta\\=${absolute_delta} \\(${percent_delta_label}\\)${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
 }
 
 export const MESSAGE_FORMAT_OPTIONS: Record<AlertDestinationType, { value: AlertMessageFormat; label: string }[]> = {

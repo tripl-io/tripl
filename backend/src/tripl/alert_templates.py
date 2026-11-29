@@ -97,23 +97,31 @@ FOOTER_DESTINATION_TYPES = frozenset(
 # "so what if it's lower, not everyone updated yet?" — an objection the
 # normalization has already answered. The qualifier renders empty for every
 # other scope, so nothing else moves.
+#
+# ``${summary_sentence}`` leads each item: the same facts said once as a
+# sentence, for the reader who did not set the rule up. The numbers line under
+# it stays for the reader who did. Only these immediate defaults carry it; the
+# digest keeps its one-line items, and a template a user saved is never changed.
 DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "- ${scope_label} ${scope_name}: ${direction_label}, "
+        "- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}: ${direction_label}, "
         "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
         "delta=${absolute_delta} (${percent_delta_label})"
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
         "${top_movers_line}${sparkline_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "- ${scope_label} ${scope_name}: ${direction_label}, "
+        "- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}: ${direction_label}, "
         "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
         "delta=${absolute_delta} (${percent_delta_label})"
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
         "${top_movers_line}${sparkline_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "- ${scope_label} ${scope_name}: ${direction_label}, "
+        "- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}: ${direction_label}, "
         "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
         "delta=${absolute_delta} (${percent_delta_label})"
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
@@ -122,7 +130,8 @@ DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     # ``=`` is reserved in MarkdownV2 like ``-`` and ``(``: one bare one and
     # Telegram refuses the whole message.
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "\\- ${scope_label} ${scope_name}: ${direction_label}, "
+        "\\- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}: ${direction_label}, "
         "actual\\=${actual_count}, expected\\=${expected_count}${expected_basis}, "
         "delta\\=${absolute_delta} \\(${percent_delta_label}\\)"
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
@@ -138,16 +147,20 @@ DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 # rule keeps the default items template; a custom one renders drifts too.
 DEFAULT_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "- ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
+        "- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "- ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
+        "- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "- ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
+        "- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "\\- ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
+        "\\- ${summary_sentence}\n"
+        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
     ),
 }
 
@@ -176,6 +189,10 @@ ALERT_TEMPLATE_VARIABLES: dict[str, str] = {
 
 ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
     "scope_name": "Matched scope name",
+    "summary_sentence": (
+        "One plain-English sentence for the item, naming its owners when it has any, e.g. "
+        '"checkout_open arrived 40% less often than usual between 14:00 and 15:00 (owner: Ann)."'
+    ),
     "scope_type": "Matched scope type",
     "scope_label": "Matched scope label",
     "direction": "Direction: spike or drop",
@@ -1002,3 +1019,207 @@ def build_drift_line(facts: DriftLineFacts) -> str:
     ]
     drift_text = " ".join(part for part in drift_parts if part)
     return f"\n  drift: {drift_text}" if drift_text else ""
+
+
+# ── ${summary_sentence}: the item said once, in plain English ─────────────
+#
+# The default immediate item leads with this sentence. Its reader is often the
+# analyst who did not set the rule up and meets tripl as this message, for whom
+# "Event checkout_open: down, actual=600, expected=1000, delta=400 (40.0%)" is
+# five facts to assemble; the sentence is those facts assembled. Built here, in
+# the leaf both renderers import, so the rule simulator's preview and the send
+# say the same thing about the same firing.
+
+_SCOPE_PROJECT_TOTAL = MetricScopeType.project_total.value
+_SCOPE_EVENT_TYPE = MetricScopeType.event_type.value
+_SCOPE_METRIC = MetricScopeType.metric.value
+_SCOPE_DISTRIBUTION = MetricScopeType.distribution.value
+_SPIKE = "spike"
+
+_NO_BASELINE_YET = "with no baseline yet to compare against"
+
+# How many owners the sentence names before it counts the rest.
+_SUMMARY_MAX_OWNERS = 2
+
+
+@dataclass(frozen=True)
+class SummaryFacts:
+    """What ``${summary_sentence}`` says, beyond the drift facts.
+
+    ``when`` is the bucket as a clause ("between 14:00 and 15:00", "on Nov 26",
+    "at 14:00"; see ``alert_timeline.BucketClock.span_label``), empty when there
+    is no bucket worth naming. ``owners`` are display names, in order.
+    """
+
+    drift: DriftLineFacts
+    scope_name: str
+    direction: str
+    actual_count: float
+    metric_unit: str | None = None
+    when: str = ""
+    owners: tuple[str, ...] = ()
+
+
+def _trim_number(value: float, *, decimals: int = 1) -> str:
+    text = f"{value:.{decimals}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _percent_words(percent_delta: float) -> str:
+    """``40%``, ``7.5%``: whole above ten, one decimal below it."""
+    value = abs(percent_delta)
+    return f"{_trim_number(value, decimals=0 if value >= 10 else 1)}%"
+
+
+def _times_words(actual_count: float, expected_count: float) -> str:
+    """``twice``, ``3.5 times``: how a rise past doubling reads more plainly than ``250%``."""
+    ratio = _trim_number(abs(actual_count) / abs(expected_count))
+    return "twice" if ratio == "2" else f"{ratio} times"
+
+
+def _owners_clause(owners: tuple[str, ...]) -> str:
+    named = [owner for owner in owners if owner]
+    if not named:
+        return ""
+    if len(named) == 1:
+        return f" (owner: {named[0]})"
+    shown = named[:_SUMMARY_MAX_OWNERS]
+    rest = len(named) - len(shown)
+    listed = f"{', '.join(shown)} and {rest} more" if rest else " and ".join(shown)
+    return f" (owners: {listed})"
+
+
+def _with_when(text: str, when: str) -> str:
+    return f"{text} {when}" if when else text
+
+
+def _volume_subject(facts: SummaryFacts) -> str:
+    if facts.drift.scope_type == _SCOPE_PROJECT_TOTAL:
+        return "All events"
+    if facts.drift.scope_type == _SCOPE_EVENT_TYPE:
+        return f"Events of type {facts.scope_name}"
+    return facts.scope_name
+
+
+def _volume_sentence(facts: SummaryFacts) -> str:
+    subject = _volume_subject(facts)
+    expected = facts.drift.expected_count
+    percent = _percent_words(facts.drift.percent_delta)
+    if not has_baseline(expected):
+        count = plain_alert_number(facts.actual_count)
+        times = "once" if facts.actual_count == 1 else f"{count} times"
+        return f"{_with_when(f'{subject} arrived {times}', facts.when)}, {_NO_BASELINE_YET}"
+    if facts.direction != _SPIKE:
+        if facts.actual_count == 0:
+            missing = _with_when(f"{subject} did not arrive at all", facts.when)
+            return f"{missing}, against a usual {plain_alert_number(expected)}"
+        return _with_when(f"{subject} arrived {percent} less often than usual", facts.when)
+    if facts.drift.percent_delta >= 100:
+        times = _times_words(facts.actual_count, expected)
+        return _with_when(f"{subject} arrived {times} as often as usual", facts.when)
+    return _with_when(f"{subject} arrived {percent} more often than usual", facts.when)
+
+
+def _metric_sentence(facts: SummaryFacts) -> str:
+    name = facts.scope_name
+    expected = facts.drift.expected_count
+    actual_text = _stringify_alert_value(
+        format_metric_alert_value(facts.actual_count, facts.metric_unit)
+    )
+    expected_text = _stringify_alert_value(format_metric_alert_value(expected, facts.metric_unit))
+    if not has_baseline(expected):
+        return f"{_with_when(f'{name} was {actual_text}', facts.when)}, {_NO_BASELINE_YET}"
+    side = "higher" if facts.direction == _SPIKE else "lower"
+    if facts.metric_unit == METRIC_UNIT_PERCENT:
+        # A relative change of a percentage ("31% lower than 6.1%") is the
+        # misreading waiting to happen; the distance in points is not.
+        points = _trim_number(abs(facts.actual_count - expected) * 100)
+        unit = "point" if points == "1" else "points"
+        was = _with_when(f"{name} was {actual_text} against a usual {expected_text}", facts.when)
+        return f"{was}, {points} {unit} {side}"
+    if side == "higher" and facts.drift.percent_delta >= 100:
+        change = f"{_times_words(facts.actual_count, expected)} its usual value"
+    else:
+        change = f"{_percent_words(facts.drift.percent_delta)} {side} than usual"
+    was = _with_when(f"{name} was {change}", facts.when)
+    return f"{was} ({actual_text} against {expected_text})"
+
+
+def _release_sentence(facts: SummaryFacts) -> str:
+    drift = facts.drift
+    version = drift.drift_field or "the new release"
+    previous = drift.sample_value or "the previous release"
+    if drift.drift_type == "missing":
+        return f"{facts.scope_name} stopped arriving in {version}; {previous} still sends it"
+    if not has_baseline(drift.expected_count):
+        return f"{facts.scope_name} dropped in {version} compared with {previous}"
+    # The release line under the sentence says how the share was adjusted
+    # for adoption; the sentence only names the fall and the two versions.
+    return (
+        f"{facts.scope_name} arrived {_percent_words(drift.percent_delta)} less often in "
+        f"{version} than in {previous}"
+    )
+
+
+_PROPERTY_DRIFT_SENTENCES = {
+    AlertDriftType.missing_required.value: (
+        "{name} is missing a property the tracking plan requires"
+    ),
+    AlertDriftType.type_change.value: "A property of {name} changed type",
+    AlertDriftType.new_property.value: "{name} carries a property the tracking plan does not list",
+}
+
+
+# A schema drift's scope name already carries its column ("checkout.amount").
+_SCHEMA_DRIFT_SENTENCES = {
+    "new_field": "{name} is a new column in the warehouse",
+    "missing_field": "{name} is no longer in the warehouse",
+    "type_changed": "{name} changed type in the warehouse",
+}
+
+
+def _drift_sentence(facts: SummaryFacts) -> str:
+    drift = facts.drift
+    name = facts.scope_name
+    if drift.scope_type == _SCOPE_PROPERTY_DRIFT:
+        template = _PROPERTY_DRIFT_SENTENCES.get(
+            drift.drift_type or "", "{name} no longer matches the tracking plan"
+        )
+        text = template.format(name=name)
+        return f"{text} (${{{drift.drift_field}}})" if drift.drift_field else text
+    if drift.scope_type == _SCOPE_VARIABLE_VALUE_DRIFT:
+        prop = f"${{{drift.drift_field}}}" if drift.drift_field else name
+        text = f"Property {prop} received values the tracking plan does not list"
+        return f"{text}: {drift.sample_value}" if drift.sample_value else text
+    if drift.scope_type == _SCOPE_DISTRIBUTION:
+        return f"The mix of values in {name} shifted from usual"
+    return _SCHEMA_DRIFT_SENTENCES.get(
+        drift.drift_type or "", "The data behind {name} changed shape, not volume"
+    ).format(name=name)
+
+
+def summary_sentence(facts: SummaryFacts) -> str:
+    """``${summary_sentence}``: one plain-English sentence for one item, unescaped.
+
+    e.g. "checkout_open arrived 40% less often than usual between 14:00 and
+    15:00 (owner: Ann)." Worded per kind of finding: a fall or rise in volume,
+    a scope with no baseline yet, a catalog metric (in points when its unit is
+    a percentage), a release regression, a stale source, a lifecycle finding
+    and the drift kinds, which changed shape rather than volume. The caller
+    escapes the result once for its message format.
+    """
+    scope_type = facts.drift.scope_type
+    if scope_type == _SCOPE_RELEASE_REGRESSION:
+        text = _release_sentence(facts)
+    elif scope_type == _SCOPE_SOURCE_FRESHNESS:
+        text = source_freshness_line(facts.drift)
+    elif scope_type == _SCOPE_LIFECYCLE:
+        text = lifecycle_line(facts.drift)
+    elif not scope_has_direction(scope_type):
+        text = _drift_sentence(facts)
+    elif scope_type == _SCOPE_METRIC:
+        text = _metric_sentence(facts)
+    else:
+        text = _volume_sentence(facts)
+    text = text.rstrip().removesuffix(".") + _owners_clause(facts.owners)
+    return f"{text}."

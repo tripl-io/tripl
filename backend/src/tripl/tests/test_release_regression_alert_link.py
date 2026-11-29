@@ -442,6 +442,11 @@ def test_a_full_eight_item_delivery_still_fits_one_telegram_message(
     truncates), so this is a headroom guard rather than a correctness one; it
     exists because the per-item anchor is the second thing to lengthen this
     line and the next one should have to look at the number.
+
+    The plain-English sentence that now leads every default item was the
+    third, and it was looked at: a full chunk of release regressions in
+    MarkdownV2 measures about 4.5k units, so it arrives as two messages. The
+    guard is now that it stays a kilobyte clear of needing a third.
     """
     items = [_full_item(_release_regression_item(event_id=uuid.uuid4())) for _ in range(8)]
     items_text = "\n".join(_render(item, message_format).rstrip() for item in items)
@@ -450,7 +455,7 @@ def test_a_full_eight_item_delivery_still_fits_one_telegram_message(
         _build_item_template_context(items[0], message_format=message_format),
     )
     body = message + items_text
-    assert telegram_message_length(body) < 4096
+    assert telegram_message_length(body) < 2 * 4096 - 1024
 
 
 # --------------------------------------------------------------------------

@@ -1536,7 +1536,8 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
         "chat_id": "-100123",
         "text": (
             "<b>[tripl · Alert Runtime] 1 alerts</b>\n\n"
-            "- Event purchase &amp; success: down, actual=10, expected=20, delta=10 (50.0%)\n"
+            "- purchase &amp; success arrived 50% less often than usual between 09:00 and 10:00.\n"
+            "  Event purchase &amp; success: down, actual=10, expected=20, delta=10 (50.0%)\n"
             "  details: https://app.example.com/details/1\n"
             "  monitoring: https://app.example.com/monitoring/1\n\n"
             "Rule: <b>Main Rule</b> · Scan: <code>Runtime Scan</code> · "
@@ -1556,7 +1557,8 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
         assert persisted.payload_snapshot["message_format"] == "telegram_html"
         assert persisted.payload_snapshot["rendered_message"] == (
             "<b>[tripl · Alert Runtime] 1 alerts</b>\n\n"
-            "- Event purchase &amp; success: down, actual=10, expected=20, delta=10 (50.0%)\n"
+            "- purchase &amp; success arrived 50% less often than usual between 09:00 and 10:00.\n"
+            "  Event purchase &amp; success: down, actual=10, expected=20, delta=10 (50.0%)\n"
             "  details: https://app.example.com/details/1\n"
             "  monitoring: https://app.example.com/monitoring/1\n\n"
             "Rule: <b>Main Rule</b> · Scan: <code>Runtime Scan</code> · "
@@ -1810,7 +1812,9 @@ def test_send_alert_delivery_falls_back_from_telegram_markdownv2_to_plain(
     assert sent_payloads[0]["parse_mode"] == "MarkdownV2"
     assert "parse_mode" not in sent_payloads[1]
     assert sent_payloads[1]["text"] == (
-        "[tripl] 1 alerts\n- Event purchase:success: down, actual=10, expected=20, delta=10 (50.0%)"
+        "[tripl] 1 alerts\n"
+        "- purchase:success arrived 50% less often than usual between 09:00 and 10:00.\n"
+        "  Event purchase:success: down, actual=10, expected=20, delta=10 (50.0%)"
     )
 
     with sync_session_factory() as session:
@@ -1824,6 +1828,15 @@ def test_send_alert_delivery_falls_back_from_telegram_markdownv2_to_plain(
 
     Base.metadata.drop_all(engine)
     engine.dispose()
+
+
+def _times_item_delivered(delivered: str, scope_name: str) -> int:
+    """How many times an item reached the chat.
+
+    The default item names its scope twice (the sentence, then the numbers
+    line), so it is counted by the numbers line, which every item has once.
+    """
+    return delivered.count(f"Event {scope_name}:")
 
 
 def _telegram_units(text: str) -> int:
@@ -2004,7 +2017,9 @@ def test_send_alert_delivery_splits_a_long_telegram_delivery_across_messages(
         f"across {len(bodies)} message(s): {missing}"
     )
     # Split, not repeated: an item belongs to exactly one message.
-    assert [delivered.count(name) for name in scope_names] == [1] * len(scope_names)
+    assert [_times_item_delivered(delivered, name) for name in scope_names] == [1] * len(
+        scope_names
+    )
     assert [_telegram_units(body) for body in bodies if _telegram_units(body) > 4096] == []
     assert len(bodies) > 1
     assert "not shown" not in delivered
@@ -2203,10 +2218,12 @@ def test_send_alert_delivery_resumes_a_partly_sent_telegram_split(
         f"had already received in the first message: {resent}"
     )
     delivered = "\n".join(accepted)
-    assert [delivered.count(name) for name in scope_names] == [1] * len(scope_names), (
+    assert [_times_item_delivered(delivered, name) for name in scope_names] == [1] * len(
+        scope_names
+    ), (
         "every matched item must reach the reader exactly once across the failed "
         f"attempt and the retry; counts were "
-        f"{ {name: delivered.count(name) for name in scope_names} }"
+        f"{ {name: _times_item_delivered(delivered, name) for name in scope_names} }"
     )
 
     Base.metadata.drop_all(engine)
@@ -2281,7 +2298,9 @@ def test_send_alert_delivery_retry_of_a_fully_sent_telegram_split_sends_nothing(
     )
     assert second["status"] == "sent"
     delivered = "\n".join(attempts[0])
-    assert [delivered.count(name) for name in scope_names] == [1] * len(scope_names)
+    assert [_times_item_delivered(delivered, name) for name in scope_names] == [1] * len(
+        scope_names
+    )
 
     with sync_session_factory() as session:
         persisted = session.get(AlertDelivery, uuid.UUID(delivery_id))
