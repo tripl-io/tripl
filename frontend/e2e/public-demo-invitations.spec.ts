@@ -83,6 +83,16 @@ test('a demo owner copies a colleague link and the colleague accepts into the in
       json: { items: [], total: 0, next_cursor: null },
     }),
     'GET /projects/demo-shared/source-freshness': () => ({ json: [] }),
+    'GET /projects/demo-shared/reconciliation/shadow-events': () => ({
+      json: { items: [], total: 0, new_count: 0 },
+    }),
+    'GET /projects/demo-shared/reconciliation/dead-events': () => ({
+      json: { items: [], total: 0, days: 30 },
+    }),
+    'GET /projects/demo-shared/properties/property-drifts': () => ({ json: { items: [], total: 0 } }),
+    'GET /projects/demo-shared/events': () => ({ json: { items: [], total: 0 } }),
+    'GET /projects/demo-shared/subscriptions': () => ({ json: [] }),
+    'GET /projects/demo-shared/event-type-owners': () => ({ json: [] }),
     'GET /activity/projects/demo-shared': () => ({ json: [] }),
     // The live update stream (EventSource): 204 tells the browser not to reconnect.
     'GET /projects/demo-shared/events/stream': () => ({ status: 204, body: '' }),
