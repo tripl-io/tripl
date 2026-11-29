@@ -32,6 +32,7 @@ from tripl.models.notification import Notification
 from tripl.models.organization import OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
+from tripl.models.subscription import Subscription
 from tripl.services import invitation_service
 from tripl.services.first_contact import WHAT_TRIPL_IS
 from tripl.tests._tenancy import use_multi_org
@@ -401,3 +402,80 @@ async def test_an_opt_out_row_announces_nothing(world: World) -> None:
     assert added.status_code == 201, added.text
     async with TestSessionLocal() as session:
         assert (await session.scalar(select(Notification.id))) is None
+
+
+async def _event_type(world: World, project_slug: str, name: str) -> uuid.UUID:
+    created = await world.root.post(
+        f"{ACME_URL}/projects/{project_slug}/event-types",
+        json={"name": name, "display_name": name.title()},
+    )
+    assert created.status_code == 201, created.text
+    return uuid.UUID(created.json()["id"])
+
+
+async def _watched(user_id: uuid.UUID) -> dict[uuid.UUID, list[str]]:
+    async with TestSessionLocal() as session:
+        rows = await session.scalars(
+            select(Subscription).where(
+                Subscription.user_id == user_id, Subscription.entity_type == "event_type"
+            )
+        )
+        return {row.entity_id: list(row.reasons or []) for row in rows}
+
+
+async def test_adding_a_member_subscribes_them_to_event_types_at_once(world: World) -> None:
+    await _org_member(world, world.alice_id)
+    checkout = await _event_type(world, "web", "checkout")
+    signup = await _event_type(world, "web", "signup")
+    await _event_type(world, "web", "search")
+    added = await world.root.post(
+        f"{ACME_URL}/projects/web/members",
+        json={
+            "user_id": str(world.alice_id),
+            "role": "viewer",
+            "subscribe_event_type_ids": [str(checkout), str(signup), str(checkout)],
+        },
+    )
+    assert added.status_code == 201, added.text
+    assert await _watched(world.alice_id) == {checkout: ["manual"], signup: ["manual"]}
+
+
+@pytest.mark.parametrize("which", ["unknown", "other_project"])
+async def test_an_event_type_outside_the_project_adds_nobody(world: World, which: str) -> None:
+    await _org_member(world, world.alice_id)
+    if which == "unknown":
+        foreign = uuid.uuid4()
+    else:
+        other = await world.root.post(f"{ACME_URL}/projects", json={"name": "App", "slug": "app"})
+        assert other.status_code == 201, other.text
+        foreign = await _event_type(world, "app", "purchase")
+    own = await _event_type(world, "web", "checkout")
+    added = await world.root.post(
+        f"{ACME_URL}/projects/web/members",
+        json={
+            "user_id": str(world.alice_id),
+            "role": "viewer",
+            "subscribe_event_type_ids": [str(own), str(foreign)],
+        },
+    )
+    assert added.status_code == 422, added.text
+    # Refused before anything was written: no member row, no subscription, no notice.
+    assert await _project_role(world.web_id, world.alice_id) is None
+    assert await _watched(world.alice_id) == {}
+    async with TestSessionLocal() as session:
+        assert (await session.scalar(select(Notification.id))) is None
+
+
+async def test_an_opt_out_row_watches_nothing(world: World) -> None:
+    await _org_member(world, world.alice_id)
+    checkout = await _event_type(world, "web", "checkout")
+    added = await world.root.post(
+        f"{ACME_URL}/projects/web/members",
+        json={
+            "user_id": str(world.alice_id),
+            "role": "none",
+            "subscribe_event_type_ids": [str(checkout)],
+        },
+    )
+    assert added.status_code == 422, added.text
+    assert await _watched(world.alice_id) == {}

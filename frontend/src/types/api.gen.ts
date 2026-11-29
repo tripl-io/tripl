@@ -16033,6 +16033,8 @@ export interface components {
         ProjectMemberCreate: {
             /** @default viewer */
             role: components["schemas"]["ProjectMemberRole"];
+            /** Subscribe Event Type Ids */
+            subscribe_event_type_ids?: string[];
             /**
              * User Id
              * Format: uuid

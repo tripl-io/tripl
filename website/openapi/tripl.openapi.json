@@ -62539,6 +62539,15 @@
           "role": {
             "$ref": "#/components/schemas/ProjectMemberRole",
             "default": "viewer"
+          },
+          "subscribe_event_type_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Subscribe Event Type Ids"
           }
         },
         "type": "object",
