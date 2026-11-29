@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { eventTypesApi } from '@/api/eventTypes'
 import { projectMembersApi } from '@/api/projectMembers'
 import { projectsApi } from '@/api/projects'
 import { usersApi } from '@/api/users'
@@ -16,6 +17,9 @@ vi.mock('@/api/projects', () => ({
 }))
 vi.mock('@/api/projectMembers', () => ({
   projectMembersApi: { list: vi.fn(), add: vi.fn(), updateRole: vi.fn(), remove: vi.fn() },
+}))
+vi.mock('@/api/eventTypes', () => ({
+  eventTypesApi: { list: vi.fn() },
 }))
 vi.mock('@/api/users', () => ({
   usersApi: { list: vi.fn(), updateRole: vi.fn() },
@@ -95,6 +99,7 @@ beforeEach(() => {
   vi.mocked(projectMembersApi.add).mockResolvedValue(member({ user_id: 'u-linus' }))
   vi.mocked(projectMembersApi.updateRole).mockResolvedValue(member({ user_id: 'u-ada' }))
   vi.mocked(projectMembersApi.remove).mockResolvedValue(undefined as never)
+  vi.mocked(eventTypesApi.list).mockResolvedValue([])
 })
 
 describe('Project · Access', () => {
@@ -129,7 +134,7 @@ describe('Project · Access', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
 
     await waitFor(() =>
-      expect(projectMembersApi.add).toHaveBeenCalledWith('demo', 'u-linus', 'viewer'),
+      expect(projectMembersApi.add).toHaveBeenCalledWith('demo', 'u-linus', 'viewer', []),
     )
   })
 
@@ -220,7 +225,7 @@ describe('Project · Access', () => {
     fireEvent.change(role, { target: { value: 'none' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
 
-    await waitFor(() => expect(projectMembersApi.add).toHaveBeenCalledWith('demo', 'u-linus', 'none'))
+    await waitFor(() => expect(projectMembersApi.add).toHaveBeenCalledWith('demo', 'u-linus', 'none', []))
   })
 
   it('asks before taking a member to No access', async () => {
@@ -317,6 +322,40 @@ describe('Project · Access', () => {
       // Invitations is owner/admin-only, so no link to it.
       expect(screen.queryByRole('link', { name: /Invitations/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Add member' })).toBeNull()
+    })
+  })
+
+  describe('subscribing a new member to event types', () => {
+    const EVENT_TYPES = [
+      { id: 'et-checkout', name: 'checkout', display_name: 'Checkout' },
+      { id: 'et-signup', name: 'signup', display_name: 'Signup' },
+    ]
+
+    it('subscribes them to the event types picked, in the same request', async () => {
+      vi.mocked(eventTypesApi.list).mockResolvedValue(EVENT_TYPES as never)
+      renderSection('owner', 'boss-1')
+
+      const person = await screen.findByLabelText('Person')
+      await waitFor(() =>
+        expect(within(person).getByRole('option', { name: 'Linus · linus@example.com' })).toBeInTheDocument(),
+      )
+      fireEvent.change(person, { target: { value: 'u-linus' } })
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Checkout' }))
+      expect(screen.getByText(/1 event type picked/)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
+
+      await waitFor(() =>
+        expect(projectMembersApi.add).toHaveBeenCalledWith('demo', 'u-linus', 'editor', ['et-checkout']),
+      )
+    })
+
+    it('offers no subscriptions to a No access row', async () => {
+      vi.mocked(eventTypesApi.list).mockResolvedValue(EVENT_TYPES as never)
+      renderSection('owner', 'boss-1')
+
+      expect(await screen.findByRole('checkbox', { name: 'Checkout' })).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'none' } })
+      expect(screen.queryByRole('checkbox', { name: 'Checkout' })).toBeNull()
     })
   })
 

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 
+import { eventTypesApi } from '@/api/eventTypes'
 import { projectMembersApi } from '@/api/projectMembers'
 import { usersApi } from '@/api/users'
 import { useAuth } from '@/components/auth-context'
@@ -11,6 +12,7 @@ import { Field, NativeSelect, SCard, SHeader } from '@/components/settings/kit'
 import { RoleChip } from '@/components/settings/role-chip'
 import { ReadOnlyNotice } from '@/components/states'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UserAvatar } from '@/components/ui/user-avatar'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -19,6 +21,7 @@ import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { settingsPath } from '@/lib/navigation'
 import { canManageProjectMembers, isOwner as isOwnerRole, useIsOwner } from '@/lib/permissions'
 import {
+  eventTypesKey,
   projectKey,
   projectMembersKey,
   projectMembersQueryOptions,
@@ -30,6 +33,9 @@ import { PROJECT_ROLE_OPTIONS, type ProjectMember, type ProjectMemberRole } from
 import { countOf } from '@/lib/plural'
 
 const ADD_FORM_ID = 'add-project-member-form'
+
+/** How many event types one add can subscribe someone to, as the API limits it. */
+const MAX_WATCHED_ON_ADD = 200
 
 /** The words a confirmation uses for a role, from the app-wide list. */
 function roleWord(role: ProjectMemberRole): string {
@@ -69,6 +75,24 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
 
   const [pickedUserId, setPickedUserId] = useState('')
   const [pickedRole, setPickedRole] = useState<ProjectMemberRole>('editor')
+  const [watchIds, setWatchIds] = useState<ReadonlySet<string>>(new Set())
+
+  // The event types a new member can be subscribed to as they are added. Only
+  // a manager adding someone asks for them.
+  const eventTypesQuery = useQuery({
+    queryKey: eventTypesKey(slug),
+    queryFn: () => eventTypesApi.list(slug),
+    enabled: manager,
+  })
+  const eventTypes = eventTypesQuery.data ?? []
+  const toggleWatch = (id: string, on: boolean) => {
+    setWatchIds((current) => {
+      const next = new Set(current)
+      if (on && next.size < MAX_WATCHED_ON_ADD) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
 
   // The caller's own membership shapes `my_role` and can_mutate on the project,
   // so a change here refreshes the project as well as the list.
@@ -81,10 +105,11 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
   // Every failure is shown on the card it belongs to, so no toast as well.
   const addMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: ({ userId, role }: { userId: string; role: ProjectMemberRole }) =>
-      projectMembersApi.add(slug, userId, role),
+    mutationFn: ({ userId, role, watch }: { userId: string; role: ProjectMemberRole; watch: string[] }) =>
+      projectMembersApi.add(slug, userId, role, watch),
     onSuccess: () => {
       setPickedUserId('')
+      setWatchIds(new Set())
       return refresh()
     },
   })
@@ -126,7 +151,12 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
   const handleAdd = () => {
     if (!pickedUserId || addMut.isPending) return
     resetErrors()
-    addMut.mutate({ userId: pickedUserId, role: pickedRole })
+    // No access sees nothing, so it watches nothing either.
+    addMut.mutate({
+      userId: pickedUserId,
+      role: pickedRole,
+      watch: pickedRole === 'none' ? [] : [...watchIds],
+    })
   }
 
   const handleRoleChange = async (member: ProjectMember, next: ProjectMemberRole) => {
@@ -279,7 +309,7 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
               <Field
                 label="Role"
                 htmlFor="project-member-role"
-                last
+                last={pickedRole === 'none' || eventTypes.length === 0}
               >
                 <NativeSelect
                   id="project-member-role"
@@ -289,6 +319,42 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
                   width="fill"
                 />
               </Field>
+              {/* Optional: subscribe them to the event types they will work on,
+                  in the same step, instead of asking them to press Watch on each. */}
+              {pickedRole !== 'none' && eventTypes.length > 0 && (
+                <Field
+                  label="Subscribe to"
+                  htmlFor={false}
+                  hint={
+                    watchIds.size > 0
+                      ? `${countOf(watchIds.size, 'event type', 'event types')} picked. They get a notice when these change.`
+                      : 'Optional. Pick the event types they will work on; they get a notice when these change.'
+                  }
+                  stacked
+                  last
+                >
+                  <fieldset
+                    aria-label="Event types to subscribe them to"
+                    className="m-0 max-h-48 space-y-1 overflow-y-auto rounded-card border border-border-subtle p-2"
+                  >
+                    {eventTypes.map((eventType) => {
+                      const id = `project-member-watch-${eventType.id}`
+                      return (
+                        <div key={eventType.id} className="flex items-center gap-2">
+                          <Checkbox
+                            id={id}
+                            checked={watchIds.has(eventType.id)}
+                            onCheckedChange={(checked) => toggleWatch(eventType.id, checked === true)}
+                          />
+                          <label htmlFor={id} className="min-w-0 truncate text-body-sm">
+                            {eventType.display_name || eventType.name}
+                          </label>
+                        </div>
+                      )
+                    })}
+                  </fieldset>
+                </Field>
+              )}
             </form>
           )}
         </SCard>

@@ -9,8 +9,16 @@ import type { ProjectMember, ProjectMemberRole } from '../types'
 export const projectMembersApi = {
   list: (slug: string, signal?: AbortSignal) =>
     api.get<ProjectMember[]>(`/projects/${slug}/members`, signal),
-  add: (slug: string, userId: string, role: ProjectMemberRole) =>
-    api.post<ProjectMember>(`/projects/${slug}/members`, { user_id: userId, role }),
+  /**
+   * `subscribeEventTypeIds` subscribes the new member to those event types of
+   * the project in the same request, as if they had pressed Watch on each.
+   */
+  add: (slug: string, userId: string, role: ProjectMemberRole, subscribeEventTypeIds: string[] = []) =>
+    api.post<ProjectMember>(`/projects/${slug}/members`, {
+      user_id: userId,
+      role,
+      ...(subscribeEventTypeIds.length > 0 ? { subscribe_event_type_ids: subscribeEventTypeIds } : {}),
+    }),
   updateRole: (slug: string, userId: string, role: ProjectMemberRole) =>
     api.patch<ProjectMember>(`/projects/${slug}/members/${userId}`, { role }),
   remove: (slug: string, userId: string) => api.del(`/projects/${slug}/members/${userId}`),
