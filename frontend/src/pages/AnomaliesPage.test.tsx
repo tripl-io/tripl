@@ -940,12 +940,12 @@ describe('AnomaliesPage — filter chips', () => {
 // Anomalies sat beside Metrics and Coverage under the kit's own page
 // head (22px title, 12px description) while its siblings used PageHeader.
 describe('AnomaliesPage — the shared page header', () => {
-  it('renders the same title element as its Observe siblings', async () => {
+  it('renders the same title element as its Checks siblings', async () => {
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([])
     renderAnomalies()
     const heading = await screen.findByRole('heading', { level: 1, name: 'Anomalies' })
 
-    const { container } = render(<PageHeader eyebrow="Observe" title="Metrics" />)
+    const { container } = render(<PageHeader eyebrow="Checks" title="Metrics" />)
     const reference = container.querySelector('h1')
     expect(reference).not.toBeNull()
     expect(heading.className).toBe(reference?.className)

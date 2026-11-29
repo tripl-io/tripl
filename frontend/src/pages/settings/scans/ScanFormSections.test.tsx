@@ -137,7 +137,7 @@ describe('ScanFormSections — the New scan page scaffolding', () => {
     expect(lines.every(line => line.startsWith('--'))).toBe(true)
   })
 
-  // a real h1 under the Govern eyebrow, and a sticky Create.
+  // a real h1 under the Data eyebrow, and a sticky Create.
   it('has the shared page header and a sticky save bar', async () => {
     setupFetch()
     const { container } = renderCreatePage()

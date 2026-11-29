@@ -762,10 +762,10 @@ describe('MonitoringDetailPage back affordance', () => {
     })
   }
 
-  it('names Observe and the scope in the eyebrow of a project-total drilldown', async () => {
+  it('names Checks and the scope in the eyebrow of a project-total drilldown', async () => {
     // navigation.ts assigns /monitoring/project-total/ (and /monitoring/
-    // event-type/) to Anomalies, under Observe. The eyebrow names the nav group
-    // and the scope, as on every Observe page, in place of the separate back
+    // event-type/) to Anomalies, under More › Checks. The eyebrow names the nav
+    // group and the scope, as on every Checks page, in place of the separate back
     // button that sat above the header; it must never point the
     // reader at Events, where they had not been.
     installProjectTotalOnlyFetch()

@@ -811,12 +811,12 @@ describe('MonitorDetailPage inert scopes', () => {
 
 // the monitor detail used the kit's page head, a second title scale.
 describe('MonitorDetailPage — the shared page header', () => {
-  it('renders the same title element as the other Observe pages', async () => {
+  it('renders the same title element as the other Checks pages', async () => {
     mockApi()
     renderDetail()
     const heading = await screen.findByRole('heading', { level: 1, name: 'payment_failed spike' })
 
-    const { container } = render(<PageHeader eyebrow="Observe" title="Metrics" />)
+    const { container } = render(<PageHeader eyebrow="Checks" title="Metrics" />)
     const reference = container.querySelector('h1')
     expect(reference).not.toBeNull()
     expect(heading.className).toBe(reference?.className)
