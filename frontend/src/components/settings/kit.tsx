@@ -593,6 +593,7 @@ export function TextArea({
   mono,
   disabled,
   id,
+  maxLength,
   'aria-required': ariaRequired,
   'aria-invalid': ariaInvalid,
   'aria-describedby': ariaDescribedBy,
@@ -601,6 +602,8 @@ export function TextArea({
   onChange?: (value: string) => void
   placeholder?: string
   rows?: number
+  /** The most characters the field takes, as the API limits it. */
+  maxLength?: number
   /**
    * Grow with the text from `rows` lines up to 8, then scroll. A fixed box cut
    * a longer description through the middle of a line and read as broken
@@ -622,6 +625,7 @@ export function TextArea({
     value,
     placeholder,
     disabled,
+    maxLength,
     'aria-required': ariaRequired ?? fieldAria.required,
     'aria-invalid': (ariaInvalid ?? fieldAria.invalid) || undefined,
     'aria-describedby': ariaDescribedBy ?? fieldAria.describedBy,

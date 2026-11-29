@@ -36,6 +36,7 @@ function renderInvitePage(
         <Routes>
           <Route path="/invite/:token" element={<InvitePage signedIn={signedIn} />} />
           <Route path="/o/:org" element={<div>Joined organization home</div>} />
+          <Route path="/o/:org/p/:slug/overview" element={<div>Project home</div>} />
           <Route path="/" element={<div>Signed in home</div>} />
           <Route path="/auth" element={<div>Sign in screen</div>} />
         </Routes>
@@ -476,6 +477,120 @@ describe('InvitePage', () => {
       expect(await screen.findByText('someone@example.com')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Sign out and use another account' }))
       expect(signOut).toHaveBeenCalledTimes(1)
+    })
+
+    it("opens the project's Home when the invitation named a project", async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}/accept`)) {
+          return Promise.resolve(
+            jsonResponse({
+              ...ME,
+              orgs: [...ME.orgs, { slug: 'acme', name: 'Acme', role: 'member' }],
+              project_path: '/o/acme/p/checkout/overview',
+            }),
+          )
+        }
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) {
+          return Promise.resolve(jsonResponse({ ...PREVIEW, project_name: 'Checkout' }))
+        }
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      qc.setQueryData(AUTH_QUERY_KEY, ME)
+      renderInvitePage(qc, signedInAs('member@example.com'))
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept with this account' }))
+
+      expect(await screen.findByText('Project home')).toBeInTheDocument()
+      // The session keeps the account only, not where it was sent.
+      expect(qc.getQueryData<Record<string, unknown>>(AUTH_QUERY_KEY)).not.toHaveProperty('project_path')
+    })
+  })
+
+  describe('into a project', () => {
+    const PREVIEW = {
+      email: 'invitee@example.com',
+      role: 'member',
+      expires_at: '2026-12-01T00:00:00Z',
+      inviter_name: 'Ann Lee',
+      organization_name: 'Acme',
+      project_name: 'Checkout',
+      note: 'Start with Home.\n<b>Ask me</b> about the missing events.',
+    }
+
+    it('names the project and shows the note as plain text from the inviter', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) return Promise.resolve(jsonResponse(PREVIEW))
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      renderInvitePage()
+
+      expect(
+        (await screen.findByText(/You will start in the project/)).textContent,
+      ).toBe('You will start in the project Checkout.')
+      expect(screen.getByText('Note from Ann Lee')).toBeInTheDocument()
+      const note = screen.getByTestId('invite-note')
+      // Markup in the note stays text: nothing in it is rendered as HTML.
+      expect(note.textContent).toBe(PREVIEW.note)
+      expect(note.querySelector('b')).toBeNull()
+    })
+
+    it('shows neither line for an organization-only invitation', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) {
+          return Promise.resolve(jsonResponse({ ...PREVIEW, project_name: null, note: null }))
+        }
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      renderInvitePage()
+
+      expect(await screen.findByText(/invited you to/)).toBeInTheDocument()
+      expect(screen.queryByText(/You will start in the project/)).toBeNull()
+      expect(screen.queryByTestId('invite-note')).toBeNull()
+    })
+
+    it("lands the new account on the project's Home", async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}/accept`)) {
+          return Promise.resolve(
+            jsonResponse(
+              { id: 'u1', email: 'invitee@example.com', role: 'member', project_path: '/o/acme/p/checkout/overview' },
+              201,
+            ),
+          )
+        }
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) return Promise.resolve(jsonResponse(PREVIEW))
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      renderInvitePage()
+
+      fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'Password123!' } })
+      fireEvent.click(screen.getByRole('button', { name: /accept invitation/i }))
+
+      expect(await screen.findByText('Project home')).toBeInTheDocument()
+    })
+
+    it('ignores a project path that leaves the app', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}/accept`)) {
+          return Promise.resolve(
+            jsonResponse({ id: 'u1', email: 'invitee@example.com', role: 'member', project_path: '//evil.example' }, 201),
+          )
+        }
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) return Promise.resolve(jsonResponse(PREVIEW))
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      renderInvitePage()
+
+      fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'Password123!' } })
+      fireEvent.click(screen.getByRole('button', { name: /accept invitation/i }))
+
+      expect(await screen.findByText('Signed in home')).toBeInTheDocument()
     })
   })
 })

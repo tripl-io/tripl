@@ -10,6 +10,34 @@ export interface Invitation {
   expires_at: string
   created_at: string
   is_expired: boolean
+  /** The project the invitee starts in, if the invitation names one. */
+  project_id?: string | null
+  /** Their role in that project; null without a project. */
+  project_role?: InvitationProjectRole | null
+  /** A plain-text note from the inviter. */
+  note?: string | null
+}
+
+/** The project roles an invitation can grant: never manager or above. */
+export type InvitationProjectRole = 'viewer' | 'editor'
+
+/** The note's limit, as the API enforces it. */
+export const INVITATION_NOTE_MAX_LENGTH = 500
+
+/** What an owner or admin submits to invite one person. */
+export interface InvitationCreateInput {
+  email: string
+  role: Role
+  /** Start them in this project; omitted for an organization-only invitation. */
+  project_id?: string | null
+  project_role?: InvitationProjectRole | null
+  note?: string | null
+}
+
+/** The account after accepting, plus the project's Home when the invitation named one. */
+export type InvitationAccepted = AuthUser & {
+  /** Org-qualified path of the project's Home, or null: the app picks the organization's home. */
+  project_path?: string | null
 }
 
 /**
@@ -35,22 +63,25 @@ export interface InvitationPreview {
   inviter_name?: string | null
   /** The organization it joins, as the invitation email names it. */
   organization_name?: string | null
+  /** The project the invitee will start in, when the invitation names one. */
+  project_name?: string | null
+  /** The inviter's plain-text note, if any. */
+  note?: string | null
 }
 
 export const invitationsApi = {
   list: () => api.get<Invitation[]>('/users/invitations'),
-  create: (email: string, role: Role) =>
-    api.post<InvitationCreated>('/users/invitations', { email, role }),
+  create: (input: InvitationCreateInput) => api.post<InvitationCreated>('/users/invitations', input),
   revoke: (invitationId: string) => api.del(`/users/invitations/${invitationId}`),
 
   // Unauthenticated: the invitee has no account yet, which is the point.
   preview: (token: string) => api.get<InvitationPreview>(`/auth/invitations/${token}`),
   // Answers with the new account, already signed in (AuthUserResponse).
   accept: (token: string, password: string, name?: string) =>
-    api.post<AuthUser>(`/auth/invitations/${token}/accept`, { password, name: name || null }),
+    api.post<InvitationAccepted>(`/auth/invitations/${token}/accept`, { password, name: name || null }),
   // Signed in: joins THIS account to the invitation's organization (F20 PR6).
   // No password; 403 when the invitation names another address or, in hosted
   // mode, when this address is not verified yet; 409 when already a member.
   acceptSignedIn: (token: string) =>
-    api.post<AuthUser>(`/auth/invitations/${token}/accept`, {}),
+    api.post<InvitationAccepted>(`/auth/invitations/${token}/accept`, {}),
 }

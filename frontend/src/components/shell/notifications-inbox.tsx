@@ -11,6 +11,7 @@ import {
   Shapes,
   TrendingUp,
   UserCheck,
+  UserPlus,
   type LucideIcon,
 } from 'lucide-react'
 import { Dot } from '@/components/primitives/dot'
@@ -31,6 +32,7 @@ const KIND_ICON: Record<NotificationKind, LucideIcon> = {
   branch_merged: GitMerge,
   lifecycle: Sunset,
   property_drift: Shapes,
+  project_member_added: UserPlus,
 }
 
 /** Only an in-app path is followed; anything else opens the bell's owner nowhere. */

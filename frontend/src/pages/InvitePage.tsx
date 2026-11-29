@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
-import { invitationsApi } from '@/api/invitations'
+import { invitationsApi, type InvitationAccepted } from '@/api/invitations'
 import { FieldError } from '@/components/forms/FieldError'
 import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from '@/components/forms/validation'
 import { Button } from '@/components/ui/button'
@@ -68,6 +68,21 @@ function joinedOrgSlug(before: AuthUser | null | undefined, after: AuthUser): st
 }
 
 /**
+ * The project's Home the acceptance granted, when the invitation named one. Only
+ * an in-app path is followed, so a malformed answer cannot send anyone off-site.
+ */
+function acceptedProjectPath(accepted: InvitationAccepted): string | null {
+  const path = accepted.project_path
+  return path && path.startsWith('/') && !path.startsWith('//') ? path : null
+}
+
+/** The account part of the answer, for the session cache. */
+function accountOf(accepted: InvitationAccepted): AuthUser {
+  const { project_path: _projectPath, ...user } = accepted
+  return user
+}
+
+/**
  * Redeem an invitation into an account.
  *
  * Reachable without a session by design — the whole point is that this person
@@ -106,23 +121,26 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
   const joinMut = useMutation({
     meta: SILENT_ERROR_META,
     mutationFn: () => invitationsApi.acceptSignedIn(token),
-    onSuccess: (user: AuthUser) => {
+    onSuccess: (accepted: InvitationAccepted) => {
+      const user = accountOf(accepted)
       const joined = joinedOrgSlug(queryClient.getQueryData<AuthUser | null>(AUTH_QUERY_KEY), user)
       queryClient.setQueryData<AuthUser | null>(AUTH_QUERY_KEY, user)
-      void navigate(joined ? orgHomePath(joined) : '/', { replace: true })
+      // The project the invitation named opens first; otherwise the organization.
+      const projectPath = acceptedProjectPath(accepted)
+      void navigate(projectPath ?? (joined ? orgHomePath(joined) : '/'), { replace: true })
     },
   })
 
   const acceptMut = useMutation({
     meta: SILENT_ERROR_META,
     mutationFn: () => invitationsApi.accept(token, password, name.trim() || undefined),
-    onSuccess: (user: AuthUser) => {
+    onSuccess: (accepted: InvitationAccepted) => {
       // The API already set the session cookie and answered with the account.
       // Writing it straight into the session query is what lands the user in
       // the app: a refetch left the session "anonymous" until /auth/me came
       // back, long enough for the sign-in screen to flash.
-      queryClient.setQueryData<AuthUser | null>(AUTH_QUERY_KEY, user)
-      void navigate('/', { replace: true })
+      queryClient.setQueryData<AuthUser | null>(AUTH_QUERY_KEY, accountOf(accepted))
+      void navigate(acceptedProjectPath(accepted) ?? '/', { replace: true })
     },
   })
 
@@ -202,6 +220,23 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                   '.'
                 )}
               </p>
+              {preview.project_name && (
+                <p className="text-body">
+                  You will start in the project <strong>{preview.project_name}</strong>.
+                </p>
+              )}
+              {/* The inviter's own words, as plain text: React escapes it, and
+                  it is labelled so it cannot pass for tripl's text. */}
+              {preview.note && (
+                <figure className="m-0 rounded-card border border-border-subtle px-3 py-2">
+                  <figcaption className="text-caption text-fg-tertiary">
+                    {preview.inviter_name ? `Note from ${preview.inviter_name}` : 'Note from the inviter'}
+                  </figcaption>
+                  <blockquote className="m-0 whitespace-pre-line break-words text-body-sm" data-testid="invite-note">
+                    {preview.note}
+                  </blockquote>
+                </figure>
+              )}
               <p className="text-body-sm text-fg-tertiary">
                 {invitedToUse(preview.role)
                   ? `${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP}`
