@@ -336,7 +336,7 @@ describe('OverviewPage', () => {
   it('bounds the volume request to a 7-day window', async () => {
     // The call passed no params at all, so the endpoint summed the scan's whole
     // metric history — and the panel was still fetching 2.2s after the KPI strip,
-    // Top events, Active signals and Recent activity had all rendered.
+    // Top events, the Changed sharply bucket and Recent activity had all rendered.
     const fetchSpy = mockFetch()
     renderOverview()
 
