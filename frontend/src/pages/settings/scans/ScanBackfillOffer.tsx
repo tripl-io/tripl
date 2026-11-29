@@ -33,17 +33,20 @@ export function ScanBackfillOffer({
   scanConfig,
   jobs,
   isOwner,
+  isDemo,
   onReplay,
 }: {
   scanConfig: ScanConfig
   jobs: ScanJob[]
   isOwner: boolean
+  /** A demo project's history is generated in full, so it has nothing to fill in. */
+  isDemo: boolean
   /** Opens the replay dialog seeded with BACKFILL_DAYS. */
   onReplay: () => void
 }) {
   const [dismissed, setDismissed] = useState(() => readDismissed(scanConfig.id))
   const firstRead = firstReadForBackfill(scanConfig, jobs)
-  if (dismissed || !firstRead) return null
+  if (isDemo || dismissed || !firstRead) return null
 
   const rowsRead = firstRead.result_summary?.query_rows_scanned
   const pageUrl = `${window.location.origin}${window.location.pathname}`

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Play, RotateCcw, Sliders } from 'lucide-react'
 import { dataSourcesApi } from '@/api/dataSources'
 import { eventTypesApi } from '@/api/eventTypes'
+import { projectsApi } from '@/api/projects'
 import { scansApi } from '@/api/scans'
 import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
@@ -30,7 +31,7 @@ import { ScanBadges } from './scans/ScanConfigRow'
 import { INTERVAL_LABEL, SCAN_STATUS_LABEL, STATUS_META } from './scans/scanLayoutConstants'
 import { deriveScanRunInfo } from './scans/scanUtils'
 import { useMetricsSchedule } from './scans/useMetricsSchedule'
-import { dataSourcesKey, eventTypesKey, scanActivityKey, scanJobsKey, scansKey } from '@/lib/queryKeys'
+import { dataSourcesKey, eventTypesKey, projectKey, scanActivityKey, scanJobsKey, scansKey } from '@/lib/queryKeys'
 import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { usePageTitle } from '@/components/shell-chrome-context'
@@ -82,6 +83,10 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
   } = useQuery({
     queryKey: scansKey(slug),
     queryFn: () => scansApi.list(slug),
+  })
+  const { data: project } = useQuery({
+    queryKey: projectKey(slug),
+    queryFn: () => projectsApi.get(slug),
   })
   const { data: dataSources = [] } = useQuery({
     queryKey: dataSourcesKey(),
@@ -294,6 +299,8 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
         scanConfig={sc}
         jobs={jobs}
         isOwner={isOwner}
+        // Unknown until the project answers: no offer rather than a wrong one.
+        isDemo={project?.is_demo !== false}
         onReplay={() => {
           setReplayDays(BACKFILL_DAYS)
           setReplayOpen(true)

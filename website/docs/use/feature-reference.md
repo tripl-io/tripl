@@ -3048,7 +3048,7 @@ the same replay dialog with the period starting 30 days back. tripl has no cost
 estimate for a replay, so the offer quotes how many rows the first read went
 through instead. The offer goes away once a replay has run, once something is
 queued or running, once the scan has 50 jobs, or when you dismiss it (in that
-browser). Replaying is for owners: anyone else gets **Send instructions to the
+browser). A demo project never shows it: its history is generated in full. Replaying is for owners: anyone else gets **Send instructions to the
 owner**, which opens the steps as text to copy and send (tripl sends nothing
 itself). The same action stands in for **Connect a data source** and **New
 scan** on the Data page of a project that has neither yet.

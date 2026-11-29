@@ -63,6 +63,7 @@ describe('ScanBackfillOffer', () => {
         scanConfig={scan}
         jobs={[job('completed', { query_rows_scanned: 1200 })]}
         isOwner
+        isDemo={false}
         onReplay={onReplay}
       />,
     )
@@ -75,7 +76,13 @@ describe('ScanBackfillOffer', () => {
 
   it('gives anyone else copyable instructions for the owner instead', () => {
     render(
-      <ScanBackfillOffer scanConfig={scan} jobs={[job('completed')]} isOwner={false} onReplay={() => {}} />,
+      <ScanBackfillOffer
+        scanConfig={scan}
+        jobs={[job('completed')]}
+        isOwner={false}
+        isDemo={false}
+        onReplay={() => {}}
+      />,
     )
     expect(screen.queryByRole('button', { name: /Replay the last/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
@@ -87,8 +94,15 @@ describe('ScanBackfillOffer', () => {
     expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument()
   })
 
+  it('does not offer on a demo project, whose history is already filled in', () => {
+    render(
+      <ScanBackfillOffer scanConfig={scan} jobs={[job('completed')]} isOwner isDemo onReplay={() => {}} />,
+    )
+    expect(screen.queryByText('Fill in the last 30 days?')).not.toBeInTheDocument()
+  })
+
   it('stays dismissed once dismissed', () => {
-    const props = { scanConfig: scan, jobs: [job('completed')], isOwner: true, onReplay: () => {} }
+    const props = { scanConfig: scan, jobs: [job('completed')], isOwner: true, isDemo: false, onReplay: () => {} }
     const { unmount } = render(<ScanBackfillOffer {...props} />)
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText('Fill in the last 30 days?')).not.toBeInTheDocument()
