@@ -78,6 +78,19 @@ async def update_my_notification_prefs(
     return await notification_service.update_prefs(session, user, data)
 
 
+@router.get("/projects/{slug}/subscriptions", response_model=list[SubscriptionState])
+async def list_my_subscriptions(
+    session: SessionDep,
+    user: CurrentUserDep,
+    slug: str,
+    entity_type: SubscriptionEntityTypeLiteral | None = None,
+) -> list[SubscriptionState]:
+    """What the caller watches in this project (muted ones left out)."""
+    return await subscription_service.list_watching(
+        session, slug, user_id=user.id, entity_type=entity_type
+    )
+
+
 @router.get(_SUBSCRIPTION_PATH, response_model=SubscriptionState)
 async def get_my_subscription(
     session: SessionDep,

@@ -378,6 +378,30 @@ def _state(entity_type: str, entity_id: uuid.UUID, row: Subscription | None) -> 
     )
 
 
+async def list_watching(
+    session: AsyncSession,
+    slug: str,
+    *,
+    user_id: uuid.UUID,
+    entity_type: str | None = None,
+) -> list[SubscriptionState]:
+    """What this person watches in the project, muted rows left out.
+
+    One query for a page that shows "what I follow" (Home's own block), so it
+    does not ask about each event or event type one by one.
+    """
+    project_id = await resolve_project_id(session, slug)
+    query = select(Subscription).where(
+        Subscription.project_id == project_id,
+        Subscription.user_id == user_id,
+        Subscription.muted.is_(False),
+    )
+    if entity_type is not None:
+        query = query.where(Subscription.entity_type == entity_type)
+    rows = (await session.execute(query.order_by(Subscription.created_at))).scalars().all()
+    return [_state(row.entity_type, row.entity_id, row) for row in rows]
+
+
 async def get_state(
     session: AsyncSession,
     slug: str,

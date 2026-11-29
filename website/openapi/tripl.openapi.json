@@ -10017,6 +10017,42 @@
             "description": "Property id or name: only events whose property list carries it."
           },
           {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`me` or a user id: only events with this owner.",
+              "title": "Owner"
+            },
+            "description": "`me` or a user id: only events with this owner."
+          },
+          {
+            "name": "watched",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "True: only events you watch. False: only those you do not.",
+              "title": "Watched"
+            },
+            "description": "True: only events you watch. False: only those you do not."
+          },
+          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -34446,6 +34482,100 @@
             "ApiKey": []
           }
         ]
+      }
+    },
+    "/api/v1/projects/{slug}/subscriptions": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List My Subscriptions",
+        "description": "What the caller watches in this project (muted ones left out).",
+        "operationId": "list_my_subscriptions_api_v1_projects__slug__subscriptions_get",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "event",
+                    "event_type",
+                    "metric",
+                    "branch"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubscriptionState"
+                  },
+                  "title": "Response List My Subscriptions Api V1 Projects  Slug  Subscriptions Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or API key, or the API key is invalid, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but this account or API key may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/projects/{slug}/subscriptions/{entity_type}/{entity_id}": {

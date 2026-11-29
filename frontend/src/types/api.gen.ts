@@ -5539,6 +5539,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Subscriptions
+         * @description What the caller watches in this project (muted ones left out).
+         */
+        get: operations["list_my_subscriptions_api_v1_projects__slug__subscriptions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/subscriptions/{entity_type}/{entity_id}": {
         parameters: {
             query?: never;
@@ -30775,6 +30795,10 @@ export interface operations {
                 meta_value?: string | null;
                 /** @description Property id or name: only events whose property list carries it. */
                 property?: string | null;
+                /** @description `me` or a user id: only events with this owner. */
+                owner?: string | null;
+                /** @description True: only events you watch. False: only those you do not. */
+                watched?: boolean | null;
                 /** @description How many items to skip, for paging. */
                 offset?: number;
                 limit?: number;
@@ -40038,6 +40062,57 @@ export interface operations {
             };
             /** @description No such project (or the caller is not a member of it), or no such object in it. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_subscriptions_api_v1_projects__slug__subscriptions_get: {
+        parameters: {
+            query?: {
+                entity_type?: ("event" | "event_type" | "metric" | "branch") | null;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionState"][];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
