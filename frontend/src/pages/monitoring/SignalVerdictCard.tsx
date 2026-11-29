@@ -33,6 +33,8 @@ import {
   useSignalTriage,
 } from '@/pages/anomalies/signalTriage'
 import { OwnersNotify } from '@/pages/alerting/OwnersNotify'
+import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
+import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 
 /** What saving each verdict does to the incident of a routed signal. */
 const INCIDENT_EFFECT: Record<SignalVerdictKind, string> = {
@@ -76,6 +78,7 @@ export function SignalVerdictCard({
   const reasonHintId = useId()
   const unchangedHintId = useId()
   const triage = useSignalTriage(slug)
+  const { notifyStepCompleted } = useDemoScenarioActions()
   const { confirm, dialog } = useConfirm()
   const verdict = signal.verdict ?? null
   const [choice, setChoice] = useState<SignalVerdictKind | null>(verdict?.verdict ?? null)
@@ -104,12 +107,16 @@ export function SignalVerdictCard({
 
   const save = () => {
     if (!choice || !ready) return
-    triage.run(signal, {
-      kind: 'verdict',
-      verdict: choice,
-      expectedReason: choice === 'expected' && reason !== '' ? reason : null,
-      note: note.trim() || null,
-    })
+    triage.run(
+      signal,
+      {
+        kind: 'verdict',
+        verdict: choice,
+        expectedReason: choice === 'expected' && reason !== '' ? reason : null,
+        note: note.trim() || null,
+      },
+      () => notifyStepCompleted('find-what-broke/give-verdict'),
+    )
   }
 
   const clearVerdict = async () => {
@@ -180,6 +187,7 @@ export function SignalVerdictCard({
 
       {editable && (
         <div className="mt-3 grid gap-3 border-t pt-3">
+          <ScenarioCoachMark step="find-what-broke/give-verdict">
           <div role="group" aria-label="Verdict" className="flex flex-wrap gap-2">
             {VERDICT_OPTIONS.map((option) => (
               <Button
@@ -194,6 +202,7 @@ export function SignalVerdictCard({
               </Button>
             ))}
           </div>
+          </ScenarioCoachMark>
           {choice && (
             <>
               {hint && <p className="text-body-sm text-fg-tertiary">{hint}</p>}

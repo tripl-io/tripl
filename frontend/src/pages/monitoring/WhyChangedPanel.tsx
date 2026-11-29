@@ -10,6 +10,8 @@ import {
   formatSignedCount,
 } from '@/lib/signalAttribution'
 import { signalDirectionColor } from '@/lib/statusLexicon'
+import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
+import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import type { MonitoringSignal, SignalAttribution, SignalAttributionColumn } from '@/types'
 
 /** Where a value's link goes; null leaves the value as plain text. */
@@ -116,12 +118,15 @@ function AttributionBody({
       ) : null}
       {columns.length > 0 && (
         <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {columns.map(column => (
+          {columns.map((column, index) => (
             <AttributionColumn
               key={column.column}
               column={column}
               delta={attribution.delta}
               valueHref={valueHref}
+              // The demo's "see the slice" step rings the top value of the
+              // column that explains the most: the slice to look at.
+              coachTopValue={index === 0}
             />
           ))}
         </div>
@@ -139,12 +144,15 @@ function AttributionColumn({
   column,
   delta,
   valueHref,
+  coachTopValue = false,
 }: {
   column: SignalAttributionColumn
   delta: number
   valueHref?: AttributionValueHref
+  coachTopValue?: boolean
 }) {
   const headingId = useId()
+  const { notifyStepCompleted } = useDemoScenarioActions()
   const scale = columnScale(column, delta)
   const remainder = columnRemainder(column, delta)
   return (
@@ -158,7 +166,7 @@ function AttributionColumn({
         </span>
       </div>
       <ul aria-labelledby={headingId} className="mt-1.5 grid gap-1">
-        {(column.values ?? []).map(value => {
+        {(column.values ?? []).map((value, index) => {
           const href = valueHref?.(column.column, value.value) ?? null
           const label = attributionValueLabel(value.value)
           const comparison = `actual ${formatNumber(Math.round(value.actual))} vs expected ${formatNumber(Math.round(value.expected))}`
@@ -173,6 +181,8 @@ function AttributionColumn({
               color={signalDirectionColor(value.delta < 0 ? 'drop' : 'spike')}
               title={`${column.column} = ${label}: ${comparison}`}
               srDetail={comparison}
+              coach={coachTopValue && index === 0}
+              onOpen={() => notifyStepCompleted('find-what-broke/see-slice')}
             />
           )
         })}
@@ -206,6 +216,8 @@ function BarRow({
   title,
   srDetail,
   muted = false,
+  coach = false,
+  onOpen,
 }: {
   label: string
   href: string | null
@@ -217,6 +229,9 @@ function BarRow({
   /** Read to screen readers after the signed count, e.g. "actual 1,880 vs expected 5,000". */
   srDetail?: string
   muted?: boolean
+  /** Ring this value's link for the demo's "see the slice" step. */
+  coach?: boolean
+  onOpen?: () => void
 }) {
   const width = scale > 0 ? (Math.abs(delta) / scale) * 50 : 0
   const negative = delta < 0
@@ -224,9 +239,11 @@ function BarRow({
     <li className="grid grid-cols-[minmax(0,7rem)_minmax(3rem,1fr)_auto] items-center gap-2 text-body-sm" title={title}>
       <span className={`truncate ${muted ? 'text-fg-tertiary' : 'text-fg-secondary'}`}>
         {href ? (
-          <Link to={href} aria-label={linkLabel}>
-            {label}
-          </Link>
+          <ScenarioCoachMark step="find-what-broke/see-slice" when={coach}>
+            <Link to={href} aria-label={linkLabel} onClick={onOpen}>
+              {label}
+            </Link>
+          </ScenarioCoachMark>
         ) : (
           label
         )}

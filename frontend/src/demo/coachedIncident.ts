@@ -61,3 +61,32 @@ export function pickCoachedIncident(
   }
   return best
 }
+
+/**
+ * The share of a signal's change one slice must carry to count as its culprit.
+ * The demo warehouse spreads a drop, an error burst or a type dip over every
+ * platform in proportion (the largest, ios, carries 45 %), while a spike puts
+ * 85 % of its extra rows on ios and a web campaign all of them on web: only
+ * those two kinds name a slice, and this line separates them.
+ */
+export const CULPRIT_SHARE = 0.6
+
+/** True when one breakdown value carries most of the signal's change. */
+export function hasCulpritSlice(signal: MonitoringSignal): boolean {
+  const attribution = signal.attribution
+  if (!attribution || attribution.delta === 0) return false
+  return (attribution.columns ?? []).some(column =>
+    (column.values ?? []).some(value => value.delta / attribution.delta >= CULPRIT_SHARE),
+  )
+}
+
+/**
+ * The incident "Find what broke" opens: the newest open one whose change one
+ * slice explains, so the next step has a slice to show. Undefined when no
+ * open incident has one (then the step falls back to the newest incident).
+ */
+export function pickCulpritIncident(
+  signals: readonly MonitoringSignal[],
+): MonitoringSignal | undefined {
+  return pickCoachedIncident(signals.filter(hasCulpritSlice))
+}

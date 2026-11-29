@@ -599,6 +599,9 @@ export const SCENARIO_SEEDED = {
   schemaDriftFieldName: 'currency',
   schemaDriftType: 'enum_violation',
   firingRuleName: 'Spike & drift watch (demo)',
+  /** An event the demo user does not watch yet (the seeder watches only a
+   *  few purchase-side ones for them), so Watch is there to press. */
+  foundEventName: 'Recipe Saved',
 } as const
 
 /**
@@ -654,7 +657,7 @@ export function buildChapterSteps(
         {
           id: 'added-to-project/find-event',
           title: 'Find an event',
-          instruction: `Find an event you know by name, say ${SCENARIO_SEEDED.schemaDriftEventName}: its page shows when it last arrived, its volume and its owner.`,
+          instruction: `Find an event you know by name, say ${SCENARIO_SEEDED.foundEventName}: its page shows when it last arrived, its volume and its owner.`,
           cue: 'Press Ctrl K (⌘K on a Mac), type the name and pick the event.',
           to: `${base}/overview`,
           ctaLabel: 'Open Home',
@@ -671,8 +674,7 @@ export function buildChapterSteps(
         {
           id: 'added-to-project/watch',
           title: 'Press Watch',
-          instruction:
-            "Press Watch on an event you work with. The channel is for everyone; Watch sends that event's signals and comments to you alone.",
+          instruction: `Press Watch on ${SCENARIO_SEEDED.foundEventName}. The channel is for everyone; Watch sends that event's signals and comments to you alone.`,
           cue: 'Click Watch in the event header.',
           to: eventPath ?? `${base}/events`,
           ctaLabel: eventPath ? 'Open the event' : 'Open Events',
