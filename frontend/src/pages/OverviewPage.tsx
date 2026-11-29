@@ -171,7 +171,7 @@ export default function OverviewPage() {
   // Match the AnomaliesPage default "Significant" view so the "Open signals"
   // headline, the sidebar badge (monitoring_signal_count) and the Anomalies page
   // all report the same count. Sorted biggest-effect-first so
-  // the capped panel previews the top anomalies.
+  // the "Changed sharply" bucket previews the top anomalies.
   const signals = selectSignificantSignals(signalsQuery.data)
   const activity = activityQuery.data ?? []
   // Scope the Source-health rail to this project: workspace-global sources
@@ -183,7 +183,7 @@ export default function OverviewPage() {
     ? allSources.filter((s) => s.project_id == null || s.project_id === projectId)
     : allSources
 
-  // "Open signals" comes from the SAME array the panel below renders —
+  // "Open signals" comes from the SAME array the "Changed sharply" bucket renders —
   // now the significant, all-scope signals — so the headline equals the sidebar
   // badge (monitoring_signal_count) and the Anomalies page.
   const signalCount = signals.length
