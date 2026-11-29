@@ -104,6 +104,8 @@ describe('QuickAlertsCard', () => {
     renderCard(false)
 
     expect(screen.queryByRole('button', { name: 'Create alerts' })).not.toBeInTheDocument()
+    // The guided setup's viewer notice explains the role; the card does not repeat it.
+    expect(screen.queryByText(/needs the editor or owner role/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
     expect((screen.getByRole('textbox', { name: 'Instructions for the owner' }) as HTMLTextAreaElement).value).toContain(
       'Where should alerts go?',

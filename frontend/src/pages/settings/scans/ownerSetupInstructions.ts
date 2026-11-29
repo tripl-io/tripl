@@ -12,7 +12,7 @@ export function ownerConnectSourceInstructions(pageUrl: string): string {
     '2. Click "Connect a data source" and add the warehouse connection. A read-only user is enough.',
     '3. Click "New scan", pick the source and the events table, and check the preview.',
     '',
-    'tripl then checks the events in our tracking plan against what actually lands in the warehouse.',
+    "tripl checks our team's tracking plan against the events that arrive in the warehouse and posts to our channel when something breaks.",
   ].join('\n')
 }
 
@@ -25,6 +25,6 @@ export function ownerFirstScanInstructions(pageUrl: string): string {
     '2. Click "New scan", pick the source and the events table.',
     '3. Click "Load preview", check what it would create, and create the scan.',
     '',
-    'tripl then checks the events in our tracking plan against what actually lands in the warehouse.',
+    "tripl checks our team's tracking plan against the events that arrive in the warehouse and posts to our channel when something breaks.",
   ].join('\n')
 }

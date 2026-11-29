@@ -166,15 +166,11 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
           </div>
         </form>
       ) : (
-        <div className="grid gap-2">
-          <p className="m-0 text-body-sm text-fg-secondary">
-            Creating a destination needs the editor or owner role.
-          </p>
-          <div>
-            <OwnerInstructionsButton
-              instructions={quickAlertsOwnerInstructions(`${window.location.origin}${window.location.pathname}`)}
-            />
-          </div>
+        // The guided setup above already says why a viewer cannot create one.
+        <div>
+          <OwnerInstructionsButton
+            instructions={quickAlertsOwnerInstructions(`${window.location.origin}${window.location.pathname}`)}
+          />
         </div>
       )}
     </section>

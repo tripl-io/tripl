@@ -25,7 +25,7 @@ import { ScanCausalNote } from './scans/ScanCausalNote'
 import { ScanConfigurationTab } from './scans/ScanConfigForm'
 import { ReplayDialog } from './scans/ReplayDialog'
 import { ScanBackfillOffer } from './scans/ScanBackfillOffer'
-import { BACKFILL_DAYS } from './scans/scanBackfill'
+import { BACKFILL_DAYS, JOBS_PAGE_SIZE } from './scans/scanBackfill'
 import { ScanBadges } from './scans/ScanConfigRow'
 import { INTERVAL_LABEL, SCAN_STATUS_LABEL, STATUS_META } from './scans/scanLayoutConstants'
 import { deriveScanRunInfo } from './scans/scanUtils'
@@ -104,7 +104,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
   })
   const { data: jobs = [] } = useQuery({
     queryKey: scanJobsKey(slug, scanConfigId),
-    queryFn: () => scansApi.listJobs(slug, scanConfigId),
+    queryFn: () => scansApi.listJobs(slug, scanConfigId, { limit: JOBS_PAGE_SIZE }),
     refetchInterval: jobsRefetchInterval,
     enabled: !!sc,
   })

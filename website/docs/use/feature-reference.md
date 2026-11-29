@@ -3040,13 +3040,15 @@ interval still filling is refused when you submit it, with a message naming the
 latest end that would be accepted, instead of being accepted and turning into a
 failed run minutes later.
 
-**Filling in the last 30 days.** After a monitoring scan's first completed read,
-its page offers **Fill in the last 30 days?**, so charts and baselines do not
-start empty. **Replay the last 30 days…** opens the same replay dialog with the
-period starting 30 days back. tripl has no cost estimate for a replay, so the
-offer quotes how many rows the first read went through instead. The offer goes
-away once any replay has run, once something is queued or running, or when you
-dismiss it. Replaying is for owners: anyone else gets **Send instructions to the
+**Filling in the last 30 days.** A scan's first scheduled read already goes back
+30 intervals: 30 days on a daily scan, but only 30 hours on an hourly one. So
+after the first completed read of a new 15-minute, hourly or 6-hour scan, its
+page offers **Fill in the last 30 days?**. **Replay the last 30 days…** opens
+the same replay dialog with the period starting 30 days back. tripl has no cost
+estimate for a replay, so the offer quotes how many rows the first read went
+through instead. The offer goes away once a replay has run, once something is
+queued or running, once the scan has 50 jobs, or when you dismiss it (in that
+browser). Replaying is for owners: anyone else gets **Send instructions to the
 owner**, which opens the steps as text to copy and send (tripl sends nothing
 itself). The same action stands in for **Connect a data source** and **New
 scan** on the Data page of a project that has neither yet.

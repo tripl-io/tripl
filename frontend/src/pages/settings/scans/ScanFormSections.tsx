@@ -354,6 +354,7 @@ export function ScanEssentialsSection({
       {!sourceLocked && !readOnly && (
         <ScanTablePicker
           tables={schemaData?.tables}
+          dialect={selectedSource?.db_type}
           baseQuery={state.baseQuery}
           onBaseQueryChange={setBaseQuery}
         />

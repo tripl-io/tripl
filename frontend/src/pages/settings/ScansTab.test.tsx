@@ -1036,6 +1036,8 @@ describe('ScansTab — data layer and feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
     const text = (screen.getByRole('textbox', { name: 'Instructions for the owner' }) as HTMLTextAreaElement).value
     expect(text).toContain('Could you create the first scan in tripl?')
+    // The one "why" sentence, not a second wording of it.
+    expect(text).toContain("tracking plan against the events that arrive in the warehouse")
     expect(text).toContain('"New scan"')
   })
 

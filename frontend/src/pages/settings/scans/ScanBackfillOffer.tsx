@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { OwnerInstructionsButton } from '@/components/OwnerInstructionsButton'
 import { formatNumber } from '@/lib/format'
 import type { ScanConfig, ScanJob } from '@/types'
-import { BACKFILL_DAYS, firstReadForBackfill, ownerBackfillInstructions } from './scanBackfill'
+import { BACKFILL_DAYS, firstReadForBackfill, firstReadReach, ownerBackfillInstructions } from './scanBackfill'
 
 const dismissKey = (scanId: string) => `tripl.backfillOfferDismissed.${scanId}`
 
@@ -25,9 +25,9 @@ function writeDismissed(scanId: string) {
 }
 
 /**
- * After the first successful read, offer to fill in the last 30 days through
- * the existing replay, so charts and baselines do not start empty. Replay has
- * no cost estimate, so the offer quotes what the first read actually read.
+ * After a new scan's first successful read, offer to fill in the last 30 days
+ * through the existing replay when that read reached back less than that.
+ * Replay has no cost estimate, so the offer quotes what the first read read.
  */
 export function ScanBackfillOffer({
   scanConfig,
@@ -59,8 +59,8 @@ export function ScanBackfillOffer({
           Fill in the last {BACKFILL_DAYS} days?
         </h2>
         <p className="m-0 text-body-sm text-fg-secondary">
-          The first read worked. Charts and baselines start from today unless you replay the last {BACKFILL_DAYS}{' '}
-          days from the warehouse.
+          The first read worked and went back {firstReadReach(scanConfig)}. Replay the last {BACKFILL_DAYS} days
+          to give charts and baselines a longer history.
         </p>
         <p className="m-0 text-body-sm text-fg-secondary">
           tripl has no cost estimate for a replay.{' '}

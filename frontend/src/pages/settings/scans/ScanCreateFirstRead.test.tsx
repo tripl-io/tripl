@@ -62,9 +62,26 @@ afterEach(() => {
 
 describe('pickedTable', () => {
   it('reads the table back from the query picking it wrote', () => {
-    expect(pickedTable(tableBaseQuery('sandbox.clicks'))).toBe('sandbox.clicks')
-    expect(pickedTable('')).toBe('')
-    expect(pickedTable('SELECT a FROM events WHERE x = 1')).toBeNull()
+    const tables = ['sandbox.clicks', 'analytics.My-Events']
+    expect(pickedTable(tableBaseQuery('sandbox.clicks'), tables)).toBe('sandbox.clicks')
+    expect(pickedTable(tableBaseQuery('analytics.My-Events', 'postgres'), tables, 'postgres')).toBe(
+      'analytics.My-Events',
+    )
+    expect(pickedTable('', tables)).toBe('')
+    expect(pickedTable('SELECT a FROM events WHERE x = 1', tables)).toBeNull()
+  })
+})
+
+describe('tableBaseQuery', () => {
+  it('leaves plain names as they are', () => {
+    expect(tableBaseQuery('sandbox.clicks', 'postgres')).toBe('SELECT * FROM sandbox.clicks')
+    expect(tableBaseQuery('ANALYTICS.EVENTS', 'snowflake')).toBe('SELECT * FROM ANALYTICS.EVENTS')
+  })
+
+  it("quotes a part the warehouse would not read as written, in the dialect's quotes", () => {
+    expect(tableBaseQuery('analytics.My-Events', 'postgres')).toBe('SELECT * FROM analytics."My-Events"')
+    expect(tableBaseQuery('Analytics.Events', 'snowflake')).toBe('SELECT * FROM "Analytics"."Events"')
+    expect(tableBaseQuery('my-project.events', 'bigquery')).toBe('SELECT * FROM `my-project`.events')
   })
 })
 

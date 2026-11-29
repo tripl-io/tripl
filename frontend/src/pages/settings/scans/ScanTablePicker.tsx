@@ -1,4 +1,5 @@
 import { Field, NativeSelect } from '@/components/settings/kit'
+import type { DataSource } from '@/types'
 import { pickedTable, tableBaseQuery } from './scanTableQuery'
 
 /**
@@ -9,15 +10,18 @@ import { pickedTable, tableBaseQuery } from './scanTableQuery'
  */
 export function ScanTablePicker({
   tables,
+  dialect,
   baseQuery,
   onBaseQueryChange,
 }: {
   tables: readonly { name: string }[] | undefined
+  dialect?: DataSource['db_type']
   baseQuery: string
   onBaseQueryChange: (query: string) => void
 }) {
-  const current = pickedTable(baseQuery)
-  if (!tables?.length || current === null) return null
+  const names = tables?.map(table => table.name) ?? []
+  const current = pickedTable(baseQuery, names, dialect)
+  if (!names.length || current === null) return null
   return (
     <Field
       label="Table"
@@ -27,11 +31,11 @@ export function ScanTablePicker({
       <NativeSelect
         id="scan-table"
         width="fill"
-        value={tables.some(table => table.name === current) ? current : ''}
-        onChange={value => onBaseQueryChange(value ? tableBaseQuery(value) : '')}
+        value={current}
+        onChange={value => onBaseQueryChange(value ? tableBaseQuery(value, dialect) : '')}
         options={[
           { value: '', label: 'Select…' },
-          ...tables.map(table => ({ value: table.name, label: table.name })),
+          ...names.map(name => ({ value: name, label: name })),
         ]}
       />
     </Field>
