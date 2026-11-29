@@ -4,6 +4,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { PRODUCT_STORY, WELCOME_PILLARS } from '@/components/workspace-welcome-pillars'
 import { DEMO_PROVISION_ESTIMATE } from '@/demo/provisioningPhases'
 import { CONCEPTS_DOCS_URL } from '@/lib/docsSite'
+import { joinNames } from '@/lib/projectContacts'
 import { ExternalLink, Plus, Sparkles, Users } from 'lucide-react'
 
 interface WorkspaceWelcomeProps {
@@ -13,30 +14,33 @@ interface WorkspaceWelcomeProps {
    * none. Their list can be empty while the team's projects exist.
    */
   memberSeesOnlyAddedProjects: boolean
-  /** The organization's owners and admins by name; empty names the role instead. */
-  adminNames?: readonly string[]
+  /**
+   * Who can add the member to a project: the organization's owners and
+   * admins, by name. Undefined (not loaded, or empty) says "an organization
+   * owner or admin" instead.
+   */
+  ownerNames?: readonly string[]
   isProvisioningDemo: boolean
   onGenerateDemo: () => void
   /** Absent where blank projects are not offered (a public demo). */
   onCreateProject?: () => void
 }
 
-/** "Ann Lee or Bo Chen (organization owner or admin)", or the role alone. */
-function whoToAsk(names: readonly string[]): string {
-  if (names.length === 0) return 'an organization owner or admin'
-  const listed =
-    names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
-  return `${listed} (organization owner or admin)`
-}
-
 /**
  * Post-registration welcome hero for the empty workspace:
  * explains what tripl is and offers the two ways in — a generated demo or an
  * empty project. Replaces the all-zero stat band until the first project exists.
+ *
+ * A member who sees only the projects they were added to reads it differently:
+ * they were usually told "from now on you use this" and expect the team's
+ * project, not a blank instance. For them the access note comes first, naming
+ * who to ask, and the demo and a project of their own drop to two links under
+ * it, so the first thing on the screen is not an invitation to make a second
+ * copy of a project that already exists.
  */
 export function WorkspaceWelcome({
   memberSeesOnlyAddedProjects,
-  adminNames = [],
+  ownerNames,
   isProvisioningDemo,
   onGenerateDemo,
   onCreateProject,
@@ -46,20 +50,13 @@ export function WorkspaceWelcome({
   // and the cards' text sat flush against each other.
   return (
     <section className="flex flex-col gap-10 py-6">
-      {/* An empty list is not an empty organization for a member: the team's
-          projects stay out of it until someone adds them. Said FIRST, above the
-          pitch: the teammate who just joined did not come to evaluate tripl,
-          and reading a fresh instance they make a second copy of a project
-          that already exists. Named people, where known, are who to ask. */}
       {memberSeesOnlyAddedProjects && (
-        <div className="mx-auto flex max-w-2xl items-start gap-2.5 rounded-card border px-4 py-3 text-body-sm bg-surface border-border text-fg-secondary">
-          <Users className="mt-0.5 h-4 w-4 shrink-0 text-fg-tertiary" aria-hidden="true" />
-          <p className="m-0">
-            You see a project here once you are added to it. If your team already has projects,
-            ask {whoToAsk(adminNames)} to add you under Settings › Project › Access, or start one
-            of your own below.
-          </p>
-        </div>
+        <MemberAccessNote
+          ownerNames={ownerNames}
+          isProvisioningDemo={isProvisioningDemo}
+          onGenerateDemo={onGenerateDemo}
+          onCreateProject={onCreateProject}
+        />
       )}
 
       <div className="mx-auto flex max-w-2xl flex-col items-center gap-4 text-center">
@@ -81,6 +78,7 @@ export function WorkspaceWelcome({
         </p>
       </div>
 
+      {!memberSeesOnlyAddedProjects && (
       <div className="mx-auto flex max-w-2xl flex-col justify-center gap-x-10 gap-y-5 sm:flex-row sm:items-start">
         <div className="flex flex-col gap-2 sm:items-center sm:text-center">
           {/* Empty-state CTAs take the large control size. */}
@@ -105,7 +103,12 @@ export function WorkspaceWelcome({
           </div>
         )}
       </div>
+      )}
 
+      {/* The pillars and the schedule are for whoever sets tripl up. A member
+          who never chose the tool gets the note above and the hero only. */}
+      {!memberSeesOnlyAddedProjects && (
+      <>
       <div className="grid gap-4 lg:grid-cols-3">
         {WELCOME_PILLARS.map((pillar) => (
           <Card key={pillar.id}>
@@ -139,8 +142,8 @@ export function WorkspaceWelcome({
         {/* Not "the loop your real project runs": on this screen the reader
             has no project yet. */}
         <span>
-          What a project does on a schedule: scan the warehouse → collect metrics → watch the
-          charts.
+          What a project does on a schedule: scan the warehouse → learn each event&apos;s normal
+          volume → alert when it breaks.
         </span>
         <a
           href={CONCEPTS_DOCS_URL}
@@ -155,6 +158,60 @@ export function WorkspaceWelcome({
           <ExternalLink className="h-3 w-3" aria-hidden="true" />
         </a>
       </div>
+      </>
+      )}
     </section>
+  )
+}
+
+/**
+ * The member's first block: why the list is empty and who to ask, then the
+ * demo and a project of their own as plain links. An empty list is not an
+ * empty organization for a member: the team's projects stay out of it until
+ * someone adds them.
+ */
+function MemberAccessNote({
+  ownerNames,
+  isProvisioningDemo,
+  onGenerateDemo,
+  onCreateProject,
+}: Pick<WorkspaceWelcomeProps, 'ownerNames' | 'isProvisioningDemo' | 'onGenerateDemo' | 'onCreateProject'>) {
+  const names = ownerNames ? joinNames(ownerNames, 3, 'or') : ''
+  const linkClass =
+    'inline-flex items-center gap-1 font-medium text-accent hover:underline disabled:cursor-default disabled:no-underline disabled:opacity-60'
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-card border px-4 py-4 bg-surface border-border">
+      <div className="flex items-start gap-2.5">
+        <Users className="mt-0.5 h-4 w-4 shrink-0 text-fg-tertiary" aria-hidden="true" />
+        <div className="flex flex-col gap-1">
+          <h2 className="m-0 text-heading font-semibold">
+            You see a project here once you are added to it
+          </h2>
+          <p className="m-0 text-body-sm text-fg-secondary">
+            If your team already has projects, ask{' '}
+            {/* The organization's owners and admins, the people who can. */}
+            {names ? (
+              <strong className="font-medium text-foreground">{names}</strong>
+            ) : (
+              'an organization owner or admin'
+            )}{' '}
+            to add you under Settings › Project › Access.
+          </p>
+        </div>
+      </div>
+      <p className="m-0 flex flex-wrap items-center gap-x-4 gap-y-1 pl-[26px] text-body-sm text-fg-tertiary">
+        <span>Meanwhile:</span>
+        <button type="button" onClick={onGenerateDemo} disabled={isProvisioningDemo} className={linkClass}>
+          <Sparkles className="size-3.5" aria-hidden="true" />
+          {isProvisioningDemo ? 'Generating…' : 'Try a demo project'}
+        </button>
+        {onCreateProject && (
+          <button type="button" onClick={onCreateProject} className={linkClass}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Start a project of your own
+          </button>
+        )}
+      </p>
+    </div>
   )
 }

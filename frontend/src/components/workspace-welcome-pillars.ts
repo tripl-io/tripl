@@ -44,18 +44,17 @@ export const WELCOME_PILLARS: ReadonlyArray<{
     eyebrow: PRODUCT_PILLARS.plan.label,
     title: 'Design what should be tracked',
     description:
-      'A searchable catalog of every event, its fields, and typed properties. Changes happen on branches that are reviewed and merged like pull requests, so the live plan is never broken by accident.',
+      'A searchable tracking plan of every event, its fields, and typed properties. Changes happen on branches that are reviewed and merged like pull requests, so the live plan is never broken by accident.',
   },
   {
     id: 'observe',
     icon: PRODUCT_PILLARS.observe.icon,
     eyebrow: PRODUCT_PILLARS.observe.label,
     title: 'Watch the real data',
-    // Not "Nothing to configure": signals need a monitoring scan that records
-    // metric points, and notifications need a monitor — the Concepts glossary
-    // says so, and this card has to agree with it.
+    // Not "Nothing to configure": signals need a Catalog + monitoring scan,
+    // and notifications need an alert rule. Metrics are not part of the pitch.
     description:
-      "Scans read your warehouse, and once a monitoring scan records metrics, anomaly detection learns each event's normal rhythm — flagging spikes, drops, and schema drift. Alert rules decide who hears about it.",
+      "Scans read your warehouse, and a monitoring scan learns each event's normal rhythm — flagging spikes, drops, and schema drift. Alert rules decide who hears about it.",
   },
   {
     id: 'govern',
@@ -63,6 +62,6 @@ export const WELCOME_PILLARS: ReadonlyArray<{
     eyebrow: PRODUCT_PILLARS.govern.label,
     title: 'Stay in control',
     description:
-      'Reconciliation shows what is documented-but-dead and what arrives undocumented. Coverage, an audit log, roles, and scoped API keys keep the plan honest.',
+      'Reconciliation shows the missing events (in the plan, no longer arriving) and the undocumented ones (arriving, not in the plan). Coverage, an audit log, roles, and scoped API keys keep the plan honest.',
   },
 ]

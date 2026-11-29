@@ -131,7 +131,7 @@ function tourStepSpecs(base: string): [TourStepSpec, ...TourStepSpec[]] {
     {
       id: 'events',
       navId: 'events',
-      blurb: 'The catalog of events you track and their implementation status.',
+      blurb: 'The tracking plan: the events you track and their implementation status.',
       to: `${base}/events`,
     },
     {

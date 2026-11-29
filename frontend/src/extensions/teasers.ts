@@ -60,7 +60,7 @@ export const ENTERPRISE_TEASERS: readonly EnterpriseTeaser[] = [
       keywords: ['dashboard', 'overview', 'incidents', 'failing scans', 'monitors', 'drift', 'coverage', 'trend'],
     }),
     summary:
-      "Every project of the organization in one sortable table: failing scans, firing monitors, open incidents and property drifts, plan coverage, and each project's failed scan runs over the last 7 days, with the organization's totals.",
+      "Every project of the organization in one sortable table: failing scans, firing alert rules, open incidents and property drifts, plan coverage, and each project's failed scan runs over the last 7 days, with the organization's totals.",
   },
   {
     group: 'Organization',

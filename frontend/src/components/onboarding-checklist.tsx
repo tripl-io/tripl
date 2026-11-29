@@ -18,8 +18,8 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 /**
  * Guided first-run checklist. A newcomer lands on the Overview with no
- * "start here"; this surfaces the core loop as up to five concrete steps, in
- * the order of the fastest path: connect, scan, review, metric, alert (
+ * "start here"; this surfaces the core loop as four concrete steps, in
+ * the order of the fastest path: connect, scan, review, alert (
  * the steps themselves live in onboarding-steps.ts). Each step's done-state is
  * derived from REAL project state (the cheap project summary + the
  * data-sources count already loaded by the Overview), so steps tick off automatically as the user makes progress —
@@ -50,9 +50,8 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 // Steps a mature owner can legitimately leave undone forever. Alerting is opt-in:
 // a high-coverage project that never wires up a destination should not be nagged
-// by a checklist that, by design, can never reach 5 of 5. A key
-// metric is the same for a project that predates the metric step.
-const OPTIONAL_STEP_IDS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepId>(['alert', 'metric'])
+// by a checklist that, by design, can never reach 4 of 4.
+const OPTIONAL_STEP_IDS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepId>(['alert'])
 
 // Reconciliation coverage (implemented ÷ active planned events) at/above this
 // ratio marks a project as genuinely established rather than mid-onboarding.
@@ -68,16 +67,10 @@ interface OnboardingChecklistProps {
   /** Number of connected data sources (the Overview already lists these). */
   sourceCount: number
   /**
-   * Number of metrics in the project, for the "Define a key metric" step. The
-   * project summary does not carry it yet; with neither this nor a summary
-   * count the step is left out rather than shown un-tickable.
-   */
-  metricCount?: number
-  /**
    * Demo projects own their own onboarding (DemoWelcomePanel + coach), and a
    * demo's only source is synthetic — excluded from `sourceCount` — so the
    * "Connect a data source" step could never complete and the checklist would
-   * be stuck at "4 of 5" forever. Hide the checklist entirely for demos.
+   * be stuck at "3 of 4" forever. Hide the checklist entirely for demos.
    */
   isDemo?: boolean
 }
@@ -93,7 +86,6 @@ export function OnboardingChecklist({
   projectId,
   summary,
   sourceCount,
-  metricCount,
   isDemo,
 }: OnboardingChecklistProps) {
   const { user } = useAuth()
@@ -108,7 +100,7 @@ export function OnboardingChecklist({
 
   // Demo projects have their own onboarding (DemoWelcomePanel + coach). Their
   // only source is synthetic, so "Connect a data source" can never complete and
-  // the checklist would be stuck at "4 of 5" forever — hide it.
+  // the checklist would be stuck at "3 of 4" forever — hide it.
   if (isDemo) return null
 
   // Not loaded yet — render nothing rather than a checklist full of false
@@ -124,7 +116,7 @@ export function OnboardingChecklist({
   if (!canWriteHere) return null
 
   const isOwner = isOwnerRole(user?.role)
-  const steps = buildOnboardingSteps(slug, summary, sourceCount, metricCount)
+  const steps = buildOnboardingSteps(slug, summary, sourceCount)
   // Owner-only steps don't count toward a non-owner's progress: an editor can't
   // action them, so counting them would leave the checklist permanently short of
   // "done" with no way forward. They stay in `steps` (still shown,
@@ -138,7 +130,7 @@ export function OnboardingChecklist({
   //   2. Established project: the core loop is set up (every remaining step is
   //      optional, i.e. one the owner can legitimately skip) AND coverage is
   //      high. Without this, a mature project that deliberately skipped an
-  //      optional step (e.g. alerting) would show "4 of 5" as permanent chrome.
+  //      optional step (e.g. alerting) would show "3 of 4" as permanent chrome.
   // Genuinely new / low-coverage projects fall through and still see the card.
   const onlyOptionalRemains =
     remainingSteps.length > 0 && remainingSteps.every((s) => OPTIONAL_STEP_IDS.has(s.id))

@@ -532,7 +532,7 @@ export const CHAPTER_BLURBS: Record<ChapterId, string> = {
   'edit-event': 'Open a planned event, set a documented field value, save it.',
   variables: 'Compare observed values against the documented list and review a drift.',
   branches: 'Open the seeded feature branch, read its diff, leave a comment.',
-  reconcile: 'Accept a shadow event and resolve a schema drift.',
+  reconcile: 'Accept an undocumented event and resolve a schema drift.',
   alerting: 'Create a rule on the local demo sink and simulate a firing.',
   explore: 'Coverage, the anomaly drilldown, and search — the rest of the map.',
 }
@@ -634,7 +634,7 @@ export function buildChapterSteps(
         {
           id: 'edit-event/open-editor',
           title: 'Open an event',
-          instruction: `Open ${SCENARIO_SEEDED.editedEventName} in the events catalog to edit it.`,
+          instruction: `Open ${SCENARIO_SEEDED.editedEventName} in the tracking plan to edit it.`,
           cue: `Click the pencil next to ${SCENARIO_SEEDED.editedEventName}.`,
           to: `${base}/events`,
           ctaLabel: 'Open Events',
@@ -757,9 +757,9 @@ export function buildChapterSteps(
         },
         {
           id: 'reconcile/accept-shadow',
-          title: 'Accept a shadow event',
+          title: 'Accept an undocumented event',
           instruction: `Accept ${SCENARIO_SEEDED.shadowCandidateName} — warehouse traffic with no planned event.`,
-          cue: `Click Accept on the ${SCENARIO_SEEDED.shadowCandidateName} row in the Shadow events inbox.`,
+          cue: `Click Accept on the ${SCENARIO_SEEDED.shadowCandidateName} row under Undocumented events.`,
           to: `${base}/reconciliation`,
           ctaLabel: 'Open Reconciliation',
           coach: { side: 'bottom', align: 'end', emphasis: 'ring' },

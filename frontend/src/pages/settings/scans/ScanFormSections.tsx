@@ -822,7 +822,7 @@ export function MetricsDriftSection({ form, readOnly }: SectionProps) {
 
 /** `autoCreateEvents` as the select's string value. */
 const NEW_EVENTS_OPTIONS = [
-  { value: 'catalog', label: 'Add them to the catalog, in review' },
+  { value: 'catalog', label: 'Add them to the tracking plan, in review' },
   { value: 'inbox', label: 'Send them to the reconciliation inbox' },
 ] as const
 
@@ -834,7 +834,7 @@ export function NewEventsSection({ form, readOnly }: SectionProps) {
     hint = 'Each one becomes an in-review event, for someone to approve or archive.'
   } else if (monitoring) {
     // Types and fields are still added: without them the volume is not counted.
-    hint = 'No events are added; new event types and fields still are. Each metrics collection lists the new events under Reconciliation › Shadow events, to accept or dismiss.'
+    hint = 'No events are added; new event types and fields still are. Each metrics collection lists them under Reconciliation › Undocumented events, to accept or dismiss.'
   } else {
     // The inbox is filled by the metrics collection, which Catalog only never runs.
     hint = 'No events are added; new event types and fields still are, and each run reports how many events it left out. Only Catalog + monitoring collects metrics, which is what lists them in the reconciliation inbox.'
@@ -849,7 +849,7 @@ export function NewEventsSection({ form, readOnly }: SectionProps) {
     <CollapsibleSection
       readOnly={readOnly}
       title="New events"
-      explanation="What a run does with events your plan does not have yet. Leave this alone to add each one to the catalog for review."
+      explanation="What a run does with events your plan does not have yet. Leave this alone to add each one to the tracking plan for review."
       // Open whenever it holds the non-default answer, so an inbox scan says so.
       defaultOpen={!state.autoCreateEvents}
     >

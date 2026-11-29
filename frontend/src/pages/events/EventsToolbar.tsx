@@ -380,7 +380,7 @@ export function EventsToolbar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="catalog">Catalog order</SelectItem>
+            <SelectItem value="catalog">Plan order</SelectItem>
             <SelectItem value="volume">Busiest first</SelectItem>
             {healthAvailable && <SelectItem value="health">Least healthy first</SelectItem>}
           </SelectContent>

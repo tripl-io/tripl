@@ -10,8 +10,9 @@ something the rest of the product already defined once:
   stopped sending a deprecated event, as asked, kept getting the alert every
   morning while the catalog chip, the health score and the Lifecycle alerts
   said it was fixed.
-* "Missing events" in the weekly digest uses ``core.dead_events``, the
-  rule Govern -> Reconciliation -> Dead events lists by, so a never-seen event
+* "Missing events (implemented or live, no data)" in the weekly digest uses
+  ``core.dead_events``, the rule Govern -> Reconciliation -> Missing events
+  lists by, so a never-seen event
   gets the same grace on both.
 """
 
@@ -313,8 +314,7 @@ def test_dead_event_clause_gives_only_never_seen_events_a_grace(session: Session
 
     assert dead == {"never_seen_old", "quiet_live"}
     digest = _build_plan_digest_message(session, project=project, now=_NOW)
-    label = f"Missing events (in the plan, no data for {DEAD_EVENT_DAYS} days)"
-    assert _digest_count(digest, label) == len(dead)
+    assert _digest_count(digest, "Missing events (implemented or live, no data)") == len(dead)
 
 
 def test_the_health_scores_stale_window_is_the_dead_event_window() -> None:

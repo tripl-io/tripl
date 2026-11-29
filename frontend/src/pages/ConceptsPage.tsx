@@ -3,6 +3,7 @@ import { ArrowRight, type LucideIcon } from 'lucide-react'
 import { Chip } from '@/components/primitives/chip'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHead, Panel } from '@/components/settings/kit'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { PRODUCT_PILLARS, type PillarId } from '@/components/workspace-welcome-pillars'
 import { PLAN_COVERAGE_HELP } from '@/lib/coverage'
 import { termAnchor } from '@/lib/glossary'
@@ -11,9 +12,11 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
 /**
  * A single domain term: its plain-language definition and, where the concept has
  * a real home in the app, the route segment (relative to `/p/:slug`) it lives at.
- * `surface` names that page when it is not the term itself (a shadow event
- * appears on Reconciliation); the link always reads "Open <page>" (#238).
+ * `surface` names that page when it is not the term itself (an undocumented
+ * event appears on Reconciliation); the link always reads "Open <page>" (#238).
  * `workspace` marks a path that is not under the project (`/settings/...`).
+ * `formerly` lists the names a term had before the one-word-per-thing pass:
+ * their anchors still land on the row, so a link written then keeps working.
  */
 type Term = {
   term: string
@@ -21,7 +24,75 @@ type Term = {
   path?: string
   surface?: string
   workspace?: boolean
+  formerly?: readonly string[]
 }
+
+/**
+ * The six words someone meets in their first ten minutes, often straight off a
+ * Slack or Telegram message: everything else on this page can wait. A
+ * Property here is a typed `${placeholder}`, not an event's data (that is a
+ * Field), so the Field row does not borrow other tools' "event property".
+ */
+const FIRST_WORDS: readonly Term[] = [
+  {
+    term: 'Source',
+    definition:
+      'The warehouse your app’s events already land in, connected once. tripl reads it on a schedule and never writes to it.',
+    path: '/settings/data-sources',
+    surface: 'Data sources',
+    workspace: true,
+  },
+  {
+    term: 'Event',
+    definition:
+      'One thing that happens in your product, under the exact name your app sends — a completed purchase or a screen view. Everything else in tripl is about events.',
+    path: '/events',
+    surface: 'Events',
+  },
+  {
+    term: 'Field',
+    definition:
+      'A piece of data an event carries, such as a price or a screen name.',
+    path: '/event-types',
+    surface: 'Event types',
+  },
+  {
+    term: 'Tracking plan',
+    definition:
+      'The written list of the events you expect and the fields each one carries. tripl checks it against what really arrives: undocumented events arrive without being in it, missing events are in it but stopped arriving.',
+    path: '/events',
+    surface: 'Events',
+  },
+  {
+    term: 'Incident',
+    definition:
+      'A problem tripl found, such as a spike, a drop or a schema drift, that an alert rule sent to your team. It waits in the Inbox until somebody acts on it.',
+    path: '/alerting',
+    surface: 'Alerting',
+  },
+  {
+    term: 'Alert',
+    definition:
+      'The message about an incident that reaches Slack, Telegram, email or another destination. An alert rule decides which problems send one, and where.',
+    path: '/alerting?section=destinations',
+    surface: 'Alerting',
+  },
+]
+
+/**
+ * The word the app shows, beside the name the API, the CLI and the addresses
+ * still use for the same thing. The app was renamed; those were not, so a
+ * script, a saved link or an agent keeps working.
+ */
+const API_NAMES: ReadonlyArray<{ app: string; api: string }> = [
+  { app: 'Source', api: 'data source (data_source_id)' },
+  { app: 'Tracking plan', api: 'plan (main and plan branches)' },
+  { app: 'Undocumented events', api: 'shadow events (/reconciliation/shadow-events)' },
+  { app: 'Missing events', api: 'dead events (/reconciliation/dead-events)' },
+  { app: 'Alert rule', api: 'rule, monitor (?section=monitors, /monitors/<id>)' },
+  { app: 'Property', api: 'variable (/variables)' },
+  { app: 'Alert', api: 'delivery' },
+]
 
 // The anchor helper lives in lib so pages that link a term (TermHint) do not
 // import this page. Re-exported for callers that already import it here.
@@ -223,18 +294,20 @@ const AREAS: readonly Area[] = [
         path: '/reconciliation',
       },
       {
-        term: 'Shadow events',
+        term: 'Undocumented events',
         definition:
-          'Events arriving in your data that are not declared in the plan — observed but undeclared. They surface during reconciliation so you can adopt or ignore them.',
+          'Events arriving in your data that are not in the tracking plan. They surface during reconciliation so you can add them to the plan or dismiss them.',
         path: '/reconciliation',
         surface: 'Reconciliation',
+        formerly: ['Shadow events'],
       },
       {
-        term: 'Dead events',
+        term: 'Missing events',
         definition:
-          'Events declared in the plan that have stopped arriving — planned but unobserved. They are candidates for archiving during reconciliation.',
+          'Events in the tracking plan that have stopped arriving. They are candidates for archiving during reconciliation.',
         path: '/reconciliation',
         surface: 'Reconciliation',
+        formerly: ['Dead events'],
       },
       {
         term: 'Duplicates',
@@ -257,7 +330,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Catalog and monitoring scans',
         definition:
-          'A catalog scan only adds events and fields to the plan. A monitoring scan does that and also records metric points on a schedule, which is what anomaly detection reads.',
+          'A catalog scan only adds events and fields to the tracking plan. A monitoring scan does that and also records metric points on a schedule, which is what anomaly detection reads.',
         path: '/scans',
         surface: 'Scans',
       },
@@ -326,7 +399,17 @@ function MapCard({ area }: { area: Area }) {
   )
 }
 
-function TermRow({ term, slug }: { term: Term; slug: string | undefined }) {
+function TermRow({
+  term,
+  slug,
+  headingLevel = 4,
+}: {
+  term: Term
+  slug: string | undefined
+  // 3 for the six first words, which sit straight under their h2.
+  headingLevel?: 3 | 4
+}) {
+  const Heading = headingLevel === 3 ? 'h3' : 'h4'
   const href = term.path
     ? term.workspace
       ? term.path
@@ -340,8 +423,13 @@ function TermRow({ term, slug }: { term: Term; slug: string | undefined }) {
   const label = `Open ${page}`
   return (
     <div id={termAnchor(term.term)} className="scroll-mt-4 px-4 py-3">
+      {/* The anchors of the names a term had before, so an old
+          `concepts#term-shadow-events` link still lands on its row. */}
+      {term.formerly?.map((name) => (
+        <span key={name} id={termAnchor(name)} className="block scroll-mt-4" aria-hidden="true" />
+      ))}
       <div className="flex items-baseline justify-between gap-3">
-        <h4 className="text-body font-semibold">{term.term}</h4>
+        <Heading className="text-body font-semibold">{term.term}</Heading>
         {href && (
           // The name STARTS with the visible label (WCAG 2.5.3), and
           // says which term sent the reader there when the page is another
@@ -373,6 +461,21 @@ export default function ConceptsPage() {
         title="Concepts"
         description="How tripl models your plan. Three jobs turn a tracking plan into something you can trust: plan what should happen, observe what actually does, and govern the gap between them."
       />
+
+      {/* The six first-contact words, ahead of the map and the full glossary:
+          someone who arrives off an alert needs these and nothing else yet. */}
+      <section aria-labelledby="first-words-heading" className="space-y-4">
+        <h2 id="first-words-heading" className="text-body font-semibold">
+          Start with six words
+        </h2>
+        <Panel>
+          <div className="divide-y border-border-subtle">
+            {FIRST_WORDS.map((term) => (
+              <TermRow key={term.term} term={term} slug={slug} headingLevel={3} />
+            ))}
+          </div>
+        </Panel>
+      </section>
 
       {/* Concept map — the Plan → Observe → Govern spine, with each job's key
           entities listed at a glance. The glossary below defines every term. */}
@@ -416,6 +519,33 @@ export default function ConceptsPage() {
             </div>
           </Panel>
         ))}
+      </section>
+
+      {/* For whoever wires tripl into a script or an agent: not first-day
+          material, so it sits below the glossary. */}
+      <section aria-label="Word in the app, name in the API" className="space-y-4">
+        <Panel
+          title="Word in the app, name in the API"
+          subtitle="The API, the CLI and saved links keep the older names, so nothing that reads them breaks."
+          headingLevel={2}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">In the app</TableHead>
+                <TableHead scope="col">In the API, CLI and addresses</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {API_NAMES.map((row) => (
+                <TableRow key={row.app}>
+                  <TableCell className="font-medium">{row.app}</TableCell>
+                  <TableCell className="text-fg-tertiary">{row.api}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Panel>
       </section>
     </PageContainer>
   )

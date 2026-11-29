@@ -94,7 +94,7 @@ export function ScanConfigReadView({
     },
     {
       label: 'Events the plan does not have',
-      value: sc.auto_create_events === false ? 'Sent to the reconciliation inbox' : 'Added to the catalog, in review',
+      value: sc.auto_create_events === false ? 'Sent to the reconciliation inbox' : 'Added to the tracking plan, in review',
     },
     ...(preset ? [] : [{ label: 'JSON values kept', value: tokens(sc.json_value_paths) }]),
     // Row labels match the scan's Overview and its editor, so the owner and a
