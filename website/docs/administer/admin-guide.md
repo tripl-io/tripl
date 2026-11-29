@@ -361,7 +361,8 @@ the instance to the world:
    organization role (**Member** by default). Picking **Owner** shows what the
    role grants, and creating an owner invite asks for confirmation — whoever
    opens that link administers the organization. Only an owner can invite an
-   owner.
+   owner. Optionally pick a project, a role in it (viewer or editor) and a
+   note: they land on that project's Home after accepting.
 2. **Copy the link it returns.** It is shown once and cannot be retrieved
    afterwards — send it however you like. When the instance operator has SMTP
    configured the link is also emailed to the address, always through the
