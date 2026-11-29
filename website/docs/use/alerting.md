@@ -214,8 +214,9 @@ URL takes up the line, and the items grouped.
   ```
 - **A recurring incident says so, and sits below the new ones.** An incident
   (one rule, one scope, one direction) that was delivered before ends its line
-  with how often and since when, counted over every destination when the line
-  was put together:
+  with how often and since when, counted over the rule's earlier sent
+  deliveries when the line was put together (failed ones never reached anyone,
+  so they do not count):
 
   ```text
   *2 down*
@@ -2187,7 +2188,9 @@ unmarked point on the chart. `GET /api/v1/projects/{slug}/alert-deliveries/{id}`
 same answer per item as `still_flagged`: `true` while the series still flags the
 bucket in the delivered direction, `false` once a re-score cleared it, and
 `null` for scopes without a stored anomaly series (drifts, release regressions,
-freshness, lifecycle) or a bucket older than the anomaly retention of 180 days.
+freshness, lifecycle), a bucket older than the anomaly retention of 180 days, or
+a bucket a re-score now flags the other way round (still an anomaly, just not
+the delivered one, so the page shows no note).
 A line whose incident was delivered before also says how often and since when
 (`Recurring: 34 earlier deliveries since …`), as the digest line does.
 

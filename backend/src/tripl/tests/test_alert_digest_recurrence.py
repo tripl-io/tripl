@@ -291,6 +291,27 @@ def test_a_first_delivery_in_another_year_names_the_year() -> None:
     assert " · recurring: 1 delivery since Dec 30 2025" in text
 
 
+def test_a_recurring_markdownv2_digest_passes_the_strict_parser() -> None:
+    """Telegram rejects the whole message over one unescaped character, so
+    the recurring mark is checked by the same strict parser as the rest of
+    the digest, with a scope name full of reserved characters beside it."""
+    from tripl.tests.test_alert_digest_timeline import _assert_strict_markdownv2
+
+    reserved = _item(
+        "slider.moved_(v2)",
+        "drop",
+        0,
+        50,
+        bucket=datetime(2026, 1, 3, 12, tzinfo=UTC),
+        prior=1,
+        first=datetime(2025, 12, 30, 9, tzinfo=UTC),
+    )
+    for items in (_morning(), [*_morning(), reserved]):
+        text = _render(items, ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2)
+        assert " · recurring: " in text
+        _assert_strict_markdownv2(text)
+
+
 def test_a_saved_items_template_is_left_as_written() -> None:
     template = "- ${scope_name} ${actual_count}"
     text = _render(_morning(), ALERT_MESSAGE_FORMAT_PLAIN, items_template=template)

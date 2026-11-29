@@ -221,7 +221,9 @@ async def test_the_detail_says_which_delivered_buckets_a_re_score_cleared(
     assert verdict == {
         "kept": True,
         "cleared": False,
-        "flipped": False,
+        # Still an anomaly, just the other way: "no longer flagged" would be
+        # wrong, so there is no verdict to show.
+        "flipped": None,
         "metric": True,
         "drift": None,
         "aged": None,

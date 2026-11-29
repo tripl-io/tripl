@@ -1166,8 +1166,9 @@ class AlertDeliveryItemResponse(BaseModel):
     # written before it was recorded.
     detected_at: datetime | None = None
     # The incident's history when this row was minted: earlier sent deliveries
-    # carrying the same ``correlation_group_id`` (every destination), and when
-    # the first went out. NULL on rows written before it was recorded.
+    # carrying the same ``correlation_group_id`` (the group names the rule, so
+    # these went to its destination), and when the first went out. NULL on
+    # rows written before it was recorded.
     group_prior_deliveries: int | None = None
     group_first_delivered_at: datetime | None = None
     # Whether the stored anomaly series STILL flags this bucket in this
@@ -1175,8 +1176,9 @@ class AlertDeliveryItemResponse(BaseModel):
     # that was delivered can stop being flagged once late data or a longer
     # history re-scores it; ``false`` says exactly that. ``null`` where the
     # question has no answer: a scope without a stored anomaly series (drifts,
-    # release regressions, freshness, lifecycle) or a bucket past the anomaly
-    # retention horizon. Filled by ``GET /alert-deliveries/{id}`` only.
+    # release regressions, freshness, lifecycle), a bucket past the anomaly
+    # retention horizon, or a bucket a re-score now flags the other way round.
+    # Filled by ``GET /alert-deliveries/{id}`` only.
     still_flagged: bool | None = None
 
     model_config = {"from_attributes": True}

@@ -1127,9 +1127,10 @@ def _incident_history(
 
     Only ``sent`` deliveries count: a failed one never reached a reader, so a
     line calling the incident "recurring" on its strength would claim a
-    history nobody saw. Every destination counts, the way the inbox's delivery
-    count does, so the mark and the incident card agree. A group absent from
-    the result has never been delivered.
+    history nobody saw, which is also why this can be lower than the inbox
+    card's count of every delivery. The group already names the rule, and a
+    rule has one destination, so these are the deliveries this destination's
+    readers were sent. A group absent from the result has never been delivered.
     """
     if not group_ids:
         return {}

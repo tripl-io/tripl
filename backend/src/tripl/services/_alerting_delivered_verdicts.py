@@ -14,8 +14,11 @@ The answer is per item:
 * ``False``: none exists any more, and the bucket is recent enough that a
   missing row means a re-score cleared it;
 * ``None``: the scope has no stored anomaly series (drifts, release
-  regressions, freshness, lifecycle), or the bucket is past the retention
-  horizon, where rows are aged out whatever their verdict.
+  regressions, freshness, lifecycle), the bucket is past the retention
+  horizon, where rows are aged out whatever their verdict, or a re-score now
+  flags the bucket the other way round. That last one is neither answer: the
+  bucket is still an anomaly, so "no longer flagged" would be wrong, but not
+  the one that was delivered.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ _SERIES_SCOPES = frozenset(
 )
 _PROJECT_GLOBAL_SCOPE = MetricScopeType.metric.value
 
-_Key = tuple[uuid.UUID | None, str, str, datetime, str]
+_Key = tuple[uuid.UUID | None, str, str, datetime]
 
 
 def _key_of(
@@ -52,10 +55,9 @@ def _key_of(
     scope_type: str,
     scope_ref: str,
     bucket: datetime,
-    direction: str,
 ) -> _Key:
     partition = None if scope_type == _PROJECT_GLOBAL_SCOPE else scan_config_id
-    return (partition, scope_type, scope_ref, to_utc(bucket), direction)
+    return (partition, scope_type, scope_ref, to_utc(bucket))
 
 
 async def still_flagged_by_item(
@@ -97,10 +99,17 @@ async def still_flagged_by_item(
             )
         )
     ).all()
-    stored = {_key_of(*row) for row in rows}
+    stored: dict[_Key, set[str]] = {}
+    for partition, scope_type, scope_ref, bucket, direction in rows:
+        stored.setdefault(_key_of(partition, scope_type, scope_ref, bucket), set()).add(direction)
     for item in checkable:
-        result[item.id] = (
-            _key_of(scan_config_id, item.scope_type, item.scope_ref, item.bucket, item.direction)
-            in stored
+        directions = stored.get(
+            _key_of(scan_config_id, item.scope_type, item.scope_ref, item.bucket), set()
         )
+        if item.direction in directions:
+            result[item.id] = True
+        elif directions:
+            result[item.id] = None
+        else:
+            result[item.id] = False
     return result
