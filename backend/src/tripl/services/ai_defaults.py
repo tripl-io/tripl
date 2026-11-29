@@ -37,6 +37,11 @@ DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT = (
     "a reader takes in at a glance: plain sentences, no markdown, no preamble. "
     "Be concrete; if the data is insufficient for a hypothesis, say what "
     "to check next instead of speculating. "
+    # A note once blamed "a release that day" for what the items showed as late
+    # data; nothing in them named a release. The input's own guidance about the
+    # patterns it lists rides in the user prompt, so it reaches an organization
+    # that overrides this system prompt too.
+    "Never state a release, platform, time or cause the items do not show. "
     # Without this the explanation is a pure function of the current bucket, so
     # a scope that drifts for days gets the same paragraph every time and the
     # repeat teaches the reader nothing. The prompt only carries a

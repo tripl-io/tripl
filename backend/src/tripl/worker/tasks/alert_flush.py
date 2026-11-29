@@ -320,6 +320,15 @@ def _build_digest(
                 scan_job_id=None,
                 # One delivery, so one message and one AI note over everything.
                 chunk_items=False,
+                # The collection that last wrote each line's numbers scored
+                # them; the flush only ships them. ``updated_at`` is stamped
+                # by hand on every upsert that changes the row, and on insert
+                # it defaults to the insert time.
+                detected_at_by_anomaly={
+                    id(candidate): row.updated_at or row.created_at
+                    for candidate, row in zip(candidates, live, strict=True)
+                    if (row.updated_at or row.created_at) is not None
+                },
             )
         )
 

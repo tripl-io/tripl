@@ -139,7 +139,7 @@ export function SignalVerdictCard({
           <Link
             to={getAlertingPath(slug, { incidentId })}
             className="no-underline"
-            aria-label={`${incidentText} — open in Alerting`}
+            aria-label={`${incidentText} — open in Alerts`}
           >
             <Chip tone={incidentStatus ? alertInboxStatusTone(incidentStatus) : 'neutral'}>
               {incidentText}

@@ -40,6 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN
+from tripl.alert_timeline import BucketClock
 from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -51,6 +52,7 @@ from tripl.models.alert_owner_notification import (
 )
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
+from tripl.models.scan_config import ScanConfig
 from tripl.services import alert_owner_routing, app_settings_service
 from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
@@ -91,24 +93,56 @@ def _owned_items(
     return list(grouped.values())
 
 
+def _delivery_clock(
+    session: Session, delivery: AlertDelivery, project_timezone: str | None
+) -> BucketClock:
+    """The clock the delivery's own digest message wrote its times with.
+
+    Built from ALL the delivery's items, as the channel render builds it, so an
+    owner's line reads "13:00" or "Nov 26 13:00" exactly where the channel's
+    line for the same incident does.
+    """
+    from tripl.alert_timeline import bucket_clock
+    from tripl.worker.tasks.alerts_messages import resolve_bucket_intervals
+
+    scan_config = session.get(ScanConfig, delivery.scan_config_id)
+    items = list(delivery.items)
+    return bucket_clock(
+        items,
+        project_timezone,
+        resolve_bucket_intervals(session, items, scan_config.interval if scan_config else None),
+    )
+
+
 def _items_text(
     session: Session,
     scan_config_id: uuid.UUID,
     items: list[AlertDeliveryItem],
     *,
     digest: bool,
+    clock: BucketClock | None = None,
+    timeline_items: list[AlertDeliveryItem] | None = None,
 ) -> str:
+    """The owner's item lines, the defaults picked per item (a drift has its own).
+
+    A digest's lines carry their bucket time, and the email has no window line
+    to say which zone that is in, so it says so above them.
+    """
     from tripl.worker.tasks.alerts_messages import _build_items_text
 
-    # The defaults, picked per item: a drift has its own.
-    return _build_items_text(
+    text = _build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=None,
         session=session,
         scan_config_id=scan_config_id,
         digest=digest,
+        clock=clock,
+        timeline_items=timeline_items,
     )
+    if digest and clock is not None and text.strip():
+        return f"Times are in {clock.zone.key}.\n{text}"
+    return text
 
 
 def _existing_rows(
@@ -287,6 +321,10 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
     digest = bool(
         isinstance(delivery.payload_snapshot, dict) and delivery.payload_snapshot.get("digest")
     )
+    # Resolved before the loop, like the values above: a digest's lines show
+    # their bucket time in the project's zone, as the channel message does.
+    clock = _delivery_clock(session, delivery, project.timezone) if digest else None
+    delivery_items = list(delivery.items)
     counts = {"sent": 0, "failed": 0, "skipped": 0, "already": 0}
     for contact, items in owned:
         row_id: uuid.UUID | None = None
@@ -315,7 +353,14 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
                     f'The alert rule "{rule_name}" fired on {len(items)} signal(s) '
                     "you own. Its own destination has the full message."
                 ),
-                items_text=_items_text(session, scan_config_id, items, digest=digest),
+                items_text=_items_text(
+                    session,
+                    scan_config_id,
+                    items,
+                    digest=digest,
+                    clock=clock,
+                    timeline_items=delivery_items,
+                ),
             )
             alert_owner_routing.send_owner_email(
                 email_config,

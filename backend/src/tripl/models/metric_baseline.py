@@ -26,7 +26,8 @@ class MetricBaseline(UUIDMixin, Base):
 
     ``effective_stddev`` is the floored stddev the z-score divides by, so the
     band ``expected_count ± sigma_threshold * effective_stddev`` is exactly the
-    detector's boundary: a point outside it is a point it would flag.
+    detector's boundary: a point outside it is a point it would flag, unless
+    ``unflagged_reason`` says why it did not.
     """
 
     __tablename__ = "metric_baselines"
@@ -49,3 +50,7 @@ class MetricBaseline(UUIDMixin, Base):
     bucket: Mapped[datetime] = mapped_column(UtcDateTime())
     expected_count: Mapped[float] = mapped_column(Float)
     effective_stddev: Mapped[float] = mapped_column(Float)
+    # Why a bucket outside the band carries no anomaly row: ``sparse_low`` or
+    # ``usual_burst`` (see ``core/analyzers/_sparse_series.py``). NULL on every
+    # bucket the band alone explains.
+    unflagged_reason: Mapped[str | None] = mapped_column(String(32), default=None)

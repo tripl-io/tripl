@@ -6,7 +6,7 @@ import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 /**
  * The two first-run steps the empty states offer, one button each, so every
  * page names and draws them alike. They used to read "Connect a data source",
- * "Add connection", "Run a scan" (which ran nothing) and "Go to Scans", in
+ * "Add connection", "Run a scan" (which ran nothing) and "Go to Data", in
  * three button sizes. "Data source" is the glossary's noun.
  *
  * Data sources are owner-only: the caller offers the connect button only to
@@ -28,7 +28,7 @@ export function GoToScansButton({ slug }: { slug: string }) {
   return (
     <Button asChild size="sm">
       <Link to={projectPath(currentOrgSlug(), slug, '/scans')} className="no-underline">
-        Go to Scans
+        Go to Data
         <ArrowRight aria-hidden="true" />
       </Link>
     </Button>

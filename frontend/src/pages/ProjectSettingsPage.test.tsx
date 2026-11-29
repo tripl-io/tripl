@@ -75,7 +75,7 @@ async function clickFirstScanNewScan() {
 }
 
 /**
- * The routes App.tsx mounts this page on: every Plan, Observe and Govern
+ * The routes App.tsx mounts this page on: every project
  * surface at `/p/:slug/<surface>[/:itemId]` (#238), then the
  * `/settings/:tab` family that keeps detection and redirects the rest.
  */
@@ -812,11 +812,10 @@ describe('ProjectSettingsPage', () => {
 
     expect(templateField).toBeDefined()
     expect(templateField).toHaveValue(
-      '[tripl] ${matched_count} alerts\n'
-      + 'Project delivery via ${channel}: ${destination_name}\n'
-      + 'Rule: ${rule_name}\n'
-      + 'Scan: ${scan_name}\n\n'
-      + '${items_text}',
+      '[tripl · ${project_name}] ${matched_count} alerts\n\n'
+      + '${items_text}\n\n'
+      + 'Rule: ${rule_name} · Scan: ${scan_name} · Sent to ${channel}: ${destination_name}'
+      + '${footer_line}',
     )
     expect(dialog.textContent).toContain('Use')
     expect(dialog.textContent).toContain('${items_text}')

@@ -60,8 +60,17 @@ NO_FROM_ADDRESS = "SMTP_FROM_ADDRESS is unset; owner email skipped."
 INVALID_FROM_ADDRESS = "The Default From address is invalid; owner email skipped."
 DEMO_PROJECT_SKIPPED = "Demo projects send no email; owner email skipped."
 
-OWNER_EMAIL_FOOTER = (
+# Why this email arrived, said FIRST: an owner who was assigned by someone else
+# meets tripl here, and "Hi, 3 alerts" without a reason reads as spam.
+OWNER_EMAIL_REASON = (
     "You get this email because you own the affected event type or metric in tripl."
+)
+# What is asked of the owner, and how to stop it, at the end.
+OWNER_EMAIL_ASK = (
+    "What to do: open the link and see what moved; if you know the cause, an editor "
+    "marks it on the incident. "
+    "To stop these emails, change the owner of the event type or metric in tripl, "
+    "or ask an editor of the project to."
 )
 
 
@@ -314,12 +323,15 @@ def build_owner_email(
 ) -> tuple[str, str]:
     """(subject, plain-text body) of one owner email."""
     subject = _single_line(f"[{project_name or 'tripl'}] {title}")
-    parts = [f"Hi {owner_name},", headline]
+    reason = OWNER_EMAIL_REASON
+    if project_name:
+        reason = f"{reason} Project: {project_name}."
+    parts = [f"Hi {owner_name},", reason, headline]
     if items_text.strip():
         parts.append(items_text.rstrip())
     if link:
         parts.append(link)
-    parts.append(f"Project: {project_name}\n{OWNER_EMAIL_FOOTER}")
+    parts.append(OWNER_EMAIL_ASK)
     return subject, "\n\n".join(parts) + "\n"
 
 

@@ -16,7 +16,7 @@ called **variables**. The API still answers the former `/variables` paths as a
 deprecated alias for older clients; use `/properties`. `tripl plan variables`
 still works as a second name for `tripl plan properties`.
 
-Use **Plan → Properties** to create and review them. Properties are part of the
+Use **More › Plan › Properties** to create and review them. Properties are part of the
 active plan branch, so edits follow the same review and merge workflow as
 events, fields, and relations.
 
@@ -330,7 +330,7 @@ order they were created.
 
 ### Clearing what a scan has recorded
 
-**Plan › Properties › open a property › Observed › Clear observed values** (the
+**More › Plan › Properties › open a property › Observed › Clear observed values** (the
 quick-edit dialog has it too) drops that
 property's contexts and keeps everything else on the row — description,
 documented values, bindings, per-event overrides, and every drift verdict. It
@@ -563,7 +563,7 @@ Where open property drift shows up:
   for what it changes: *Add to list*, *Make optional*, *Retype to …*),
   **Snooze 7d** and **Dismiss** (false positive).
 - **The Properties page** lists every open drift of the project, each linked
-  to its event, and the **Properties** item in the sidebar carries a warning
+  to its event, and the **Properties** item in the sidebar (and **More**, while it is folded) carries a warning
   dot saying how many are open. The project summary reports the same number as
   `open_property_drift_count`.
 - **The health score** counts an event's open drifts in its

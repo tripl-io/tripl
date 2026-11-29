@@ -60,7 +60,7 @@ export const ENTERPRISE_TEASERS: readonly EnterpriseTeaser[] = [
       keywords: ['dashboard', 'overview', 'incidents', 'failing scans', 'monitors', 'drift', 'coverage', 'trend'],
     }),
     summary:
-      "Every project of the organization in one sortable table: failing scans, firing monitors, open incidents and property drifts, plan coverage, and each project's failed scan runs over the last 7 days, with the organization's totals.",
+      "Every project of the organization in one sortable table: failing scans, firing alert rules, open incidents and property drifts, plan coverage, and each project's failed scan runs over the last 7 days, with the organization's totals.",
   },
   {
     group: 'Organization',
@@ -155,7 +155,7 @@ export const ENTERPRISE_TEASERS: readonly EnterpriseTeaser[] = [
       keywords: ['activity', 'who changed', 'log', 'export', 'csv', 'download'],
     }),
     summary:
-      "The organization's whole audit log in one place: every project's changes and the actions outside projects (data sources, members and roles, API keys, deleted projects), searchable and exportable as CSV or NDJSON. Each project's own audit log stays in Community, under Govern › Audit log in that project.",
+      "The organization's whole audit log in one place: every project's changes and the actions outside projects (data sources, members and roles, API keys, deleted projects), searchable and exportable as CSV or NDJSON. Each project's own audit log stays in Community, under More › Admin › Audit log in that project.",
   },
 
   {

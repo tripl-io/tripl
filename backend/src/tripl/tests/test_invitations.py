@@ -190,8 +190,17 @@ async def test_preview_shows_who_the_invitation_is_for(client: AsyncClient) -> N
     assert preview.status_code == 200
     assert preview.json()["email"] == "preview@example.com"
     assert preview.json()["role"] == "admin"
-    # Discloses nothing beyond the invitation itself.
-    assert set(preview.json()) == {"email", "role", "expires_at"}
+    # Discloses nothing beyond what the invitation email says: who it is for,
+    # who sent it and where to.
+    assert set(preview.json()) == {
+        "email",
+        "role",
+        "expires_at",
+        "inviter_name",
+        "organization_name",
+    }
+    assert preview.json()["inviter_name"] == "Test User"
+    assert preview.json()["organization_name"]
 
 
 @pytest.mark.asyncio

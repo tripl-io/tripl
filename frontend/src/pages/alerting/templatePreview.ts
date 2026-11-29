@@ -6,6 +6,7 @@
 const PREVIEW_VALUES: Readonly<Record<string, string>> = {
   project_name: 'Demo shop',
   project_slug: 'demo-shop',
+  org_slug: 'acme',
   channel: 'slack',
   destination_name: '#alerts',
   rule_name: 'Checkout drops',
@@ -15,6 +16,9 @@ const PREVIEW_VALUES: Readonly<Record<string, string>> = {
   headline: '2 alerts · 1 down, 1 up · worst checkout_started down 42%',
   window_label: 'Sep 24, 09:00–10:00',
   ai_explanation_block: '',
+  // MIRRORS backend `alert_templates.ALERT_FOOTER_TEXT`, after its blank line.
+  footer_line:
+    "\n\ntripl checks this project's tracking plan against the events that arrive in the warehouse and posts here when something breaks. If you know the cause, an editor marks it on the incident in tripl, under Alerts.",
   scope_name: 'checkout_started',
   scope_type: 'event',
   scope_label: 'Event',
@@ -29,6 +33,9 @@ const PREVIEW_VALUES: Readonly<Record<string, string>> = {
   percent_delta: '-42.0',
   percent_delta_label: '-42.0%',
   bucket: '2026-09-24 09:00',
+  bucket_label: '09:00',
+  scope_timeline: ' ↕ dropped at 09:00, spiked at 14:00',
+  recurrence: ' · recurring: 34 deliveries since Aug 8',
   details_url: 'https://tripl.example/p/demo-shop/events/…',
   monitoring_url: 'https://tripl.example/p/demo-shop/monitoring/…',
   details_line: '\nDetails: https://tripl.example/p/demo-shop/events/…',

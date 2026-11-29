@@ -114,7 +114,7 @@ monitoring charts stay empty and no anomalies or alerts ever show up.
 
 **Fix.**
 
-- Open **Govern → Scans** and look at the badge on the scan's row. **Catalog
+- Open **Data** and look at the badge on the scan's row. **Catalog
   only** or **Needs a time column** means this scan was never going to produce a
   metric point, and the fix is in the form, not in the infrastructure.
 - Open the scan and check **What this scan does** at the top of the form. Choose
@@ -172,6 +172,10 @@ sends. A break anywhere in that chain produces silence.
    `min_history_buckets` of data, and low-volume series below `min_expected_count`
    are skipped entirely so noise doesn't flood you. Brand-new scans, sparse data,
    or a too-high `sigma_threshold` all legitimately produce zero anomalies.
+   An event that is often empty at normally busy hours and otherwise arrives
+   in bursts is not flagged for the empty buckets and bursts its own history
+   calls ordinary; the chart tooltip on such a bucket says so (see
+   [A sparse, bursty event is judged by its own history](anomaly-detection.md#sparse-bursty-series)).
    Review the project's anomaly settings (baseline window, sigma threshold,
    minimum expected count) and let more history accumulate. If you have marked
    incidents on this scope a **false positive**, check **Settings → Monitoring →
@@ -528,7 +532,7 @@ to every curated message rather than leaving each raise site to remember it:
   longer lets one be created or saved — **Event type** and **Event type column**
   are asked for together in the always-visible block, and **Create scan** stays
   disabled until one of them is answered — so a config in this state was made
-  through the API or predates that gate. Open it under **Govern → Scans**, answer
+  through the API or predates that gate. Open it under **Data**, answer
   the question, and save.
 - **Event name format references a column that is gone.** *"Scan failed: the
   event name format references unknown keys: `action`. Available keys: …"* The
@@ -821,13 +825,13 @@ problems degrade performance, they don't stop scans, metrics, or alerts.
 ## FAQ
 
 **An old link or bookmark points at `/p/<slug>/settings/scans` — is it broken?**
-No. Scans moved to `/p/<slug>/scans` (Govern › Scans is a top-level surface, not
+No. Scans moved to `/p/<slug>/scans` (Data is a top-level surface, not
 a settings tab). Both `/p/<slug>/settings/scans` and
 `/p/<slug>/settings/scans/<scan-id>` redirect to the new paths, so bookmarks,
 older docs, and the deep links in already-delivered alerts keep working.
 
 **An alert message or bookmark points at `/p/<slug>/settings/alerting/…` (or `settings/event-types`, `settings/variables`, `settings/branches`, …) — is it broken?**
-No. The Plan, Observe and Govern pages have their own addresses now:
+No. The project pages have their own addresses now:
 `/p/<slug>/event-types`, `/meta-fields`, `/variables`, `/relations`,
 `/branches`, `/history`, `/alerting` and `/audit`. Every old
 `/p/<slug>/settings/<page>` address — with its item id, `?item=` / `?incident=`
@@ -958,7 +962,7 @@ Other delivery failures — and every Jira/Linear delivery — wait for the manu
 **Why did a deleted property come back after the next scan?**
 The scan rediscovered its warehouse column or JSON-path binding. Delete removes
 the plan row, while **Exclude from scans** keeps a tombstone that prevents
-recreation and stops new contexts/drift. Open **Plan → Properties**, exclude the
+recreation and stops new contexts/drift. Open **More › Plan › Properties**, exclude the
 property, and use **Restore** if the decision changes later. Automatic
 retirement (below) behaves the same way — it deletes the row, it does not leave
 a tombstone — so a retired property reappears if its source path starts
@@ -981,7 +985,7 @@ no value drift, no observed context, and no stored event field or meta value
 naming any of its tokens as `${token}`. Anything you renamed, edited,
 documented, overrode, triaged, or excluded is kept — and so is a property that a single `${token}`
 still names, even with no observed contexts. The run's details list reports the
-count, and **Plan → Properties** has an **Unused** filter that shows exactly what
+count, and **More › Plan › Properties** has an **Unused** filter that shows exactly what
 a run would take. See
 [Properties & templates](./variables-and-templates.md#unreferenced-scan-created-properties-are-retired-automatically).
 

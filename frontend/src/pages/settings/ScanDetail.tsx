@@ -364,7 +364,7 @@ export function ScanDetail({
             simply already there. */}
         <MiniStat label="New events" value={isLoading ? <StatValueSkeleton /> : lastEvents == null ? '—' : formatNumber(lastEvents)} />
         {/* "Metric points", not "Metric rows": these are time-series points on a
-            metric, and "Metrics" is the name of a different surface (Observe ›
+            metric, and "Metrics" is the name of a different surface (Checks ›
             Metrics, the user-defined catalog). The figure is the newest
             collection's, with when it landed and when the next is due; amber
             once the series is two intervals behind (#247). */}

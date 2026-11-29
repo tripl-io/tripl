@@ -640,7 +640,7 @@ export function MetricForm({
         <PageHeader
           className="mb-[18px]"
           back={<PageBackLink label="Metrics" onClick={onBack ?? onClose} />}
-          eyebrow="Observe · Metric"
+          eyebrow="Checks · Metric"
           // The edited metric is named, so two open editors are told apart.
           title={metric ? `${canWrite ? 'Edit' : 'Metric'} · ${metric.display_name}` : 'New metric'}
         />

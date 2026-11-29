@@ -584,7 +584,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
         <PageHeader
           className="mb-[18px]"
           back={<PageBackLink label="Fact tables" onClick={onClose} />}
-          eyebrow="Observe · Fact table"
+          eyebrow="Checks · Fact table"
           // The edited table is named, so two open editors are told apart.
           title={
             factTable

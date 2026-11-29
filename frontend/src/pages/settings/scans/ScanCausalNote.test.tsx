@@ -80,7 +80,7 @@ describe('ScanCausalNote — a scan says what it produces', () => {
     // the config note makes too.
     expect(note).toContain('recorded on the schedule, not by Run now')
     expect(note).not.toMatch(/metric points every run/)
-    expect(note).toContain('Signals appear on Anomalies; alerts go out from Alerting.')
+    expect(note).toContain('Signals appear on Anomalies; alerts go out from Alerts.')
     // Not a restatement of the radio's own description.
     expect(note).not.toContain('tracking plan')
   })

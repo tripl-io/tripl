@@ -6,8 +6,8 @@ sidebar_position: 6
 # Alerting rules
 
 Alerting turns the anomaly and drift **signals** tripl finds during a scan into
-notifications and tickets. You configure it per project on the **Alerting** tab
-(**Observe → Alerting**). Any member can read alerting config; creating,
+notifications and tickets. You configure it per project on the **Alerts** page
+(**Alerts**). Any member can read alerting config; creating,
 editing, retrying, or muting requires the **editor** or **owner** role.
 
 The model has three layers:
@@ -41,7 +41,13 @@ produces on each scan. In short: for each scope the detector compares the latest
 bucket against a seasonal baseline and scores the gap as
 `z = (actual − expected) / spread`, recording a **spike** or **drop** when
 `|z| ≥ sigma_threshold` (default 4) and the expected volume clears
-`min_expected_count` (default 50). It also emits **distribution-drift** signals
+`min_expected_count` (default 50). On a sparse, bursty event — one that is
+often empty at hours that are normally busy and otherwise arrives in bursts —
+it does not flag the empty buckets and bursts that the event's own history
+calls ordinary, so such an event stops filling every digest with "0 vs 520,
+down 100%" lines (see
+[A sparse, bursty event is judged by its own history](./anomaly-detection.md#sparse-bursty-series)).
+It also emits **distribution-drift** signals
 (a value mix shifted) and **release-regression** signals (a new app version
 under-fires an event), plus **value drift** when an event observes
 values outside its effective documented property list, and **property drift**
@@ -142,7 +148,10 @@ every collection until the moment the digest is sent. A scope that has been
 dropping all day is one line carrying its *latest* numbers, not twenty-four
 lines carrying its first. A scope that **dropped in the morning and spiked in
 the afternoon is two lines**, one in each of the digest's two groups — two real
-movements are two incidents, and you can acknowledge them separately. Nothing is
+movements are two incidents, and you can acknowledge them separately. Each line
+says when its reading was taken, and both carry the same short timeline
+(`↕ dropped at 03:00, spiked at 14:00`), so the pair reads as one story rather
+than as a contradiction. Nothing is
 dropped and nothing is sent twice: an alert that arrives while a digest is being
 assembled simply lands in the next one.
 
@@ -179,16 +188,99 @@ URL takes up the line, and the items grouped.
 - **The first line is a summary you can trust**, e.g. `24 alerts · 7 down,
   17 up · worst checkout:complete:annual down 86%`. It is computed, never
   written by the AI, so it is correct on the morning the model is off or slow —
-  and it is what your phone shows in the notification preview.
+  and it is what your phone shows in the notification preview. The "worst" it
+  names is a first-time incident whenever there is one (a drop before a spike,
+  as everywhere in a digest); a recurring incident is named only when nothing
+  new moved.
 - The window the digest covers is stated in the project's timezone, because a
   digest is separated from its data by up to a whole day.
+- **Every line says when**, drift lines included. The time of the bucket the
+  line's numbers come from follows the arrow, in the same zone as the window:
+  `03:00` when the window is one calendar day, `Nov 26 03:00` when it spans more
+  than one. A scope collected daily shows its date alone (`Nov 26`), the UTC day
+  the bucket counts; a digest of daily buckets only names those UTC days as its
+  window (`Nov 26 UTC`). On the night the clocks go back, the hour that happens
+  twice carries its offset (`02:00 UTC+2`, then `02:00 UTC+1`).
+- **One scope's lines stay together.** Inside a group, a scope is ranked by its
+  biggest move and its repeat lines follow it, oldest first. A scope that both
+  dropped and spiked in the window keeps one line under each heading — the
+  summary counts incidents per direction, and the groups count the same — and
+  both lines end with its timeline, each part linking to that incident. A
+  timeline shows at most four incidents, always including the line's own, and
+  says how many more there are (`+2 earlier`, `+2 more`):
+
+  ```text
+  *3 down*
+  ▼ Nov 26 13:00 slider_moved 0 vs 520.8 (100.0%) ↕ dropped at Nov 26 13:00, spiked at 14:00
+  ▼ Nov 26 10:00 slider_reset 0 vs 87.3 (100.0%)
+
+  *8 up*
+  ▲ Nov 26 14:00 slider_moved 581 vs 110.4 (426.3%) ↕ dropped at Nov 26 13:00, spiked at 14:00
+  ▲ Nov 26 14:00 screen_view 278 vs 102.1 (172.2%)
+  ```
+- **A recurring incident says so, and sits below the new ones.** An incident
+  (one rule, one scope, one direction) that was delivered before ends its line
+  with how often and since when, counted over the rule's earlier sent
+  deliveries when the line was put together (failed ones never reached anyone,
+  so they do not count):
+
+  ```text
+  *2 down*
+  ▼ 10:00 checkout_open 60 vs 100 (40.0%)
+  ▼ 13:00 slider_moved 0 vs 520.8 (100.0%) ↕ dropped at 13:00, spiked at 15:00 · recurring: 34 deliveries since Aug 8
+  ```
+
+  A digest reads like one incident under one headline, and without the mark a
+  scope that has fired every day for months — a rarely used screen whose hourly
+  count is either 0 or a burst of hundreds from one device, say — looks exactly
+  as new as one that broke this morning. Inside each group, scopes whose every
+  line is recurring are listed after the first-time ones; they stay under their
+  direction's heading, so the counts in the summary do not change. Only
+  deliveries that were **sent** count, so a failed send never makes an incident
+  look older than anyone saw it. The date carries its year when it is not the
+  bucket's year (`since Dec 30 2025`).
 - **A digest that needs more than one message is still one digest.** Every part
   repeats the same summary and the same window — they describe the digest, not
   the part — and the window line carries a `2/3` marker so the alert count and
   the number of lines under it are not read as items lost.
 
 The AI note, when the rule has one enabled, is written over **all** the
-window's events at once and sits above the list.
+window's events at once and sits above the list. Its times are in the project's
+timezone, like the lines under it. Two shapes are worked out before the model
+sees the items and handed to it as facts:
+
+- a scope that **fell to near zero and then spiked by about what it had
+  missed**: at most a tenth of the expected volume arrived, at least 10 events
+  went missing, and the scope's next spike, no more than 12 hours later, came in
+  above its expectation by between half and twice the shortfall;
+- **one bucket in which three or more different scopes of one kind spiked
+  together** (events with events, event types with event types, metrics with
+  metrics), each by at least half its expectation. One kind at a time, because
+  a surge in one event also lifts its event type and the project total, and
+  those are one surge, not three.
+
+The model is told the first shape, and a shared spike that comes within 12
+hours after some scope fell to near zero, often mean the data arrived late — a
+delivery delay, or a backfill landing in one bucket — rather than a change in
+the app. A shared spike with no drop before it is listed too, but the model is
+told it also looks like a campaign or a seasonal peak and not to call it late
+data on that alone. Either way, late data is offered as a possibility, not a
+finding, and the model is told not to name a release, platform, time or cause
+the items do not show.
+
+Two more facts go with the items, so the note does not call several unrelated
+lines "one common failure":
+
+- **Each item's incident history**: `delivered 34 times before, first on
+  2026-08-08`, or `first delivery`. When any item has a history, the model is
+  told that a recurring item is that scope's usual behaviour unless its numbers
+  are unusual even for it, and to say which items are new.
+- **The total of the stream each item belongs to**, at the alerted bucket and
+  at the same hour a week earlier: an event's event type, and for an event type
+  all event types together, read from the counts the scan already stored. The
+  model is told not to describe items as one outage, restart or re-send unless
+  these totals show the whole stream moved. Metrics, drifts and the other kinds
+  have no parent series and get no total.
 
 :::tip
 **Links need a format that has them.** On `plain` there is no link syntax, so
@@ -903,7 +995,7 @@ scan-bound rule, check that scan's own **Distribution drift** list before
 concluding the scope can fire. The monitor detail now names that scan for you:
 the **Condition** panel's **Scan** row shows which one to open, so the check is
 no longer a hunt for *which* scan. The row is text, though — opening it is still
-a trip through **Scans**. The direct link to a scan's own settings appears only
+a trip through **Data** (the scans list). The direct link to a scan's own settings appears only
 in the notice above, and that notice shows only when *nothing* in the project
 feeds distribution drift, which is the opposite of the case this warning is
 about. The verdict itself is still the project's.
@@ -942,7 +1034,7 @@ Deleting a scan does **not** delete the rules bound to it, and does not silently
 re-aim them at the whole project (which would start paging on every other scan).
 Each such rule is unbound back to **All scans** *and disabled*, so it keeps its
 name, thresholds, templates and filters and is visible, switched off, on the
-Alerting tab until you re-aim and re-enable it.
+Alerts page until you re-aim and re-enable it.
 :::
 
 **Filters** narrow further by `event_type`, `event`, `metric`, or `direction`,
@@ -1007,7 +1099,9 @@ about it once and it stays quiet for the cooldown however many scans the project
 runs, rather than once per scan. It applies to destinations that deliver
 **immediately**; on
 a destination with a [delivery schedule](#delivery-schedule) the cadence is the
-rate limit instead. A rule fires when the anomaly first opens, when it re-opens
+rate limit instead. The rule editor says so under the field when the chosen
+destination has a schedule, and the API describes `cooldown_minutes` the same
+way. A rule fires when the anomaly first opens, when it re-opens
 after recovering, or when a newer anomaly bucket appears — in every case only
 once the cooldown has elapsed. A scope that recovers and relapses within the
 cooldown is still recorded as firing; you just aren't told twice.
@@ -1158,7 +1252,9 @@ is never emailed for it again.
 
 **Digests.** On a rule whose destination collects matches into a
 [digest](#delivery-schedule), owners are emailed when the digest is sent, each
-with the digest's items they own — not once per match. Owner emails are sent
+with the digest's items they own — not once per match. Its lines carry the same
+times as the digest's, in the project's timezone, under a `Times are in <zone>.`
+line, since the email has no window line to say so. Owner emails are sent
 per **rule delivery**, so a digest that batches two rules can send an owner two
 emails, one for each rule.
 
@@ -1203,7 +1299,16 @@ property is rejected, so a typo fails fast rather than sending a broken message)
 
 - **Message-level:** `${project_name}`, `${project_slug}`, `${org_slug}`,
   `${channel}`, `${destination_name}`, `${rule_name}`, `${scan_name}`,
-  `${matched_count}`, `${items_count}`, `${items_text}`.
+  `${matched_count}`, `${items_count}`, `${items_text}`, `${footer_line}`.
+
+  The default message templates name the project in the first line
+  (`[tripl · Shop] 2 alerts`), list the items, put the rule, the scan and the
+  destination on one line at the end, and close with `${footer_line}`: a blank
+  line and one sentence on what tripl is and what to do, for the reader who did
+  not set tripl up. `${footer_line}` is empty on Jira, Linear, PagerDuty and
+  webhook destinations, and it is escaped for the rule's message format. A
+  template you saved yourself renders exactly as before: nothing is added to it,
+  and you can add `${footer_line}` where you want it.
 
   `${org_slug}` is the slug of the organization the project belongs to.
   `${project_slug}` is still the bare project slug, and a project slug is unique
@@ -1215,11 +1320,25 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   `${direction}`, `${direction_label}`, `${actual_count}`, `${expected_count}`,
   `${expected_basis}`,
   `${absolute_delta}`, `${percent_delta}`, `${percent_delta_label}`,
-  `${bucket}`, `${details_url}`,
+  `${bucket}`, `${bucket_label}`, `${scope_timeline}`, `${recurrence}`, `${details_url}`,
   `${monitoring_url}`, `${drift_field}`, `${drift_type}`, `${sample_value}`,
   `${sparkline}`, `${top_movers}`, `${attribution}`, plus pre-formatted
   `*_line` variants (`${details_line}`, `${monitoring_line}`, `${drift_line}`,
   `${attribution_line}`, `${sparkline_line}`, `${top_movers_line}`).
+
+  `${bucket}` is the full UTC timestamp; `${bucket_label}` is the short form a
+  digest line shows, in the project's timezone: `03:00`, `Nov 26 03:00` when the
+  message covers more than one calendar day, or `Nov 26` for a daily bucket.
+  `${scope_timeline}` is empty except in a digest where the scope both dropped
+  and spiked in the window; there it is the scope's incidents in time order,
+  with a leading space, e.g. ` ↕ dropped at 03:00, spiked at 14:00`, each part
+  linked to its incident on formats that have links. `${recurrence}` is empty
+  for an incident delivered for the first time; for one delivered before it is
+  ` · recurring: 34 deliveries since Aug 8`, separator included, so it can close
+  a line with nothing left dangling. All three are single-line, so they are safe
+  in a one-line digest template, and the default digest templates use them. A
+  template you saved before they existed renders exactly as it did: nothing is
+  added to it.
   `${attribution}` is the bare [attribution](#attribution-line) sentence;
   `${attribution_line}` is the same text on its own line, prefixed `why: `.
   Both are empty when the item has no attribution.
@@ -1310,7 +1429,7 @@ total, an event type or an event (drift, release regression, catalog metrics).
 
 ## The page
 
-**Observe → Alerting** is four tabs, selected with `?section=`:
+**Alerts** is four tabs, selected with `?section=`:
 
 | Tab | For |
 |---|---|
@@ -1334,12 +1453,12 @@ also a separate nav item until it was merged in. It listed the same
 redirects to `?section=monitors`; `/p/<slug>/monitors/<rule_id>` still opens that
 rule's fired history.
 
-The third tab is named **Delivery log** rather than *Audit*, because **Govern →
+The third tab is named **Delivery log** rather than *Audit*, because **More › Admin →
 Audit log** already means something else entirely — who changed what — while this
 one is the messages behind the Inbox's incidents. Its `?section=` key is still
 `audit`, so every alert link written so far keeps working.
 
-The sidebar badge beside **Alerting** counts **open incidents**, not
+The sidebar badge beside **Alerts** counts **open incidents**, not
 destinations: `open_incident_count` in the `summary` of
 `GET /api/v1/projects/{slug}` is how many Inbox rows have an effective status of
 `open`, worked out with the Inbox's own 30-day window and its own status rules —
@@ -1472,7 +1591,7 @@ window rather than a scope over a bucket:
   monitoring view that can reproduce these numbers: the event's chart shows all
   versions over its own range, scored against the seasonal baseline — a
   different numerator, denominator, window and estimator. So `details:` opens
-  this delivery's own row in **Observe → Alerting → Delivery log**
+  this delivery's own row in **Alerts → Delivery log**
   (`/p/<slug>/alerting`), expanded, with
   the exact scope, actual, expected and percentage the message quoted. Those are
   read back from the delivery's frozen record, so the page can never drift from
@@ -1528,7 +1647,7 @@ list, and its **Create a rule** button opens the rule form on the Rules
 tab (`?section=monitors&new=rule`).
 
 The top bar's bell, titled **Alerts**, previews the same queue. Its badge counts
-open incidents — the same number as the sidebar's Alerting badge. The popover
+open incidents — the same number as the sidebar's Alerts badge. The popover
 lists **Open incidents** first, each linking to its Inbox card; then **Active
 signals** (the four largest, then **+N more** to Anomalies); then **Recent alert
 deliveries**, each reading like *Failed · Slack · 3 matched · 2h ago* and
@@ -2002,7 +2121,7 @@ links, and are still held here if they are still silenced.
 What they do **not** do is keep counting. The sidebar's open-incident badge is
 computed over the same capped row set, so an incident the cap dropped leaves the
 badge as well as the list. Nothing about the incident changed — it was not
-resolved and nobody handled it — but the number beside **Alerting** stops
+resolved and nobody handled it — but the number beside **Alerts** stops
 including it, and that is the one respect in which a shortened window is lossy
 rather than merely narrower.
 
@@ -2072,6 +2191,23 @@ link in an alert opens exactly this**, whatever fired it, with the incident
 expanded and the quoted line highlighted. Previously only release regressions
 reached this page and everything else linked to the event's monitoring page,
 which shows neither the deliveries nor the actions.
+
+**An item line keeps what was delivered.** Its numbers, direction and bucket are
+the ones the message carried, and it records when the collection that produced
+them scored them (`detected_at` in the API). The anomaly series behind the
+chart is not frozen: every collection re-scores its trailing window, so late
+data or a longer history can stop flagging a bucket that was already sent. When
+that happened, the line says `Delivered as an anomaly at <time>; a later
+re-score no longer flags this bucket.` instead of leaving you to find an
+unmarked point on the chart. `GET /api/v1/projects/{slug}/alert-deliveries/{id}` exposes the
+same answer per item as `still_flagged`: `true` while the series still flags the
+bucket in the delivered direction, `false` once a re-score cleared it, and
+`null` for scopes without a stored anomaly series (drifts, release regressions,
+freshness, lifecycle), a bucket older than the anomaly retention of 180 days, or
+a bucket a re-score now flags the other way round (still an anomaly, just not
+the delivered one, so the page shows no note).
+A line whose incident was delivered before also says how often and since when
+(`Recurring: 34 earlier deliveries since …`), as the digest line does.
 
 The **Delivery log** panel below stays the whole-project delivery list, filterable by
 status, channel, destination, rule, scan and a **Sent** date chip whose From / To
@@ -2200,7 +2336,7 @@ and tightened nothing".
 
 ## Set up your first alert
 
-1. **Observe → Alerting → Destinations** — add a destination (e.g. a
+1. **Alerts → Destinations** — add a destination (e.g. a
    Slack webhook) and press **Test**, which sends one message through the real
    channel and answers whether it arrived — see
    [Testing a destination](#testing-a-destination).

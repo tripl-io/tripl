@@ -149,6 +149,23 @@ describe('RuleEditorDialog — cooldown in human units', () => {
     expect(screen.getByLabelText(COOLDOWN_LABEL)).toHaveValue(45)
     expect(screen.getByRole('combobox', { name: 'Cooldown unit' })).toHaveTextContent('minutes')
   })
+
+  it('says the cooldown does not apply to a destination that sends a digest', () => {
+    renderDialog({
+      onSubmit: vi.fn(),
+      destinations: [makeDestination({ name: 'Morning digest', delivery_schedule_cron: '0 9 * * *' })],
+    })
+
+    expect(
+      screen.getByText(/Not applied to Morning digest: it sends on a schedule/),
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing extra for a destination that sends immediately', () => {
+    renderDialog({ onSubmit: vi.fn() })
+
+    expect(screen.queryByText(/Not applied to/)).toBeNull()
+  })
 })
 
 describe('RuleEditorDialog — thresholds say what they mean', () => {

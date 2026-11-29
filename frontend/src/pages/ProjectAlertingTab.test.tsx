@@ -356,7 +356,7 @@ describe('ProjectAlertingTab — guided setup', () => {
     renderTab()
 
     expect(await screen.findByText('Connect a data source and run a scan')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Go to Scans' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(screen.getByRole('link', { name: 'Go to Data' })).toHaveAttribute('href', '/p/demo/scans')
   })
 
   it('skips the scan step on a project that has one', async () => {

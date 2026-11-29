@@ -124,7 +124,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
   const goBack = () => navigate(scansListPath)
   // A real link: it can be opened in a new tab, and the unsaved-changes guard
   // is a router blocker, so it stops this navigation like any other.
-  const backLink = <PageBackLink label="Scans" to={scansListPath} />
+  const backLink = <PageBackLink label="Data" to={scansListPath} />
 
   // Loading the config list errored — surface it with a retry instead of a
   // blank screen.
@@ -149,7 +149,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     return (
       <EntityNotFound
         title="Scan not found"
-        back={{ to: scansListPath, label: 'Back to Scans' }}
+        back={{ to: scansListPath, label: 'Back to Data' }}
       />
     )
   }
@@ -175,10 +175,10 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     <PageContainer className="space-y-4">
       {unsaved.dialog}
       {/* The shared page header: the scan's name is the page's h1 under
-          the "Govern · Scan" eyebrow, with its run status beside it. */}
+          the "Data · Scan" eyebrow, with its run status beside it. */}
       <PageHeader
         back={backLink}
-        eyebrow="Govern · Scan"
+        eyebrow="Data · Scan"
         title={sc.name}
         titleAddon={
           <span className="inline-flex items-center gap-1.5">

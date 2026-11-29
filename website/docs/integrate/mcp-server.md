@@ -394,8 +394,8 @@ the MCP toolset:
 - **Branch merge, transition, and revert** — landing a branch on main is a
   human review workflow. Agents propose changes on a branch; a person reviews
   the diff and merges in the app.
-- **Reconciliation accept/dismiss** — accepting a shadow event into the plan or
-  archiving dead events is a resolution decision. `reconciliation_status`
+- **Reconciliation accept/dismiss** — accepting an undocumented (shadow) event into the plan or
+  archiving missing (dead) events is a resolution decision. `reconciliation_status`
   surfaces the findings; a human acts on them.
 - **SSE streaming endpoints** — MCP tool calls are request/response; streams do
   not map onto them usefully.

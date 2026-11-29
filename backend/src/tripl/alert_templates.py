@@ -26,36 +26,62 @@ ALERT_MESSAGE_FORMATS_BY_DESTINATION: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# The first line names the PROJECT: the reader is often someone who did not set
+# tripl up and meets it first as this message, in a channel other projects post
+# to as well. Rule, scan and destination are the setter-up's words, so they
+# share one line at the end instead of standing between the reader and the
+# items. ``${footer_line}`` says what tripl is and what to do; it is empty on
+# ticket, paging and webhook destinations (``render_footer_line``).
 DEFAULT_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "[tripl] ${matched_count} alerts\n"
-        "Project delivery via ${channel}: ${destination_name}\n"
-        "Rule: ${rule_name}\n"
-        "Scan: ${scan_name}\n\n"
-        "${items_text}"
+        "[tripl · ${project_name}] ${matched_count} alerts\n\n"
+        "${items_text}\n\n"
+        "Rule: ${rule_name} · Scan: ${scan_name} · Sent to ${channel}: ${destination_name}"
+        "${footer_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "*[tripl] ${matched_count} alerts*\n"
-        "Project delivery via ${channel}: ${destination_name}\n"
-        "Rule: *${rule_name}*\n"
-        "Scan: `${scan_name}`\n\n"
-        "${items_text}"
+        "*[tripl · ${project_name}] ${matched_count} alerts*\n\n"
+        "${items_text}\n\n"
+        "Rule: *${rule_name}* · Scan: `${scan_name}` · Sent to ${channel}: ${destination_name}"
+        "${footer_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "<b>[tripl] ${matched_count} alerts</b>\n"
-        "Project delivery via ${channel}: ${destination_name}\n"
-        "Rule: <b>${rule_name}</b>\n"
-        "Scan: <code>${scan_name}</code>\n\n"
-        "${items_text}"
+        "<b>[tripl · ${project_name}] ${matched_count} alerts</b>\n\n"
+        "${items_text}\n\n"
+        "Rule: <b>${rule_name}</b> · Scan: <code>${scan_name}</code> · "
+        "Sent to ${channel}: ${destination_name}"
+        "${footer_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "*tripl: ${matched_count} alerts*\n"
-        "Project delivery via ${channel}: ${destination_name}\n"
-        "Rule: *${rule_name}*\n"
-        "Scan: `${scan_name}`\n\n"
-        "${items_text}"
+        "*tripl · ${project_name}: ${matched_count} alerts*\n\n"
+        "${items_text}\n\n"
+        "Rule: *${rule_name}* · Scan: `${scan_name}` · Sent to ${channel}: ${destination_name}"
+        "${footer_line}"
     ),
 }
+
+# What tripl is and what to do, for the reader who never chose it. Escaped per
+# format by ``render_footer_line``, never pasted raw: MarkdownV2 rejects the
+# whole message over one unescaped full stop.
+ALERT_FOOTER_TEXT = (
+    "tripl checks this project's tracking plan against the events that arrive in the "
+    "warehouse and posts here when something breaks. If you know the cause, an editor "
+    "marks it on the incident in tripl, under Alerts."
+)
+
+# Where a person reads the message as it arrives. A ticket (Jira, Linear), a
+# page (PagerDuty) or a webhook body is read by a tool or by someone who chose
+# that integration, so the footer would be noise there. ``demo_sink`` stands in
+# for a chat channel in the demo, which is where a newcomer first sees one.
+FOOTER_DESTINATION_TYPES = frozenset(
+    {
+        AlertDestinationType.slack.value,
+        AlertDestinationType.telegram.value,
+        AlertDestinationType.teams.value,
+        AlertDestinationType.email.value,
+        AlertDestinationType.demo_sink.value,
+    }
+)
 
 # ``${percent_delta_label}`` rather than a bare ``${percent_delta}%``: the label
 # carries its own unit, so it can say "no baseline" where a percentage has
@@ -93,10 +119,12 @@ DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
         "${top_movers_line}${sparkline_line}"
     ),
+    # ``=`` is reserved in MarkdownV2 like ``-`` and ``(``: one bare one and
+    # Telegram refuses the whole message.
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
         "\\- ${scope_label} ${scope_name}: ${direction_label}, "
-        "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
-        "delta=${absolute_delta} \\(${percent_delta_label}\\)"
+        "actual\\=${actual_count}, expected\\=${expected_count}${expected_basis}, "
+        "delta\\=${absolute_delta} \\(${percent_delta_label}\\)"
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
         "${top_movers_line}${sparkline_line}"
     ),
@@ -140,6 +168,10 @@ ALERT_TEMPLATE_VARIABLES: dict[str, str] = {
         "on the rare digest that needs more than one message (digests only)"
     ),
     "ai_explanation_block": "The AI note with its trailing blank line, or empty (digests only)",
+    "footer_line": (
+        "What tripl is and what to do, after a blank line, on chat and email "
+        "destinations; empty on ticket, paging and webhook destinations"
+    ),
 }
 
 ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
@@ -161,6 +193,19 @@ ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
     ),
     "percent_delta_label": 'Percent delta with its "%" sign, or "no baseline" when expected is 0',
     "bucket": "Anomaly bucket timestamp",
+    "bucket_label": (
+        'The bucket as a short time in the project timezone: "03:00", "Nov 26 03:00" when '
+        'the digest window covers more than one day, "Nov 26" for a daily bucket'
+    ),
+    "scope_timeline": (
+        "In a digest, when the scope both dropped and spiked in the window: its incidents "
+        'in time order with a leading space, e.g. " ↕ dropped at 03:00, spiked at 14:00", '
+        "each linked on formats that support links; empty otherwise"
+    ),
+    "recurrence": (
+        "When this incident was delivered before: a leading separator and how often since when, "
+        'e.g. " · recurring: 34 deliveries since Aug 8"; empty for a first delivery'
+    ),
     "details_url": "Event details URL",
     "monitoring_url": "Monitoring URL",
     "details_line": "Rendered details line with leading newline when URL exists",
@@ -206,16 +251,20 @@ ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
 # immediate path never sees these at all.
 DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "[tripl] ${headline}\n${window_label}\n${ai_explanation_block}${items_text}"
+        "[tripl · ${project_name}] ${headline}\n${window_label}\n"
+        "${ai_explanation_block}${items_text}${footer_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "*[tripl] ${headline}*\n${window_label}\n${ai_explanation_block}${items_text}"
+        "*[tripl · ${project_name}] ${headline}*\n${window_label}\n"
+        "${ai_explanation_block}${items_text}${footer_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "<b>[tripl] ${headline}</b>\n${window_label}\n${ai_explanation_block}${items_text}"
+        "<b>[tripl · ${project_name}] ${headline}</b>\n${window_label}\n"
+        "${ai_explanation_block}${items_text}${footer_line}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "*tripl: ${headline}*\n${window_label}\n${ai_explanation_block}${items_text}"
+        "*tripl · ${project_name}: ${headline}*\n${window_label}\n"
+        "${ai_explanation_block}${items_text}${footer_line}"
     ),
 }
 
@@ -229,33 +278,58 @@ DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
 # ``${direction_arrow}`` leads the line rather than trailing it: with the items
 # grouped, direction is otherwise carried only by the group heading, and a
 # reader who scrolls past the heading loses it entirely.
+#
+# ``${bucket_label}`` follows it. A digest is up to a day behind its data and
+# one scope can fire more than once in it, so without a time two lines about one
+# event ("0 vs 520.8" under down, "581 vs 110.4" under up) read as a
+# contradiction rather than as a drop and the spike an hour after it.
+# ``${scope_timeline}`` is the cross-reference between those two lines, which
+# sit under different headings; it is empty for every other scope.
+#
+# ``${recurrence}`` closes the line when the incident was delivered before:
+# " · recurring: 34 deliveries since Aug 8". A digest reads like one incident
+# under one headline, and without the mark a scope that has fired every day for
+# months looks exactly as new as one that broke this morning.
+#
+# MarkdownV2 escapes the literal parentheses: Telegram rejects the whole message
+# over a single unescaped reserved character.
 DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "${direction_arrow} ${scope_name} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${details_line}"
+        "${direction_arrow} ${bucket_label} ${scope_name} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${scope_timeline}${recurrence}${details_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "${direction_arrow} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})"
+        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${scope_timeline}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "${direction_arrow} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})"
+        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${scope_timeline}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "${direction_arrow} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})"
+        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "\\(${percent_delta_label}\\)${scope_timeline}${recurrence}"
     ),
 }
 
 # A drift in a digest: its kind and scope, under the drift group's heading
 # (``alerts_messages._digest_groups``). No "actual vs expected": for a drift
-# those are row counts, not what changed — the link carries that.
+# those are row counts, not what changed — the link carries that. The time,
+# like every digest line's, so the drift group reads in the same clock.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
-    ALERT_MESSAGE_FORMAT_PLAIN: "${direction_arrow} ${scope_label} ${scope_name}${details_line}",
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: "${direction_arrow} ${scope_label} ${scope_link}",
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: "${direction_arrow} ${scope_label} ${scope_link}",
-    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: "${direction_arrow} ${scope_label} ${scope_link}",
+    ALERT_MESSAGE_FORMAT_PLAIN: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${recurrence}"
+        "${details_line}"
+    ),
+    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
+    ),
+    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
+    ),
+    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
+    ),
 }
 
 # Formats whose syntax can hide a URL behind a label. ``plain`` cannot, which is
@@ -324,6 +398,27 @@ def format_alert_bold(text: str, message_format: str) -> str:
     ):
         return f"*{text}*"
     return text
+
+
+def render_footer_line(destination_type: str | None, message_format: str) -> str:
+    """``${footer_line}``: the escaped footer after a blank line, or empty.
+
+    Empty for every destination outside ``FOOTER_DESTINATION_TYPES``, so a
+    default template renders on a ticket or a webhook exactly as it reads
+    without the footer.
+    """
+    if destination_type not in FOOTER_DESTINATION_TYPES:
+        return ""
+    return footer_suffix(message_format)
+
+
+def footer_suffix(message_format: str) -> str:
+    """The footer as a default message ends with it in ``message_format``.
+
+    What the senders look for when something must go ABOVE the footer (an AI
+    note) or the footer must be said once (a split or combined message).
+    """
+    return "\n\n" + escape_alert_value(ALERT_FOOTER_TEXT, message_format)
 
 
 def get_digest_message_template(message_format: str | None) -> str:

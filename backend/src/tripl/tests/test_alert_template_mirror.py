@@ -27,8 +27,11 @@ from pathlib import Path
 import pytest
 
 from tripl.alert_templates import (
+    ALERT_FOOTER_TEXT,
     ALERT_ITEM_TEMPLATE_VARIABLES,
+    ALERT_TEMPLATE_VARIABLES,
     DEFAULT_ALERT_ITEMS_TEMPLATES,
+    DEFAULT_ALERT_MESSAGE_TEMPLATES,
 )
 
 _CONSTANTS_TS = Path(__file__).resolve().parents[4] / "frontend/src/pages/alerting/constants.ts"
@@ -92,3 +95,54 @@ def test_every_backend_item_variable_is_offered_by_the_rule_editor() -> None:
         f"the rule editor's ${{var}} palette is missing {sorted(missing)}. A user "
         "who edits an item template cannot discover or restore these."
     )
+
+
+# `  plain: [` opens one format's message template; `    '...',` is one line of
+# it; `  ].join('\n'),` closes it.
+_TS_ARRAY_OPEN = re.compile(r"^\s{2}(\w+):\s*\[\s*$")
+_TS_ARRAY_LINE = re.compile(r"^\s{4}'(.*)',\s*$")
+
+
+def _frontend_message_templates() -> dict[str, str]:
+    block = _ts_block(_ts_source(), "export const DEFAULT_MESSAGE_TEMPLATES")
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in block.splitlines():
+        opened = _TS_ARRAY_OPEN.match(line)
+        if opened:
+            current = found.setdefault(opened.group(1), [])
+            continue
+        item = _TS_ARRAY_LINE.match(line)
+        if item and current is not None:
+            current.append(item.group(1).replace("\\\\", "\\").replace("\\'", "'"))
+    return {fmt: "\n".join(lines) for fmt, lines in found.items()}
+
+
+def test_frontend_message_templates_match_the_backend_defaults() -> None:
+    """The message template mirror, as the item one above.
+
+    The rule editor stores a message template equal to its copy as "use the
+    default" (``isDefaultMessageTemplate``). A stale copy therefore turns the
+    OLD default into a saved custom template the moment a rule is re-saved, and
+    that rule never sees a default change again.
+    """
+    frontend = _frontend_message_templates()
+    assert set(frontend) == set(DEFAULT_ALERT_MESSAGE_TEMPLATES), frontend
+    assert frontend == DEFAULT_ALERT_MESSAGE_TEMPLATES
+
+
+def test_every_backend_message_variable_is_offered_by_the_rule_editor() -> None:
+    block = _ts_block(_ts_source(), "export const TEMPLATE_VARIABLE_OPTIONS")
+    offered = set(_TS_VARIABLE.findall(block))
+    assert offered, "parsed no variables out of TEMPLATE_VARIABLE_OPTIONS"
+    missing = set(ALERT_TEMPLATE_VARIABLES) - offered
+    assert not missing, f"the message template palette is missing {sorted(missing)}"
+
+
+def test_the_rule_editor_previews_the_footer_in_the_backends_words() -> None:
+    """The template preview fills ``${footer_line}`` with a copy of the footer.
+
+    A stale copy would show the setter-up a footer their readers never get.
+    """
+    preview = (_CONSTANTS_TS.parent / "templatePreview.ts").read_text(encoding="utf-8")
+    assert f'"\\n\\n{ALERT_FOOTER_TEXT}"' in preview

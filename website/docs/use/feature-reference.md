@@ -5,9 +5,8 @@ sidebar_position: 7
 
 # Feature Reference
 
-This page is a complete map of tripl's user-facing surface, organized the way
-the app itself is: three job-based areas in the project sidebar — **Plan**,
-**Observe**, **Govern** — plus the cross-cutting tools (branch switcher, command
+This page is a complete map of tripl's user-facing surface, grouped by job
+— **Plan**, **Observe**, **Govern** — plus the cross-cutting tools (branch switcher, command
 palette, activity feed, AI). Each subsection states what the feature does, how
 you reach it, and the key options it exposes.
 
@@ -39,13 +38,25 @@ platform admin's alone. Owner-only command-palette entries (such as
 
 ## Navigation model
 
-The project sidebar groups every surface into three job-based areas:
+The project sidebar starts with four pages and folds the rest under **More**.
+The menu is the same for every role; the addresses are the ones the pages
+always had.
 
-| Area | Surfaces |
+| Where | Surfaces |
 |------|----------|
-| **Plan** | Events (with one entry per event type under it), Event types, Meta fields, Properties, Relations, Docs, Plan branches, Plan history |
-| **Observe** | Overview, Metrics, Anomalies, Alerting |
-| **Govern** | Reconciliation, Duplicates, Coverage, Scans, Audit log |
+| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans) |
+| **More › Plan** | Event types, Properties, Meta fields, Relations, Docs, Plan branches, Plan history |
+| **More › Checks** | Reconciliation, Anomalies, Duplicates, Coverage, Metrics, Annotations |
+| **More › Admin** | Audit log (owners only; the heading is hidden with it) |
+
+**More** opens by itself when the page on screen is inside it, and when the demo
+guide or the product tour points at a page inside it; otherwise it stays as you
+left it. On the first visit after the change it is open for a browser that has
+used tripl before, so nobody's pages disappear, and folded for a newcomer. While
+More is folded, a dot on its row says when something inside it wants a look
+(open signals on Anomalies, open property drift). The collapsed icon rail lists
+every page, More's under their sub-headings' initials. The command palette still
+finds a page by its old name (Overview, Alerting, Scans).
 
 Above the groups sit the **project switcher**, the **branch switcher** (shown
 only inside a project), and the **Search or jump** button (⌘K). The pinned
@@ -54,9 +65,9 @@ then your user row: the whole row opens the **account menu** (**Profile**,
 **Settings**, **Documentation** — docs.tripl.io in a new tab — **Appearance**,
 **Sign out**); the **Search or jump** palette has a **Documentation** row too; **Appearance** opens as a
 popover beside the button that opened it. The top bar's crumbs are links: the
-project, then the surfaces under it (**Observe › Alerting › Rules** opens the
-Alerting page and then its Rules tab). A nav group (Plan, Observe, Govern) is
-not a page, so its crumb stays plain text. While the pages read a
+project, then the surfaces under it (**Alerts › Rules** opens the
+Alerts page and then its Rules tab). A More sub-heading (Plan, Checks, Admin) is
+not a page, so its crumb stays plain text, and a main page has none. While the pages read a
 plan branch, a **branch strip** under the top bar names the branch and its
 status, offers **New event** on that branch (to editors, until it is merged or
 closed), and the way back to main. The top bar's **Activity** button opens
@@ -69,9 +80,9 @@ drawer opened from the top bar, and below 1600px the activity rail is too. Badge
 the cheap project summary: Events (active events), Event types, Properties,
 Anomalies (the open monitoring signals that have no
 [verdict](./anomaly-detection.md#signal-verdicts) yet — the same number the
-Anomalies page's default **Needs verdict** view shows — when any are open), and Alerting (open incidents, in solid red, when any
+Anomalies page's default **Needs verdict** view shows — when any are open), and Alerts (open incidents, in solid red, when any
 are open). The Plan counts describe main, so they are hidden while a branch is
-active. Meta fields, Relations, Docs, Metrics, Plan branches, Coverage, Scans, and
+active. Meta fields, Relations, Docs, Metrics, Plan branches, Coverage, Data, and
 Audit log carry no count.
 
 **Keyboard shortcuts.** Letter keys work anywhere outside a text field. **?**
@@ -81,8 +92,8 @@ its own when it is labelled otherwise (**Add rule**, **Add connection**,
 **Create key**). **/** focuses the list's search box, and **Ctrl K** (**⌘K** on a
 Mac) opens **Search or jump**. **Esc** closes a dialog, menu or drawer.
 Inside a project, **g** then a letter, pressed within a second, goes to a page:
-**g o** Overview, **g e** Events, **g t** Event types, **g m** Metrics, **g n**
-Anomalies, **g a** Alerting, **g s** Scans and **g b** Plan branches. Like the
+**g o** Home, **g e** Events, **g t** Event types, **g m** Metrics, **g n**
+Anomalies, **g a** Alerts, **g s** Data and **g b** Plan branches. Like the
 other letter keys, the sequence is ignored while you type in a field or while a
 dialog or menu is open.
 
@@ -97,7 +108,7 @@ as you pick them; **Done** closes it. The search box stays in the row.
 
 ### Event catalog
 
-**Where:** Plan › Events (the default project landing surface).
+**Where:** Events (the default project landing surface).
 
 The catalog is a table of plan **events**, split into one tab per **event type**
 (plus an "all" view). Each row shows the event name, status, tags, recent volume
@@ -146,7 +157,7 @@ built; it has been removed rather than shown as permanently unavailable.
 
 ### Event detail & editing
 
-**Where:** click an event row to open its detail, or Plan › Events ›
+**Where:** click an event row to open its detail, or Events ›
 *(event type)* › **New event** / **Edit**.
 
 An event belongs to an event type, so a project with none says so in place of
@@ -580,7 +591,7 @@ columns are left as the strings the warehouse stores.
 
 ### Event discussion
 
-**Where:** under the form on an event's edit page (Plan › Events → open an
+**Where:** under the form on an event's edit page (Events → open an
 event → **Edit**), and on the **New event** form as a single box above the
 **Create event** button. A comment
 needs an event to hang on, so the thread itself starts once the event exists —
@@ -685,7 +696,7 @@ are in [Notifications & watching](./notifications.md).
 ### Event photos & specs
 
 **Where:** the **Photos & specs** panel on an event's **monitoring detail** page
-(Plan › Events → open an event, or click an event's signal on Observe ›
+(Events → open an event, or click an event's signal on More › Checks ›
 Anomalies). It is shown for the `event` scope only.
 
 You can upload images (JPEG, PNG, GIF, or WebP by default, up to 10 MB each by default.
@@ -711,7 +722,7 @@ through the API answers `403`.
 
 ### Event types
 
-**Where:** Plan › Event types, then open a type.
+**Where:** More › Plan › Event types, then open a type.
 
 The list shows each type's key under its display name and, when a scan names
 the type's events, that naming rule (*named by* `pv:{variant}`).
@@ -835,7 +846,7 @@ wrong here costs a silent collection outage.
 
 ### Meta fields
 
-**Where:** Plan › Meta fields.
+**Where:** More › Plan › Meta fields.
 Project-scoped attributes every event carries whatever its type — owner team,
 Jira ticket, review date (name, type, enum options, optional link template).
 Per-type fields live on each event type. Create, edit, delete.
@@ -864,7 +875,7 @@ form then shows the first one, and the next save of that event keeps only it.
 
 ### Properties
 
-**Where:** Plan › Properties. Typed, reusable `${name}` placeholders referenced
+**Where:** More › Plan › Properties. Typed, reusable `${name}` placeholders referenced
 from event field and meta values. Each property separates **documented values**
 from scan-observed contexts, and can bind to one or more warehouse columns or
 dotted JSON paths. A per-event override replaces the global documented list for
@@ -950,7 +961,7 @@ is `all` and an unrecognized value is a `422`. See
 
 ### Event-type relations
 
-**Where:** Plan › Relations. Declare connections between event types; create and
+**Where:** More › Plan › Relations. Declare connections between event types; create and
 delete. Relations are resolved per the active branch. The create dialog groups
 the two ends as **From** and **To** and previews the join it describes; the
 table shows that join in one cell, with the relation type in words (*belongs
@@ -995,7 +1006,7 @@ digit, use only letters, digits and `-` `_` `/` `.`, and be at most 64
 characters; the API refuses any other name with a `422`.
 
 A branch's detail shows its name as the page heading (the breadcrumb reads
-**Plan › Plan branches › &lt;name&gt;**), a **Draft · In review · Approved ·
+**More › Plan › Plan branches › &lt;name&gt;**), a **Draft · In review · Approved ·
 Merged** progress line with a sentence naming the next step, and **Work on this
 branch**, which switches you onto it. **Merge** sits in the action row with the
 other transitions; on an approved branch the reopen action reads **Move back to
@@ -1306,7 +1317,7 @@ editors who can make the change.
 **Where:** Settings › Project › **Plan rules** (in the full-takeover
 Settings area, route `/settings/project/plan-rules`). The page lists the gates a
 plan change passes in the project, each configured where it lives: approvals
-under **Plan → Plan branches → Merge policy** (`min_approvals`,
+under **More › Plan › Plan branches → Merge policy** (`min_approvals`,
 `block_self_approval`), event type **owners**, and required fields and contracts,
 which `tripl check` reports. It has no controls of its own. Scan **Event name
 format** is the working naming rule for scan-targeted event types.
@@ -1355,7 +1366,7 @@ reads **Create from template** once one is chosen.
 
 A template seeds its starter plan (event types with fields, properties, and
 example events with the status **draft**) onto a draft working branch such as
-`template/ecommerce`, then opens that branch instead of the Overview. The
+`template/ecommerce`, then opens that branch instead of Home. The
 project's main plan stays empty until the branch is merged through the normal
 branch review (see **Tracking-plan branches & merges** above); closing the
 branch leaves a blank project. Starter metrics and alert rules are suggestions
@@ -1432,7 +1443,7 @@ it needs an owner signed in through the browser.
 
 ### Plan history & revisions
 
-**Where:** Plan › **Plan history** in the sidebar (route
+**Where:** More › Plan › **Plan history** in the sidebar (route
 `/p/<slug>/history`). Named plan revisions (snapshots): create a
 revision, list them, and diff any two. Each revision is labelled with its kind,
 branch openings are folded together, and a diff is grouped by entity and can be
@@ -1446,7 +1457,7 @@ merges, or when you save a snapshot.
 
 ### Docs catalog {#docs-catalog}
 
-**Where:** Plan › **Docs** in the sidebar (routes `/p/<slug>/docs` and
+**Where:** More › Plan › **Docs** in the sidebar (routes `/p/<slug>/docs` and
 `/p/<slug>/docs/<scope>/<path>`). Markdown notes for people and AI agents,
 such as warehouse gotchas, event query recipes, conventions and agent skills.
 The tree has two roots. **Project notes** belong to this project.
@@ -1492,9 +1503,9 @@ layout.
 
 ## Observe
 
-### Overview
+### Home {#overview}
 
-**Where:** Observe › Overview (the project's home page, route
+**Where:** Home (the project's home page, route
 `/p/<slug>/overview`). A status line under
 the title sums up the project in one sentence — open signals, open incidents,
 failing scans, broken alert channels (enabled destinations whose latest delivery
@@ -1526,7 +1537,7 @@ link to the data source. Source health also shows the
 overdue scans** list naming each such scan and opening its scan page, so a
 delayed warehouse load reads as **Data late** or **Scan overdue** there rather
 than only as a drop on the volume card. A project that has never been scanned shows one
-**Overview fills in after your first scan** state instead of empty panels, and
+**Home fills in after your first scan** state instead of empty panels, and
 each panel loads with its own skeleton. That state's own **Connect a data
 source** button appears only for an owner who has dismissed the **Get started**
 checklist, whose first step is the same link. While the activity rail is open beside the page (wide screens), the
@@ -1546,19 +1557,40 @@ surfaces never disagree silently. On a working branch the Event volume chart app
 the page's tag, status and search filters to the branch's own events — the ones
 the table lists — and charts the volume their main-branch counterparts collected,
 so a tag or status changed on the branch selects the same events in the chart as
-in the table. A new project also shows a **Get started**
+in the table. The first card on Home depends on who is reading it.
+Whoever manages the project (an owner or admin of the organization, or the
+editor who created it) sees a **Get started**
 checklist (with a **What is this?** link to Concepts) that ticks steps off
 automatically from real project state and hides itself once you are set up. Its
-steps are **Connect a data source** → **Run a catalog + monitoring scan** →
+four steps are **Connect a data source** → **Run a catalog + monitoring scan** →
 **Review imported events** (with **Add events by hand** as the other way to
-finish it) → **Define a key metric** (shown once the project reports a metric
-count) → **Set up alerting**. A step's link opens its page with a **Back to
+finish it) → **Set up alerting**. There is no metric step: an alert rule watches
+the project total, event types and events out of the box, and catalog metrics
+are opt-in. A step's link opens its page with a **Back to
 checklist** bar above it. The bare project address `/p/<slug>` opens this
-Overview. It is role-aware: connecting a
-data source is owner-only, so for an editor that step is shown as **Owner only**
-with an ask-an-owner hint and is excluded from progress — a non-owner's checklist
-can still reach done without it. Dismissing it offers **Undo**, and the command
+Home. It is role-aware: connecting a
+data source is owner-only, so for a creator who is not an organization owner
+that step is shown as **Owner only** with an ask-an-owner hint and is excluded
+from progress. Creating a scan also takes an organization owner or admin; an
+editor runs one an owner set up. Dismissing it offers **Undo**, and the command
 palette's **Show getting started** row brings a dismissed checklist back.
+
+An editor or a viewer in a project someone else set up sees a welcome card
+instead: **You are a viewer in** the project's name (or an editor), the
+organization's owners by name (and, for a viewer, the project's editors), and
+three ways in: **Find an event** (opens the command palette, `Ctrl+K` / `⌘K`),
+**Open the incidents** (the Alerting Inbox, every status) and **Watch the
+events you work with**, which says to open an event and press **Watch**: its
+signals, comments and changes then come to you alone, not only to the project's
+channel. When the project has a **Start
+here** note in Docs (`start-here.md`, or a project note titled "Start here")
+that the reader may open, the card links to it. The card closes per person and
+per project, with **Undo**.
+
+A member who sees only the projects they were added to, and has none yet, opens
+the workspace on **You see a project here once you are added to it**, naming
+the organization's owners and admins to ask, with **Try a demo project** and
+**Start a project of your own** as links under it.
 
 ### Top-bar bell {#top-bar-alerts-bell}
 
@@ -1583,7 +1615,7 @@ opened it — and edit shows the channel read-only.
 
 ### Alert rules
 
-**Where:** Observe › Alerting › **Rules** (route
+**Where:** Alerts › **Rules** (route
 `/p/<slug>/alerting?section=monitors`). Every alert **rule** in the
 project, across all destinations, in one list: the **condition** it watches for
 (spike/drop direction, threshold, cooldown), the **destination** it routes to,
@@ -1596,7 +1628,7 @@ row; **replay**, **mute** (**1h / 24h / 7d**), edit and delete sit behind the
 row's **…** menu, and opening **replay** runs it straight away. Saving, muting
 and deleting confirm with a toast.
 Open a rule for its detail page, which adds the fired history; its breadcrumb
-reads **Observe › Alerting › Rules › &lt;rule&gt;** and the browser tab
+reads **Alerts › Rules › &lt;rule&gt;** and the browser tab
 **&lt;rule&gt; · Alert rule · &lt;project&gt;**.
 
 The rule editor is four numbered steps — **What to watch**, **When**, **Where**,
@@ -1709,7 +1741,7 @@ until the period is replayed.
 
 ### Metrics catalog
 
-**Where:** Observe › Metrics (route `/p/<slug>/metrics`). A project-wide catalog of
+**Where:** More › Checks › Metrics (route `/p/<slug>/metrics`). A project-wide catalog of
 user-defined **metrics** — numbers tracked over time, the counterpart to the event
 catalog. Each row shows the metric's name, kind, status (`draft` / `active` /
 `archived`), interval, and latest signal state. Metrics are **not branched**: the
@@ -1806,7 +1838,7 @@ and `archived` metrics stop collecting.
 
 ### Fact tables
 
-**Where:** Observe › Metrics › **Fact tables**. A fact table is a reusable,
+**Where:** More › Checks › Metrics › **Fact tables**. A fact table is a reusable,
 project-wide data definition behind fact metrics: a safe read-only `SELECT` or
 top-level `WITH ... SELECT`, a timestamp column, previewed columns/types,
 identifier columns, and named row-filter fragments, each written in a SQL
@@ -1907,7 +1939,7 @@ constantly flagged — see [How anomaly detection works](./anomaly-detection.md)
 ### Anomaly signals
 
 A signal is emitted when the latest bucket for a scope deviates from its
-baseline. Signals appear on the overview, as catalog row badges, in the activity
+baseline. Signals appear on Home, as row badges in the events list, in the activity
 feed, and on the monitoring detail. Tuning lives at the project **Detection
 settings** (route `/p/<slug>/settings/monitoring`): toggle anomaly detection,
 choose the scopes to watch (project total / event types / events / metrics), and set the
@@ -1926,15 +1958,15 @@ on the project settings; the project settings themselves are never changed by
 that feedback. Detection settings only decide what gets **flagged** —
 they never notify anyone by themselves. Notification delivery is a separate,
 fully available layer: route the resulting signals to Slack, Telegram, a webhook,
-email, Jira, Linear, PagerDuty, or Microsoft Teams under **Observe › Alerting** (see
+email, Jira, Linear, PagerDuty, or Microsoft Teams under **Alerts** (see
 [Alerting rules](./alerting.md)).
 
 ### Anomalies
 
-**Where:** Observe › Anomalies (route `/p/<slug>/anomalies`). A standalone,
+**Where:** More › Checks › Anomalies (route `/p/<slug>/anomalies`). A standalone,
 cross-event list of every open monitoring signal, biggest first by
 **relative effect** (`relative_effect`, with `|z|` only breaking ties) — the same
-order the Overview's Active signals panel and the top-bar bell use, so a quiet
+order Home's Active signals panel and the top-bar bell use, so a quiet
 scope with an inflated z-score does not lead the list. A rollup shows open-signal,
 spike, and drop counts. The list has four columns: **Anomaly** (spike/drop
 direction and scope — project total / event type / event / metric), **Change**
@@ -1991,7 +2023,7 @@ lands here — with **Show all scans** one click away. Only an id this project d
 not have — a deleted scan, a stale bookmark, a hand-edited URL — degrades to
 **All scans** and shows the full list. Neither case ever swaps a different
 scan's anomalies in for the one you asked for. The
-sidebar and top-bar badge, the Overview **Open signals** stat, and this page all
+sidebar and top-bar badge, Home **Open signals** stat, and this page all
 report the **same** number — open signals without a verdict across every scope
 that clear the Significant threshold — so the badge agrees with the list rather
 than reading lower. Sensitivity is tuned in **Detection settings** (see
@@ -2090,7 +2122,7 @@ in the project and leaves
 your `manual` annotations exactly where they were. It is remembered per user,
 in this browser, and starts on.
 
-**The Annotations page.** Observe › **Annotations** lists every annotation in the
+**The Annotations page.** More › Checks › **Annotations** lists every annotation in the
 project in one place, newest first, with the series each one is on (linking to
 its chart) or *project-wide*, and a filter by source (manual, releases, API).
 Expected windows are listed above them. Editors and owners can delete either from
@@ -2161,7 +2193,7 @@ its `windows` with `POST /projects/{slug}/planned-events`.
 
 ### Alerting
 
-**Where:** Observe › Alerting (Inbox, Rules, Destinations, Delivery log). Destination channels:
+**Where:** Alerts (Inbox, Rules, Destinations, Delivery log). Destination channels:
 **Slack**, **Microsoft Teams**, **Telegram**, **PagerDuty**, **Email**,
 **Webhook**, **Jira**, **Linear** (see the
 [destination table](./alerting.md#destinations)). Routing
@@ -2239,7 +2271,7 @@ sample values are never sent to the model. See
 log** lists deliveries filterable by status (pending / sent / failed) with retry
 on failures, plus channel, destination, rule, and **scan**. That third section's
 `?section=` key is still `audit` — the label changed, the link did not, and it is
-not the project-wide **Govern › Audit log** below.
+not the project-wide **More › Admin › Audit log** below.
 
 The scan filter is deep-linkable the same way Anomalies' is:
 `/p/<slug>/alerting?scan=<scan_config_id>` opens the delivery log already
@@ -2254,19 +2286,19 @@ delivery log rather than a permanently empty one.
 
 ### Reconciliation
 
-**Where:** Govern › Reconciliation. **Data match** shows the share of planned
+**Where:** More › Checks › Reconciliation. **Data match** shows the share of planned
 events actually seen in your data over a fixed 14-day window (named by the
 "Last 14 days" label on the panel). The per-day bars sit on a fixed 0–100% scale;
 a day with no data is drawn as an empty dashed outline rather than as 0%, and a
 match that never changes is stated in words ("Stable at 94% in every hour with
 data over the last 14 days") instead of as a flat line. A project where no scan
 has run yet shows **Nothing to reconcile yet** with a **Go to Scans** button
-instead of empty panels; once a scan has run, the panels (and the shadow inbox's
-Accepted / Dismissed tabs) stay even when nothing was read in the window. In the shadow events inbox each row's
+instead of empty panels; once a scan has run, the panels (and the undocumented events inbox's
+Accepted / Dismissed tabs) stay even when nothing was read in the window. In the **Undocumented events** inbox each row's
 **Accept** is an outline button, and the bulk accept is the one primary action. Screen readers get a summary (lowest, highest,
 latest, days without data) and a per-day table. An info button (reachable by keyboard and touch) beside **occurrences matched**
 spells out that it measures data match — not the Coverage page's plan coverage — so the two
-governance numbers are not read as contradictory. The **shadow events inbox** (tabs: `new` / `accepted` /
+governance numbers are not read as contradictory. The **Undocumented events** inbox (the API's shadow events; tabs: `new` / `accepted` /
 `dismissed`) lists events seen in data but missing from the plan — the ones a
 metrics collection finds that no catalog event answers to, which is every new
 event of a scan set to
@@ -2319,12 +2351,12 @@ the name *is* built from coincide. Naming the **Event type column** in the
 [What the scan form asks](#what-the-scan-form-asks)), and it usually separates
 them — but it is not a guarantee, because an event group rule that rewrites both
 names to one folds them back together anyway.
-**Dead events** (in plan, no data in the last
+**Missing events** (the API's dead events: in plan, no data in the last
 30 days) can be selected and archived. An implemented event that has never sent
 data counts only once it has been in the plan for 30 days, so a new event is not
-dead before it has had a chance to ship; the weekly plan digest's "Dead
-implemented events" line counts the same events. Archiving asks for confirmation with the
-count and reports how many events it archived. Dead events are computed on the
+missing before it has had a chance to ship; the weekly plan digest's "Missing
+events (implemented or live, no data)" line counts the same events. Archiving asks for confirmation with the
+count and reports how many events it archived. Missing events are computed on the
 project's `main` branch and archiving writes to `main`, so on a working branch
 the panel is labelled "main branch" and does not offer **Archive** — switch to
 `main` to archive. Long lists show 200 rows at a time. Accepting or archiving
@@ -2334,7 +2366,7 @@ refreshes Coverage, the event lists and the data match straight away.
 refreshing its field values, group rules can neither rewrite nor delete it, and
 its warehouse volume leaves data match on *both* sides — it counts as neither
 matched nor unmatched. So archiving a busy event does not move the percentage,
-and the archived identity never comes back through the shadow inbox as an
+and the archived identity never comes back through the undocumented events inbox as an
 "unmapped event". If an archived event is still arriving, the scan run says so:
 its **run summary** reports how many archived identities were seen and how many
 rows they carried, deliberately kept off the data-match percentage rather than
@@ -2430,7 +2462,7 @@ Two consequences are worth knowing before you delete rather than archive:
 - **an alert rule that named only that event is switched off.** Its filter row
   goes, and rather than leave the rule pointing at nothing — which would quietly
   widen it to everything its destination watches — the rule is disabled. It
-  keeps its name, thresholds and templates, and the Alerting tab shows it off
+  keeps its name, thresholds and templates, and the Alerts page shows it off
   rather than silently re-aimed. A rule that *excluded* the event stays enabled:
   "exclude these three" genuinely becomes "exclude nothing" once they are gone.
 - **the event's anomalies are deleted, not orphaned.** Until this changed they
@@ -2443,7 +2475,7 @@ this and simply goes quiet.
 
 ### Duplicates {#duplicates}
 
-**Where:** Govern › Duplicates (route `/p/:slug/duplicates`), next to
+**Where:** More › Checks › Duplicates (route `/p/:slug/duplicates`), next to
 Reconciliation. It lists clusters of likely duplicate events on the current
 branch: events that are `live`, `implemented` or `ready_for_dev`, compared only
 within their own event type and grouped when pairs score at or above the
@@ -2473,15 +2505,15 @@ Behind it are `GET /projects/{slug}/duplicates` and
 ### Health score {#health-score}
 
 **Where:** a **Health** column (toggle it in the Columns menu) and a **Least
-healthy first** sort on Plan › Events; a health card with the breakdown on an
+healthy first** sort on Events; a health card with the breakdown on an
 event's edit page and on its monitoring detail page; a **Health** column in
-Plan › Event types and a summary on each event type's page; and the **Plan
-health** panel on the Overview. All of them on the main plan only.
+More › Plan › Event types and a summary on each event type's page; and the **Plan
+health** panel on Home. All of them on the main plan only.
 
 **What:** every event of the **main** plan that is not `archived` gets a health
 score from 0 to 100, built from six components. The catalog shows it as a badge
 (with a **Least healthy first** sort), the event page and the monitoring detail
-show the breakdown, event types show the mean of their events, and the Overview
+show the breakdown, event types show the mean of their events, and Home
 has a **Plan health** panel with the trend. Working branches have no score: the
 facts it reads (metrics, drifts, lifecycle findings) exist only for main rows, so
 the badge and the sort are hidden there and `order_by=health` on a branch answers
@@ -2536,7 +2568,7 @@ See the [Agent API Guide](../integrate/agent-api-guide.md#health-score).
 
 ### Coverage
 
-**Where:** Govern › Coverage (route `/p/<slug>/coverage`). A read-only
+**Where:** More › Checks › Coverage (route `/p/<slug>/coverage`). A read-only
 plan-coverage overview, complementary to Reconciliation's data-match view. The
 rollup leads with **plan coverage** — the canonical share of active events that
 are implemented — alongside active, implemented, **In review**, and archived
@@ -2551,7 +2583,7 @@ empty and drops the second clause when everything left is in review. An info
 button beside the plan-coverage figure (reachable by keyboard and touch) says it
 counts active planned events marked implemented, while Reconciliation's data
 match counts tracked event occurrences (warehouse rows) that matched a planned
-event. Plan coverage under 90% is amber here and on the Overview tile (never
+event. Plan coverage under 90% is amber here and on Home tile (never
 red, neutral when good), and **In review** is neutral on both. **Instrumentation gaps** lists **implemented and live** events with no
 data in the last 30 days (the same dead-events signal Reconciliation acts on),
 excluding events created inside that window; each row shows the event, its type,
@@ -2561,7 +2593,7 @@ every non-archived status and therefore reports a larger total.
 
 ### Scans
 
-**Where:** Govern › Scans (route `/p/<slug>/scans`; requires a data source). The
+**Where:** Data (route `/p/<slug>/scans`; requires a data source). The
 legacy `/p/<slug>/settings/scans` path still resolves — it redirects here, so old
 bookmarks and links keep working.
 
@@ -2601,7 +2633,7 @@ The status is never stored.
 | Unknown | none | A manual scan with no interval, or a scan that has not collected yet. |
 
 The chip appears on the scan's page, on the data source cards in
-[Data sources](#data-sources--connection-test), and in the Overview's
+[Data sources](#data-sources--connection-test), and in Home's
 [Source health](#overview) panel. While a scan is Late or Overdue, its
 drop-direction volume signals are held rather than emitted. See
 [Drop signals are held while a source is late](./anomaly-detection.md#held-while-late).
@@ -2762,7 +2794,7 @@ section that already holds a non-default value.
 | **Event names and grouping** | Reshape the names tripl derives from the essentials — rewrite them from a template, collapse high-cardinality values, or merge several into one. Leave it alone and each name is used as it is. | Event name format · Cardinality threshold · Event groups · JSON values to keep as-is |
 | **App version** | Attach an app release and platform to every event. Leave it alone if you do not ship versioned apps. | App version column · Platform column · Pre-release version pattern · Traffic share that counts as released |
 | **Metric breakdowns and drift** *(Catalog + monitoring only)* | Extra columns to split metrics by, and columns whose value mix you want watched for drift. Leave it alone to collect one series per event. | Metric breakdowns · Value limit · Distribution drift |
-| **New events** | What a run does with events your plan does not have yet. Leave it alone to add each one to the catalog for review. | Events the plan does not have: *Add them to the catalog, in review* (the default) or *Send them to the reconciliation inbox* — see [New events: catalog or inbox](#new-events-catalog-or-inbox) |
+| **New events** | What a run does with events your plan does not have yet. Leave it alone to add each one to the tracking plan for review. | Events the plan does not have: *Add them to the tracking plan, in review* (the default) or *Send them to the reconciliation inbox* — see [New events: tracking plan or inbox](#new-events-catalog-or-inbox) |
 | **Limits** | Caps on how much warehouse data each run reads. Leave them alone unless runs are slow or expensive. | Replay chunk size *(Catalog + monitoring only)* · Lookback (hours) *(needs a time column — with none, the section says each run reads the whole base query instead of offering the field)* · Row cap per run · Row cap per metrics run *(Catalog + monitoring only — a Catalog only scan has no metrics runs to cap; a cap set while monitoring is kept, not cleared, and returns if you switch back)* |
 
 Sections that need your query's columns stay empty until a preview is loaded and
@@ -2783,13 +2815,13 @@ never reserved away, and the row's own value fills the placeholder, so the
 into the name only — that column still carries no per-event field value of its
 own.
 
-#### New events: catalog or inbox {#new-events-catalog-or-inbox}
+#### New events: tracking plan or inbox {#new-events-catalog-or-inbox}
 
 **New events → Events the plan does not have** decides what a run does with an
 event no catalog event answers to (by name, or by the source identity an
-accepted shadow event recorded):
+accepted undocumented event recorded):
 
-- **Add them to the catalog, in review** (the default, and what every scan did
+- **Add them to the tracking plan, in review** (the default, and what every scan did
   before the setting existed) — the run creates each one as an `in_review`
   event, for someone to approve or archive. Stray traffic never promotes it
   further on its own (see [Going live on its own](#going-live)).
@@ -2800,18 +2832,18 @@ accepted shadow event recorded):
   usual, and a group rule merges only into a group event the plan has; the
   others are counted in the run's summary (`events_left_unplanned`), and the
   next metrics collection files each one in
-  [Reconciliation](#reconciliation)'s shadow events inbox, where **Accept**
+  [Reconciliation](#reconciliation)'s **Undocumented events** inbox, where **Accept**
   creates it and **Dismiss** keeps it out. Use this when the plan, not the
   warehouse, is the source of truth — the [demo workspace](./demo-workspace.md)
   is set up this way.
 
-Only a metrics collection files shadow events, so in **Catalog only** the
+Only a metrics collection files undocumented events, so in **Catalog only** the
 inbox never receives them: the field's hint says so, and each run only
 reports how many it left out. The [dry run](#the-dry-run--what-this-scan-would-create)
 answers for the setting the form holds: with the inbox chosen it still lists
-the new events, under the warning *This scan sends unplanned events to the
+the new events, under the warning *This scan sends undocumented events to the
 reconciliation inbox: the N new event(s) below would not be added to the
-catalog.* In a scan grouped by an event type column, a second warning names
+tracking plan.* In a scan grouped by an event type column, a second warning names
 the new event names more than one type shares: the inbox lists each such name
 once, under the type with the most volume, and the field's hint says the same. A saved scan's **Configuration** tab shows the setting as **Events
 the plan does not have**. In the API it is `auto_create_events` on the scan
@@ -2942,7 +2974,7 @@ columns the dispatcher reads:
 | **Catalog only** | No schedule. Adds events and fields to your tracking plan; no metric points, no anomalies, no alerts. |
 | **Needs a time column** | A schedule but **no time column**. The dispatcher never selects it, so the scheduler never runs it and it collects no metric points. Runs you start by hand still add events to your plan. Add a time column to fix it. This is the same finding the CLI reports as `scan_config_not_dispatchable`. |
 
-The **Monitoring** tile at the top of the Scans page counts only the first of
+The **Monitoring** tile at the top of the Data page counts only the first of
 these.
 
 ### Scan runs
@@ -3042,7 +3074,7 @@ user); until that answers they quote the shipped defaults, 50,000 and 100,000.
 
 **Metric points**, not "metric rows": these are points on a metric time series —
 what anomaly detection and alerts are built on — and *Metrics* is the name of a
-different surface (Observe › Metrics, the catalog of user-defined metrics). The
+different surface (More › Checks › Metrics, the catalog of user-defined metrics). The
 figure sums all four counters a run reports (per-event, per-type, and their
 breakdown variants), so the list and the detail page always show the same number
 for the same run.
@@ -3100,7 +3132,7 @@ sentences lead, the counters follow.
 
 ### Audit log
 
-**Where:** Govern › Audit log — **owners only**; the nav item is hidden from
+**Where:** More › Admin › Audit log — **owners only**; the nav item is hidden from
 everyone else. A record of mutating actions on **this project**, filterable by
 action, user and time range; actions that belong to no project (members, API
 keys, a project's deletion) are in the organization-wide audit log, part of the
@@ -3140,7 +3172,7 @@ This covers the plan writes that carry a branch — `event.*`, `field.*`,
 `event.bulk_delete`; a bulk route files one row per request, not one per event,
 with the ids — and, for a delete, the names — in the row's payload, sampled to
 the first 200 alongside the true count when the request was larger than that.
-Retiring events from **Reconciliation → Dead events** is in the log too, filed
+Retiring events from **Reconciliation → Missing events** is in the log too, filed
 as `event.bulk_update`: it is the same write, so it files the same action, with
 the ids and the chosen status in the payload. That is the action to filter on —
 there is no separate archive action.
@@ -3172,7 +3204,7 @@ recorded anywhere and are not backfilled.
 Writes made from **Reconciliation** *are* recorded, because each one is a person
 deciding something:
 
-- **Accepting** a shadow-event candidate files `event.create`, the same action
+- **Accepting** an undocumented event candidate files `event.create`, the same action
   authoring an event by hand files. The scan only *proposed* an identity;
   admitting it into the plan is your decision, and the event that results is
   indistinguishable from one you typed. The payload names the candidate, the
@@ -3188,7 +3220,7 @@ deciding something:
   run's, its chunks added up) and the span it has been seen over. Worth recording precisely because nothing is left behind otherwise:
   the candidate row is removed with the scan that found it, taking `resolved by`
   with it.
-- **Retiring dead events** files `event.bulk_update`, as above.
+- **Retiring missing events** files `event.bulk_update`, as above.
 
 The rule behind all three: the action names *what now exists*, not the screen it
 was done on. Accepting a candidate is not a different thing to search for than
@@ -3301,9 +3333,10 @@ Open with ⌘K / Ctrl+K (suppressed while you are typing in an input, textarea, 
 contenteditable). It offers: **Navigate** commands (All projects, Data sources,
 Members, Profile, and owner-only Runtime); the current project's own
 destinations, built from the sidebar's nav model so every sidebar destination
-has a row, grouped under the sidebar's **Plan** / **Observe** / **Govern**
-headings and filtered by role exactly as the sidebar filters them, plus a
-**More** group for the three that are not sidebar entries (Project settings,
+has a row, grouped as the sidebar groups them (the main pages under **Pages**,
+then **More › Plan**, **More › Checks** and **More › Admin**) and filtered
+by role exactly as the sidebar filters them, plus a
+**Settings & help** group for the three that are not sidebar entries (Project settings,
 Concepts, Detection settings); a **Projects** switcher; an
 **Event types** jump list; **branch-aware knowledge search** (from 2 characters)
 across events, event types, fields, meta fields, properties, relations, tags,
@@ -3334,7 +3367,7 @@ rows goes through the same unsaved-changes guard as the rail links, so a draft i
 never dropped silently, and Esc hands focus back to whatever opened it.
 
 The rail's exit reads **Back to &lt;project name&gt;** — or **Back to workspace**
-when no project is bound — and goes to that project's Overview. The rail's
+when no project is bound — and goes to that project's Home. The rail's
 Project label is a project switcher. Under **API keys**, revoked keys fold
 behind **Show revoked (N)**, and the dialog that reveals a new key names it and
 shows the `Authorization` header to send it in. **Members** is three cards:

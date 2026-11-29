@@ -1535,13 +1535,15 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
     assert sent_payload["body"] == {
         "chat_id": "-100123",
         "text": (
-            "<b>[tripl] 1 alerts</b>\n"
-            "Project delivery via telegram: Ops Bot\n"
-            "Rule: <b>Main Rule</b>\n"
-            "Scan: <code>Runtime Scan</code>\n\n"
+            "<b>[tripl · Alert Runtime] 1 alerts</b>\n\n"
             "- Event purchase &amp; success: down, actual=10, expected=20, delta=10 (50.0%)\n"
             "  details: https://app.example.com/details/1\n"
-            "  monitoring: https://app.example.com/monitoring/1"
+            "  monitoring: https://app.example.com/monitoring/1\n\n"
+            "Rule: <b>Main Rule</b> · Scan: <code>Runtime Scan</code> · "
+            "Sent to telegram: Ops Bot\n\n"
+            "tripl checks this project&#x27;s tracking plan against the events that arrive in "
+            "the warehouse and posts here when something breaks. If you know the cause, an "
+            "editor marks it on the incident in tripl, under Alerts."
         ),
         "disable_web_page_preview": True,
         "parse_mode": "HTML",
@@ -1553,13 +1555,15 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
         assert persisted.payload_snapshot is not None
         assert persisted.payload_snapshot["message_format"] == "telegram_html"
         assert persisted.payload_snapshot["rendered_message"] == (
-            "<b>[tripl] 1 alerts</b>\n"
-            "Project delivery via telegram: Ops Bot\n"
-            "Rule: <b>Main Rule</b>\n"
-            "Scan: <code>Runtime Scan</code>\n\n"
+            "<b>[tripl · Alert Runtime] 1 alerts</b>\n\n"
             "- Event purchase &amp; success: down, actual=10, expected=20, delta=10 (50.0%)\n"
             "  details: https://app.example.com/details/1\n"
-            "  monitoring: https://app.example.com/monitoring/1"
+            "  monitoring: https://app.example.com/monitoring/1\n\n"
+            "Rule: <b>Main Rule</b> · Scan: <code>Runtime Scan</code> · "
+            "Sent to telegram: Ops Bot\n\n"
+            "tripl checks this project&#x27;s tracking plan against the events that arrive in "
+            "the warehouse and posts here when something breaks. If you know the cause, an "
+            "editor marks it on the incident in tripl, under Alerts."
         )
 
     Base.metadata.drop_all(engine)

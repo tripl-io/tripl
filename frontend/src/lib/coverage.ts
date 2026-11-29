@@ -93,7 +93,7 @@ export const PLAN_COVERAGE_HELP =
  * uses "events" for the latter, so this one has to say which it means.
  */
 export function dataMatchHelp(days: number): string {
-  return `Share of tracked event occurrences in warehouse data that matched a planned event, over the last ${days} days. Counts occurrences (warehouse rows), not catalog entries. Different from plan coverage on the Coverage page, the share of active events marked implemented.`
+  return `Share of tracked event occurrences in warehouse data that matched a planned event, over the last ${days} days. Counts occurrences (warehouse rows), not tracking plan entries. Different from plan coverage on the Coverage page, the share of active events marked implemented.`
 }
 
 /**

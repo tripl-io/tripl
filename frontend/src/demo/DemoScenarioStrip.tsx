@@ -97,7 +97,7 @@ interface ActiveStripProps {
   hint?: ScenarioHint
   isWatching: boolean
   /**
-   * Offer the step's link. Not on the page it opens (#251): the "Open Scans"
+   * Offer the step's link. Not on the page it opens (#251): the "Open Data"
    * button there was a no-op, and its room goes to the instruction instead.
    * Nor while a coach mark is on the step's control or the way back to it:
    * the user is where the step happens, whatever the address says.

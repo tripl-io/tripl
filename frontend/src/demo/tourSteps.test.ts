@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildNavGroups } from '../lib/navigation'
+import { buildNavGroups, navGroupPlace } from '../lib/navigation'
 import { buildMetricBuildingBlocks, buildTourSteps } from './tourSteps'
 
 describe('buildTourSteps', () => {
@@ -41,21 +41,26 @@ describe('buildTourSteps', () => {
     expect(byId.get('alerting')).toBe('/p/acme/alerting')
   })
 
-  it('tags every step with the group its sidebar item is in (#251)', () => {
+  it('tags every step with where its sidebar item is (#251)', () => {
     // ProductTour prints `step.area` as the step's chip. The scans step said
     // 'Connect', a group buildNavGroups has never produced, and Branches and
     // Alerting said Govern while the sidebar filed them under Plan and
     // Observe. Derived from navigation itself so a future move cannot drift.
     const groups = buildNavGroups('acme', undefined)
-    const groupOf = (navId: string) =>
-      groups.find((group) => group.items.some((item) => item.id === navId))?.label
+    const placeOf = (navId: string) => {
+      const group = groups.find((candidate) => candidate.items.some((item) => item.id === navId))
+      return group ? navGroupPlace(group) : undefined
+    }
     const byId = new Map(steps.map((step) => [step.id, step]))
-    expect(byId.get('events')?.area).toBe(groupOf('events'))
-    expect(byId.get('scans')?.area).toBe('Govern')
-    expect(byId.get('branches')?.area).toBe(groupOf('branches'))
-    expect(byId.get('branches')?.area).toBe('Plan')
-    expect(byId.get('alerting')?.area).toBe('Observe')
-    expect(byId.get('monitors')?.area).toBe(groupOf('alerting'))
+    // A main page is in plain sight: no chip.
+    expect(byId.get('events')?.area).toBeNull()
+    expect(byId.get('scans')?.area).toBeNull()
+    expect(byId.get('alerting')?.area).toBeNull()
+    expect(byId.get('monitors')?.area).toBe(placeOf('alerting'))
+    // A page folded under More says how to get there.
+    expect(byId.get('branches')?.area).toBe(placeOf('branches'))
+    expect(byId.get('branches')?.area).toBe('More › Plan')
+    expect(byId.get('coverage')?.area).toBe('More › Checks')
     // Search is the command palette, not a sidebar item: no chip at all.
     expect(byId.get('search')?.area).toBeNull()
   })
@@ -67,7 +72,9 @@ describe('buildTourSteps', () => {
     const byId = new Map(steps.map((step) => [step.id, step.title]))
     expect(byId.get('events')).toBe('Events')
     expect(byId.get('branches')).toBe('Plan branches')
-    expect(byId.get('alerting')).toBe('Alerting')
+    expect(byId.get('alerting')).toBe('Alerts')
+    expect(byId.get('scans')).toBe('Data')
+    expect(byId.get('live-activity')).toBe('Home')
     const pageSteps = [
       'events',
       'scans',

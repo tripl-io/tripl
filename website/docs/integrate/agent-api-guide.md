@@ -431,7 +431,7 @@ holding it. Another organization may use the same slug. Reserved slugs (`demo`,
 
 ### Project audit history {#project-audit}
 
-A project's audit history, its **Govern › Audit log** tab. The three
+A project's audit history, its **More › Admin › Audit log** tab. The three
 routes take an organization owner's or admin's browser session; every API key,
 whatever its scope, gets `403`. A project the caller cannot see answers `404`.
 

@@ -16,8 +16,11 @@ from tripl.alert_templates import (
     has_baseline,
     normalize_message_template,
     render_alert_template,
+    render_footer_line,
 )
+from tripl.alert_timeline import BucketClock, spans_several_days
 from tripl.alerting_matching import SCOPE_METRIC
+from tripl.core.alert_schedule import resolve_timezone
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.distribution_drift import DistributionDrift, mover_float
@@ -85,6 +88,7 @@ def render_firing_item(
     message_format: str,
     items_template: str,
     metric_unit: str | None = None,
+    clock: BucketClock | None = None,
 ) -> str:
     """Render a single simulated firing through the rule's items_template.
 
@@ -103,8 +107,12 @@ def render_firing_item(
 
     ``${expected_basis}`` is the third such string and was the last one still
     diverging — see the comment on it below.
+
+    ``clock`` writes ``${bucket_label}`` as the send would; None writes it in
+    UTC, which is also what the send does for an item rendered on its own.
     """
     scope_label = alert_scope_label(firing.scope_type)
+    item_clock = clock or BucketClock(zone=resolve_timezone(None), with_date=False)
     drift_line = build_drift_line(_drift_facts(firing))
 
     variables = {
@@ -159,6 +167,14 @@ def render_firing_item(
             format_percent_delta(firing.percent_delta, firing.expected_count), message_format
         ),
         "bucket": escape_alert_value(firing.bucket, message_format),
+        # The simulator does not know which scan interval a replayed bucket
+        # came from, so a daily bucket previews with its time of day.
+        "bucket_label": escape_alert_value(item_clock.label(firing.bucket), message_format),
+        # A digest-only cross-reference between one scope's incidents, and the
+        # preview renders the immediate layout.
+        "scope_timeline": "",
+        # A replayed firing was never delivered, so it has no history to show.
+        "recurrence": "",
         "details_url": "",
         "monitoring_url": "",
         "details_line": "",
@@ -205,6 +221,10 @@ def render_firings_message(
     message_format = rule.message_format or ALERT_MESSAGE_FORMAT_PLAIN
     # Resolved per firing, as the send does: a drift has a default item of its own.
     custom_items_template = normalize_message_template(rule.items_template)
+    zone = resolve_timezone(project.timezone)
+    clock = BucketClock(
+        zone=zone, with_date=spans_several_days((firing.bucket for firing in firings), zone)
+    )
     rendered_items = [
         render_firing_item(
             firing,
@@ -216,6 +236,7 @@ def render_firings_message(
                 if firing.scope_type == SCOPE_METRIC
                 else None
             ),
+            clock=clock,
         )
         for firing in firings
     ]
@@ -242,6 +263,7 @@ def render_firings_message(
         "headline": escape_alert_value(f"{len(firings)} alerts", message_format),
         "window_label": escape_alert_value("(the digest window)", message_format),
         "ai_explanation_block": "",
+        "footer_line": render_footer_line(destination.type, message_format),
     }
     rendered_message = render_alert_template(
         message_template,

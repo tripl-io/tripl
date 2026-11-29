@@ -404,10 +404,10 @@ describe('Kit page headers share PageHeader', () => {
     const shClass = shHeading.className
     unmount()
 
-    render(<PageHead eyebrow="Govern" title="Coverage" right={<button type="button">Run</button>} />)
+    render(<PageHead eyebrow="Checks" title="Coverage" right={<button type="button">Run</button>} />)
     const phHeading = screen.getByRole('heading', { level: 1, name: 'Coverage' })
     expect(phHeading.className).toBe(shClass)
-    expect(screen.getByText('Govern')).toBeInTheDocument()
+    expect(screen.getByText('Checks')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument()
   })
 })

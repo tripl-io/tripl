@@ -36,7 +36,7 @@ Everything lands on a **draft branch** named after the template (for example
   rewrites a documented `${variable}`.
 
 The project's **main plan stays empty** until you merge the branch. The
-Overview's counters read zero until then, and nothing is compared against your
+Home's counters read zero until then, and nothing is compared against your
 warehouse yet.
 
 The project, its main branch, your membership and the template branch are
@@ -44,7 +44,7 @@ created in one step: if seeding fails, no project is created at all. You are the
 branch's author and are subscribed to it, and the audit log records both the
 project creation and the branch creation, each naming the template.
 
-After creating the project, tripl opens the branch instead of the Overview so
+After creating the project, tripl opens the branch instead of Home so
 you can review it right away. The branch **diff** lists every template row as an
 addition.
 

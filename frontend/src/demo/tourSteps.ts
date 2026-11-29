@@ -7,16 +7,18 @@
  * unit-testable without rendering.
  */
 
-import { buildNavGroups, currentOrgSlug, projectPath } from '@/lib/navigation'
+import { buildNavGroups, currentOrgSlug, navGroupPlace, projectPath } from '@/lib/navigation'
 
 export interface TourStep {
   id: string
   /**
-   * The sidebar group this surface sits in — Plan, Observe or Govern — read
-   * from `buildNavGroups` itself, never typed here (#251): the typed
-   * copy said Govern for Plan branches and Alerting and drifted every time the
-   * sidebar moved an item. Null for a step with no sidebar item (search lives
-   * in the command palette), which prints no chip rather than a wrong one.
+   * Where this surface sits in the sidebar — "More › Checks" for a page folded
+   * under More — read from `buildNavGroups` itself, never typed here (#251):
+   * the typed copy said Govern for Plan branches and Alerting and drifted
+   * every time the sidebar moved an item. Null for one of the main pages
+   * (Home, Events, Alerts, Data), which are in plain sight, and for a step
+   * with no sidebar item (search lives in the command palette): no chip
+   * rather than a wrong one.
    */
   area: string | null
   /** The sidebar label, so "Open X" names the page the sidebar calls X. */
@@ -27,7 +29,7 @@ export interface TourStep {
   /**
    * What the step's button does instead of following `to`. The
    * search step's surface is the command palette, which has no URL: linking to
-   * the Overview the user is usually already on just closed the tour.
+   * Home, where the user usually already is, just closed the tour.
    */
   action?: 'open-command-palette'
 }
@@ -108,7 +110,7 @@ export function buildTourSteps(slug: string): [TourStep, ...TourStep[]] {
   const base = projectPath(currentOrgSlug(), slug)
   const nav = new Map(
     buildNavGroups(slug, undefined).flatMap((group) =>
-      group.items.map((item) => [item.id, { area: group.label, label: item.label }] as const),
+      group.items.map((item) => [item.id, { area: navGroupPlace(group), label: item.label }] as const),
     ),
   )
   const resolve = (spec: TourStepSpec): TourStep => {
@@ -131,7 +133,7 @@ function tourStepSpecs(base: string): [TourStepSpec, ...TourStepSpec[]] {
     {
       id: 'events',
       navId: 'events',
-      blurb: 'The catalog of events you track and their implementation status.',
+      blurb: 'The tracking plan: the events you track and their implementation status.',
       to: `${base}/events`,
     },
     {
@@ -150,7 +152,7 @@ function tourStepSpecs(base: string): [TourStepSpec, ...TourStepSpec[]] {
       navId: 'overview',
       // "as scans ... run" counted an execution as a scan, the same slip the
       // activity rail's burst summary made. An execution is a *run*.
-      blurb: 'The Overview updates live as scan runs and metric collection land.',
+      blurb: 'Home updates live as scan runs and metric collection land.',
       to: `${base}/overview`,
     },
     {
@@ -161,8 +163,8 @@ function tourStepSpecs(base: string): [TourStepSpec, ...TourStepSpec[]] {
     },
     {
       id: 'monitors',
-      // A section of Alerting, not a page of its own: it takes Alerting's
-      // group, and its own name — one name for the object: alert rule (#238).
+      // A section of Alerts, not a page of its own: it takes Alerts' place,
+      // and its own name — one name for the object: alert rule (#238).
       navId: 'alerting',
       title: 'Alert rules',
       blurb: 'The rules that decide which spikes and drops are worth notifying about, and their live state.',

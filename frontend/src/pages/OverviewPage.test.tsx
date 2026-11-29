@@ -106,6 +106,22 @@ function mockFetch(opts?: MockOpts) {
     if (url.includes('/activity/projects/')) return jsonResponse(opts?.activity ?? [])
     if (url.includes('/data-sources')) return jsonResponse(opts?.sources ?? [])
     if (url.includes('/source-freshness')) return jsonResponse(opts?.freshness ?? [])
+    // The newcomer card's contacts and its Start here lookup.
+    if (url.includes('/users')) {
+      return jsonResponse([
+        { id: 'user-owner', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' },
+      ])
+    }
+    if (url.includes('/projects/demo/members')) return jsonResponse([])
+    if (url.includes('/projects/demo/docs')) {
+      return jsonResponse({
+        project: { slug: 'demo', name: 'Demo' },
+        organization: { id: 'o1', slug: 'default', name: 'Default' },
+        project_docs: [],
+        organization_docs: [],
+        limits: { max_file_bytes: 1, max_files: 1 },
+      })
+    }
     // Plan health (F15, #268): a project with nothing scored yet.
     if (url.includes('/projects/demo/health')) {
       return jsonResponse({
@@ -154,11 +170,21 @@ const AUTH_VALUE: AuthContextValue = {
   refresh: () => {},
 }
 
-function renderOverview(path = '/p/demo/overview', activeProject?: Project) {
+// A member of the organization who did not set the project up.
+const MEMBER_AUTH: AuthContextValue = {
+  ...AUTH_VALUE,
+  user: { ...AUTH_VALUE.user!, id: 'user-member', email: 'member@example.com', name: 'Member', role: 'member' },
+}
+
+function renderOverview(
+  path = '/p/demo/overview',
+  activeProject?: Project,
+  auth: AuthContextValue = AUTH_VALUE,
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={AUTH_VALUE}>
+      <AuthContext.Provider value={auth}>
         <ThemeProvider>
           {/* The shell's project, as the Layout provides it. */}
           <ActiveProjectContext.Provider value={activeProject}>
@@ -179,21 +205,20 @@ afterEach(() => {
 })
 
 describe('OverviewPage', () => {
-  it('names the nav group in the eyebrow, never the project', async () => {
+  it('is headed Home, as the sidebar names it, with no eyebrow and never the project', async () => {
     mockFetch()
     const { container } = renderOverview()
 
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
-    const eyebrow = container.querySelector('[data-slot="page-eyebrow"]')
-    expect(eyebrow).toHaveTextContent('Observe')
-    expect(eyebrow).not.toHaveTextContent('Demo')
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
+    // A main page sits under no sidebar heading; the project is the top bar's.
+    expect(container.querySelector('[data-slot="page-eyebrow"]')).toBeNull()
   })
 
   it('renders the KPI strip with active events and plan coverage', async () => {
     mockFetch()
     renderOverview()
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     expect(screen.getByText('Active events')).toBeInTheDocument()
 
     // active_event_count = 323 → "323"
@@ -531,7 +556,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByText('Page not found')).toBeInTheDocument()
     // The KPI strip / widgets must not render alongside the not-found page.
-    expect(screen.queryByRole('heading', { level: 1, name: 'Overview' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: 'Home' })).not.toBeInTheDocument()
   })
 
   it('labels a metric-scope signal with the name the server resolved', async () => {
@@ -814,7 +839,7 @@ describe('OverviewPage — beside the activity rail', () => {
     const rail = await screen.findByRole('complementary', { name: 'Activity feed' })
     // The rail is "Activity"; "Recent activity" is only Overview's card.
     expect(within(rail).getByText('Activity')).toBeInTheDocument()
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
     // The feed is in the rail, and not a second time in the page body.
     expect(screen.queryByText('Recent activity')).not.toBeInTheDocument()
   })
@@ -823,7 +848,7 @@ describe('OverviewPage — beside the activity rail', () => {
     mockFetch()
     renderWithRail({ inline: false })
 
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
     // The page keeps its own card (the drawer's title is "Activity").
     await waitFor(() => expect(screen.getAllByText('Recent activity')).toHaveLength(1))
   })
@@ -978,7 +1003,7 @@ describe('OverviewPage — design review follow-ups', () => {
     renderOverview()
 
     expect(
-      await screen.findByRole('heading', { name: 'Overview fills in after your first scan' }),
+      await screen.findByRole('heading', { name: 'Home fills in after your first scan' }),
     ).toBeInTheDocument()
     // One way to connect a source: the getting-started checklist's first step.
     // The empty state under it says why the page is empty without a second
@@ -989,6 +1014,55 @@ describe('OverviewPage — design review follow-ups', () => {
     expect(screen.queryByText('Top events · 48h')).not.toBeInTheDocument()
     expect(screen.queryByText('Source health')).not.toBeInTheDocument()
     expect(screen.queryByText('Active signals')).not.toBeInTheDocument()
+  })
+
+  it('gives a viewer the newcomer card instead of the setup checklist', async () => {
+    mockFetch({
+      summary: { active_event_count: 0, implemented_event_count: 0, review_pending_event_count: 0 },
+      sources: [],
+      project: { my_role: 'viewer', can_mutate: false },
+    })
+    renderOverview('/p/demo/overview', undefined, MEMBER_AUTH)
+
+    expect(await screen.findByRole('heading', { name: 'You are a viewer in Demo' })).toBeInTheDocument()
+    expect(await screen.findByText('Owners: Olga.')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Setup steps' })).not.toBeInTheDocument()
+  })
+
+  it('gives an editor who did not set the project up the newcomer card', async () => {
+    mockFetch({
+      summary: { active_event_count: 0, implemented_event_count: 0, review_pending_event_count: 0 },
+      sources: [],
+      project: { my_role: 'editor', can_mutate: true, created_by_user_id: 'someone-else' },
+    })
+    renderOverview('/p/demo/overview', undefined, MEMBER_AUTH)
+
+    expect(await screen.findByRole('heading', { name: 'You are an editor in Demo' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Setup steps' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the setup checklist for the editor who created the project', async () => {
+    mockFetch({
+      summary: { active_event_count: 0, implemented_event_count: 0, review_pending_event_count: 0 },
+      sources: [],
+      project: { my_role: 'editor', can_mutate: true, created_by_user_id: 'user-member' },
+    })
+    renderOverview('/p/demo/overview', undefined, MEMBER_AUTH)
+
+    expect(await screen.findByRole('list', { name: 'Setup steps' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /You are an editor/ })).not.toBeInTheDocument()
+  })
+
+  it('shows an owner the checklist and no newcomer card', async () => {
+    mockFetch({
+      summary: { active_event_count: 0, implemented_event_count: 0, review_pending_event_count: 0 },
+      sources: [],
+      project: { my_role: 'owner', can_mutate: true },
+    })
+    renderOverview()
+
+    expect(await screen.findByRole('list', { name: 'Setup steps' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /^You are an? / })).not.toBeInTheDocument()
   })
 
   it('offers the empty state its own Connect button once the checklist is dismissed', async () => {

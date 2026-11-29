@@ -243,8 +243,8 @@ describe('CommandPalette', () => {
     expect(screen.getByText('Relations')).toBeInTheDocument()
     expect(screen.getByText('Properties')).toBeInTheDocument()
     expect(screen.getByText('Detection settings')).toBeInTheDocument()
-    expect(screen.getByText('Alerting')).toBeInTheDocument()
-    expect(screen.getByText('Scans')).toBeInTheDocument()
+    expect(screen.getByText('Alerts')).toBeInTheDocument()
+    expect(screen.getByText('Data')).toBeInTheDocument()
 
     // The keyboard-active row wears the focus ring, the same one the settings
     // palette's rows wear: cmdk keeps DOM focus in the input, so the ring
@@ -1359,7 +1359,7 @@ describe('CommandPalette AI mode and scope', () => {
       target: { value: 'what fires on checkout' },
     })
 
-    expect(await screen.findByText('Open a project to search its catalog and ask AI.')).toBeInTheDocument()
+    expect(await screen.findByText('Open a project to search its tracking plan and ask AI.')).toBeInTheDocument()
     // Past the search debounce, so a request would have gone out by now.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300))
@@ -1415,7 +1415,7 @@ describe('CommandPalette in the shell', () => {
       const urls = fetchSpy.mock.calls.map(([input]) => String(input))
       expect(urls.some((url) => url.includes('/api/v1/projects/demo/search?'))).toBe(true)
     })
-    expect(screen.queryByText('Open a project to search its catalog and ask AI.')).toBeNull()
+    expect(screen.queryByText('Open a project to search its tracking plan and ask AI.')).toBeNull()
   })
 
   it('leaves focus on the new page’s content after navigating, not on the opener', async () => {
@@ -1519,7 +1519,37 @@ describe('CommandPalette reach and noise (#238)', () => {
     await screen.findByText('Demo')
 
     fireEvent.change(input, { target: { value: 'pagerduty' } })
-    expect(await screen.findByText('Alerting')).toBeInTheDocument()
+    expect(await screen.findByText('Alerts')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['overview', 'Home'],
+    ['alerting', 'Alerts'],
+    ['scans', 'Data'],
+  ])('finds a renamed sidebar page by its old name: %s finds %s', async (oldName, label) => {
+    mockDemo()
+    renderHarness('/p/demo/events')
+    fireEvent.click(screen.getByTestId('open-palette'))
+    const input = await screen.findByPlaceholderText(/Search projects/i)
+    await screen.findByText('Demo')
+
+    fireEvent.change(input, { target: { value: oldName } })
+    expect(await screen.findByRole('option', { name: label })).toBeInTheDocument()
+  })
+
+  it('files every project page under the sidebar\'s own headings, More\'s included', async () => {
+    mockDemo()
+    renderHarness('/p/demo/events')
+    fireEvent.click(screen.getByTestId('open-palette'))
+    await screen.findByPlaceholderText(/Search projects/i)
+    await screen.findByText('Demo')
+
+    // The palette never folds: a search has to find every page.
+    expect(screen.getByText('Anomalies')).toBeInTheDocument()
+    for (const heading of ['Pages — Demo', 'More › Plan — Demo', 'More › Checks — Demo', 'Settings & help — Demo']) {
+      expect(screen.getByText(heading)).toBeInTheDocument()
+    }
+    expect(screen.queryByText(/^(Observe|Govern) — /)).toBeNull()
   })
 
   it('matches a multi-word query word by word, and keeps the old page name as a keyword', async () => {

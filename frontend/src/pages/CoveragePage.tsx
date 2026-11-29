@@ -92,7 +92,7 @@ export default function CoveragePage() {
   return (
     <PageContainer>
       <PageHeader
-        eyebrow="Govern"
+        eyebrow="Checks"
         title="Coverage"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.coverage} />}
         description="How much of your active plan is implemented, and which implemented events have gone quiet."

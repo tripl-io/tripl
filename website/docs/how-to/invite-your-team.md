@@ -29,8 +29,15 @@ organization, and press **Create invite link**.
 ![Settings → Invitations: email address and organization role](/img/screenshots/invitations.dark.webp#gh-dark-mode-only)
 
 **Copy the link** it shows you. It appears only once, so send it straight away
-over chat or email. When the instance has email set up, tripl also mails it to
-the address. They open it, choose a password, and they are in.
+over chat or email. Under the link is a **message to send with it**: two
+sentences on what tripl is and that there is nothing for them to set up, then
+the link. **Copy message** and paste it in your own chat, so the link does not
+arrive unexplained. When the instance has email set up, tripl also mails the
+address the same explanation, under your name. They open the link, which names
+you and the organization, choose a password, and they are in.
+
+Point them to [You were added to a project](../use/you-were-added.md): what
+tripl is for them, what will arrive, and what is expected of them.
 
 On a **public demo**, tripl only creates the link and sends no email. Invitations
 always grant **Member**. The colleague signs in with Google using the invited

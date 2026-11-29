@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, String, Uuid
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tripl.models.base import Base, UUIDMixin
@@ -144,5 +144,23 @@ class AlertDeliveryItem(UUIDMixin, Base):
     # same column NOT NULL, and ``alert_flush`` copies it straight across onto
     # the item it mints.
     correlation_group_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+    # When the collection that produced these numbers scored them. The anomaly
+    # rows are deleted and rewritten on every collection, so a later re-score
+    # can stop flagging a bucket that was delivered; this column, with the
+    # numbers above, is what the delivery said and when that verdict was
+    # reached. For a digest it is the last collection that updated the
+    # buffered line, not the moment the digest was sent. NULL on rows written
+    # before it existed.
+    detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The incident's history when this item was minted: how many earlier SENT
+    # deliveries carried the same ``correlation_group_id``, and when the first
+    # of them went out. Snapshotted rather than counted at render time so a
+    # retry renders the same "recurring" mark the first attempt did. Both NULL
+    # on rows written before they existed; 0 and NULL for a first delivery.
+    group_prior_deliveries: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    group_first_delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     delivery: Mapped[AlertDelivery] = relationship(back_populates="items")

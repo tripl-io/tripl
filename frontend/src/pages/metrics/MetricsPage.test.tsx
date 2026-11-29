@@ -855,7 +855,7 @@ describe('MetricsPage', () => {
 
       renderMetrics('fact-tables')
 
-      // Same page chrome (H1 "Metrics", area "Observe"), Fact tables tab selected.
+      // Same page chrome (H1 "Metrics", area "Checks"), Fact tables tab selected.
       expect(await screen.findByRole('heading', { name: 'Metrics' })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Fact tables' })).toHaveAttribute(
         'aria-current',

@@ -69,7 +69,8 @@ class InvitationCreatedResponse(BaseModel):
 class InvitationPreview(BaseModel):
     """What the redeem screen may show before an account exists.
 
-    Reveals only what the person holding the link already has, so it stays
+    Reveals only what the person holding the link already has (the invitation
+    email names the inviter and the organization too), so it stays
     unauthenticated. Notably it does NOT confirm whether the instance has other
     users or what they are.
     """
@@ -77,6 +78,12 @@ class InvitationPreview(BaseModel):
     email: str
     role: OrganizationRole
     expires_at: datetime
+    # Who sent it and where to, as the invitation email says: the invitee is
+    # deciding whether to trust a link, and "Ann invited you to Acme" is what
+    # tells a colleague's invite from a stranger's. ``inviter_name`` is the
+    # inviter's display name (else address), ``None`` once their account is gone.
+    inviter_name: str | None = None
+    organization_name: str | None = None
 
 
 class InvitationAcceptRequest(BaseModel):

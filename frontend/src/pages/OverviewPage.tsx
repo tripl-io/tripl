@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useContext, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Database } from 'lucide-react'
@@ -10,6 +10,8 @@ import { dataSourcesApi } from '@/api/dataSources'
 import { eventMetricsApi } from '@/api/eventMetrics'
 import NotFoundPage from '@/pages/NotFoundPage'
 import { ErrorState } from '@/components/error-state'
+import { AuthContext } from '@/components/auth-context'
+import { NewcomerCard, type NewcomerRole } from '@/components/newcomer-card'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
 import { countRealSources, isDemoSource } from '@/components/onboarding-utils'
 import { DemoSourceBadge } from '@/demo/capabilityBadges'
@@ -29,7 +31,12 @@ import { ConnectDataSourceButton } from '@/components/first-scan-actions'
 import { SERIES_COLORS } from '@/components/ui/chart-format'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/components/theme-provider'
-import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
+import {
+  canManageProject,
+  canWriteProject,
+  useCanWriteProject,
+  useIsOwner,
+} from '@/lib/permissions'
 import { useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
@@ -62,9 +69,11 @@ import {
 import { useAdaptiveRefetchInterval } from '@/realtime/streamContext'
 import {
   dbTypeLabel,
+  type AuthUser,
   type DataSource,
   type EventMetricPoint,
   type MonitoringSignal,
+  type Project,
   type SourceFreshnessItem,
 } from '@/types'
 import {
@@ -237,6 +246,15 @@ export default function OverviewPage() {
   const checklistDismissed = useOnboardingDismissed(slug, projectQuery.data?.id)
   const offerConnectSource =
     isOrgOwner && (!canWriteHere || (!!slug && checklistDismissed))
+  // The first screen by role. Whoever manages the project (an owner or admin
+  // of the organization, or the person who created it) set it up and keeps
+  // the getting-started checklist. An editor or a viewer landed in a project
+  // someone else configured: they get the newcomer card, which says who they
+  // are here and who to ask, in place of a setup list that is not theirs.
+  // Read off the project this page loaded, so the card and the checklist
+  // never disagree with the header above them.
+  const authUser = useContext(AuthContext)?.user
+  const newcomerRole = newcomerRoleFor(authUser, projectQuery.data)
 
   // A nonexistent slug is a 404 on the project query itself: replace the whole
   // widget grid with the app's full-page not-found. Non-404 project
@@ -248,14 +266,14 @@ export default function OverviewPage() {
 
   return (
     <PageContainer>
-      {/* Header. The eyebrow is the nav group, never the project name: the
-          top bar's breadcrumb already carries that. The title
-          is "Overview", what the nav and the URL call the project home; "Live
-          activity" named it after one of its cards. The one-line
+      {/* Header. No eyebrow: Home is one of the sidebar's main pages, which
+          sit under no heading, and the project name is the top bar's. The
+          title is "Home", what the nav calls the project home; "Live
+          activity" named it after one of its cards, and "Overview" did not
+          say it was where you start. The one-line
           status under it answers "is everything OK?" before any panel. */}
       <PageHeader
-        eyebrow="Observe"
-        title="Overview"
+        title="Home"
         description={
           slug && summary && !isBlankProject ? (
             <OverviewStatus
@@ -274,13 +292,23 @@ export default function OverviewPage() {
           launch the tour before anything else below the title. */}
       {projectQuery.data?.is_demo && <DemoWelcomePanel project={projectQuery.data} />}
 
-      {/* Guided first-run checklist — a "start here": connect a
-          source, run a scan, review what it imported, define a metric, set up
-          alerting (#250). Self-derives done-state from REAL project data,
-          is dismissible, and auto-hides once complete. Synthetic demo sources
-          are excluded from the "connect a source" step. The metric step reads
-          `summary.metric_count` and stays out until the backend sends it. */}
-      {slug && (
+      {/* For a newcomer (an editor or a viewer): who they are here, who to
+          ask, and three ways in. Dismissible per person. */}
+      {slug && newcomerRole && projectQuery.data && (
+        <NewcomerCard
+          slug={slug}
+          projectId={projectQuery.data.id}
+          projectName={projectQuery.data.name}
+          role={newcomerRole}
+        />
+      )}
+
+      {/* Guided first-run checklist for whoever manages the project — a
+          "start here": connect a source, run a scan, review what it imported,
+          set up alerting (#250). Self-derives done-state from REAL project
+          data, is dismissible, and auto-hides once complete. Synthetic demo
+          sources are excluded from the "connect a source" step. */}
+      {slug && !newcomerRole && (
         <OnboardingChecklist
           slug={slug}
           projectId={projectQuery.data?.id}
@@ -293,7 +321,7 @@ export default function OverviewPage() {
       {isBlankProject ? (
         <EmptyState
           icon={Database}
-          title="Overview fills in after your first scan"
+          title="Home fills in after your first scan"
           description="Connect a data source and run a scan. Volume, top events, anomalies and source health then show up here."
           action={
             offerConnectSource ? <ConnectDataSourceButton /> : undefined
@@ -304,7 +332,7 @@ export default function OverviewPage() {
       {/* KPI strip. The exception tiles link where the work is. */}
       {projectQuery.isError ? (
         <ErrorState
-          title="Overview unavailable"
+          title="Home unavailable"
           error={projectQuery.error}
           onRetry={() => {
             void projectQuery.refetch()
@@ -1126,4 +1154,18 @@ function SourceRow({
       </span>
     </Link>
   )
+}
+
+/**
+ * The newcomer card's role for this reader, or null when the checklist is
+ * theirs: someone who manages the project (see {@link canManageProject}), a
+ * demo (it has its own welcome), or a project not loaded yet.
+ */
+function newcomerRoleFor(
+  user: AuthUser | null | undefined,
+  project: Project | undefined,
+): NewcomerRole | null {
+  if (!user || !project || project.is_demo) return null
+  if (canManageProject(user, project)) return null
+  return canWriteProject(user, project) ? 'editor' : 'viewer'
 }

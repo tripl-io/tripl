@@ -35,7 +35,7 @@ row, a count or a search hit.
 | Last scan | When the newest scan run ended |
 
 The counters are the same ones each project's own pages show (the project
-list's `summary`), so the table and a project's Overview agree. The table
+list's `summary`), so the table and a project's Home page agree. The table
 starts with the most open incidents first; click a column header to sort by it,
 and click it again to reverse the order. The project name opens the project.
 

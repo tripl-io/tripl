@@ -524,7 +524,7 @@ export default function ReconciliationPage() {
     const ids = selectedDeadIds
     if (ids.length === 0) return
     const ok = await confirm({
-      title: 'Archive dead events',
+      title: 'Archive missing events',
       message: `Archive ${countOf(ids.length, 'planned event', 'planned events')}? Archived events leave the active plan and stop counting towards Coverage.`,
       confirmLabel: 'Archive',
       variant: 'danger',
@@ -538,7 +538,7 @@ export default function ReconciliationPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Govern"
+        eyebrow="Checks"
         title="Reconciliation"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.reconciliation} />}
         description="Compare what your plan defines against what your data sources actually send."
@@ -548,7 +548,7 @@ export default function ReconciliationPage() {
 
       {nothingToReconcile ? (
         // A first-run project read "No unexpected events" and "No dead
-        // events" under a big "0%": reassurance that was really an absence
+        // events" (now "missing") under a big "0%": reassurance that was really an absence
         // of data. One state that says what the page needs instead.
         <EmptyState
           icon={GitCompare}
@@ -620,11 +620,11 @@ export default function ReconciliationPage() {
               shadowIsEmpty ? 'lg:grid-cols-[auto_1fr]' : 'lg:grid-cols-[1.5fr_1fr]'
             }`}
           >
-            {/* Shadow events inbox */}
+            {/* Undocumented events (the API calls them shadow events) */}
             <Panel
-              title="Shadow events inbox"
-              subtitle="Seen in data, missing from plan"
-              // No panel tone: a queue beside the neutral Dead events panel, not
+              title="Undocumented events"
+              subtitle="Seen in data, not in the tracking plan"
+              // No panel tone: a queue beside the neutral Missing events panel, not
               // an alert. The warning sits on the New count alone.
               right={
                 // Three views of one inbox: the shared segmented control
@@ -632,7 +632,7 @@ export default function ReconciliationPage() {
                 // clear the selection and land the run's result notice in the
                 // other view's panel, so it is disabled while one runs.
                 <SegmentedControl
-                  aria-label="Shadow event status"
+                  aria-label="Undocumented event status"
                   size="sm"
                   value={shadowStatus}
                   onChange={selectShadowTab}
@@ -661,7 +661,7 @@ export default function ReconciliationPage() {
               {shadowQuery.isError && (
                 <div className="p-4">
                   <ErrorState
-                    title="Shadow events unavailable"
+                    title="Undocumented events unavailable"
                     error={shadowQuery.error}
                     onRetry={() => {
                       void shadowQuery.refetch()
@@ -672,17 +672,17 @@ export default function ReconciliationPage() {
                 </div>
               )}
               {shadowQuery.isLoading && (
-                <SectionSkeleton variant="rows" rows={3} label="Loading unplanned events…" />
+                <SectionSkeleton variant="rows" rows={3} label="Loading undocumented events…" />
               )}
               {shadowIsEmpty &&
                 (shadowStatus === 'new' ? (
                   <div className="flex min-h-[240px] flex-col items-center justify-center gap-1.5 px-4 py-6 text-center">
                     <Inbox className="h-4 w-4 text-fg-tertiary" aria-hidden />
                     <div className="text-body-sm font-medium text-fg-secondary">
-                      No new events
+                      No new undocumented events
                     </div>
                     <div className="text-micro text-fg-tertiary">
-                      No unexpected events seen in the last {COVERAGE_DAYS} days.
+                      No undocumented events seen in the last {COVERAGE_DAYS} days.
                     </div>
                   </div>
                 ) : (
@@ -708,7 +708,7 @@ export default function ReconciliationPage() {
                       )
                     }
                     disabled={bulkRunning}
-                    aria-label="Select all new shadow events"
+                    aria-label="Select all new undocumented events"
                   />
                   {/* The inbox's one primary; the rows' own Accept is outline. */}
                   <Button
@@ -819,9 +819,9 @@ export default function ReconciliationPage() {
               )}
             </Panel>
 
-            {/* Dead events */}
+            {/* Missing events (the API calls them dead events) */}
             <Panel
-              title="Dead events"
+              title="Missing events"
               // Name the window and the population. Coverage links here from its
               // "Instrumentation gaps" panel, so leaving this as "not seen recently"
               // made two adjacent surfaces look like they disagreed about the same
@@ -867,7 +867,7 @@ export default function ReconciliationPage() {
                         // clears the selection.
                         checked={allDeadSelected ? true : someDeadSelected ? 'indeterminate' : false}
                         onCheckedChange={() => toggleSelectAllDead(!someDeadSelected)}
-                        aria-label="Select all dead events"
+                        aria-label="Select all missing events"
                       />
                       <label
                         htmlFor="dead-select-all"
@@ -881,7 +881,7 @@ export default function ReconciliationPage() {
               )}
               {canWrite && onFeatureBranch && deadItems.length > 0 && (
                 <div className="px-4 pb-2 text-micro text-fg-tertiary">
-                  Dead events are checked on the main branch, and archiving them changes main. Switch
+                  Missing events are checked on the main branch, and archiving them changes main. Switch
                   to main to archive them.
                 </div>
               )}
@@ -901,7 +901,7 @@ export default function ReconciliationPage() {
               {deadQuery.isError && (
                 <div className="p-4">
                   <ErrorState
-                    title="Dead events unavailable"
+                    title="Missing events unavailable"
                     error={deadQuery.error}
                     onRetry={() => {
                       void deadQuery.refetch()
@@ -912,11 +912,11 @@ export default function ReconciliationPage() {
                 </div>
               )}
               {deadQuery.isLoading && (
-                <SectionSkeleton variant="rows" rows={3} label="Loading dead events…" />
+                <SectionSkeleton variant="rows" rows={3} label="Loading missing events…" />
               )}
               {dead && dead.items.length === 0 && !deadQuery.isError && (
                 <div className="flex min-h-[240px] flex-col items-center justify-center px-4 py-7 text-center text-body-sm text-fg-tertiary">
-                  No dead events in the last {dead.days} days.
+                  No missing events in the last {dead.days} days.
                 </div>
               )}
               {shownDeadItems.map((item) => (

@@ -25,6 +25,7 @@ from tripl.main import app
 from tripl.models.audit_log import AuditLog
 from tripl.models.invitation import Invitation
 from tripl.models.organization import Organization, OrganizationMember
+from tripl.services import invitation_email
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts_channels
@@ -218,8 +219,19 @@ async def test_the_link_is_mailed_through_the_operator_smtp(
     assert mail["smtp_host"] == "smtp.operator.example.com"
     assert mail["from_address"] == "tripl@operator.example.com"
     assert mail["recipients"] == ["mailed@example.com"]
-    assert "Acme" in mail["subject"]
+    assert mail["subject"] == "root invited you to Acme on tripl"
     assert f"https://tripl.example.com{created.json()['accept_path']}" in mail["body"]
+    # Who sent it, then what tripl is and that there is nothing to set up,
+    # before the link: the invitee did not choose the tool.
+    assert mail["body"].startswith("root invited you to join Acme on tripl.\n\n")
+    assert invitation_email.WHAT_TRIPL_IS in mail["body"]
+    assert "nothing for you to set up" in mail["body"]
+    assert mail["body"].index(invitation_email.WHAT_TRIPL_IS) < mail["body"].index("https://")
+
+    # The redeem screen names the same person and organization.
+    preview = await world.anon.get(f"{API}/auth/invitations/{_token(created.json())}")
+    assert preview.json()["inviter_name"] == "root"
+    assert preview.json()["organization_name"] == "Acme"
 
 
 async def test_no_smtp_means_no_mail_and_the_link_still_works(

@@ -8,6 +8,16 @@ sidebar_position: 0
 *For the people who live in the numbers — product managers, analysts, growth,
 data. Nothing here assumes you write code.*
 
+**tripl checks your team's tracking plan against the events that arrive in the
+warehouse and posts to your channel when something breaks, so you hear about a
+broken event before anyone builds a report on it.**
+
+:::tip Someone else set tripl up, and you were added to it?
+Then you have nothing to set up. Read
+[You were added to a project](./you-were-added.md): what tripl is for you, what
+will arrive, and what is expected of you.
+:::
+
 ## The problem, as you actually meet it
 
 It's Tuesday. You open the funnel dashboard and checkout conversion is down 18%
@@ -55,11 +65,13 @@ a slow Sunday don't page you.
 
 ## What a week looks like
 
-**Monday.** You open the project and the Overview shows one open signal:
-`add_to_cart` on iOS dropped 40% yesterday afternoon. You click it, see the
-chart, and recognize the shape — it starts exactly when the 4.2 release rolled
-out. You mute the signal for a day, note the release, and ping the mobile team
-with something specific instead of "analytics looks weird".
+**Monday.** A message lands in your team's channel: `[tripl · Shop] 1 alerts`,
+`add_to_cart` on iOS down 40% since yesterday afternoon. You open its link: it
+lands on the incident in **Alerts › Inbox**, one click from the chart. You recognize the
+shape — it starts exactly when the 4.2 release rolled out. You **Acknowledge**
+it, so the channel hears no more about it while you work, and ping the mobile
+team with something specific instead of "analytics looks weird". Had nobody
+done anything, the incident would have stayed open.
 
 ![An event with an open spike: the chart, the signal, and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
 ![An event with an open spike: the chart, the signal, and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
@@ -80,9 +92,11 @@ so the debate happens on a proposal, not on production.
 ![A plan branch with one change, waiting to be submitted for review](/img/screenshots/branches.light.webp#gh-light-mode-only)
 ![A plan branch with one change, waiting to be submitted for review](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
 
-**Next Monday.** The weekly digest lands: coverage moved up, two deprecated events
-finally stopped firing, and one undocumented event showed up that nobody claims.
-You add it to the plan, or you go find out who's sending it.
+**Next Monday.** The weekly digest lands, marked as one to read rather than act
+on: live coverage of the plan, events in the plan that have stopped arriving,
+deprecated events still receiving data, and the week's latest anomalies. The
+one missing event is a screen the app no longer has; you deprecate it in the
+plan.
 
 ## Where you fit, and where engineers do
 
@@ -132,6 +146,8 @@ until you merge it. See [Project templates](./project-templates.md).
 
 ## Where to go next
 
+- **[You were added to a project](./you-were-added.md)** — for a colleague who
+  joins a project you set up: send them this page with the invitation.
 - **[How-to guides](../how-to/index.md)** — one task per page, with
   screenshots: connect a warehouse, set up an alert, invite the team.
 - **[Concepts](./concepts.md)** — every idea in the product, in plain language.

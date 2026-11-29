@@ -67,7 +67,7 @@ describe('CoveragePage — nothing to cover', () => {
     expect(await screen.findByRole('heading', { name: 'No events to cover yet' })).toBeInTheDocument()
     expect(screen.queryByText('Plan coverage')).not.toBeInTheDocument()
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
-    // "Events", as the sidebar and "Go to Scans" name their pages.
+    // "Events", as the sidebar and "Go to Data" name their pages.
     expect(screen.getByRole('link', { name: 'Go to Events' })).toHaveAttribute('href', '/p/blank/events')
   })
 

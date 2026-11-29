@@ -97,7 +97,8 @@ export interface paths {
          *
          *     Unauthenticated by necessity — the whole point is that this person cannot
          *     sign in yet. It discloses nothing the token holder does not already have:
-         *     the address it was issued to, the organization role it grants, and when it lapses. It
+         *     the address it was issued to, the organization role it grants, when it lapses,
+         *     and who sent it to which organization (the invitation email says both). It
          *     does not reveal whether the instance has other users, or who they are.
          *
          *     Shares the cheap /status bucket rather than the redeem bucket: previewing
@@ -6480,6 +6481,8 @@ export interface components {
             delivery_id: string;
             /** Details Path */
             details_path: string | null;
+            /** Detected At */
+            detected_at?: string | null;
             direction: components["schemas"]["AnomalyDirection"];
             /** Drift Field */
             drift_field: string | null;
@@ -6490,6 +6493,10 @@ export interface components {
             event_type_id: string | null;
             /** Expected Count */
             expected_count: number;
+            /** Group First Delivered At */
+            group_first_delivered_at?: string | null;
+            /** Group Prior Deliveries */
+            group_prior_deliveries?: number | null;
             /**
              * Id
              * Format: uuid
@@ -6506,6 +6513,8 @@ export interface components {
             /** Scope Ref */
             scope_ref: string;
             scope_type: components["schemas"]["MetricScopeType"];
+            /** Still Flagged */
+            still_flagged?: boolean | null;
         };
         /** AlertDeliveryListResponse */
         AlertDeliveryListResponse: {
@@ -7181,6 +7190,7 @@ export interface components {
             ai_explanation_enabled: boolean;
             /**
              * Cooldown Minutes
+             * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
              * @default 1440
              */
             cooldown_minutes: number;
@@ -7320,7 +7330,10 @@ export interface components {
         AlertRuleResponse: {
             /** Ai Explanation Enabled */
             ai_explanation_enabled: boolean;
-            /** Cooldown Minutes */
+            /**
+             * Cooldown Minutes
+             * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
+             */
             cooldown_minutes: number;
             /**
              * Created At
@@ -7456,7 +7469,10 @@ export interface components {
         AlertRuleUpdate: {
             /** Ai Explanation Enabled */
             ai_explanation_enabled?: boolean | null;
-            /** Cooldown Minutes */
+            /**
+             * Cooldown Minutes
+             * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
+             */
             cooldown_minutes?: number | null;
             /** Enabled */
             enabled?: boolean | null;
@@ -11393,6 +11409,8 @@ export interface components {
             planned_event_id?: string | null;
             /** Stddev */
             stddev?: number | null;
+            /** Unflagged Reason */
+            unflagged_reason?: ("sparse_low" | "usual_burst") | null;
             verdict?: components["schemas"]["SignalVerdictInfo"] | null;
             /** Z Score */
             z_score?: number | null;
@@ -12887,7 +12905,8 @@ export interface components {
          * InvitationPreview
          * @description What the redeem screen may show before an account exists.
          *
-         *     Reveals only what the person holding the link already has, so it stays
+         *     Reveals only what the person holding the link already has (the invitation
+         *     email names the inviter and the organization too), so it stays
          *     unauthenticated. Notably it does NOT confirm whether the instance has other
          *     users or what they are.
          */
@@ -12899,6 +12918,10 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+            /** Inviter Name */
+            inviter_name?: string | null;
+            /** Organization Name */
+            organization_name?: string | null;
             role: components["schemas"]["OrganizationRole"];
         };
         /**

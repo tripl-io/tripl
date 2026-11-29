@@ -152,12 +152,12 @@ export default function MonitorDetailPage() {
   const statusTone = STATUS_TONE[monitor.status]
 
   return (
-    // The eyebrow names the nav group and the collection, as on every Observe
+    // The eyebrow names the nav group and the collection, as on every
     // detail page, instead of a separate back link above the header;
     // the top bar's breadcrumb is the way back.
     <PageContainer>
       <PageHeader
-        eyebrow="Observe · Alert rule"
+        eyebrow="Alerts · Alert rule"
         title={monitor.rule_name}
         // The state belongs to the title, not to a line of its own between the
         // title and the stats. No pulsing dot: the chip says it, and
