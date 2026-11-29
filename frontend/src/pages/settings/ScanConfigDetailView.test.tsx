@@ -7,7 +7,9 @@ import {
   buildChapterSteps,
   initialScenarioState,
   readScenarioState,
+  writeScenarioState,
 } from '@/demo/scenarioModel'
+import { liveLoopState } from '@/demo/scenarioTestState'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import type { Project, ScanConfig } from '@/types'
 import { ScanConfigDetail } from './ScanConfigDetailView'
@@ -284,6 +286,7 @@ describe('ScanConfigDetail — coached demo scenario', () => {
   it('binds the scenario to the ScanJob the run POST returned', async () => {
     const runCalls: { method: string; url: string }[] = []
     setupFetch(runCalls)
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     renderDetail(demoProject())
 
     fireEvent.click(await screen.findByRole('button', { name: /Run now/i }))
@@ -299,6 +302,7 @@ describe('ScanConfigDetail — coached demo scenario', () => {
 
   it('coaches Run now, then the one feed row carrying the user\'s own run', async () => {
     setupFetch()
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     renderDetail(demoProject())
 
     // Step 1 points at the action that starts the chain.

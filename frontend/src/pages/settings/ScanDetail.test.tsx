@@ -852,6 +852,7 @@ describe('ScanDetail — coached demo scenario', () => {
   it('binds the scenario to the ScanJob the retry POST returned', async () => {
     const runCalls: string[] = []
     setupFetch(runCalls)
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     renderInScenario(demoProject())
 
     fireEvent.click(await screen.findByRole('button', { name: 'Retry scan' }))
