@@ -25,6 +25,7 @@ import {
 import { scanFormBlocker, useScanForm, type ScanFormPayload } from './useScanForm'
 import { dryRunNameExplosion } from './scanDryRunWarnings'
 import { ScanConfigReadView } from './ScanConfigReadView'
+import { ScanAdvancedSettings } from './ScanAdvancedSettings'
 import { countOf } from '@/lib/plural'
 import { eventTypesKey, platformPresenceKey, scanConfigKey, scanJobsKey, scansKey } from '@/lib/queryKeys'
 import { ownerOnlyReason, useIsOwner } from '@/lib/permissions'
@@ -329,11 +330,13 @@ export function ScanCreatePage({
       />
 
       <ScanEssentialsSection {...sectionProps} />
-      <EventNamingSection {...sectionProps} />
-      <AppVersionSection {...sectionProps} />
-      <MetricsDriftSection {...sectionProps} />
-      <NewEventsSection {...sectionProps} />
-      <LimitsSection {...sectionProps} />
+      <ScanAdvancedSettings forceOpen={Object.keys(form.fieldErrors).length > 0}>
+        <EventNamingSection {...sectionProps} />
+        <AppVersionSection {...sectionProps} />
+        <MetricsDriftSection {...sectionProps} />
+        <NewEventsSection {...sectionProps} />
+        <LimitsSection {...sectionProps} />
+      </ScanAdvancedSettings>
 
       {createMut.isError && (
         <div className="mb-5">

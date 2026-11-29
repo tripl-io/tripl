@@ -95,13 +95,19 @@ function setupFetch(eventTypes: unknown[] = []) {
   })
 }
 
+/**
+ * The New scan page with its Advanced settings unfolded: the sections these
+ * tests read sit under that toggle, closed on first paint.
+ */
 function renderCreatePage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ScanCreatePage slug="demo" onBack={() => {}} onCreated={() => {}} />
     </QueryClientProvider>,
   )
+  fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
+  return view
 }
 
 /**

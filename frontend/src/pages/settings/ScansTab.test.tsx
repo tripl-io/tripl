@@ -659,6 +659,9 @@ describe('ScansTab', () => {
     // section whose fields are not mounted until it is opened.
     expect(screen.getByLabelText('Name')).toBeInTheDocument()
     expect(screen.getByLabelText('Data source')).toBeInTheDocument()
+    // The optional sections sit under one Advanced toggle, closed at first.
+    expect(screen.queryByRole('button', { name: /Limits/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     expect(screen.getByRole('button', { name: /Limits/ })).toBeInTheDocument()
     expect(screen.queryByLabelText('Row cap per run')).toBeNull()
 
