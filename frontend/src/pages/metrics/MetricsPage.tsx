@@ -24,7 +24,7 @@ const TABS: { id: MetricsTab; label: string; path: (slug: string) => string }[] 
  * deep-linkable and browser back/forward switches them. Fact tables exist only
  * to back fact metrics, so they live here as a tab rather than as a standalone
  * sidebar entry. The body and the primary action are contextual to the active
- * tab; the H1 stays "Metrics" so the breadcrumb reads "Observe › Metrics".
+ * tab; the H1 stays "Metrics" so the breadcrumb reads "Checks › Metrics".
  */
 export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
   const { slug } = useParams<{ slug: string }>()

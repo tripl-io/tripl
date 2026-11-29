@@ -3,8 +3,8 @@
  *
  * A mark on the step's control shows the guide itself, beside its ring. The
  * rest of a running chapter used to have nothing on the page: a step whose
- * control is on another page, a step that is only a visit ("Click More in the
- * sidebar, then Coverage"), a control filtered out of view. Visitors stood there not
+ * control is on another page, a step that is only a visit ("Click Coverage in the
+ * sidebar, under More"), a control filtered out of view. Visitors stood there not
  * knowing where to click. The host fills those moments with the same guide —
  * what the step is, the gesture, the way there (a link to the step's page and
  * a ring on its item in the sidebar, or on the page's own tab when the step
@@ -299,7 +299,7 @@ export function DemoGuideHost() {
   if (!shown) return null
 
   // Off the step's page, the first gesture is getting there; a visit step's
-  // own gesture already is ("Click More in the sidebar, then Properties").
+  // own gesture already is ("Click Properties in the sidebar, under More").
   const cue =
     step.coach !== undefined && !onSurface
       ? sectionTab
