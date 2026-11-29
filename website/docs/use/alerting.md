@@ -2176,6 +2176,21 @@ expanded and the quoted line highlighted. Previously only release regressions
 reached this page and everything else linked to the event's monitoring page,
 which shows neither the deliveries nor the actions.
 
+**An item line keeps what was delivered.** Its numbers, direction and bucket are
+the ones the message carried, and it records when the collection that produced
+them scored them (`detected_at` in the API). The anomaly series behind the
+chart is not frozen: every collection re-scores its trailing window, so late
+data or a longer history can stop flagging a bucket that was already sent. When
+that happened, the line says `Delivered as an anomaly at <time>; a later
+re-score no longer flags this bucket.` instead of leaving you to find an
+unmarked point on the chart. `GET /api/v1/projects/{slug}/alert-deliveries/{id}` exposes the
+same answer per item as `still_flagged`: `true` while the series still flags the
+bucket in the delivered direction, `false` once a re-score cleared it, and
+`null` for scopes without a stored anomaly series (drifts, release regressions,
+freshness, lifecycle) or a bucket older than the anomaly retention of 180 days.
+A line whose incident was delivered before also says how often and since when
+(`Recurring: 34 earlier deliveries since …`), as the digest line does.
+
 The **Delivery log** panel below stays the whole-project delivery list, filterable by
 status, channel, destination, rule, scan and a **Sent** date chip whose From / To
 open the app's calendar picker (the table

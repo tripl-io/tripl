@@ -71,6 +71,11 @@ def _item(name: str, actual: float, expected: float, direction: str, hour: int =
         # subject always has is a claim that the absence is normal.
         event_id=uuid.uuid4(),
         event_type_id=None,
+        # A first delivery: no earlier deliveries of the incident, so no
+        # "recurring" mark and no change to the ordering these tests pin.
+        detected_at=None,
+        group_prior_deliveries=0,
+        group_first_delivered_at=None,
     )
 
 
