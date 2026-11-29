@@ -1521,17 +1521,18 @@ checklist** bar above it. The bare project address `/p/<slug>` opens this
 Overview. It is role-aware: connecting a
 data source is owner-only, so for a creator who is not an organization owner
 that step is shown as **Owner only** with an ask-an-owner hint and is excluded
-from progress. Dismissing it offers **Undo**, and the command
+from progress. Creating a scan also takes an organization owner or admin; an
+editor runs one an owner set up. Dismissing it offers **Undo**, and the command
 palette's **Show getting started** row brings a dismissed checklist back.
 
 An editor or a viewer in a project someone else set up sees a welcome card
 instead: **You are a viewer in** the project's name (or an editor), the
 organization's owners by name (and, for a viewer, the project's editors), and
 three ways in: **Find an event** (opens the command palette, `Ctrl+K` / `⌘K`),
-**Open the latest incident** (the Alerting Inbox, newest first) and **Watch the
-events you work with**, with one sentence on the difference: the project's
-channel posts every alert for everyone, **Watch** on an event sends its
-signals, comments and changes to you alone. When the project has a **Start
+**Open the incidents** (the Alerting Inbox, every status) and **Watch the
+events you work with**, which says to open an event and press **Watch**: its
+signals, comments and changes then come to you alone, not only to the project's
+channel. When the project has a **Start
 here** note in Docs (`start-here.md`, or a project note titled "Start here")
 that the reader may open, the card links to it. The card closes per person and
 per project, with **Undo**.
@@ -2304,7 +2305,7 @@ names to one folds them back together anyway.
 30 days) can be selected and archived. An implemented event that has never sent
 data counts only once it has been in the plan for 30 days, so a new event is not
 missing before it has had a chance to ship; the weekly plan digest's "Missing
-events (implemented, no data)" line counts the same events. Archiving asks for confirmation with the
+events (implemented or live, no data)" line counts the same events. Archiving asks for confirmation with the
 count and reports how many events it archived. Missing events are computed on the
 project's `main` branch and archiving writes to `main`, so on a working branch
 the panel is labelled "main branch" and does not offer **Archive** — switch to
@@ -2315,7 +2316,7 @@ refreshes Coverage, the event lists and the data match straight away.
 refreshing its field values, group rules can neither rewrite nor delete it, and
 its warehouse volume leaves data match on *both* sides — it counts as neither
 matched nor unmatched. So archiving a busy event does not move the percentage,
-and the archived identity never comes back through the shadow inbox as an
+and the archived identity never comes back through the undocumented events inbox as an
 "unmapped event". If an archived event is still arriving, the scan run says so:
 its **run summary** reports how many archived identities were seen and how many
 rows they carried, deliberately kept off the data-match percentage rather than
@@ -2743,7 +2744,7 @@ section that already holds a non-default value.
 | **Event names and grouping** | Reshape the names tripl derives from the essentials — rewrite them from a template, collapse high-cardinality values, or merge several into one. Leave it alone and each name is used as it is. | Event name format · Cardinality threshold · Event groups · JSON values to keep as-is |
 | **App version** | Attach an app release and platform to every event. Leave it alone if you do not ship versioned apps. | App version column · Platform column · Pre-release version pattern · Traffic share that counts as released |
 | **Metric breakdowns and drift** *(Catalog + monitoring only)* | Extra columns to split metrics by, and columns whose value mix you want watched for drift. Leave it alone to collect one series per event. | Metric breakdowns · Value limit · Distribution drift |
-| **New events** | What a run does with events your plan does not have yet. Leave it alone to add each one to the tracking plan for review. | Events the plan does not have: *Add them to the tracking plan, in review* (the default) or *Send them to the reconciliation inbox* — see [New events: catalog or inbox](#new-events-catalog-or-inbox) |
+| **New events** | What a run does with events your plan does not have yet. Leave it alone to add each one to the tracking plan for review. | Events the plan does not have: *Add them to the tracking plan, in review* (the default) or *Send them to the reconciliation inbox* — see [New events: tracking plan or inbox](#new-events-catalog-or-inbox) |
 | **Limits** | Caps on how much warehouse data each run reads. Leave them alone unless runs are slow or expensive. | Replay chunk size *(Catalog + monitoring only)* · Lookback (hours) *(needs a time column — with none, the section says each run reads the whole base query instead of offering the field)* · Row cap per run · Row cap per metrics run *(Catalog + monitoring only — a Catalog only scan has no metrics runs to cap; a cap set while monitoring is kept, not cleared, and returns if you switch back)* |
 
 Sections that need your query's columns stay empty until a preview is loaded and
@@ -3153,7 +3154,7 @@ recorded anywhere and are not backfilled.
 Writes made from **Reconciliation** *are* recorded, because each one is a person
 deciding something:
 
-- **Accepting** a shadow-event candidate files `event.create`, the same action
+- **Accepting** an undocumented event candidate files `event.create`, the same action
   authoring an event by hand files. The scan only *proposed* an identity;
   admitting it into the plan is your decision, and the event that results is
   indistinguishable from one you typed. The payload names the candidate, the

@@ -23,8 +23,7 @@ definition on hover and opens its entry on the in-app Concepts page.
 ## Start with six words
 
 Someone told "from now on you use tripl", or who first meets it as a Slack or
-Telegram message, needs these six words and nothing else yet. The rest of the
-page can wait.
+Telegram message, can start with these six.
 
 - **Source** — the warehouse your app's events already land in, connected
   once. tripl reads it on a schedule and never writes to it.
@@ -32,32 +31,17 @@ page can wait.
   app sends: `checkout_completed`, `screen_view`. Everything else in tripl is
   about events.
 - **Field** — a piece of data an event carries, such as `price` or
-  `screen_name`. Other analytics tools call it an event property.
+  `screen_name`.
 - **Tracking plan** — the written list of the events you expect and the fields
   each one carries. tripl checks it against what really arrives: **undocumented
   events** arrive without being in it, **missing events** are in it but stopped
   arriving.
-- **Incident** — a problem tripl found, such as an event's volume spiking or
-  dropping, that an alert rule sent to your team. It stays open until somebody
-  acknowledges, mutes or resolves it in the Inbox.
+- **Incident** — a problem tripl found, such as a spike, a drop or a schema
+  drift, that an alert rule sent to your team. It waits in the Inbox until
+  somebody acts on it.
 - **Alert** — the message about an incident that reaches Slack, Telegram, email
   or another destination. An [alert rule](#alert-rule) decides which problems
   send one, and where.
-
-### Word in the app, name in the API
-
-The app uses one word for each thing. The API, the CLI, MCP and saved links keep
-the older names, so a script, an agent or a bookmark keeps working:
-
-| In the app | In the API, CLI and addresses |
-| --- | --- |
-| Source | data source (`data_source_id`) |
-| Tracking plan | plan (`main` and plan branches) |
-| Undocumented events | shadow events (`/reconciliation/shadow-events`) |
-| Missing events | dead events (`/reconciliation/dead-events`) |
-| Alert rule | rule, monitor (`?section=monitors`, `/monitors/<id>`) |
-| Property | variable (`/variables`) |
-| Alert | delivery |
 
 ---
 
@@ -255,7 +239,7 @@ Every scan is one of two things, and you choose which when you create it:
   the lookback window instead of reading everything the base query returns.
 
 **Only a monitoring scan produces metric points, and metric points are what
-everything downstream is built on** — no points means no [signals](#signal),
+everything downstream is built on** — no points means no [signals](#monitor--signal),
 and no signals means no [alerts](#alert-rule). A catalog-only scan is a perfectly
 good choice when you only want to keep the plan honest; it is a bad surprise when
 you expected to be watched. The badge on each scan's row tells you which one you
@@ -273,7 +257,7 @@ A catalog-only scan has no schedule, so it contributes none of this history.
 
 ## Watching the data
 
-### Signal
+### Signal {#monitor--signal}
 
 tripl itself learns what "normal" looks like for every event — including the
 fact that traffic is higher at lunchtime than at 3am, and higher on weekdays
@@ -472,6 +456,23 @@ the details.
 
 The **audit log** records every meaningful change in a project — who did it, what
 they changed, and when — so you can always answer "how did this get like this?".
+
+---
+
+## Word in the app, name in the API
+
+The app uses one word for each thing. The API, the CLI, MCP and saved links keep
+the older names, so a script, an agent or a bookmark keeps working:
+
+| In the app | In the API, CLI and addresses |
+| --- | --- |
+| Source | data source (`data_source_id`) |
+| Tracking plan | plan (`main` and plan branches) |
+| Undocumented events | shadow events (`/reconciliation/shadow-events`) |
+| Missing events | dead events (`/reconciliation/dead-events`) |
+| Alert rule | rule, monitor (`?section=monitors`, `/monitors/<id>`) |
+| Property | variable (`/variables`) |
+| Alert | delivery |
 
 ---
 

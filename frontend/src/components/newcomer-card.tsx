@@ -14,6 +14,7 @@ import { currentOrgSlug, getAlertingPath, projectPath } from '@/lib/navigation'
 import { setNewcomerDismissed, useNewcomerDismissed } from '@/lib/newcomerDismissal'
 import { FALLBACK_OWNER_LABEL, joinNames } from '@/lib/projectContacts'
 import { findStartHereNote } from '@/lib/startHereNote'
+import { INBOX_ALL_STATUS_PARAM } from '@/pages/alerting/inboxFilters'
 
 /** The project role the card speaks to: an owner gets the setup checklist instead. */
 export type NewcomerRole = 'viewer' | 'editor'
@@ -28,7 +29,7 @@ interface NewcomerCardProps {
 const ROLE_SENTENCE: Record<NewcomerRole, string> = {
   viewer: 'You can open everything here. Changes are made by its owners and editors.',
   editor:
-    'You can change the plan, scans and alerting here. Data sources and who belongs to the project are up to its owners.',
+    'You can change the plan and alerting and run scans here. Data sources, scan setup and who belongs to the project are up to its owners.',
 }
 
 /**
@@ -113,11 +114,14 @@ export function NewcomerCard({ slug, projectId, projectName, role }: NewcomerCar
           <NewcomerAction
             icon={<BellRing className="h-4 w-4" aria-hidden="true" />}
             action={
-              <Link to={getAlertingPath(slug)} className="font-medium text-accent no-underline hover:underline">
-                Open the latest incident
+              <Link
+                to={`${getAlertingPath(slug)}?status=${INBOX_ALL_STATUS_PARAM}`}
+                className="font-medium text-accent no-underline hover:underline"
+              >
+                Open the incidents
               </Link>
             }
-            hint="What the project's alerts were about, newest first, and what was done."
+            hint="What the project's alerts were about, and what was done."
           />
           <NewcomerAction
             icon={<Eye className="h-4 w-4" aria-hidden="true" />}
@@ -129,7 +133,7 @@ export function NewcomerCard({ slug, projectId, projectName, role }: NewcomerCar
                 Watch the events you work with
               </Link>
             }
-            hint="The project's channel posts every alert for everyone; Watch on an event sends its signals, comments and changes to you alone."
+            hint="Open an event and press Watch: its signals, comments and changes then come to you alone, not only to the project's channel."
           />
         </ol>
         {startHere && (

@@ -952,7 +952,7 @@ export default function CommandPalette({
             )}
             {showOpenProjectHint && (
               <div className="px-3.5 py-2 text-caption text-fg-tertiary">
-                Open a project to search its catalog and ask AI.
+                Open a project to search its tracking plan and ask AI.
               </div>
             )}
 

@@ -94,6 +94,9 @@ describe('WorkspaceWelcome', () => {
     expect(props.onGenerateDemo).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: /Start a project of your own/i }))
     expect(props.onCreateProject).toHaveBeenCalledTimes(1)
+    // The pitch for whoever sets tripl up stays out of a member's way.
+    for (const pillar of WELCOME_PILLARS) expect(screen.queryByText(pillar.title)).toBeNull()
+    expect(screen.queryByText(/What a project does on a schedule/)).toBeNull()
   })
 
   it('names who a member asks to be added', () => {

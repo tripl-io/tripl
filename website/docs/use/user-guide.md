@@ -136,15 +136,15 @@ tour** walks the same surfaces without asking you to do anything.)
 
 Then a good order to look around:
 
-- **Plan → Events** — browse the catalog. Open an event to see its fields,
+- **Plan → Events** — browse the tracking plan. Open an event to see its fields,
   values, tags, status, and recent change history.
 - **Observe → Overview** — the health of the whole project at a glance.
 - **Observe → Alerting → Rules** — see which alert rules are firing and
   where they route. Then open an event that is showing a signal and study its
   monitoring detail: the volume chart, the forecast, the heatmap, and the
   breakdown of what moved.
-- **Govern → Reconciliation** — see what is documented-but-dead and
-  live-but-undocumented.
+- **Govern → Reconciliation** — see the missing events (in the plan, no
+  longer arriving) and the undocumented ones (arriving, not in the plan).
 
 Once that makes sense, the sections below show how to build the same thing from
 your own data.

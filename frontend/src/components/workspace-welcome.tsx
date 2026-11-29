@@ -105,6 +105,10 @@ export function WorkspaceWelcome({
       </div>
       )}
 
+      {/* The pillars and the schedule are for whoever sets tripl up. A member
+          who never chose the tool gets the note above and the hero only. */}
+      {!memberSeesOnlyAddedProjects && (
+      <>
       <div className="grid gap-4 lg:grid-cols-3">
         {WELCOME_PILLARS.map((pillar) => (
           <Card key={pillar.id}>
@@ -138,8 +142,8 @@ export function WorkspaceWelcome({
         {/* Not "the loop your real project runs": on this screen the reader
             has no project yet. */}
         <span>
-          What a project does on a schedule: scan the warehouse → collect metrics → watch the
-          charts.
+          What a project does on a schedule: scan the warehouse → learn each event&apos;s normal
+          volume → alert when it breaks.
         </span>
         <a
           href={CONCEPTS_DOCS_URL}
@@ -154,6 +158,8 @@ export function WorkspaceWelcome({
           <ExternalLink className="h-3 w-3" aria-hidden="true" />
         </a>
       </div>
+      </>
+      )}
     </section>
   )
 }

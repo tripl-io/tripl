@@ -1773,7 +1773,7 @@ def _build_plan_digest_message(
         f"- Metric anomalies: {metric_anomalies}",
         f"- Significant distribution drifts: {distribution_drifts}",
         f"- Live coverage: {live_events}/{total_events} events ({coverage:.1f}%)",
-        f"- Missing events (implemented, no data): {dead_events}",
+        f"- Missing events (implemented or live, no data): {dead_events}",
         f"- Deprecated events still receiving data: {sunset_overdue}",
     ]
     # Plan health (F15): read from the daily snapshot, omitted when none is fresh.

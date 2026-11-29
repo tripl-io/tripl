@@ -131,27 +131,32 @@ describe('NewcomerCard', () => {
     renderCard({ role: 'editor' })
 
     expect(screen.getByRole('heading', { name: 'You are an editor in Shop' })).toBeInTheDocument()
+    // Creating or changing a scan takes an org owner or admin (scans.py
+    // OwnerUserDep); an editor may only run one.
+    expect(screen.getByText(/run scans here\. Data sources, scan setup/)).toBeInTheDocument()
     const contacts = await screen.findByTestId('newcomer-contacts')
     expect(contacts).toHaveTextContent('Owners: Ana Owner and adam.admin.')
     expect(contacts).not.toHaveTextContent('Editors')
   })
 
-  it('offers the three first steps, with the difference between the channel and Watch', async () => {
+  it('offers the three first steps, and says Watch is on an event, not on the list', async () => {
     mockFetch()
     const { setOpen } = renderCard()
 
     fireEvent.click(screen.getByRole('button', { name: 'Find an event' }))
     expect(setOpen).toHaveBeenCalledWith(true)
-    expect(screen.getByRole('link', { name: 'Open the latest incident' })).toHaveAttribute(
+    // Every status, not the Open-only default: a quiet project's history is
+    // what the reader came for.
+    expect(screen.getByRole('link', { name: 'Open the incidents' })).toHaveAttribute(
       'href',
-      '/p/shop/alerting',
+      '/p/shop/alerting?status=all',
     )
     expect(screen.getByRole('link', { name: 'Watch the events you work with' })).toHaveAttribute(
       'href',
       '/p/shop/events',
     )
     expect(
-      screen.getByText(/channel posts every alert for everyone; Watch on an event sends .* to you alone/),
+      screen.getByText(/Open an event and press Watch: .* to you alone, not only to the project's channel/),
     ).toBeInTheDocument()
     await screen.findByTestId('newcomer-contacts')
   })

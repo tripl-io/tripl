@@ -69,15 +69,14 @@ had a problem? Lower it.
 ## 4. Handle what fires
 
 Alerts that belong to one problem are grouped into an **incident** in the
-**Inbox** tab. **Acknowledge** says someone is on it, **Resolve** closes it,
+**Inbox** tab. **Acknowledge** says someone is on it, **Resolve** files it as handled,
 **Mute** silences it for a while, and **False positive** tells the detector it
 was wrong, so it becomes a little less sensitive on that scope. Each button
-carries those few words under it (*I'm on it*, *Fixed or explained*, *Don't
+carries those few words under it (*I'm on it*, *Filed as handled*, *Don't
 notify for a set time*, *Wrong alert: detection gets stricter for good*), so a
 teammate who opens the incident from a Slack or Telegram message does not have
-to hover to find out. Opened from a message's link, the incident also gets one
-line above it: the message said *alert*, the Inbox says *incident*, and the
-event's chart calls the same change a *signal*. A viewer, who cannot act on it,
+to hover to find out. Opened from a link, the incident also gets one line above
+it: the message said *alert*, the Inbox says *incident*. A viewer, who cannot act on it,
 reads the names of the owners and editors who can.
 **Delivery log** shows every message that went out and whether it arrived.
 

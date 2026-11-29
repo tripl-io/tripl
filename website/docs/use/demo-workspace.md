@@ -125,7 +125,7 @@ the scheduler's first live collection, up to the hour the demo was built: it
 runs the field-contract check (the GBP purchases and the zero amounts; the
 warehouse puts one of each in every hour with two purchases, so even a short
 collection finds both), files
-the two unplanned names in the reconciliation inbox and starts the source's
+the two undocumented names in the reconciliation inbox and starts the source's
 freshness watermarks; it runs last because the dispatcher alerts on an
 incident only while it heads its series. Last, the fill marks the weekly promo
 sends and tags the planned window, the steps that need the whole history.
@@ -143,8 +143,8 @@ What you land on is therefore the pipeline's: anomalies on the warehouse's
 incidents and their attributions, distribution drift on the country mix,
 release markers and regressions on the **By version** tab, the GBP currency
 and the zero amounts as schema drift (field-contract violations), the
-`results_count` string on iOS as property drift, the two unplanned names as
-shadow-event candidates, coverage, and the deliveries those signals sent.
+`results_count` string on iOS as property drift, the two undocumented names as
+undocumented event candidates, coverage, and the deliveries those signals sent.
 
 A few things are human reactions to what was observed rather than
 observations, and the recipe writes them after the pipeline, stated here so

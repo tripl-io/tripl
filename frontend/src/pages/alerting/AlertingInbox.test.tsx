@@ -1448,7 +1448,7 @@ describe('AlertingInbox — the reader who came from a message', () => {
 
     const captions: ReadonlyArray<[RegExp, string]> = [
       [/^Acknowledge /, "I'm on it"],
-      [/^Resolve /, 'Fixed or explained'],
+      [/^Resolve /, 'Filed as handled'],
       [/^Mute /, "Don't notify for a set time"],
       [/^Reopen /, 'Back to open'],
       [/as a false positive$/, 'Wrong alert: detection gets stricter for good'],
@@ -1484,7 +1484,7 @@ describe('AlertingInbox — the reader who came from a message', () => {
     const lines = screen.getAllByTestId('incident-from-message')
     expect(lines).toHaveLength(1)
     expect(lines[0]).toHaveTextContent(
-      "You came from an alert message. Here the alert is an incident; on the event's chart the same change is a signal.",
+      'Messages call this an alert; here it is an incident. Check what changed, then say below what it was.',
     )
     // Directly above the linked card.
     expect(lines[0]!.nextElementSibling).toHaveAttribute('id', 'incident-grp-2')

@@ -29,9 +29,9 @@ type Term = {
 
 /**
  * The six words someone meets in their first ten minutes, often straight off a
- * Slack or Telegram message: everything else on this page can wait. "Field" is
- * the word the app uses for what other tools call an event property; a
- * Property here is a typed `${placeholder}`, defined further down.
+ * Slack or Telegram message: everything else on this page can wait. A
+ * Property here is a typed `${placeholder}`, not an event's data (that is a
+ * Field), so the Field row does not borrow other tools' "event property".
  */
 const FIRST_WORDS: readonly Term[] = [
   {
@@ -52,7 +52,7 @@ const FIRST_WORDS: readonly Term[] = [
   {
     term: 'Field',
     definition:
-      'A piece of data an event carries, such as a price or a screen name. Other analytics tools call it an event property.',
+      'A piece of data an event carries, such as a price or a screen name.',
     path: '/event-types',
     surface: 'Event types',
   },
@@ -66,7 +66,7 @@ const FIRST_WORDS: readonly Term[] = [
   {
     term: 'Incident',
     definition:
-      'A problem tripl found — an event’s volume spiked or dropped — that an alert rule sent to your team. It stays open until somebody acknowledges, mutes or resolves it in the Inbox.',
+      'A problem tripl found, such as a spike, a drop or a schema drift, that an alert rule sent to your team. It waits in the Inbox until somebody acts on it.',
     path: '/alerting',
     surface: 'Alerting',
   },
@@ -399,7 +399,17 @@ function MapCard({ area }: { area: Area }) {
   )
 }
 
-function TermRow({ term, slug }: { term: Term; slug: string | undefined }) {
+function TermRow({
+  term,
+  slug,
+  headingLevel = 4,
+}: {
+  term: Term
+  slug: string | undefined
+  // 3 for the six first words, which sit straight under their h2.
+  headingLevel?: 3 | 4
+}) {
+  const Heading = headingLevel === 3 ? 'h3' : 'h4'
   const href = term.path
     ? term.workspace
       ? term.path
@@ -419,7 +429,7 @@ function TermRow({ term, slug }: { term: Term; slug: string | undefined }) {
         <span key={name} id={termAnchor(name)} className="block scroll-mt-4" aria-hidden="true" />
       ))}
       <div className="flex items-baseline justify-between gap-3">
-        <h4 className="text-body font-semibold">{term.term}</h4>
+        <Heading className="text-body font-semibold">{term.term}</Heading>
         {href && (
           // The name STARTS with the visible label (WCAG 2.5.3), and
           // says which term sent the reader there when the page is another
@@ -449,7 +459,7 @@ export default function ConceptsPage() {
       <PageHead
         eyebrow="Help & reference"
         title="Concepts"
-        description="Six words get you through the first day; the rest of tripl is below them. Three jobs turn a tracking plan into something you can trust: plan what should happen, observe what actually does, and govern the gap between them."
+        description="How tripl models your plan. Three jobs turn a tracking plan into something you can trust: plan what should happen, observe what actually does, and govern the gap between them."
       />
 
       {/* The six first-contact words, ahead of the map and the full glossary:
@@ -458,34 +468,12 @@ export default function ConceptsPage() {
         <h2 id="first-words-heading" className="text-body font-semibold">
           Start with six words
         </h2>
-        <Panel title="The words you meet first" subtitle="Source, event, field, tracking plan, incident, alert" headingLevel={3}>
+        <Panel>
           <div className="divide-y border-border-subtle">
             {FIRST_WORDS.map((term) => (
-              <TermRow key={term.term} term={term} slug={slug} />
+              <TermRow key={term.term} term={term} slug={slug} headingLevel={3} />
             ))}
           </div>
-        </Panel>
-        <Panel
-          title="Word in the app, name in the API"
-          subtitle="The API, the CLI and saved links keep the older names, so nothing that reads them breaks."
-          headingLevel={3}
-        >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">In the app</TableHead>
-                <TableHead scope="col">In the API, CLI and addresses</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {API_NAMES.map((row) => (
-                <TableRow key={row.app}>
-                  <TableCell className="font-medium">{row.app}</TableCell>
-                  <TableCell className="text-fg-tertiary">{row.api}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
         </Panel>
       </section>
 
@@ -531,6 +519,33 @@ export default function ConceptsPage() {
             </div>
           </Panel>
         ))}
+      </section>
+
+      {/* For whoever wires tripl into a script or an agent: not first-day
+          material, so it sits below the glossary. */}
+      <section aria-label="Word in the app, name in the API" className="space-y-4">
+        <Panel
+          title="Word in the app, name in the API"
+          subtitle="The API, the CLI and saved links keep the older names, so nothing that reads them breaks."
+          headingLevel={2}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">In the app</TableHead>
+                <TableHead scope="col">In the API, CLI and addresses</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {API_NAMES.map((row) => (
+                <TableRow key={row.app}>
+                  <TableCell className="font-medium">{row.app}</TableCell>
+                  <TableCell className="text-fg-tertiary">{row.api}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Panel>
       </section>
     </PageContainer>
   )

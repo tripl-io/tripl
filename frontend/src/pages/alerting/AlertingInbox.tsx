@@ -223,8 +223,8 @@ interface AlertingInboxProps {
   onGoToMonitors: () => void
   focusDeliveryId?: string
   focusItemKey?: string
-  // The incident an alert's link named (`?incident=`). Its card gets one line
-  // above it for the reader who arrived from that message.
+  // The incident a link named (`?incident=`): an alert message's, the bell's
+  // or an event's alerts link. Its card gets one line above it.
   focusIncidentId?: string
 }
 
@@ -413,8 +413,8 @@ export function AlertingInbox({
     />
     )
     if (!focusIncidentId || group.correlation_group_id !== focusIncidentId) return card
-    // The reader came from a message: say, once and above the card it is
-    // about, what this page calls the thing the message called an alert.
+    // Once, above the card the link named: what this page calls the thing a
+    // message called an alert, and what to do with it.
     return (
       <Fragment key={group.correlation_group_id}>
         <p className="mb-1 text-body-sm text-fg-secondary" data-testid="incident-from-message">

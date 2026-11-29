@@ -184,7 +184,7 @@ describe('ConceptsPage', () => {
     const map = screen.getByRole('heading', { name: /How tripl models your plan/ })
     expect(first.compareDocumentPosition(map) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     for (const word of ['Source', 'Event', 'Field', 'Tracking plan', 'Incident', 'Alert']) {
-      expect(screen.getByRole('heading', { name: word, level: 4 })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: word, level: 3 })).toBeInTheDocument()
     }
   })
 

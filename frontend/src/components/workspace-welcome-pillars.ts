@@ -51,11 +51,10 @@ export const WELCOME_PILLARS: ReadonlyArray<{
     icon: PRODUCT_PILLARS.observe.icon,
     eyebrow: PRODUCT_PILLARS.observe.label,
     title: 'Watch the real data',
-    // Not "Nothing to configure": signals need a monitoring scan that records
-    // metric points, and notifications need a monitor — the Concepts glossary
-    // says so, and this card has to agree with it.
+    // Not "Nothing to configure": signals need a Catalog + monitoring scan,
+    // and notifications need an alert rule. Metrics are not part of the pitch.
     description:
-      "Scans read your warehouse, and once a monitoring scan records metrics, anomaly detection learns each event's normal rhythm — flagging spikes, drops, and schema drift. Alert rules decide who hears about it.",
+      "Scans read your warehouse, and a monitoring scan learns each event's normal rhythm — flagging spikes, drops, and schema drift. Alert rules decide who hears about it.",
   },
   {
     id: 'govern',

@@ -4,13 +4,14 @@
  */
 
 /**
- * The line above an incident opened from an alert's link. Three words name one
- * case: the message said "alert", this page says "incident", and the event's
- * chart and the Anomalies page say "signal". It also says what happens if
- * nobody acts, which is the question the message leaves open.
+ * The line above an incident a link named (`?incident=`). A message's link
+ * is the usual way in, but the bell and an event's alerts link build the same
+ * URL, so it says what messages call the thing rather than where the reader
+ * came from. Then what to do, and what happens if nobody acts. No "signal on
+ * the event's chart": a metric or lifecycle incident has no event chart.
  */
 export const FROM_MESSAGE_LINE =
-  "You came from an alert message. Here the alert is an incident; on the event's chart the same change is a signal. Left alone, it stays open and the rule can alert again."
+  'Messages call this an alert; here it is an incident. Check what changed, then say below what it was. Left alone, it stays open and the rule can alert again.'
 
 /**
  * What each action does, in a few words, shown under its button rather than
@@ -18,7 +19,7 @@ export const FROM_MESSAGE_LINE =
  */
 export const INBOX_ACTION_CAPTIONS = {
   acknowledge: "I'm on it",
-  resolve: 'Fixed or explained',
+  resolve: 'Filed as handled',
   mute: "Don't notify for a set time",
   unmute: 'Notify again now',
   reopen: 'Back to open',
