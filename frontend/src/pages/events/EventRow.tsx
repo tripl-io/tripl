@@ -489,8 +489,8 @@ export const EventRow = memo(function EventRow({
             <NoData
               title={
                 ev.monitored
-                  ? 'No open signal. A monitor (alert rule) covers this event.'
-                  : 'No open signal, and no monitor (alert rule) covers this event'
+                  ? 'No open signal. An alert rule covers this event.'
+                  : 'No open signal, and no alert rule covers this event'
               }
             />
           )}

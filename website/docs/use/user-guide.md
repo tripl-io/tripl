@@ -978,12 +978,12 @@ Replaying the rule against recent data is the quickest way to confirm whether it
 
 ## Govern: keep plan and reality honest
 
-![Govern → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![Govern → Reconciliation: data match, undocumented events to accept and dead events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![Govern → Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![Govern → Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 - **Reconciliation** — run this regularly. It's your gap checklist:
-  documented-but-dead events to retire, and live-but-undocumented events to add
-  to the plan.
+  missing events (in the plan, no longer arriving) to retire, and undocumented
+  events (arriving, not in the plan) to add to it.
 - **Audit log** — every meaningful change, filterable by who, what, and when,
   and paged with **Newer** / **Older** so the list is not limited to the most
   recent entries. Each entry also names the **branch** it was written in, so two

@@ -902,7 +902,7 @@ export default function AuthPage() {
 
             {mode === 'login' && !googleOnly && !signInOptionsLoading && (
               <div className="space-y-2 text-body leading-6 text-fg-subtle">
-                <p>Use the same account across catalog, monitoring, and alerting workflows.</p>
+                <p>Use the same account for the tracking plan, monitoring and alerting.</p>
                 <button
                   type="button"
                   onClick={() => switchMode('forgot')}

@@ -526,9 +526,9 @@ describe('ReconciliationPage', () => {
     })
     renderPage()
 
-    expect(await screen.findByText('No new events')).toBeInTheDocument()
+    expect(await screen.findByText('No new undocumented events')).toBeInTheDocument()
     expect(
-      screen.getByText('No unexpected events seen in the last 14 days.'),
+      screen.getByText('No undocumented events seen in the last 14 days.'),
     ).toBeInTheDocument()
   })
 
@@ -595,7 +595,7 @@ describe('ReconciliationPage', () => {
     // With nothing selected the bulk action is present but disabled.
     expect(screen.getByRole('button', { name: 'Archive selected' })).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all dead events' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all missing events' }))
 
     const archiveBtn = screen.getByRole('button', { name: 'Archive 2 selected' })
     expect(archiveBtn).toBeEnabled()
@@ -608,7 +608,7 @@ describe('ReconciliationPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select legacy_banner_shown' }))
-    const selectAll = screen.getByRole('checkbox', { name: 'Select all dead events' })
+    const selectAll = screen.getByRole('checkbox', { name: 'Select all missing events' })
     expect(selectAll).toHaveAttribute('aria-checked', 'mixed')
 
     // A click from "some" clears the selection instead of selecting every row.
@@ -716,7 +716,7 @@ describe('ReconciliationPage', () => {
     })
     renderPage()
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all dead events' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all missing events' }))
     fireEvent.click(screen.getByRole('button', { name: 'Archive 2 selected' }))
 
     const confirmDialog = await screen.findByRole('alertdialog')
@@ -810,7 +810,7 @@ describe('ReconciliationPage', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     renderPage(null, { queryClient })
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all dead events' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all missing events' }))
     expect(screen.getByRole('button', { name: 'Archive 2 selected' })).toBeEnabled()
 
     deadPayload = { ...dead, total: 1, items: dead.items.slice(1) }
@@ -927,7 +927,7 @@ describe('ReconciliationPage', () => {
     renderPage()
 
     fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select all new shadow events' }),
+      await screen.findByRole('checkbox', { name: 'Select all new undocumented events' }),
     )
     // Only the typed row can be accepted without choosing a type first.
     expect(screen.getByRole('button', { name: 'Accept 1 selected' })).toBeEnabled()
@@ -1010,7 +1010,7 @@ describe('ReconciliationPage', () => {
     renderPage()
 
     fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select all new shadow events' }),
+      await screen.findByRole('checkbox', { name: 'Select all new undocumented events' }),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss 2 selected' }))
 
@@ -1065,7 +1065,7 @@ describe('ReconciliationPage design review (#248)', () => {
       'href',
       '/p/demo/scans',
     )
-    expect(screen.queryByText('No new events')).not.toBeInTheDocument()
+    expect(screen.queryByText('No new undocumented events')).not.toBeInTheDocument()
     expect(screen.queryByText('0%')).not.toBeInTheDocument()
   })
 
@@ -1086,7 +1086,7 @@ describe('ReconciliationPage design review (#248)', () => {
     )
     renderPage()
 
-    expect(await screen.findByText('No new events')).toBeInTheDocument()
+    expect(await screen.findByText('No new undocumented events')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Nothing to reconcile yet' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Accepted' }))
     expect(await screen.findByText('variant_color_selected')).toBeInTheDocument()

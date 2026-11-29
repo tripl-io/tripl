@@ -44,7 +44,7 @@ export const WELCOME_PILLARS: ReadonlyArray<{
     eyebrow: PRODUCT_PILLARS.plan.label,
     title: 'Design what should be tracked',
     description:
-      'A searchable catalog of every event, its fields, and typed properties. Changes happen on branches that are reviewed and merged like pull requests, so the live plan is never broken by accident.',
+      'A searchable tracking plan of every event, its fields, and typed properties. Changes happen on branches that are reviewed and merged like pull requests, so the live plan is never broken by accident.',
   },
   {
     id: 'observe',
@@ -63,6 +63,6 @@ export const WELCOME_PILLARS: ReadonlyArray<{
     eyebrow: PRODUCT_PILLARS.govern.label,
     title: 'Stay in control',
     description:
-      'Reconciliation shows what is documented-but-dead and what arrives undocumented. Coverage, an audit log, roles, and scoped API keys keep the plan honest.',
+      'Reconciliation shows the missing events (in the plan, no longer arriving) and the undocumented ones (arriving, not in the plan). Coverage, an audit log, roles, and scoped API keys keep the plan honest.',
   },
 ]

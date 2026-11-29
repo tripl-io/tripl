@@ -205,7 +205,7 @@ describe('EventBulkForm', () => {
 
     expect(await screen.findByText('repeated above')).toBeInTheDocument()
     // The catalog is asked once the paste settles (debounced), in one lookup.
-    expect(await screen.findByText('already in the catalog')).toBeInTheDocument()
+    expect(await screen.findByText('already in the tracking plan')).toBeInTheDocument()
     expect(screen.getByText('missing label')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create 1 event' })).toBeInTheDocument()
   })
@@ -447,7 +447,7 @@ describe('EventBulkForm duplicate check', () => {
     })
 
     expect(await screen.findByText('will be created, not checked')).toBeInTheDocument()
-    expect(screen.getByText(/1 name could not be checked against the catalog/)).toBeInTheDocument()
+    expect(screen.getByText(/1 name could not be checked against the tracking plan/)).toBeInTheDocument()
   })
 
   it('does not ask anything before a line is pasted', async () => {

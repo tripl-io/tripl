@@ -759,7 +759,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
       {blockingError && (
         <ErrorState
           title="Could not load events"
-          description="The event catalog did not load. Check your connection and try again."
+          description="The tracking plan did not load. Check your connection and try again."
           error={blockingError}
           onRetry={retryLoad}
         />
