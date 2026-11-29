@@ -281,7 +281,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
       return (
         <nav id={SIDEBAR_ID}>
           <a href={EVENTS_ROUTE}>Events</a>
-          {pointedAt === SCANS_ROUTE && <a href={SCANS_ROUTE}>Scans</a>}
+          {pointedAt === SCANS_ROUTE && <a href={SCANS_ROUTE}>Data</a>}
         </nav>
       )
     }
@@ -290,7 +290,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
     advance(GUIDE_DELAY_MS)
     advance(FRAME_MS)
 
-    expect(screen.getByRole('link', { name: 'Scans' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Data' })).toBeInTheDocument()
     expect(ring()).not.toBeNull()
   })
 

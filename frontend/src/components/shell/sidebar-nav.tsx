@@ -148,7 +148,8 @@ export function NavMoreSection({
       >
         <Ellipsis className="size-3.5 shrink-0" style={{ color: navIconColor(false) }} aria-hidden="true" />
         <span className="flex-1 truncate">More</span>
-        {news && <Dot tone="warning" size={6} label={news} />}
+        {/* The space keeps "More" and the news two words for a screen reader. */}
+        {news && <> <Dot tone="warning" size={6} label={news} /></>}
         <ChevronRight
           className={cn('size-3 shrink-0 text-fg-tertiary transition-transform', open && 'rotate-90')}
           aria-hidden="true"

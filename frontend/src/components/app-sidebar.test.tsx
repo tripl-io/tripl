@@ -635,6 +635,7 @@ describe('AppSidebar shell review (#238)', () => {
     const onClose = vi.fn()
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     localStorage.setItem('tripl-sidebar-collapsed', '1')
+    openMoreBeforehand()
     render(
       <QueryClientProvider client={queryClient}>
         <AuthContext.Provider value={makeAuth('owner')}>
