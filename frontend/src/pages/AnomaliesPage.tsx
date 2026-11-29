@@ -77,12 +77,12 @@ const ANOMALY_GRID =
 // all rank and gate signals identically — they drifted apart twice when each
 // surface kept its own copy.
 
-// The four scopes that have a monitoring detail route (metric scope_ref is the
-// metric definition id, routed via getMetricMonitoringPath); getMonitoringPath
-// throws for the rest, so non-linkable signals render as a plain (unlinked) row.
 /** The demo steps that send the visitor into an incident from this list. */
 type AnomalyCoachStep = 'explore/visit-anomaly' | 'find-what-broke/open-mismatch'
 
+// The four scopes that have a monitoring detail route (metric scope_ref is the
+// metric definition id, routed via getMetricMonitoringPath); getMonitoringPath
+// throws for the rest, so non-linkable signals render as a plain (unlinked) row.
 function isLinkableScope(signal: MonitoringSignal): boolean {
   return (
     signal.scope_type === 'project_total'

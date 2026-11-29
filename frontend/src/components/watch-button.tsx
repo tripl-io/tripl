@@ -7,6 +7,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useSubscription } from '@/hooks/useSubscription'
+import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import type { SubscriptionEntityType, SubscriptionReason } from '@/types'
 
@@ -89,6 +90,9 @@ export function WatchButton({
   }
   const Icon = watching ? EyeOff : Eye
   return (
+    // The demo's "press Watch" step rings the button on an event page; it stays
+    // quiet outside the demo and once the reader watches.
+    <ScenarioCoachMark step="added-to-project/watch" when={entityType === 'event' && !watching}>
     <Button
       type="button"
       variant="outline"
@@ -104,6 +108,7 @@ export function WatchButton({
       <Icon aria-hidden="true" />
       {watching ? 'Unwatch' : 'Watch'}
     </Button>
+    </ScenarioCoachMark>
   )
 }
 
