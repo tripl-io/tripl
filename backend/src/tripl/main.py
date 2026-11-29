@@ -90,6 +90,7 @@ _OPENAPI_TAGS = [
     {"name": "events", "description": "Tracked events within a project's plan."},
     {"name": "event-types", "description": "Event type definitions and metadata."},
     {"name": "event-type-owners", "description": "Ownership assignments for event types."},
+    {"name": "plan-import", "description": "Importing a tracking plan from a CSV file."},
     {"name": "fields", "description": "Field definitions attached to event types."},
     {"name": "meta-fields", "description": "Project-wide meta/context fields."},
     {

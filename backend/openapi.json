@@ -71400,6 +71400,10 @@
       "name": "event-type-owners"
     },
     {
+      "description": "Importing a tracking plan from a CSV file.",
+      "name": "plan-import"
+    },
+    {
       "description": "Field definitions attached to event types.",
       "name": "fields"
     },

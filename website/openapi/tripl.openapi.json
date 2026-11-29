@@ -71400,6 +71400,10 @@
       "description": "Ownership assignments for event types."
     },
     {
+      "name": "plan-import",
+      "description": "Importing a tracking plan from a CSV file."
+    },
+    {
       "name": "fields",
       "description": "Field definitions attached to event types."
     },
