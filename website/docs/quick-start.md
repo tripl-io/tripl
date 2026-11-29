@@ -136,7 +136,7 @@ Then look around in roughly this order:
   current state and the condition it watches for. To study a signal's volume
   chart, forecast, heatmap, and the breakdown of what moved, open the event (or
   click its signal) — that opens the monitoring detail.
-- **More → Checks → Reconciliation** — missing events (in the plan, no longer
+- **More › Checks › Reconciliation** — missing events (in the plan, no longer
   arriving) and undocumented events (arriving, not in the plan).
 
 Reset or delete the demo any time — it never touches real projects. What the
@@ -369,7 +369,7 @@ explains what each knob does.
 
 Event volume is monitored automatically. For the numbers that aren't an event
 count — revenue per hour, checkout success rate, sign-ups per active user —
-define **metrics** under **More → Checks → Metrics**. A metric produces one number per
+define **metrics** under **More › Checks › Metrics**. A metric produces one number per
 time bucket and is monitored exactly like an event. Pick a kind:
 
 - **From tracked events** — built from events you already collect, with no
@@ -380,11 +380,11 @@ time bucket and is monitored exactly like an event. Pick a kind:
   own interval; you pick the time column and tripl buckets the results.
 - **From a fact table** — an aggregation (`count`, `sum`, `avg`, `min`, `max`,
   `count_distinct`) or a ratio of two aggregations over a **fact table** — a
-  reusable read-only query you define once under **More → Checks → Metrics → Fact
+  reusable read-only query you define once under **More › Checks › Metrics → Fact
   tables** and slice with named filters and breakdowns across many metrics.
 
-![More → Checks → Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.light.webp#gh-light-mode-only)
-![More → Checks → Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.dark.webp#gh-dark-mode-only)
+![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.light.webp#gh-light-mode-only)
+![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.dark.webp#gh-dark-mode-only)
 
 The create form ends in **Create and start collecting**, or **Save as draft**
 when the definition is not ready: a draft is not collected until you press

@@ -22,23 +22,15 @@ with a screenshot of every screen: connecting a warehouse, setting up an alert,
 investigating a signal, inviting the team.
 :::
 
-The four steps build on each other:
-
-| Step | What you do there |
-| --- | --- |
-| **Plan** | Describe the events, fields, and value lists your product should send. |
-| **Observe** | Watch the real numbers your warehouse reports and catch anomalies. |
-| **Govern** | Keep the plan honest against reality, and control who can change what. |
-| **Connect** | Point tripl at the warehouse it reads from. |
-
 Inside a project, the left sidebar starts with four pages — **Home**,
 **Events**, **Alerts** and **Data** — and folds the rest under **More**, in three
 sub-headings: **Plan**, **Checks** and **Admin**. The menu is the same for every
 role. More opens by itself when the page you are on, or the page the demo guide
 or the product tour points at, is inside it, and it remembers whether you left it
 open. **Connect** is not in the sidebar: wiring up a warehouse is done once in the
-organization's settings rather than per project. You will usually set things up
-in the order **Connect → Plan → Observe → Govern**, but explore them in any order. Press `⌘K` (or
+organization's settings rather than per project. This guide's chapters follow
+the order you usually set things up in, **Connect → Plan → Observe → Govern**,
+not the menu. Press `⌘K` (or
 `Ctrl-K`) anywhere to search or jump. The palette's **Actions** group also
 starts common tasks: New event, New metric, New branch, switching branch,
 Invite member (owners) and the theme toggle.
@@ -146,7 +138,7 @@ Then a good order to look around:
   where they route. Then open an event that is showing a signal and study its
   monitoring detail: the volume chart, the forecast, the heatmap, and the
   breakdown of what moved.
-- **More → Checks → Reconciliation** — see the missing events (in the plan, no
+- **More › Checks › Reconciliation** — see the missing events (in the plan, no
   longer arriving) and the undocumented ones (arriving, not in the plan).
 
 Once that makes sense, the sections below show how to build the same thing from
@@ -323,7 +315,7 @@ it is what populates monitoring later.
 
 ### Reuse values with properties
 
-Create a property under **More → Plan → Properties**, document the values the team
+Create a property under **More › Plan › Properties**, document the values the team
 expects, and add the warehouse column or dotted JSON path that supplies it. Use
 `${variable_name}` in event field or meta values; the event form shows matching
 properties, documented values, and warnings for unknown tokens. A JSON field
@@ -502,7 +494,7 @@ If an event type has **owners**, merging a branch that adds, removes, or edits
 the type itself (display name, description, color, order) requires a sign-off
 from one of them. Changing only its fields or events does not.
 
-Owners can make review stricter under **More → Plan → Plan branches → Merge policy**:
+Owners can make review stricter under **More › Plan › Plan branches → Merge policy**:
 require several distinct approvals and block authors from approving their own
 branch. Approvals are tied to the reviewed plan hash, so any later content edit
 makes them stale and requires review again. **Settings → Project → Plan rules**
@@ -981,8 +973,8 @@ Replaying the rule against recent data is the quickest way to confirm whether it
 
 ## Govern: keep plan and reality honest
 
-![More → Checks → Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![More → Checks → Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![More › Checks › Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![More › Checks › Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 - **Reconciliation** — run this regularly. It's your gap checklist:
   missing events (in the plan, no longer arriving) to retire, and undocumented

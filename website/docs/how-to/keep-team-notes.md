@@ -16,12 +16,12 @@ Organization-wide notes are written by owners and admins. By default everyone in
 the project can read a note; its author can narrow that to chosen people and
 groups, or to *Only me*.
 
-![More → Plan → Docs: the notes tree on the left, a note with links to events on the right](/img/screenshots/docs-note.light.webp#gh-light-mode-only)
-![More → Plan → Docs: the notes tree on the left, a note with links to events on the right](/img/screenshots/docs-note.dark.webp#gh-dark-mode-only)
+![More › Plan › Docs: the notes tree on the left, a note with links to events on the right](/img/screenshots/docs-note.light.webp#gh-light-mode-only)
+![More › Plan › Docs: the notes tree on the left, a note with links to events on the right](/img/screenshots/docs-note.dark.webp#gh-dark-mode-only)
 
 ## 1. Write a note
 
-Open **More → Plan → Docs** and press **New note**.
+Open **More › Plan › Docs** and press **New note**.
 
 1. Give it a path. A `/` makes a folder: `guides/checkout-funnel.md`.
 2. Choose where it lives: **This project**, or the **Organization**, which shows

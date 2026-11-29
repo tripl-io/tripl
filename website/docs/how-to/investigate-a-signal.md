@@ -21,10 +21,10 @@ this event*, not merely *lower than yesterday*.
 
 Signals show up in several places: a red dot beside an event in the catalog, the
 **Active signals** panel on **Home**, an alert in Slack, and all of them
-together on **More → Checks → Anomalies**.
+together on **More › Checks › Anomalies**.
 
-![More → Checks → Anomalies: open signals with their trend, change and expected value](/img/screenshots/anomalies.light.webp#gh-light-mode-only)
-![More → Checks → Anomalies: open signals with their trend, change and expected value](/img/screenshots/anomalies.dark.webp#gh-dark-mode-only)
+![More › Checks › Anomalies: open signals with their trend, change and expected value](/img/screenshots/anomalies.light.webp#gh-light-mode-only)
+![More › Checks › Anomalies: open signals with their trend, change and expected value](/img/screenshots/anomalies.dark.webp#gh-dark-mode-only)
 
 Each row says what moved, by how much, and what was expected. A small move on a
 large total and a large move on a single event are different stories, so start

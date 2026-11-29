@@ -15,7 +15,7 @@ like a pull request, for a tracking plan.
 
 ## 1. Create a branch
 
-Open **More → Plan → Plan branches** and press **New branch**. Name it after the change,
+Open **More › Plan › Plan branches** and press **New branch**. Name it after the change,
 say what it is for, and leave **Switch to this branch now** ticked.
 
 ![The New branch dialog with a branch name typed in](/img/screenshots/branch-new.light.webp#gh-light-mode-only)

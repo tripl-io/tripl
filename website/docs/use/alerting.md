@@ -1403,7 +1403,7 @@ also a separate nav item until it was merged in. It listed the same
 redirects to `?section=monitors`; `/p/<slug>/monitors/<rule_id>` still opens that
 rule's fired history.
 
-The third tab is named **Delivery log** rather than *Audit*, because **More → Admin →
+The third tab is named **Delivery log** rather than *Audit*, because **More › Admin →
 Audit log** already means something else entirely — who changed what — while this
 one is the messages behind the Inbox's incidents. Its `?section=` key is still
 `audit`, so every alert link written so far keeps working.

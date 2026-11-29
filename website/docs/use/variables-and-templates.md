@@ -16,7 +16,7 @@ called **variables**. The API still answers the former `/variables` paths as a
 deprecated alias for older clients; use `/properties`. `tripl plan variables`
 still works as a second name for `tripl plan properties`.
 
-Use **More → Plan → Properties** to create and review them. Properties are part of the
+Use **More › Plan › Properties** to create and review them. Properties are part of the
 active plan branch, so edits follow the same review and merge workflow as
 events, fields, and relations.
 

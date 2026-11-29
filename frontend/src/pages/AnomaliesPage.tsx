@@ -508,7 +508,7 @@ export default function AnomaliesPage() {
                 title="Monitoring isn’t running yet"
                 description={
                   !hasNoSource
-                    ? 'Anomalies appear once a scan collects volume. Run one with Catalog + monitoring from Scans.'
+                    ? 'Anomalies appear once a scan collects volume. Run one with Catalog + monitoring from Data.'
                     : canConnectSource
                       ? 'Anomalies appear once a scan collects volume. Connect a data source and run a scan with Catalog + monitoring.'
                       : 'Anomalies appear once a scan collects volume. An owner has to connect a data source first.'

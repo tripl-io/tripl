@@ -61,9 +61,9 @@ A good order, once the first chapter is done:
 | --- | --- |
 | **Events** | The tracking plan: every event, its status, its fields and how busy it is. |
 | **Home** | The state of the project on one screen. |
-| **More → Checks → Anomalies** | The moves detection found, waiting for a verdict. |
+| **More › Checks › Anomalies** | The moves detection found, waiting for a verdict. |
 | **Alerts** | The incidents alert rules raised, and what was sent. |
-| **More → Checks → Reconciliation** | Events in the data but not in the plan, and the reverse. |
+| **More › Checks › Reconciliation** | Events in the data but not in the plan, and the reverse. |
 
 Click an event with a red dot to open its monitoring page: the volume chart, the
 incident, and *why it changed*, broken down by platform. The warehouse runs one

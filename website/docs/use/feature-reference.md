@@ -1304,7 +1304,7 @@ editors who can make the change.
 **Where:** Settings › Project › **Plan rules** (in the full-takeover
 Settings area, route `/settings/project/plan-rules`). The page lists the gates a
 plan change passes in the project, each configured where it lives: approvals
-under **More → Plan → Plan branches → Merge policy** (`min_approvals`,
+under **More › Plan › Plan branches → Merge policy** (`min_approvals`,
 `block_self_approval`), event type **owners**, and required fields and contracts,
 which `tripl check` reports. It has no controls of its own. Scan **Event name
 format** is the working naming rule for scan-targeted event types.

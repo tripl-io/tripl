@@ -73,7 +73,7 @@ reports.
   (`feature/meal-planner-tracking`) and one open and under review, with exactly
   one pending change.
 - **The audit trail.** The actions *you* take in the demo go through the same
-  audited service paths as a real project and show up in **More → Admin → Audit log**.
+  audited service paths as a real project and show up in **More › Admin › Audit log**.
   The recipe writes the plan directly rather than through those paths, so it
   also backfills a matching trail: one entry per authored event, event type,
   field, meta field, property, scan, alert destination and rule, attributed to

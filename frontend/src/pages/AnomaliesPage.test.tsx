@@ -26,7 +26,7 @@ vi.mock('@/api/sourceFreshness', () => ({
   sourceFreshnessApi: { list: vi.fn() },
 }))
 // The project's sources decide the monitoring-off state's way forward: with
-// one, "Go to Scans"; with none, connecting one (AnomaliesPage.empty.test.tsx).
+// one, "Go to Data"; with none, connecting one (AnomaliesPage.empty.test.tsx).
 vi.mock('@/api/dataSources', () => ({
   dataSourcesApi: { list: vi.fn() },
 }))
@@ -973,9 +973,9 @@ describe('AnomaliesPage — page states', () => {
 
     expect(await screen.findByRole('heading', { name: 'Monitoring isn’t running yet' }))
       .toBeInTheDocument()
-    // "Go to Scans": the button opens the page a scan is run from, and
+    // "Go to Data": the button opens the page a scan is run from, and
     // "Run a scan" promised a run it could not start.
-    expect(await screen.findByRole('link', { name: 'Go to Scans' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(await screen.findByRole('link', { name: 'Go to Data' })).toHaveAttribute('href', '/p/demo/scans')
     expect(screen.queryByRole('link', { name: 'Run a scan' })).not.toBeInTheDocument()
     // Once, in the header: with nothing collected there is nothing to tune, so
     // the empty state does not offer it a second time.

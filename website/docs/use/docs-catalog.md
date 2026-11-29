@@ -10,8 +10,8 @@ sit next to the tracking plan. People and AI agents both read them. Typical
 notes are warehouse gotchas, event query recipes, naming conventions, or an
 agent skill that teaches an assistant how to query your events.
 
-![More → Plan → Docs: the notes tree, and a note linking to events](/img/screenshots/docs-note.light.webp#gh-light-mode-only)
-![More → Plan → Docs: the notes tree, and a note linking to events](/img/screenshots/docs-note.dark.webp#gh-dark-mode-only)
+![More › Plan › Docs: the notes tree, and a note linking to events](/img/screenshots/docs-note.light.webp#gh-light-mode-only)
+![More › Plan › Docs: the notes tree, and a note linking to events](/img/screenshots/docs-note.dark.webp#gh-dark-mode-only)
 
 New to it? [Keep team notes next to the plan](../how-to/keep-team-notes.md) is
 the short version, step by step.

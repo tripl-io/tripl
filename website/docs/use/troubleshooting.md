@@ -958,7 +958,7 @@ Other delivery failures — and every Jira/Linear delivery — wait for the manu
 **Why did a deleted property come back after the next scan?**
 The scan rediscovered its warehouse column or JSON-path binding. Delete removes
 the plan row, while **Exclude from scans** keeps a tombstone that prevents
-recreation and stops new contexts/drift. Open **More → Plan → Properties**, exclude the
+recreation and stops new contexts/drift. Open **More › Plan › Properties**, exclude the
 property, and use **Restore** if the decision changes later. Automatic
 retirement (below) behaves the same way — it deletes the row, it does not leave
 a tombstone — so a retired property reappears if its source path starts
@@ -981,7 +981,7 @@ no value drift, no observed context, and no stored event field or meta value
 naming any of its tokens as `${token}`. Anything you renamed, edited,
 documented, overrode, triaged, or excluded is kept — and so is a property that a single `${token}`
 still names, even with no observed contexts. The run's details list reports the
-count, and **More → Plan → Properties** has an **Unused** filter that shows exactly what
+count, and **More › Plan › Properties** has an **Unused** filter that shows exactly what
 a run would take. See
 [Properties & templates](./variables-and-templates.md#unreferenced-scan-created-properties-are-retired-automatically).
 

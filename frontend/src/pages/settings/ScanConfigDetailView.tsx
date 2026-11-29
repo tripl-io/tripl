@@ -149,7 +149,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     return (
       <EntityNotFound
         title="Scan not found"
-        back={{ to: scansListPath, label: 'Back to Scans' }}
+        back={{ to: scansListPath, label: 'Back to Data' }}
       />
     )
   }
