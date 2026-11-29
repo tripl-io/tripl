@@ -104,7 +104,7 @@ test('a demo owner copies a colleague link and the colleague accepts into the in
   await expect(page).toHaveURL(/\/o\/shared-demo$/)
   await expect(page.getByText(project.name, { exact: true }).first()).toBeVisible()
   await page.goto('/o/shared-demo/p/demo-shared/overview')
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
   await expect(page.locator('[data-demo-banner]').getByText('Demo project', { exact: true })).toBeVisible()
   assertAllMocked()
 })

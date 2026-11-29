@@ -53,7 +53,7 @@ const SIDEBAR_STORAGE_KEY = 'tripl-sidebar-collapsed'
 /**
  * Workspace-scoped nav shown on global routes (built per render: its links
  * carry the active organization) (no `:slug` in the URL, e.g.
- * `/workspace` or `/settings`). It replaces the per-project Plan/Observe/Govern
+ * `/workspace` or `/settings`). It replaces the per-project nav
  * groups so the multi-project dashboard is not decorated with the last visited
  * project's counts and event-type tree. Reuses the same NavGroup/NavItem shape
  * so it renders through NavGroupSection / CollapsedSidebar unchanged.
@@ -193,7 +193,7 @@ export function AppSidebar({
 
   // Keep the persisted last-slug fresh, but render the nav from the REAL route
   // slug only — so `/workspace` shows a workspace-scoped nav, not the last
-  // project's Plan/Observe/Govern groups.
+  // project's nav.
   usePersistLastSlug(slug)
 
   const project = slug ? projects.find((p) => p.slug === slug) : undefined

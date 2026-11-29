@@ -433,10 +433,10 @@ function projectRoutes() {
           notes share one Suspense key and never remount the tree. */}
       <Route path="docs/:scope/*" element={withSuspense('docs', <DocsPage />, 'detail')} />
       <Route path="docs" element={withSuspense('docs', <DocsPage />, 'detail')} />
-      {/* Govern › Scans — a top-level operational surface, not a settings tab. */}
+      {/* Data (the scans) — a top-level operational surface, not a settings tab. */}
       <Route path="scans/:scanId" element={withSuspense('scans', <ProjectScansPage />, 'detail')} />
       <Route path="scans" element={withSuspense('scans', <ProjectScansPage />)} />
-      {/* Legacy Govern › Scans paths. Declared before /p/:slug/settings/:tab
+      {/* Legacy scans paths. Declared before /p/:slug/settings/:tab
           so the pair reads in precedence order; the router ranks the static
           `scans` segment above `:tab` regardless, so DELETING these lines —
           not reordering them — is what drops a bookmark onto
@@ -444,7 +444,7 @@ function projectRoutes() {
           /p/:slug/events (App.test.tsx pins this). */}
       <Route path="settings/scans/:itemId" element={<ScansRedirect />} />
       <Route path="settings/scans" element={<ScansRedirect />} />
-      {/* Plan, Observe and Govern surfaces at their own addresses (#238). One page renders them all, so they share
+      {/* The project surfaces at their own addresses (#238). One page renders them all, so they share
           a Suspense key and moving between them never remounts the page. */}
       <Route path="event-types/:itemId" element={withSuspense('project-settings', <ProjectSettingsPage surface="event-types" />, 'detail')} />
       <Route path="event-types" element={withSuspense('project-settings', <ProjectSettingsPage surface="event-types" />)} />

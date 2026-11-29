@@ -201,7 +201,7 @@ function EventDetailHeader({
               main when the payload names it, as the discussion is shared. */}
           {slug && <WatchButton slug={slug} entityType="event" entityId={event.main_event_id ?? event.id} />}
           {/* Named for what it opens, the chart tabs below: "Metrics" is the
-              catalog under Observe, which this page lists under "Used by". */}
+              catalog under More › Checks, which this page lists under "Used by". */}
           <Button variant="outline" onClick={onOpenCharts}>
             <TrendingUp aria-hidden="true" />
             Charts

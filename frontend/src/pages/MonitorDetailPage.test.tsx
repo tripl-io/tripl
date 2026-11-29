@@ -227,7 +227,7 @@ describe('MonitorDetailPage', () => {
     ).toBeInTheDocument()
     // The eyebrow names the nav group and the collection, in place of the
     // separate "Monitors" back link above the header.
-    expect(screen.getByText('Observe · Alert rule')).toHaveAttribute('data-slot', 'page-eyebrow')
+    expect(screen.getByText('Alerts · Alert rule')).toHaveAttribute('data-slot', 'page-eyebrow')
     expect(screen.queryByRole('link', { name: 'Monitors' })).not.toBeInTheDocument()
   })
 

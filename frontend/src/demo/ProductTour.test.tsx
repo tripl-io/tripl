@@ -113,7 +113,7 @@ describe('ProductTour', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All surfaces' }))
 
     // Every surface is one click away regardless of stepper position.
-    expect(screen.getByRole('link', { name: /^Scans$/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^Data$/i })).toHaveAttribute(
       'href',
       '/p/acme/scans',
     )
@@ -223,11 +223,11 @@ describe('ProductTour — the surface index', () => {
 
     const toggle = screen.getByRole('button', { name: 'All surfaces' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('link', { name: /^Scans$/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^Data$/i })).toBeNull()
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('link', { name: /^Scans$/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Data$/i })).toBeInTheDocument()
   })
 
   it('lists each surface once and describes it without relying on title', () => {
@@ -242,7 +242,7 @@ describe('ProductTour — the surface index', () => {
     expect(overviewLinks).toHaveLength(1)
 
     const scans = buildTourSteps('acme').find((step) => step.id === 'scans')
-    expect(screen.getByRole('link', { name: /^Scans$/i })).toHaveAccessibleDescription(
+    expect(screen.getByRole('link', { name: /^Data$/i })).toHaveAccessibleDescription(
       scans?.blurb ?? '',
     )
   })

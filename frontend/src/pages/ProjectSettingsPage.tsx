@@ -67,7 +67,7 @@ function TabFallback({ tab, detail }: { tab: FunctionalTab; detail: boolean }) {
  * Functional project surfaces (event types, meta fields, variables, relations,
  * branches, history, alerting, audit) plus the detection settings.
  *
- * The Plan, Observe and Govern surfaces are first-class sidebar pages routed at
+ * The project surfaces are first-class sidebar pages routed at
  * `/p/:slug/<surface>[/:itemId]` (#238); App.tsx mounts
  * this page for each with `surface` set. `/p/:slug/settings/<tab>` keeps only
  * project settings: `monitoring` (detection) renders here, `general` and
@@ -141,7 +141,7 @@ export default function ProjectSettingsPage({
   }
 
   return (
-    // No "Project operations" signpost above the header any more (#238): these are Plan, Observe and Govern pages in the sidebar, and a
+    // No "Project operations" signpost above the header any more (#238): these are pages in the sidebar, and a
     // strip framing them as "settings" was the first thing above "Alerting".
     <div className="min-w-0">
       {/* Keyed by tab so moving between surfaces shows the fallback at once

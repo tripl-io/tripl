@@ -619,11 +619,13 @@ export default function CommandPalette({
   // them into the 403 the sidebar is careful not to show them.
   const projectNavGroups: PaletteGroup[] = activeProject
     ? buildNavGroups(activeProject.slug, activeProject.summary).map(group => {
-        // Where the sidebar files the rows: the project alone for its main
-        // pages, "More › Checks — <project>" for a group folded under More.
-        const place = navGroupPlace(group)
+        // Where the sidebar files the rows: "Pages" for its main pages, which
+        // sit under no heading there, and "More › Checks" for a group folded
+        // under More. Not the bare project name: the Projects group lists
+        // that as a row of its own.
+        const place = navGroupPlace(group) ?? 'Pages'
         return {
-          heading: place ? `${place} — ${activeProject.name}` : activeProject.name,
+          heading: `${place} — ${activeProject.name}`,
           rows: group.items
             .filter(item => !item.ownerOnly || isOwner)
             .map(item => navRow(item.href, item.label, item.icon, NAV_KEYWORDS[item.id])),

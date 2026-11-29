@@ -999,14 +999,14 @@ describe('AnomaliesPage — page states', () => {
     expect(screen.queryByText('Open signals')).not.toBeInTheDocument()
   })
 
-  it('points at Alerting as the place where triage happens', async () => {
+  it('points at Alerts as the place where triage happens', async () => {
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([makeSignal({ scope_name: 'A' })])
 
     renderAnomalies()
 
     await screen.findByRole('link', { name: 'Spike on Metric · A' })
     expect(screen.getByText(/Signals are what detection found/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Alerting' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Alerts' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )

@@ -143,7 +143,7 @@ describe('ScanFormSections — the New scan page scaffolding', () => {
     const { container } = renderCreatePage()
 
     expect(await screen.findByRole('heading', { level: 1, name: 'New scan' })).toBeInTheDocument()
-    expect(screen.getByText('Govern · Scan')).toBeInTheDocument()
+    expect(screen.getByText('Data · Scan')).toBeInTheDocument()
     const bar = container.querySelector('[data-slot="save-bar"]')
     expect(bar).not.toBeNull()
     expect(within(bar as HTMLElement).getByRole('button', { name: /Create scan/ })).toBeInTheDocument()

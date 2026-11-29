@@ -255,14 +255,14 @@ describe('ScanConfigDetail — a scan that does not exist (#237)', () => {
 })
 
 describe('ScanConfigDetail — the way back', () => {
-  it('heads the page with a real link to Scans, like every other detail page', async () => {
+  it('heads the page with a real link to Data, like every other detail page', async () => {
     // It was a button drawing a "←" glyph, so it could not be opened in a new
     // tab and looked unlike the back link on the sibling Plan pages.
     setupFetch()
     renderDetail(demoProject({ is_demo: false }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Main scan' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Scans' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(screen.getByRole('link', { name: 'Data' })).toHaveAttribute('href', '/p/demo/scans')
   })
 })
 

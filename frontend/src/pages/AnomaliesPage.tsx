@@ -433,7 +433,7 @@ export default function AnomaliesPage() {
             <>
               Signals are what detection found. Incidents, in{' '}
               <Link to={getAlertingPath(slug)} className="text-accent">
-                Alerting
+                Alerts
               </Link>
               , are the ones an alert rule routed to your team. Give each signal a verdict —
               expected, tracking bug, false positive or real issue — from its row’s menu; on a

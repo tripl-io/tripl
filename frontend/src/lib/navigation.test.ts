@@ -7,6 +7,7 @@ import {
   projectHomePath,
   resolveActivityTargetPath,
   legacySettingsRedirectPath,
+  navGroupPlace,
   resolveNavLocation,
   switchProjectPath,
 } from './navigation'
@@ -41,9 +42,29 @@ function projectSummary(overrides: Partial<ProjectSummary> = {}): ProjectSummary
 }
 
 describe('buildNavGroups', () => {
-  it('produces the three job-based groups in order', () => {
+  it('puts four main pages first, and folds the rest under More in Plan, Checks and Admin', () => {
     const groups = buildNavGroups('demo', undefined)
-    expect(groups.map((g) => g.label)).toEqual(['Plan', 'Observe', 'Govern'])
+    expect(groups.map((g) => [g.id, g.label, g.more ?? false])).toEqual([
+      ['main', '', false],
+      ['plan', 'Plan', true],
+      ['checks', 'Checks', true],
+      ['admin', 'Admin', true],
+    ])
+    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data'])
+  })
+
+  it('keeps every page it had: the fold moves rows, it removes none', () => {
+    const ids = buildNavGroups('demo', undefined).flatMap((g) => g.items.map((i) => i.id))
+    expect([...ids].sort()).toEqual([
+      'alerting', 'anomalies', 'annotations', 'audit', 'branches', 'coverage', 'docs',
+      'duplicates', 'event-types', 'events', 'history', 'metrics', 'overview',
+      'reconciliation', 'relations', 'scans', 'schema', 'variables',
+    ])
+  })
+
+  it('says where a group sits the way a newcomer finds it', () => {
+    const groups = buildNavGroups('demo', undefined)
+    expect(groups.map(navGroupPlace)).toEqual([null, 'More › Plan', 'More › Checks', 'More › Admin'])
   })
 
   it('maps each item to its first-class route for the active slug', () => {
@@ -68,9 +89,11 @@ describe('buildNavGroups', () => {
     })
   })
 
-  it('names Overview and Meta fields for what they are (#238)', () => {
+  it('names Home, Alerts, Data and Meta fields for what they are, at their old addresses', () => {
     const items = buildNavGroups('demo', undefined).flatMap((g) => g.items)
-    expect(items.find((i) => i.id === 'overview')!.label).toBe('Overview')
+    expect(items.find((i) => i.id === 'overview')).toMatchObject({ label: 'Home', href: '/p/demo/overview' })
+    expect(items.find((i) => i.id === 'alerting')).toMatchObject({ label: 'Alerts', href: '/p/demo/alerting' })
+    expect(items.find((i) => i.id === 'scans')).toMatchObject({ label: 'Data', href: '/p/demo/scans' })
     expect(items.find((i) => i.id === 'schema')!.label).toBe('Meta fields')
   })
 
@@ -90,7 +113,7 @@ describe('buildNavGroups', () => {
     expect(items.map((i) => i.label)).not.toContain('Monitors')
   })
 
-  it('leaves exactly two badged surfaces in Observe, not three', () => {
+  it('leaves exactly two badged backlogs, not three', () => {
     // A firing rule already reaches the sidebar through the incident it opens,
     // so `firing_monitor_count` is deliberately unread — the firing/warning/
     // healthy rollup lives on the Monitors section, against the rules it counts.
@@ -99,9 +122,10 @@ describe('buildNavGroups', () => {
       firing_monitor_count: 3,
       open_incident_count: 52,
     })
-    const observe = buildNavGroups('demo', summary).find((g) => g.label === 'Observe')!
-    const badged = observe.items.filter((i) => i.count !== undefined)
-    expect(badged.map((i) => i.id)).toEqual(['anomalies', 'alerting'])
+    const badged = buildNavGroups('demo', summary)
+      .flatMap((g) => g.items)
+      .filter((i) => i.tone !== undefined)
+    expect(badged.map((i) => i.id).sort()).toEqual(['alerting', 'anomalies'])
     // Only the open-incident backlog is an unacknowledged alert.
     expect(badged.filter((i) => i.urgent).map((i) => i.id)).toEqual(['alerting'])
   })
@@ -162,7 +186,7 @@ describe('buildNavGroups', () => {
     }
   })
 
-  it('tones both Observe backlogs, keeping danger for the work Alerting owes (#240)', () => {
+  it('tones both backlogs, keeping danger for the work Alerts owes (#240)', () => {
     // The original defect: Alerting was the only backlog surface in the
     // Observe group whose badge was untoned. Both stay toned, but no longer in
     // the same red — signals are information (warning), incidents are the work
@@ -230,9 +254,9 @@ describe('buildNavGroups', () => {
 
   it('keeps the Metrics nav item highlighted on the Fact tables tab', () => {
     // The metrics item matches /metrics*, so the Fact tables tab resolves to
-    // "Observe › Metrics" rather than losing its breadcrumb.
+    // "Checks › Metrics" rather than losing its breadcrumb.
     expect(resolveNavLocation('demo', '/p/demo/metrics/fact-tables')).toEqual({
-      area: 'Observe',
+      area: 'Checks',
       label: 'Metrics',
     })
   })
@@ -306,27 +330,28 @@ describe('buildNavGroups', () => {
 
 describe('resolveNavLocation', () => {
   it.each([
-    ['/p/demo/events', 'Plan', 'Events'],
-    ['/p/demo', 'Plan', 'Events'],
-    ['/p/demo/events/checkout', 'Plan', 'Events'],
-    ['/p/demo/monitoring/event/evt-1', 'Plan', 'Events'],
-    ['/p/demo/overview', 'Observe', 'Overview'],
+    // The main pages sit under no heading.
+    ['/p/demo/events', null, 'Events'],
+    ['/p/demo', null, 'Events'],
+    ['/p/demo/events/checkout', null, 'Events'],
+    ['/p/demo/monitoring/event/evt-1', null, 'Events'],
+    ['/p/demo/overview', null, 'Home'],
     ['/p/demo/event-types', 'Plan', 'Event types'],
     ['/p/demo/meta-fields', 'Plan', 'Meta fields'],
     ['/p/demo/branches', 'Plan', 'Plan branches'],
     ['/p/demo/history', 'Plan', 'Plan history'],
     // A rule's fired history is an Alerting surface; the detection settings are
     // an Anomalies one. Both used to read "Monitors".
-    ['/p/demo/monitors/rule-1', 'Observe', 'Alerting'],
-    ['/p/demo/metrics', 'Observe', 'Metrics'],
-    ['/p/demo/anomalies', 'Observe', 'Anomalies'],
-    ['/p/demo/alerting', 'Observe', 'Alerting'],
-    ['/p/demo/reconciliation', 'Govern', 'Reconciliation'],
-    ['/p/demo/duplicates', 'Govern', 'Duplicates'],
-    ['/p/demo/coverage', 'Govern', 'Coverage'],
-    ['/p/demo/scans', 'Govern', 'Scans'],
-    ['/p/demo/scans/scan-1', 'Govern', 'Scans'],
-    ['/p/demo/audit', 'Govern', 'Audit log'],
+    ['/p/demo/monitors/rule-1', null, 'Alerts'],
+    ['/p/demo/metrics', 'Checks', 'Metrics'],
+    ['/p/demo/anomalies', 'Checks', 'Anomalies'],
+    ['/p/demo/alerting', null, 'Alerts'],
+    ['/p/demo/reconciliation', 'Checks', 'Reconciliation'],
+    ['/p/demo/duplicates', 'Checks', 'Duplicates'],
+    ['/p/demo/coverage', 'Checks', 'Coverage'],
+    ['/p/demo/scans', null, 'Data'],
+    ['/p/demo/scans/scan-1', null, 'Data'],
+    ['/p/demo/audit', 'Admin', 'Audit log'],
   ])('maps %s to %s › %s', (path, area, label) => {
     expect(resolveNavLocation('demo', path)).toEqual({ area, label })
   })
@@ -338,7 +363,7 @@ describe('resolveNavLocation', () => {
     // "Detection settings", so arriving from the Anomalies page's own link
     // showed no evidence you had navigated.
     expect(resolveNavLocation('demo', '/p/demo/settings/monitoring')).toEqual({
-      area: 'Observe',
+      area: 'Checks',
       label: 'Anomalies',
       leaf: 'Detection settings',
     })
@@ -370,7 +395,7 @@ describe('resolveNavLocation', () => {
     // The deep link adds a path segment and a query string; the nav item matches
     // on a prefix, so the sidebar must not lose its highlight on it.
     const path = getAlertingPath('demo', { deliveryId: 'dlv-1' })
-    expect(resolveNavLocation('demo', path)).toEqual({ area: 'Observe', label: 'Alerting' })
+    expect(resolveNavLocation('demo', path)).toEqual({ area: null, label: 'Alerts' })
   })
 })
 

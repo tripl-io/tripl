@@ -3273,8 +3273,8 @@ Open with ⌘K / Ctrl+K (suppressed while you are typing in an input, textarea, 
 contenteditable). It offers: **Navigate** commands (All projects, Data sources,
 Members, Profile, and owner-only Runtime); the current project's own
 destinations, built from the sidebar's nav model so every sidebar destination
-has a row, grouped as the sidebar groups them (the main pages under the project's
-name, then **More › Plan**, **More › Checks** and **More › Admin**) and filtered
+has a row, grouped as the sidebar groups them (the main pages under **Pages**,
+then **More › Plan**, **More › Checks** and **More › Admin**) and filtered
 by role exactly as the sidebar filters them, plus a
 **Settings & help** group for the three that are not sidebar entries (Project settings,
 Concepts, Detection settings); a **Projects** switcher; an

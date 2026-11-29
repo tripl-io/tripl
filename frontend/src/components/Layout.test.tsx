@@ -426,18 +426,18 @@ describe('Layout detail crumbs from the entity', () => {
     return <div>Detail body</div>
   }
 
-  it('files an alert rule under Observe › Alerting › Rules', async () => {
+  it('files an alert rule under Alerts › Rules', async () => {
     renderLayout('/p/demo/monitors/rule-1', '/p/:slug/monitors/:id', undefined, {
       page: <NamedDetail name="Checkout drop" />,
     })
     await screen.findByText('Detail body')
 
     const banner = screen.getByRole('banner')
-    expect(within(banner).getByText('Alerting')).toBeInTheDocument()
+    expect(within(banner).getByText('Alerts')).toBeInTheDocument()
     expect(within(banner).getByText('Rules')).toBeInTheDocument()
     expect(within(banner).getByText('Checkout drop')).toBeInTheDocument()
-    // The surfaces are links back to their lists; the nav group is not a page.
-    expect(within(banner).getByRole('link', { name: 'Alerting' })).toHaveAttribute(
+    // The surfaces are links back to their lists; a main page has no group.
+    expect(within(banner).getByRole('link', { name: 'Alerts' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )
@@ -445,7 +445,8 @@ describe('Layout detail crumbs from the entity', () => {
       'href',
       '/p/demo/alerting?section=monitors',
     )
-    expect(within(banner).queryByRole('link', { name: 'Observe' })).toBeNull()
+    expect(within(banner).queryByText('Observe')).toBeNull()
+    expect(within(banner).queryByText('Checks')).toBeNull()
   })
 
   it('files an event type\'s volume under Event types, not Anomalies', async () => {
@@ -456,9 +457,9 @@ describe('Layout detail crumbs from the entity', () => {
 
     const banner = screen.getByRole('banner')
     expect(within(banner).getByText('Event types')).toBeInTheDocument()
-    // The same group the nav files Event types under, not Observe.
+    // The same group the nav files Event types under, not Checks.
     expect(within(banner).getAllByText('Plan').length).toBeGreaterThan(0)
-    expect(within(banner).queryByText('Observe')).toBeNull()
+    expect(within(banner).queryByText('Checks')).toBeNull()
     expect(within(banner).queryByText('Anomalies')).toBeNull()
   })
 })

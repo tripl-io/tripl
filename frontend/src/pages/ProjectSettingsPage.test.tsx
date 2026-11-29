@@ -75,7 +75,7 @@ async function clickFirstScanNewScan() {
 }
 
 /**
- * The routes App.tsx mounts this page on: every Plan, Observe and Govern
+ * The routes App.tsx mounts this page on: every project
  * surface at `/p/:slug/<surface>[/:itemId]` (#238), then the
  * `/settings/:tab` family that keeps detection and redirects the rest.
  */

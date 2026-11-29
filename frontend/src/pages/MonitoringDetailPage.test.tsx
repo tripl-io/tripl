@@ -774,7 +774,7 @@ describe('MonitoringDetailPage back affordance', () => {
     // Titled for what it shows; the eyebrow still names the scope.
     await screen.findByRole('heading', { level: 1, name: 'Total volume' })
     expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent(
-      'Observe · Project total',
+      'Checks · Project total',
     )
     expect(screen.queryByRole('button', { name: /back to/i })).toBeNull()
   })
