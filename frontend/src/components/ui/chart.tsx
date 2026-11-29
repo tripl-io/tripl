@@ -300,6 +300,11 @@ interface ChartDataPoint {
   planned_event_id?: string | null
   /** That event's label and expectation, for the tooltip; set by the chart. */
   planned_note?: string
+  /**
+   * Why a bucket outside its band was deliberately not flagged: the series is
+   * sparse and bursty, and its own history calls this bucket ordinary.
+   */
+  unflagged_reason?: EventMetricPoint['unflagged_reason']
   band?: [number, number]
   /** `band` as offsets from `expected_count`, the shape ErrorBar reads. */
   expected_error?: [number, number]
@@ -598,9 +603,23 @@ export function CustomTooltip({
           {point.planned_note}
         </p>
       )}
+      {!point.is_anomaly && point.unflagged_reason && (
+        <p className="max-w-[16rem] text-body-sm text-fg-tertiary" data-testid="unflagged-tooltip-line">
+          {UNFLAGGED_REASON_NOTES[point.unflagged_reason]}
+        </p>
+      )}
       {partialNote && <p className="text-body-sm text-fg-tertiary">{partialNote}</p>}
     </div>
   )
+}
+
+/**
+ * Why an unflagged bucket outside its band raised nothing. The detector skips
+ * these on a sparse, bursty series, whose history says the bucket is ordinary.
+ */
+const UNFLAGGED_REASON_NOTES: Record<NonNullable<EventMetricPoint['unflagged_reason']>, string> = {
+  sparse_low: 'Not flagged: this series is often empty, so a low value is ordinary for it',
+  usual_burst: 'Not flagged: no larger than the bursts this series usually sends',
 }
 
 /** Past this many characters a verdict note is cut short in the tooltip. */

@@ -6,6 +6,7 @@ import asyncio
 import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, func, select
@@ -62,6 +63,7 @@ from tripl.schemas.event_metric import (
     ReleaseRegressionItem,
     ReleaseRegressionsResponse,
     TopEventResponse,
+    UnflaggedReason,
 )
 from tripl.semver import (
     APP_VERSION_OTHER_LABEL,
@@ -488,8 +490,9 @@ async def _get_anomaly_rows(
     return list(result.scalars().all())
 
 
-# One scored bucket's band: (expected value, floored effective stddev).
-_BucketBaseline = tuple[float, float]
+# One scored bucket's band: (expected value, floored effective stddev, why a
+# bucket outside it was not flagged or None).
+_BucketBaseline = tuple[float, float, str | None]
 
 
 async def _get_baseline_rows(
@@ -510,6 +513,7 @@ async def _get_baseline_rows(
         MetricBaseline.bucket,
         MetricBaseline.expected_count,
         MetricBaseline.effective_stddev,
+        MetricBaseline.unflagged_reason,
     ).where(
         MetricBaseline.scan_config_id == scan_config_id,
         MetricBaseline.scope_type == scope,
@@ -521,7 +525,7 @@ async def _get_baseline_rows(
         query = query.where(MetricBaseline.bucket < time_to)
 
     result = await session.execute(query)
-    return {bucket: (expected, stddev) for bucket, expected, stddev in result.all()}
+    return {bucket: (expected, stddev, reason) for bucket, expected, stddev, reason in result.all()}
 
 
 async def _get_scope_latest_metric_bucket(
@@ -708,12 +712,35 @@ def _served_planned_event_id(
     return getattr(anomaly, "planned_event_id", None)
 
 
-def _baseline_fields(baseline: _BucketBaseline | None) -> dict[str, float | None]:
+class _BaselineFields(TypedDict):
+    baseline_expected: float | None
+    baseline_stddev: float | None
+    unflagged_reason: UnflaggedReason | None
+
+
+def _served_unflagged_reason(reason: str | None) -> UnflaggedReason | None:
+    """The stored reason when it is one this build knows, else None.
+
+    A value written by a newer build is dropped rather than failing the whole
+    series response.
+    """
+    if reason == "sparse_low":
+        return "sparse_low"
+    if reason == "usual_burst":
+        return "usual_burst"
+    return None
+
+
+def _baseline_fields(baseline: _BucketBaseline | None) -> _BaselineFields:
     """``EventMetricPoint`` baseline fields for one bucket, NULL when unscored."""
     if baseline is None:
-        return {"baseline_expected": None, "baseline_stddev": None}
-    expected, stddev = baseline
-    return {"baseline_expected": expected, "baseline_stddev": stddev}
+        return {"baseline_expected": None, "baseline_stddev": None, "unflagged_reason": None}
+    expected, stddev, reason = baseline
+    return {
+        "baseline_expected": expected,
+        "baseline_stddev": stddev,
+        "unflagged_reason": _served_unflagged_reason(reason),
+    }
 
 
 def _build_metric_points(

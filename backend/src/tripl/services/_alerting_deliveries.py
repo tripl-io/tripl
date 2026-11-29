@@ -39,6 +39,7 @@ from tripl.models.signal_triage import SignalTriage
 from tripl.models.user import User
 from tripl.schemas.alerting import (
     AlertDeliveryDetailResponse,
+    AlertDeliveryItemResponse,
     AlertDeliveryListResponse,
     AlertDeliveryResponse,
     AlertInboxActionRequest,
@@ -57,6 +58,7 @@ from tripl.services._alerting_cursors import (
     encode_delivery_cursor,
     encode_inbox_cursor,
 )
+from tripl.services._alerting_delivered_verdicts import still_flagged_by_item
 from tripl.services._celery_dispatch import dispatch
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS, status_agrees
 from tripl.services._signal_verdict_rows import delete_verdict_rows
@@ -341,6 +343,18 @@ async def get_delivery(
         .all()
     )
 
+    # What the anomaly series says about each delivered bucket NOW, beside what
+    # the delivery said then. A re-score can clear a delivered bucket, and the
+    # incident page has to be able to say so rather than show the row next to
+    # a point that is no longer marked.
+    verdicts = await still_flagged_by_item(session, delivery.scan_config_id, items)
+    item_responses = [
+        AlertDeliveryItemResponse.model_validate(item).model_copy(
+            update={"still_flagged": verdicts.get(item.id)}
+        )
+        for item in items
+    ]
+
     return AlertDeliveryDetailResponse(
         **delivery_to_response(
             delivery,
@@ -348,7 +362,7 @@ async def get_delivery(
             rule_name=rule_name,
             scan_name=scan_name,
         ).model_dump(),
-        items=items,
+        items=item_responses,
         owner_notifications=await alert_owner_routing.load_delivery_owner_notifications(
             session, delivery.id
         ),

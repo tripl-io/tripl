@@ -38,7 +38,7 @@ from tripl.models.domain_enums import MetricBreakdownAnomalyKind, MetricKind
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
-from tripl.models.metric_anomaly import MetricAnomaly
+from tripl.models.metric_anomaly import ANOMALY_RETENTION_DAYS, MetricAnomaly
 from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.metric_definition import MetricDefinition
@@ -62,13 +62,6 @@ from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 # flatlined at 0 is still gated, while a level sitting at -100 is scored exactly
 # like one at +100 instead of being rejected for its sign.
 _FRACTIONAL_MIN_EXPECTED_COUNT = 1e-6
-# Age-out horizon for config-scoped anomaly markers. Rows older than this are
-# deleted during each recompute so stale historical dots stop being served as
-# active markers. Kept generous: the serving/classify layer (Wave 1 wall-clock
-# freshness horizon in ``monitoring_utils.classify_signal_state``) already
-# ages markers out for rendering, so this only trims long-dead rows and never
-# touches ``metric``-scope rows (NULL scan_config_id, shared across configs).
-ANOMALY_RETENTION_DAYS = 180
 # Anomaly re-evaluation always sweeps at least this many trailing buckets, even
 # on an incremental run that only collected the newest one or two. A backfilled
 # or re-collected bucket inside this window then gets its flag cleared/updated on
@@ -506,13 +499,14 @@ def _replace_scope_baselines(
             "bucket": baseline.bucket,
             "expected_count": baseline.expected_count,
             "effective_stddev": baseline.effective_stddev,
+            "unflagged_reason": baseline.unflagged_reason,
         }
         for baseline in baselines
         if evaluation_start <= baseline.bucket < evaluation_end
     ]
     if not rows:
         return
-    updatable = ["expected_count", "effective_stddev"]
+    updatable = ["expected_count", "effective_stddev", "unflagged_reason"]
     if session.bind is not None and session.bind.dialect.name == "sqlite":
         sqlite_stmt = sqlite_insert(MetricBaseline).values(rows)
         sqlite_stmt = sqlite_stmt.on_conflict_do_update(

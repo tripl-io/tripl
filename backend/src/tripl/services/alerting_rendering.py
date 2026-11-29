@@ -173,6 +173,8 @@ def render_firing_item(
         # A digest-only cross-reference between one scope's incidents, and the
         # preview renders the immediate layout.
         "scope_timeline": "",
+        # A replayed firing was never delivered, so it has no history to show.
+        "recurrence": "",
         "details_url": "",
         "monitoring_url": "",
         "details_line": "",

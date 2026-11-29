@@ -37389,6 +37389,52 @@
               }
             ],
             "title": "Correlation Group Id"
+          },
+          "detected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected At"
+          },
+          "group_prior_deliveries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Prior Deliveries"
+          },
+          "group_first_delivered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group First Delivered At"
+          },
+          "still_flagged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Still Flagged"
           }
         },
         "type": "object",
@@ -39566,6 +39612,7 @@
             "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Cooldown Minutes",
+            "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.",
             "default": 1440
           },
           "message_template": {
@@ -39787,7 +39834,8 @@
           },
           "cooldown_minutes": {
             "type": "integer",
-            "title": "Cooldown Minutes"
+            "title": "Cooldown Minutes",
+            "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one."
           },
           "message_template": {
             "anyOf": [
@@ -40291,7 +40339,8 @@
                 "type": "null"
               }
             ],
-            "title": "Cooldown Minutes"
+            "title": "Cooldown Minutes",
+            "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one."
           },
           "message_template": {
             "anyOf": [
@@ -49641,6 +49690,21 @@
               }
             ],
             "title": "Baseline Stddev"
+          },
+          "unflagged_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sparse_low",
+                  "usual_burst"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unflagged Reason"
           }
         },
         "type": "object",

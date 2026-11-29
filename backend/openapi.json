@@ -772,6 +772,18 @@
             ],
             "title": "Details Path"
           },
+          "detected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected At"
+          },
           "direction": {
             "$ref": "#/components/schemas/AnomalyDirection"
           },
@@ -824,6 +836,29 @@
             "title": "Expected Count",
             "type": "number"
           },
+          "group_first_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group First Delivered At"
+          },
+          "group_prior_deliveries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Prior Deliveries"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -872,6 +907,17 @@
           },
           "scope_type": {
             "$ref": "#/components/schemas/MetricScopeType"
+          },
+          "still_flagged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Still Flagged"
           }
         },
         "required": [
@@ -2936,6 +2982,7 @@
           },
           "cooldown_minutes": {
             "default": 1440,
+            "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.",
             "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Cooldown Minutes",
@@ -3170,6 +3217,7 @@
             "type": "boolean"
           },
           "cooldown_minutes": {
+            "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.",
             "title": "Cooldown Minutes",
             "type": "integer"
           },
@@ -3549,6 +3597,7 @@
                 "type": "null"
               }
             ],
+            "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.",
             "title": "Cooldown Minutes"
           },
           "enabled": {
@@ -13103,6 +13152,21 @@
               }
             ],
             "title": "Stddev"
+          },
+          "unflagged_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sparse_low",
+                  "usual_burst"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unflagged Reason"
           },
           "verdict": {
             "anyOf": [

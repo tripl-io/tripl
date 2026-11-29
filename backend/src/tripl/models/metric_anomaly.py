@@ -19,6 +19,16 @@ from tripl.models.base import Base, UtcDateTime, UUIDMixin
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType
 from tripl.models.enum_types import db_enum
 
+# Age-out horizon for config-scoped anomaly markers. Rows older than this are
+# deleted during each recompute so stale historical dots stop being served as
+# active markers. Kept generous: the serving/classify layer (Wave 1 wall-clock
+# freshness horizon in ``monitoring_utils.classify_signal_state``) already
+# ages markers out for rendering, so this only trims long-dead rows and never
+# touches ``metric``-scope rows (NULL scan_config_id, shared across configs).
+# Lives beside the model because the alert-delivery API reads it too: past the
+# horizon a missing row says nothing about whether a re-score cleared it.
+ANOMALY_RETENTION_DAYS = 180
+
 
 class MetricAnomaly(UUIDMixin, Base):
     __tablename__ = "metric_anomalies"

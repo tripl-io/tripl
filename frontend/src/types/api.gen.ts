@@ -6431,6 +6431,8 @@ export interface components {
             delivery_id: string;
             /** Details Path */
             details_path: string | null;
+            /** Detected At */
+            detected_at?: string | null;
             direction: components["schemas"]["AnomalyDirection"];
             /** Drift Field */
             drift_field: string | null;
@@ -6441,6 +6443,10 @@ export interface components {
             event_type_id: string | null;
             /** Expected Count */
             expected_count: number;
+            /** Group First Delivered At */
+            group_first_delivered_at?: string | null;
+            /** Group Prior Deliveries */
+            group_prior_deliveries?: number | null;
             /**
              * Id
              * Format: uuid
@@ -6457,6 +6463,8 @@ export interface components {
             /** Scope Ref */
             scope_ref: string;
             scope_type: components["schemas"]["MetricScopeType"];
+            /** Still Flagged */
+            still_flagged?: boolean | null;
         };
         /** AlertDeliveryListResponse */
         AlertDeliveryListResponse: {
@@ -7132,6 +7140,7 @@ export interface components {
             ai_explanation_enabled: boolean;
             /**
              * Cooldown Minutes
+             * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
              * @default 1440
              */
             cooldown_minutes: number;
@@ -7271,7 +7280,10 @@ export interface components {
         AlertRuleResponse: {
             /** Ai Explanation Enabled */
             ai_explanation_enabled: boolean;
-            /** Cooldown Minutes */
+            /**
+             * Cooldown Minutes
+             * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
+             */
             cooldown_minutes: number;
             /**
              * Created At
@@ -7407,7 +7419,10 @@ export interface components {
         AlertRuleUpdate: {
             /** Ai Explanation Enabled */
             ai_explanation_enabled?: boolean | null;
-            /** Cooldown Minutes */
+            /**
+             * Cooldown Minutes
+             * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
+             */
             cooldown_minutes?: number | null;
             /** Enabled */
             enabled?: boolean | null;
@@ -11307,6 +11322,8 @@ export interface components {
             planned_event_id?: string | null;
             /** Stddev */
             stddev?: number | null;
+            /** Unflagged Reason */
+            unflagged_reason?: ("sparse_low" | "usual_burst") | null;
             verdict?: components["schemas"]["SignalVerdictInfo"] | null;
             /** Z Score */
             z_score?: number | null;
