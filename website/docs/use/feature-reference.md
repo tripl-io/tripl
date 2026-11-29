@@ -120,7 +120,9 @@ heading's **Total** becomes **Matching**: the matches among the rows checked so
 far, as the table footer counts them. Controls include free-text search, status and tag filters, a
 "silent since N days" filter, a **Verified** filter (Any / Yes / No,
 carried in the URL as `?reviewed=true|false`; **Verified** is a flag of its own,
-separate from the **In review** status), per-column field-value
+separate from the **In review** status), an **Owner** filter whose **Me** keeps
+the events you own (`?owner=me`; the API takes `owner=me` or a user id, and
+`watched=true` for the events you watch), per-column field-value
 and meta-value filters,
 saved views, column visibility, bulk actions, and a per-tab aggregate metrics
 chart. The review queue can sort **Busiest first**, collapse similar-name
@@ -1509,16 +1511,30 @@ layout.
 `/p/<slug>/overview`). A status line under
 the title sums up the project in one sentence — open signals, open incidents,
 failing scans, broken alert channels (enabled destinations whose latest delivery
-failed) and source trouble, each linking to where it is worked on. Below
-it a KPI strip shows Active events, Implemented, **In review**, **Open signals**
+failed) and source trouble, each linking to where it is worked on.
+
+Below it, **What disagrees** puts first where the tracking plan and the
+warehouse part ways, with one line of counts and three buckets of at most five
+rows each: **Undocumented** (events that arrive but are not in the tracking
+plan, the Reconciliation page's new undocumented events), **Missing** (events
+in the plan that have not arrived in the last 30 days, the same list as on
+Reconciliation) and **Changed sharply** (the open signals the Anomalies page
+lists by default, biggest first, and open property drift said in words: *event
+X lost property Y*, *event X sends a new property Y*, *property Y changed
+type*). Each bucket's number is the total of the list its **View all** link
+opens, read through the same endpoint and filters, so the two always agree;
+property drift has its own count and link to Properties, as it is not an
+anomaly. Each signal row reads *&lt;actual&gt; vs &lt;expected&gt; expected*
+and names the bucket it counts. **Mine** follows: the events and event types
+you own or watch, each with its open signals, those with signals first, and an
+**Events I own** link to the Events list filtered to **Owner: me**.
+
+Then a KPI strip shows Active events, Implemented, **In review**, **Open signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
 agree with its Events list); the last three are links to the review queue, the Anomalies
 page and Coverage. Below the 90% bar **Plan coverage** is amber, as on the
 Coverage page it opens, never red; **In review** is neutral on both. Values show a placeholder while they load rather than a
-"0". **Active signals** sits directly under the KPIs (the biggest few, with a
-**View all** link to the Anomalies page carrying the full count); each signal
-row reads *&lt;actual&gt; vs &lt;expected&gt; expected* and names the bucket it
-counts. The **volume**
+"0". The **volume**
 card, charted from a single scan and titled with that scan's name, leads with
 the last 24 hours' total and its change against the 24 hours before, in words
 (*−6% vs prior 24h*), over a
@@ -1966,7 +1982,7 @@ email, Jira, Linear, PagerDuty, or Microsoft Teams under **Alerts** (see
 **Where:** More › Checks › Anomalies (route `/p/<slug>/anomalies`). A standalone,
 cross-event list of every open monitoring signal, biggest first by
 **relative effect** (`relative_effect`, with `|z|` only breaking ties) — the same
-order Home's Active signals panel and the top-bar bell use, so a quiet
+order Home's **Changed sharply** bucket and the top-bar bell use, so a quiet
 scope with an inflated z-score does not lead the list. A rollup shows open-signal,
 spike, and drop counts. The list has four columns: **Anomaly** (spike/drop
 direction and scope — project total / event type / event / metric), **Change**
