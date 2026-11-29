@@ -81,13 +81,10 @@ function executedJob(
 function renderChecklist(props: {
   summary: ProjectSummary | undefined
   sourceCount?: number
-  // Defaults to 0: the metric step is shown and not done. `null` leaves the
-  // count unknown, as it is until the project summary carries one.
-  metricCount?: number | null
   slug?: string
   projectId?: string
   isDemo?: boolean
-  // Defaults to 'owner' so the pre-role-awareness cases (all five steps count)
+  // Defaults to 'owner' so the pre-role-awareness cases (all four steps count)
   // read exactly as before.
   role?: Persona | null
 }) {
@@ -101,7 +98,6 @@ function renderChecklist(props: {
             projectId={props.projectId}
             summary={props.summary}
             sourceCount={props.sourceCount ?? 0}
-            metricCount={props.metricCount === null ? undefined : props.metricCount ?? 0}
             isDemo={props.isDemo}
           />
         </MemoryRouter>
@@ -119,12 +115,11 @@ const REVIEWED: Partial<ProjectSummary> = {
   implemented_event_count: 3,
 }
 
-// Everything but alerting: a source, an executed scan, a reviewed event, a metric.
-function nearlyDoneProps(): { summary: ProjectSummary; sourceCount: number; metricCount: number } {
+// Everything but alerting: a source, an executed scan, a reviewed event.
+function nearlyDoneProps(): { summary: ProjectSummary; sourceCount: number } {
   return {
     summary: makeSummary({ ...REVIEWED, latest_scan_job: executedJob() }),
     sourceCount: 1,
-    metricCount: 1,
   }
 }
 
@@ -153,14 +148,14 @@ describe('OnboardingChecklist collapse and recovery', () => {
   it('offers Undo after a dismissal', () => {
     renderChecklist({ ...nearlyDoneProps(), projectId: 'project-1' })
     fireEvent.click(screen.getByRole('button', { name: /dismiss/i }))
-    expect(screen.queryByText('4 of 5')).not.toBeInTheDocument()
+    expect(screen.queryByText('3 of 4')).not.toBeInTheDocument()
 
     const options = vi.mocked(toast).mock.calls[0]?.[1] as {
       action: { label: string; onClick: () => void }
     }
     expect(options.action.label).toBe('Undo')
     act(() => options.action.onClick())
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
   })
 
   it('comes back when something else brings it back, as the palette does', () => {
@@ -169,10 +164,10 @@ describe('OnboardingChecklist collapse and recovery', () => {
     // not wait for a remount.
     renderChecklist({ ...nearlyDoneProps(), projectId: 'project-1' })
     fireEvent.click(screen.getByRole('button', { name: /dismiss/i }))
-    expect(screen.queryByText('4 of 5')).not.toBeInTheDocument()
+    expect(screen.queryByText('3 of 4')).not.toBeInTheDocument()
 
     act(() => setOnboardingDismissed('demo', 'project-1', false))
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
   })
 
   it('keys the dismissal on the project id, so a slug rename keeps it', () => {
@@ -182,22 +177,21 @@ describe('OnboardingChecklist collapse and recovery', () => {
     unmount()
 
     renderChecklist({ ...nearlyDoneProps(), slug: 'renamed', projectId: 'project-1' })
-    expect(screen.queryByText('4 of 5')).not.toBeInTheDocument()
+    expect(screen.queryByText('3 of 4')).not.toBeInTheDocument()
   })
 })
 
 describe('OnboardingChecklist', () => {
-  it('orders the five steps along the fastest path, with tagged deep links', () => {
+  it('orders the four steps along the fastest path, with tagged deep links', () => {
     renderChecklist({ summary: makeSummary() })
 
     expect(screen.getByText('Get started')).toBeInTheDocument()
 
     const expected: ReadonlyArray<[RegExp, string]> = [
-      [/Connect a data source/, '/settings/data-sources?onboarding=source&step=1-of-5&project=demo'],
-      [/Run a catalog \+ monitoring scan/, '/p/demo/scans?onboarding=scan&step=2-of-5'],
-      [/Review imported events/, '/p/demo/events/review?onboarding=review&step=3-of-5'],
-      [/Define a key metric/, '/p/demo/metrics/new?onboarding=metric&step=4-of-5'],
-      [/Set up alerting/, '/p/demo/alerting?onboarding=alert&step=5-of-5'],
+      [/Connect a data source/, '/settings/data-sources?onboarding=source&step=1-of-4&project=demo'],
+      [/Run a catalog \+ monitoring scan/, '/p/demo/scans?onboarding=scan&step=2-of-4'],
+      [/Review imported events/, '/p/demo/events/review?onboarding=review&step=3-of-4'],
+      [/Set up alerting/, '/p/demo/alerting?onboarding=alert&step=4-of-4'],
     ]
     for (const [name, href] of expected) {
       expect(screen.getByRole('link', { name })).toHaveAttribute('href', href)
@@ -206,7 +200,8 @@ describe('OnboardingChecklist', () => {
       .getAllByRole('listitem')
       .map((item) => item.querySelector('a')?.textContent ?? '')
     expect(titles[0]).toMatch(/^1?Connect a data source/)
-    expect(titles[4]).toMatch(/Set up alerting/)
+    expect(titles).toHaveLength(4)
+    expect(titles[3]).toMatch(/Set up alerting/)
   })
 
   it('offers adding events by hand on the review step, for a project with no warehouse', () => {
@@ -214,11 +209,15 @@ describe('OnboardingChecklist', () => {
 
     expect(
       screen.getByRole('link', { name: 'No warehouse yet? Add events by hand.' }),
-    ).toHaveAttribute('href', '/p/demo/events?onboarding=review&step=3-of-5')
+    ).toHaveAttribute('href', '/p/demo/events?onboarding=review&step=3-of-4')
   })
 
-  it('leaves the metric step out while the metric count is unknown', () => {
-    renderChecklist({ summary: makeSummary(), metricCount: null })
+  it('has no metric step: an alert rule needs no metric', () => {
+    // A new rule watches the project total, event types and events, whose
+    // volume the scan collects; catalog metrics are opt-in. The summary's
+    // metric count used to add a "Define a key metric" step that stood between
+    // an owner and the first alert.
+    renderChecklist({ summary: makeSummary({ metric_count: 0 }) })
 
     expect(screen.queryByText('Define a key metric')).not.toBeInTheDocument()
     expect(screen.getByText('0 of 4')).toBeInTheDocument()
@@ -228,17 +227,10 @@ describe('OnboardingChecklist', () => {
     )
   })
 
-  it('reads the metric count off the summary when the caller has none', () => {
-    renderChecklist({ summary: makeSummary({ metric_count: 2 }), metricCount: null })
-
-    expect(screen.getByText('Define a key metric')).toBeInTheDocument()
-    expect(screen.getByText('1 of 5')).toBeInTheDocument()
-  })
-
   it('names the step count in plain words, not Plan → Observe → Govern', () => {
     renderChecklist({ summary: makeSummary() })
 
-    expect(screen.getByText(/5 steps to your first monitored event/)).toBeInTheDocument()
+    expect(screen.getByText(/4 steps to your first monitored event/)).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/Plan → Observe → Govern/)
   })
 
@@ -247,7 +239,7 @@ describe('OnboardingChecklist', () => {
 
     const upcoming = screen.getByRole('link', { name: /Set up alerting/ })
     expect(upcoming).not.toHaveStyle({ opacity: '0.6' })
-    expect(upcoming).toHaveTextContent(/^5/)
+    expect(upcoming).toHaveTextContent(/^4/)
     expect(screen.getByRole('link', { name: /Connect a data source/ })).toHaveAttribute(
       'aria-current',
       'step',
@@ -277,16 +269,14 @@ describe('OnboardingChecklist', () => {
   })
 
   it('auto-derives the completed count from project state', () => {
-    // scan (an EXECUTED job), review (an event out of the queue) and a metric
-    // are done → 3 of 5.
+    // scan (an EXECUTED job) and review (an event out of the queue) are done.
     renderChecklist({
       summary: makeSummary({ ...REVIEWED, latest_scan_job: executedJob() }),
-      metricCount: 1,
     })
 
-    expect(screen.getByText('3 of 5')).toBeInTheDocument()
+    expect(screen.getByText('2 of 4')).toBeInTheDocument()
     // Done steps are labelled, incomplete ones are not.
-    expect(screen.getAllByText('Done')).toHaveLength(3)
+    expect(screen.getAllByText('Done')).toHaveLength(2)
   })
 
   it('does not tick the review step while every imported event is still in review', () => {
@@ -300,7 +290,7 @@ describe('OnboardingChecklist', () => {
     })
 
     // Source and scan are done; nothing has left the review queue yet.
-    expect(screen.getByText('2 of 5')).toBeInTheDocument()
+    expect(screen.getByText('2 of 4')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Review imported events/ })).toHaveAttribute(
       'aria-current',
       'step',
@@ -314,7 +304,7 @@ describe('OnboardingChecklist', () => {
       summary: makeSummary({ ...REVIEWED, scan_count: 3, latest_scan_job: null }),
     })
 
-    expect(screen.getByText('1 of 5')).toBeInTheDocument()
+    expect(screen.getByText('1 of 4')).toBeInTheDocument()
   })
 
   it('does not count a merely-queued (pending) job as an executed scan', () => {
@@ -323,13 +313,13 @@ describe('OnboardingChecklist', () => {
     })
 
     // Review done; the pending job doesn't tick the scan step.
-    expect(screen.getByText('1 of 5')).toBeInTheDocument()
+    expect(screen.getByText('1 of 4')).toBeInTheDocument()
   })
 
   it('counts a connected data source toward completion', () => {
     renderChecklist({ summary: makeSummary(), sourceCount: 1 })
 
-    expect(screen.getByText('1 of 5')).toBeInTheDocument()
+    expect(screen.getByText('1 of 4')).toBeInTheDocument()
   })
 
   // --- Role-awareness --------------------------------------
@@ -340,8 +330,8 @@ describe('OnboardingChecklist', () => {
   it('still counts the data-source step for owners and shows no owner-only flag', () => {
     renderChecklist({ role: 'owner', summary: makeSummary(REVIEWED) })
 
-    // review done → 1 of 5; the owner can action every step.
-    expect(screen.getByText('1 of 5')).toBeInTheDocument()
+    // review done → 1 of 4; the owner can action every step.
+    expect(screen.getByText('1 of 4')).toBeInTheDocument()
     expect(screen.queryByText('Owner only')).not.toBeInTheDocument()
   })
 
@@ -349,12 +339,12 @@ describe('OnboardingChecklist', () => {
     renderChecklist({ role: 'member', summary: makeSummary(REVIEWED) })
 
     // review is done → 1 of 4: the source step is not one of the counted four.
-    expect(screen.getByText('1 of 4')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
     // Still discoverable: the row is rendered, links to the (read-only) list,
     // and is flagged owner-only with an ask-an-owner hint.
     expect(screen.getByRole('link', { name: /Connect a data source/ })).toHaveAttribute(
       'href',
-      '/settings/data-sources?onboarding=source&step=1-of-5&project=demo',
+      '/settings/data-sources?onboarding=source&step=1-of-4&project=demo',
     )
     expect(screen.getByText('Owner only')).toBeInTheDocument()
     expect(screen.getByText(/ask an owner/i)).toBeInTheDocument()
@@ -374,7 +364,7 @@ describe('OnboardingChecklist', () => {
   it('treats an anonymous (no-user) context as a non-owner', () => {
     renderChecklist({ role: null, summary: makeSummary(REVIEWED) })
 
-    expect(screen.getByText('1 of 4')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
     expect(screen.getByText('Owner only')).toBeInTheDocument()
   })
 
@@ -390,7 +380,6 @@ describe('OnboardingChecklist', () => {
         alert_rule_count: 1,
       }),
       sourceCount: 0,
-      metricCount: 1,
     })
 
     expect(screen.queryByText('Get started')).not.toBeInTheDocument()
@@ -403,12 +392,11 @@ describe('OnboardingChecklist', () => {
       role: 'member',
       summary: makeSummary({ ...REVIEWED, latest_scan_job: executedJob() }),
       sourceCount: 0,
-      metricCount: 1,
     })
 
-    // scan + review + metric done → 3 of 4 for an editor; alerting is the one
+    // scan + review done → 2 of 3 for an editor; alerting is the one
     // remaining actionable step, and the owner-only source is never named here.
-    expect(screen.getByText('3 of 4')).toBeInTheDocument()
+    expect(screen.getByText('2 of 3')).toBeInTheDocument()
     expect(screen.getByText(/1 step left: Set up alerting/)).toBeInTheDocument()
   })
 
@@ -417,17 +405,17 @@ describe('OnboardingChecklist', () => {
     // done. It renders as Done but stays outside the editor's 4-step tally.
     renderChecklist({ role: 'member', summary: makeSummary(REVIEWED), sourceCount: 1 })
 
-    expect(screen.getByText('1 of 4')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
     expect(screen.queryByText('Owner only')).not.toBeInTheDocument()
     // Both review and the connected source render a Done badge.
     expect(screen.getAllByText('Done')).toHaveLength(2)
   })
 
   it('collapses to a compact bar once all but the last step are done (fix #13)', () => {
-    // 4 of 5 done — everything except alerting → slim bar, not the full card.
+    // 3 of 4 done — everything except alerting → slim bar, not the full card.
     renderChecklist(nearlyDoneProps())
 
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
     // The tall card header and its step rows are hidden until expanded.
     expect(screen.queryByText('Get started')).not.toBeInTheDocument()
     expect(screen.queryByText('Review imported events')).not.toBeInTheDocument()
@@ -441,10 +429,10 @@ describe('OnboardingChecklist', () => {
   it('can still be dismissed from the compact bar (fix #13)', () => {
     renderChecklist(nearlyDoneProps())
 
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /dismiss/i }))
 
-    expect(screen.queryByText('4 of 5')).not.toBeInTheDocument()
+    expect(screen.queryByText('3 of 4')).not.toBeInTheDocument()
     expect(localStorage.getItem('tripl-onboarding-dismissed:demo')).toBe('1')
   })
 
@@ -471,9 +459,9 @@ describe('OnboardingChecklist', () => {
       summary: { ...props.summary, alert_destination_count: 1, alert_rule_count: 0 },
     })
 
-    // Four of five: the destination exists but routes nothing, so the card
-    // still points at alerting instead of vanishing at "5 of 5".
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    // Three of four: the destination exists but routes nothing, so the card
+    // still points at alerting instead of vanishing at "4 of 4".
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
     expect(screen.getByText(/1 step left: Set up alerting/)).toBeInTheDocument()
   })
 
@@ -496,7 +484,7 @@ describe('OnboardingChecklist', () => {
       summary: { ...props.summary, alert_destination_count: 0, alert_rule_count: 1 },
     })
 
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
   })
 
   it('tells the user a RULE is what routes anomalies', () => {
@@ -510,8 +498,8 @@ describe('OnboardingChecklist', () => {
 
   it('auto-hides for an established project when only optional steps remain', () => {
     // acme-android-shaped: high coverage, real scans and sources, but alerting
-    // was deliberately never wired up and no metric defined. The core loop is
-    // set up, so a "3 of 5" that may never reach 5 should disappear, not become
+    // was deliberately never wired up. The core loop is
+    // set up, so a "3 of 4" that may never reach 4 should disappear, not become
     // permanent chrome.
     const { container } = renderChecklist({
       summary: makeSummary({
@@ -522,7 +510,6 @@ describe('OnboardingChecklist', () => {
         // alert_destination_count stays 0 — the skipped optional step
       }),
       sourceCount: 1,
-      metricCount: 0,
     })
 
     expect(screen.queryByText('Get started')).not.toBeInTheDocument()
@@ -530,7 +517,7 @@ describe('OnboardingChecklist', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('keeps showing for a young low-coverage project even at 4 of 5', () => {
+  it('keeps showing for a young low-coverage project even at 3 of 4', () => {
     // Same optional step outstanding, but coverage is far below the mature
     // threshold — a genuinely new project, so the guidance stays visible.
     renderChecklist({
@@ -541,10 +528,9 @@ describe('OnboardingChecklist', () => {
         latest_scan_job: executedJob(),
       }),
       sourceCount: 1,
-      metricCount: 1,
     })
 
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
     expect(screen.getByText(/Almost set up/)).toBeInTheDocument()
   })
 
@@ -557,7 +543,7 @@ describe('OnboardingChecklist', () => {
   it('renders nothing for a demo project even when a step is outstanding', () => {
     // A demo's only source is synthetic (excluded from sourceCount), so the
     // "Connect a data source" step could never complete — this otherwise yields
-    // "4 of 5" and a permanent "Almost set up" bar. Demos own their onboarding
+    // "3 of 4" and a permanent "Almost set up" bar. Demos own their onboarding
     // (DemoWelcomePanel + coach), so the checklist must render nothing.
     const { container } = renderChecklist({ ...nearlyDoneProps(), isDemo: true })
 
@@ -567,12 +553,12 @@ describe('OnboardingChecklist', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('still shows the compact bar for a non-demo project with the same "4 of 5" state', () => {
+  it('still shows the compact bar for a non-demo project with the same "3 of 4" state', () => {
     // Regression guard: the isDemo hide must not swallow real projects. The same
     // summary that a demo hides renders the "Almost set up" bar when not a demo.
     renderChecklist({ ...nearlyDoneProps(), isDemo: false })
 
-    expect(screen.getByText('4 of 5')).toBeInTheDocument()
+    expect(screen.getByText('3 of 4')).toBeInTheDocument()
     expect(screen.getByText(/Almost set up/)).toBeInTheDocument()
   })
 

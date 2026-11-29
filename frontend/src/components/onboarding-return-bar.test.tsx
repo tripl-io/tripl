@@ -42,10 +42,10 @@ function makeSummary(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
 
 describe('OnboardingReturnBar (#250)', () => {
   it('names the step and leads back to the checklist on the project home', () => {
-    renderAt('/p/shop/scans?onboarding=scan&step=2-of-5')
+    renderAt('/p/shop/scans?onboarding=scan&step=2-of-4')
 
     const bar = screen.getByRole('navigation', { name: 'Getting started' })
-    expect(bar).toHaveTextContent('Step 2 of 5')
+    expect(bar).toHaveTextContent('Step 2 of 4')
     expect(bar).toHaveTextContent('Run a catalog + monitoring scan')
     expect(screen.getByRole('link', { name: 'Back to checklist' })).toHaveAttribute(
       'href',
@@ -72,12 +72,15 @@ describe('OnboardingReturnBar (#250)', () => {
 
 describe('onboarding steps', () => {
   it('falls back to the step order when the position tag is missing or bogus', () => {
-    expect(parseOnboardingReturn('/p/shop/metrics/new', '?onboarding=metric&step=9-of-2')).toMatchObject({
-      step: 'metric',
+    expect(parseOnboardingReturn('/p/shop/alerting', '?onboarding=alert&step=9-of-2')).toMatchObject({
+      step: 'alert',
       number: 4,
-      total: 5,
+      total: 4,
       slug: 'shop',
     })
+    // A link from the old five-step list, kept in someone's history: the
+    // metric step is gone, so the bar stays out of the way.
+    expect(parseOnboardingReturn('/p/shop/metrics/new', '?onboarding=metric&step=4-of-5')).toBeNull()
     expect(parseOnboardingReturn('/p/shop/scans', '?onboarding=nope')).toBeNull()
     expect(parseOnboardingReturn('/settings/data-sources', '?onboarding=source')).toBeNull()
   })
@@ -90,12 +93,12 @@ describe('onboarding steps', () => {
   })
 
   it('reports the next step and progress the way the checklist counts them', () => {
-    const steps = buildOnboardingSteps('shop', makeSummary(), 0, 0)
+    const steps = buildOnboardingSteps('shop', makeSummary(), 0)
 
-    expect(onboardingProgress(steps, true)).toMatchObject({ completed: 0, total: 5 })
+    expect(onboardingProgress(steps, true)).toMatchObject({ completed: 0, total: 4 })
     expect(onboardingProgress(steps, true).next?.id).toBe('source')
     // An editor cannot connect a source, so it is neither counted nor "next".
-    expect(onboardingProgress(steps, false)).toMatchObject({ completed: 0, total: 4 })
+    expect(onboardingProgress(steps, false)).toMatchObject({ completed: 0, total: 3 })
     expect(onboardingProgress(steps, false).next?.id).toBe('scan')
   })
 })
