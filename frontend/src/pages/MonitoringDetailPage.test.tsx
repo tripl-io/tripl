@@ -1349,11 +1349,11 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     const { container } = renderEventDetail()
     const heading = await screen.findByRole('heading', { level: 1, name: 'checkout_completed' })
 
-    // The top bar already carries "Plan › Events › <name>"; the in-page trail
+    // The top bar already carries "Events › <name>"; the in-page trail
     // under it repeated that 120px lower.
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
     // The eyebrow names the nav group and the collection instead.
-    expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent('Plan · Event')
+    expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent('Events · Event')
     // A display name, set in the page title's sans, not mono.
     expect(heading).not.toHaveClass('mono')
     // The KPI strip sits in the header's stats slot.

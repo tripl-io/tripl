@@ -56,7 +56,7 @@ describe('buildNavGroups', () => {
   it('keeps every page it had: the fold moves rows, it removes none', () => {
     const ids = buildNavGroups('demo', undefined).flatMap((g) => g.items.map((i) => i.id))
     expect([...ids].sort()).toEqual([
-      'alerting', 'anomalies', 'annotations', 'audit', 'branches', 'coverage', 'docs',
+      'alerting', 'annotations', 'anomalies', 'audit', 'branches', 'coverage', 'docs',
       'duplicates', 'event-types', 'events', 'history', 'metrics', 'overview',
       'reconciliation', 'relations', 'scans', 'schema', 'variables',
     ])

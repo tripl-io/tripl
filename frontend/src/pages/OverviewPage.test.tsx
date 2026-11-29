@@ -977,7 +977,7 @@ describe('OverviewPage — design review follow-ups', () => {
     renderOverview()
 
     expect(
-      await screen.findByRole('heading', { name: 'Overview fills in after your first scan' }),
+      await screen.findByRole('heading', { name: 'Home fills in after your first scan' }),
     ).toBeInTheDocument()
     // One way to connect a source: the getting-started checklist's first step.
     // The empty state under it says why the page is empty without a second

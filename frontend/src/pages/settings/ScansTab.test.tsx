@@ -318,9 +318,9 @@ describe('ScansTab', () => {
     expect(screen.queryByText('Govern')).toBeNull()
     const listPanel = screen.getByRole('heading', { level: 2, name: 'All scans' })
     expect(listPanel.parentElement?.textContent).toContain('All scans1 scan')
-    // Heading and tile, and nothing else — a third would make the tile
-    // assertion above ambiguous again.
-    expect(scansSurfaces).toHaveLength(2)
+    // The tile, and nothing else: the page's h1 is Data now, and a second
+    // "Scans" would make the tile assertion above ambiguous again.
+    expect(scansSurfaces).toHaveLength(1)
     // "Monitoring" is both the KPI label and this row's mode badge.
     expect(screen.getAllByText('Monitoring')).toHaveLength(2)
     // Warehouse rows only; catalog runs' grouped combinations are a different

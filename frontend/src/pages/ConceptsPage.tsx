@@ -204,12 +204,11 @@ const AREAS: readonly Area[] = [
         surface: 'Alerts',
       },
       {
-        term: 'Alerting',
+        // Named as the sidebar names the page; it was "Alerting".
+        term: 'Alerts',
         definition:
           'Everything that turns a signal into a notification somebody owes an answer on: the incident Inbox, the rules that route, the destinations (Slack, Microsoft Teams, Telegram, PagerDuty, email, webhooks, Jira, Linear) they route to, and the delivery log behind them.',
         path: '/alerting',
-        // The page is called Alerts in the sidebar.
-        surface: 'Alerts',
       },
     ],
   },
@@ -258,6 +257,13 @@ const AREAS: readonly Area[] = [
         path: '/scans',
         // The scans list is the sidebar's Data page.
         surface: 'Data',
+      },
+      {
+        // The sidebar's name for the scans list: what tripl reads.
+        term: 'Data',
+        definition:
+          'The page that lists what tripl reads from your warehouse: every scan, when it last ran, what it found and whether it failed. Start here when a number looks stale.',
+        path: '/scans',
       },
       {
         term: 'Catalog and monitoring scans',
