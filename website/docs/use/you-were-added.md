@@ -79,12 +79,25 @@ owners and admins.
 
 Details: [Silencing an incident](./alerting.md#silencing-an-incident).
 
+## When you are added
+
+When someone adds you to a project, your notification bell says **You were
+added to *project* as *role***, with the one sentence on what tripl is for and
+a link to the project's Home. The same notice arrives by email unless you
+turned mention emails off. Whoever added you may also have subscribed you to
+the event types you will work on, so their signals reach your bell from the
+first day.
+
+An invitation can name a project too. Its page says **You will start in the
+project *name***, and may carry a short note from the person who invited you.
+Once you accept, tripl opens that project's Home.
+
 ## If you see no project
 
-An invitation brings you into the **organization**. Unless the organization
-gives every member access by default, you see a project only once someone adds
-you to it, as an editor or a viewer, under **Project settings → Access**. Ask
-the person who invited you.
+An invitation brings you into the **organization**, and into a project only
+when it names one. Unless the organization gives every member access by
+default, you see a project only once someone adds you to it, as an editor or a
+viewer, under **Project settings → Access**. Ask the person who invited you.
 
 ## Getting messages about your own events
 

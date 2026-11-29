@@ -25,6 +25,21 @@ Open the settings, then **Invitations** in the **Organization** group. Enter the
 person's email, keep the role at **Member** unless they will run the
 organization, and press **Create invite link**.
 
+Three optional fields save the second step and the explaining:
+
+- **Project**: the project they will work in. Accepting the invitation adds
+  them to it and opens its Home, so they never land on an empty screen.
+- **Project role**: **Viewer** or **Editor** in that project. You can grant
+  only a role you could give them under **Project settings → Access** yourself.
+- **Note**: a few words from you (up to 500 characters), such as which events
+  are theirs. It is shown as plain text, marked as your note, on the invitation
+  page and in the invitation email.
+
+If the project is deleted before they accept, or you can no longer manage its
+members, the invitation still brings them into the organization, without the
+project. The list of pending invitations shows the project and role each one
+carries.
+
 ![Settings → Invitations: email address and organization role](/img/screenshots/invitations.light.webp#gh-light-mode-only)
 ![Settings → Invitations: email address and organization role](/img/screenshots/invitations.dark.webp#gh-dark-mode-only)
 
@@ -53,6 +68,13 @@ Access**, and add them as an **Editor** or a **Viewer**.
 
 ![Project settings → Access: who can see this project, and in which role](/img/screenshots/project-access.light.webp#gh-light-mode-only)
 ![Project settings → Access: who can see this project, and in which role](/img/screenshots/project-access.dark.webp#gh-dark-mode-only)
+
+When you add someone, you can also tick the event types they will work on
+under **Subscribe to**: they are subscribed to each, as if they had pressed
+**Watch**, so its signals reach their notification bell. They get a **You were
+added to *project* as *role*** notice in the bell, and by email unless they
+turned mention emails off. A *No access* row sends nothing and subscribes them
+to nothing.
 
 The same page changes someone's role later, or removes them from the project.
 
