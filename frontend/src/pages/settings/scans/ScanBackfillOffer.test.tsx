@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScanConfig, ScanJob } from '@/types'
 
-import { firstReadForBackfill, ScanBackfillOffer } from './ScanBackfillOffer'
+import { firstReadForBackfill } from './scanBackfill'
+import { ScanBackfillOffer } from './ScanBackfillOffer'
 
 const scan = {
   id: 'scan-1',
