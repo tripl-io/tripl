@@ -116,7 +116,7 @@ afterEach(() => {
 
 describe('DemoScenarioStrip — the active chapter', () => {
   it('names the chapter and coaches its current step with a deep link', () => {
-    renderStrip(liveLoopState('live-loop/run-scan'))
+    renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
 
     expect(screen.getByText(CHAPTER_TITLES['live-loop'])).toBeInTheDocument()
     expect(screen.getByText('Run a scan')).toBeInTheDocument()
@@ -128,7 +128,7 @@ describe('DemoScenarioStrip — the active chapter', () => {
   })
 
   it('marks itself for the banner row it sits in, and keeps its controls named', () => {
-    renderStrip(liveLoopState('live-loop/run-scan'))
+    renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
 
     // The banner gives up its own labels only while this slot is filled.
     expect(screen.getByRole('region', { name: 'Demo scenario' })).toHaveAttribute('data-demo-scenario')
@@ -186,7 +186,7 @@ describe('DemoScenarioStrip — the active chapter', () => {
   })
 
   it('announces the step text politely', () => {
-    const { container } = renderStrip(liveLoopState('live-loop/run-scan'))
+    const { container } = renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
 
     const live = container.querySelector('[aria-live="polite"]')
     expect(live).not.toBeNull()
@@ -196,7 +196,7 @@ describe('DemoScenarioStrip — the active chapter', () => {
 
 describe('DemoScenarioStrip — dismissal and completion', () => {
   it('dismiss hides the strip and persists the per-chapter dismissal', () => {
-    renderStrip(liveLoopState('live-loop/run-scan'))
+    renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
 
     fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }))
 
@@ -206,7 +206,7 @@ describe('DemoScenarioStrip — dismissal and completion', () => {
   })
 
   it('stays hidden on the next mount once dismissed', () => {
-    const first = renderStrip(liveLoopState('live-loop/run-scan'))
+    const first = renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
     fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }))
     first.unmount()
 
@@ -216,18 +216,18 @@ describe('DemoScenarioStrip — dismissal and completion', () => {
   })
 
   it('celebrates a completed chapter and offers the next one in order', () => {
-    renderStrip(liveLoopState('live-loop/see-chart', { status: 'completed' }))
+    renderStrip(chapterState('find-what-broke', 'find-what-broke/give-verdict', 'completed'))
 
     expect(screen.getByText(/Chapter complete/)).toBeInTheDocument()
 
-    const next = cta(new RegExp(`Next: ${CHAPTER_TITLES['edit-event']}`))
-    expect(next).toHaveAttribute('href', `/p/${SLUG}/events`)
+    const next = cta(new RegExp(`Next: ${CHAPTER_TITLES['added-to-project']}`))
+    expect(next).toHaveAttribute('href', `/p/${SLUG}/overview`)
 
     // Clicking starts the offered chapter, so the strip flips to coaching it.
     fireEvent.click(next)
-    expect(screen.getByText(CHAPTER_TITLES['edit-event'])).toBeInTheDocument()
-    expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
-    expect(readScenarioState(SLUG).activeChapter).toBe('edit-event')
+    expect(screen.getByText(CHAPTER_TITLES['added-to-project'])).toBeInTheDocument()
+    expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
+    expect(readScenarioState(SLUG).activeChapter).toBe('added-to-project')
   })
 
   it('restart starts the same chapter over from step 1', () => {
@@ -281,14 +281,14 @@ describe('DemoScenarioStrip — dismissal and completion', () => {
 
 describe('DemoScenarioStrip — projects with no scenario', () => {
   it('renders nothing for a project that is not a demo', () => {
-    renderStrip(liveLoopState('live-loop/run-scan'), demoProject({ is_demo: false }))
+    renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }), demoProject({ is_demo: false }))
 
     expect(strip()).toBeNull()
   })
 
   it('renders nothing for a demo that is still seeding', () => {
     renderStrip(
-      liveLoopState('live-loop/run-scan'),
+      liveLoopState('live-loop/run-scan', { engaged: true }),
       demoProject({ generation_status: 'seeding' }),
     )
 
@@ -350,7 +350,7 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
   }
 
   it('offers "Hide hints" in the strip, in the normal tab order', () => {
-    renderRoutedStrip(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/scans`, runScanMark)
+    renderRoutedStrip(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/scans`, runScanMark)
     expect(screen.getByRole('button', { name: 'Hide hints' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide hints on the page' }))
@@ -364,7 +364,7 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
   it('Show hints puts the marks back without restarting the chapter', () => {
     // "Hide hints" used to be a one-way door: nothing turned the marks back on
     // short of a reload.
-    renderRoutedStrip(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/scans`, runScanMark)
+    renderRoutedStrip(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/scans`, runScanMark)
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide hints' }))
     expect(screen.queryByRole('button', { name: 'Hide hints' })).toBeNull()
@@ -386,14 +386,14 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
   it("drops the step's link while its mark is on screen", () => {
     // The mark says the user is where the step happens, whatever the address.
     const withMark = renderRoutedStrip(
-      liveLoopState('live-loop/run-scan'),
+      liveLoopState('live-loop/run-scan', { engaged: true }),
       `/p/${SLUG}/events`,
       runScanMark,
     )
     expect(screen.queryByRole('link', { name: /Open Data/ })).toBeNull()
     withMark.unmount()
 
-    renderRoutedStrip(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/events`)
+    renderRoutedStrip(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/events`)
     expect(cta(/Open Data/)).toHaveAttribute('href', `/p/${SLUG}/scans`)
   })
 
@@ -413,7 +413,7 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
   })
 
   it('gives way to the welcome panel on a first visit to the Overview', () => {
-    renderRoutedStrip(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/overview`)
+    renderRoutedStrip(initialScenarioState(), `/p/${SLUG}/overview`)
 
     expect(strip()).toBeNull()
   })
@@ -422,7 +422,7 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
     act(() => {
       setWelcomeDismissed(SLUG, true)
     })
-    renderRoutedStrip(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/overview`)
+    renderRoutedStrip(initialScenarioState(), `/p/${SLUG}/overview`)
 
     expect(strip()).not.toBeNull()
   })
@@ -447,7 +447,7 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
   })
 
   it('stays everywhere else on a first visit', () => {
-    renderRoutedStrip(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/events`)
+    renderRoutedStrip(initialScenarioState(), `/p/${SLUG}/events`)
 
     expect(strip()).not.toBeNull()
   })
