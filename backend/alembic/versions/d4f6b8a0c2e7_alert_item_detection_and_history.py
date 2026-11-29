@@ -14,7 +14,7 @@ detection time that was never recorded, and a NULL history renders no mark.
 Downgrade drops the columns.
 
 Revision ID: d4f6b8a0c2e7
-Revises: b2d4f6a8c0e5
+Revises: c3e5a7b9d1f2
 Create Date: 2026-11-28 12:00:00.000000
 
 """
@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d4f6b8a0c2e7"
-down_revision: str | None = "b2d4f6a8c0e5"
+down_revision: str | None = "c3e5a7b9d1f2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
