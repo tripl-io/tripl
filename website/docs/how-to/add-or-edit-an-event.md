@@ -14,7 +14,7 @@ its life.
 
 ## 1. Open the form
 
-- **A new event:** open **Plan → Events** and press **New event** (or **c** on
+- **A new event:** open **Events** and press **New event** (or **c** on
   the keyboard).
 - **An existing one:** open the event and press **Edit**; the editor's heading
   reads **Edit · &lt;event name&gt;**.

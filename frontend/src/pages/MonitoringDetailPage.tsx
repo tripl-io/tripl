@@ -120,13 +120,13 @@ export default function MonitoringDetailPage() {
   // `/monitoring/metric/` a Metrics one, and everything left under
   // `/monitoring/` (event-type, project-total) belongs to Anomalies.
   // The eyebrow names the nav group and the scope, the rule
-  // every Observe page follows, instead of a separate back button above the
+  // every page follows, instead of a separate back button above the
   // header; the top bar's breadcrumb is the way back.
   const eyebrow = scope === 'metric'
-    ? 'Observe · Metric'
+    ? 'Checks · Metric'
     : scope === 'event_type'
-      ? 'Observe · Event type'
-      : 'Observe · Project total'
+      ? 'Plan · Event type'
+      : 'Checks · Project total'
 
   // Tab, range, granularity and filters live in the URL.
   const [search, searchActions] = useMonitoringDetailSearch()

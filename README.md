@@ -20,11 +20,21 @@
 
 ---
 
-tripl keeps your **tracking plan** — the events, fields, and values your
-product is supposed to send — and checks it continuously against the events
-that actually land in your warehouse. When the two diverge, it tells you.
+**tripl checks your team's tracking plan against the events that arrive in the
+warehouse and posts to your channel when something breaks, so you hear about a
+broken event before anyone builds a report on it.**
 
-- **Plan as code.** One catalog for every event, field, and value; changes are
+The **tracking plan** is the events, fields, and values your product is
+supposed to send.
+
+**Added to a project someone else set up?** There is nothing for you to set up.
+tripl is the reference for your project's events (what an event means, whether
+it is arriving, who owns it); you get messages in your team's channel when
+something breaks; and if you know the cause, an editor marks it on the incident.
+See
+[You were added to a project](website/docs/use/you-were-added.md).
+
+- **Plan as code.** One tracking plan for every event, field, and value; changes are
   made on branches, reviewed, and merged.
 - **Checked against real data.** Scans read your warehouse tables and propose
   events and fields; reconciliation flags what is undocumented and what stopped
@@ -95,12 +105,12 @@ tripl is organised around three jobs: **Plan**, **Observe**, and **Govern**.
         <source media="(prefers-color-scheme: dark)" srcset="website/static/img/screenshots/branches.dark.webp" />
         <img src="website/static/img/screenshots/branches.light.webp" alt="A plan branch under review: its status, the change it makes, and what it would affect downstream" />
       </picture>
-      <p><strong>📐 Plan</strong><br/>Every event, field, and value in one searchable catalog. Changes go on a <em>branch</em> and are reviewed before they merge, like a pull request for your tracking plan.</p>
+      <p><strong>📐 Plan</strong><br/>Every event, field, and value in one searchable tracking plan. Changes go on a <em>branch</em> and are reviewed before they merge, like a pull request for your tracking plan.</p>
     </td>
     <td width="33%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="website/static/img/screenshots/overview.dark.webp" />
-        <img src="website/static/img/screenshots/overview.light.webp" alt="A project's Overview: open signals, plan coverage, a week of volume and the busiest events" />
+        <img src="website/static/img/screenshots/overview.light.webp" alt="A project's Home: open signals, plan coverage, a week of volume and the busiest events" />
       </picture>
       <p><strong>📊 Observe</strong><br/>Anomaly detection that learns each event's daily and weekly rhythm, plus schema drift, release regressions, and a metrics catalog. Every signal shows <em>which slice</em> of the data moved.</p>
     </td>
@@ -146,7 +156,7 @@ lists every field. Enterprise has it off by default.
 - **[Quick Start](website/docs/quick-start.md)** — from `docker compose up` to
   a scanned plan, your own metrics, and a first alert.
 - **[Concepts](website/docs/use/concepts.md)** — tracking plans, events,
-  branches, and monitors, in plain language.
+  branches, and alerts, in plain language.
 - **[User guide](website/docs/use/user-guide.md)** — a hands-on walkthrough from
   your first project to a working alert.
 - **[Properties & templates](website/docs/use/variables-and-templates.md)** —

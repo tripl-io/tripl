@@ -20,10 +20,12 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { Field, NativeSelect, SCard, TextInput } from '@/components/settings/kit'
 import { RoleChip } from '@/components/settings/role-chip'
 import { OneTimeSecretField } from '@/components/settings/one-time-secret'
+import { InviteMessageField } from '@/components/settings/invite-message'
+import { inviteMessage } from '@/lib/firstContact'
 import { ROLE_OPTIONS, type Role, type UserListItem } from '@/types'
 import { formatDate } from '@/lib/datetime'
 import { getErrorMessage } from '@/lib/utils'
-import { isOwner as isOwnerRole } from '@/lib/permissions'
+import { useIsOrgOwner, useIsOwner } from '@/lib/permissions'
 import { invitationsKey, usersKey } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { SAVED_FEEDBACK_MS, useTransientFlag } from './settings-area/projectGeneralFields'
@@ -77,6 +79,7 @@ function roleLabel(role: Role): string {
  */
 export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean }) {
   const publicDemo = usePublicDemo()
+  const { membership } = useActiveOrg()
   const qc = useQueryClient()
   const [email, setEmail] = useState('')
   const [emailError, setEmailError] = useState<string | null>(null)
@@ -304,6 +307,15 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
               noun="link"
               onCopied={() => setEverCopied(true)}
             />
+            {/* The public demo's invitee only signs in to look around: no
+                channel, no messages, so the first-contact text would mislead. */}
+            {!publicDemo && (
+              <InviteMessageField
+                key={`message-${acceptUrl}`}
+                value={inviteMessage({ organizationName: membership?.name, link: acceptUrl, role })}
+                onCopied={() => setEverCopied(true)}
+              />
+            )}
           </div>
         )}
       </SCard>
@@ -410,8 +422,11 @@ export default function UsersPage() {
   const { user: currentUser } = useAuth()
   const { slug: org } = useActiveOrg()
   // An org owner or admin manages members; only an owner manages owners.
-  const isOwner = isOwnerRole(currentUser?.role)
-  const actorIsOrgOwner = currentUser?.role === 'owner'
+  // The role in the organization on screen, read from the memberships:
+  // `user.role` is the default organization's wherever ActiveOrgProvider
+  // has not rewritten it.
+  const isOwner = useIsOwner()
+  const actorIsOrgOwner = useIsOrgOwner()
   const [removedNote, setRemovedNote] = useState<string | null>(null)
 
   const { confirm, dialog } = useConfirm()

@@ -10,8 +10,11 @@ import type { Project } from '@/types'
 
 // Mock the auth context so the layout renders as an owner and platform admin
 // (the Platform group is the platform admin's) without pulling in the real provider/network.
-vi.mock('@/components/auth-context', () => ({
-  useAuth: () => ({
+// The owner checks read the context itself (useIsOwner), so it carries the
+// same value.
+vi.mock('@/components/auth-context', async () => {
+  const { createContext } = await import('react')
+  const value = {
     user: {
       id: 'u1',
       email: 'ada@example.com',
@@ -28,8 +31,9 @@ vi.mock('@/components/auth-context', () => ({
     isLoggingOut: false,
     logout: vi.fn().mockResolvedValue(undefined),
     refresh: vi.fn(),
-  }),
-}))
+  }
+  return { useAuth: () => value, AuthContext: createContext(value) }
+})
 
 // A DATA router, not MemoryRouter: SettingsLayout guards unsaved drafts with
 // useBlocker, which needs one to exist at all.

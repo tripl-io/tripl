@@ -1,4 +1,4 @@
-import { DEMO_BUILD_TIMEOUT_MS, allowDemoBuild, expect, test } from './fixtures'
+import { DEMO_BUILD_TIMEOUT_MS, allowDemoBuild, demoButton, expect, test } from './fixtures'
 
 /**
  * Demo generation is queued on the worker: the create answers 202 with a
@@ -17,7 +17,7 @@ test('the create returns a seeding shell and the page waits for the worker', asy
   const created = page.waitForResponse(
     (resp) => resp.request().method() === 'POST' && resp.url().endsWith('/projects/demo'),
   )
-  await page.getByRole('button', { name: 'Generate demo project' }).click()
+  await demoButton(page).click()
   const createResp = await created
   expect(createResp.status()).toBe(202)
   const shell = (await createResp.json()) as { slug: string; generation_status: string }
@@ -44,7 +44,7 @@ test('cancelling while the worker seeds leaves no demo behind', async ({ page, a
   const created = page.waitForResponse(
     (resp) => resp.request().method() === 'POST' && resp.url().endsWith('/projects/demo'),
   )
-  await page.getByRole('button', { name: 'Generate demo project' }).click()
+  await demoButton(page).click()
   const shell = (await (await created).json()) as { slug: string }
 
   // The build takes minutes on the worker; the cancel lands well inside it.

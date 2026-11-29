@@ -83,7 +83,7 @@ describe('AnomaliesPage — monitoring off in a project with no data source', ()
     expect(
       await screen.findByRole('link', { name: 'Connect a data source' }),
     ).toHaveAttribute('href', '/settings/data-sources')
-    expect(screen.queryByRole('link', { name: 'Go to Scans' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Go to Data' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Monitoring isn’t running yet' })).toBeInTheDocument()
   })
 
@@ -94,7 +94,7 @@ describe('AnomaliesPage — monitoring off in a project with no data source', ()
       await screen.findByText(/An owner has to connect a data source first\./),
     ).toBeInTheDocument()
     await waitFor(() =>
-      expect(screen.queryByRole('link', { name: 'Go to Scans' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('link', { name: 'Go to Data' })).not.toBeInTheDocument(),
     )
     expect(screen.queryByRole('link', { name: 'Connect a data source' })).not.toBeInTheDocument()
   })

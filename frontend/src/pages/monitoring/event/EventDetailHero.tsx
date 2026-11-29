@@ -141,7 +141,7 @@ function EventDetailHeader({
   const typeLabel = eventType?.display_name ?? event.event_type?.display_name ?? 'Event'
   return (
     <PageHeader
-      eyebrow="Plan · Event"
+      eyebrow="Events · Event"
       // Never an empty top-level heading: a blank name gave the whole page no
       // accessible title. The status dot is decoration.
       title={
@@ -201,7 +201,7 @@ function EventDetailHeader({
               main when the payload names it, as the discussion is shared. */}
           {slug && <WatchButton slug={slug} entityType="event" entityId={event.main_event_id ?? event.id} />}
           {/* Named for what it opens, the chart tabs below: "Metrics" is the
-              catalog under Observe, which this page lists under "Used by". */}
+              catalog under More › Checks, which this page lists under "Used by". */}
           <Button variant="outline" onClick={onOpenCharts}>
             <TrendingUp aria-hidden="true" />
             Charts

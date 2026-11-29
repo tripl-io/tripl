@@ -16,6 +16,7 @@ from tripl.alert_templates import (
     has_baseline,
     normalize_message_template,
     render_alert_template,
+    render_footer_line,
 )
 from tripl.alert_timeline import BucketClock, spans_several_days
 from tripl.alerting_matching import SCOPE_METRIC
@@ -262,6 +263,7 @@ def render_firings_message(
         "headline": escape_alert_value(f"{len(firings)} alerts", message_format),
         "window_label": escape_alert_value("(the digest window)", message_format),
         "ai_explanation_block": "",
+        "footer_line": render_footer_line(destination.type, message_format),
     }
     rendered_message = render_alert_template(
         message_template,

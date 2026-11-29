@@ -31,6 +31,10 @@ export interface InvitationPreview {
   email: string
   role: Role
   expires_at: string
+  /** Who sent it: their display name, else their address; null once their account is gone. */
+  inviter_name?: string | null
+  /** The organization it joins, as the invitation email names it. */
+  organization_name?: string | null
 }
 
 export const invitationsApi = {

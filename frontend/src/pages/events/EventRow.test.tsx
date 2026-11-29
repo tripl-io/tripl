@@ -305,7 +305,7 @@ describe('EventRow Δ · 24h and Signal cells', () => {
     renderRow(makeEvent({ monitored: true }), windowSeries(10, 20))
     expect(screen.queryByText('Monitored')).not.toBeInTheDocument()
     expect(
-      screen.getByTitle('No open signal. A monitor (alert rule) covers this event.'),
+      screen.getByTitle('No open signal. An alert rule covers this event.'),
     ).toBeInTheDocument()
   })
 
@@ -313,7 +313,7 @@ describe('EventRow Δ · 24h and Signal cells', () => {
     renderRow(makeEvent({ monitored: false }), windowSeries(10, 20))
     expect(screen.queryByText('Monitored')).not.toBeInTheDocument()
     expect(
-      screen.getByTitle('No open signal, and no monitor (alert rule) covers this event'),
+      screen.getByTitle('No open signal, and no alert rule covers this event'),
     ).toBeInTheDocument()
   })
 })
@@ -754,7 +754,7 @@ describe('EventRow row click', () => {
 describe('EventRow phone card', () => {
   it('drops the quiet Signal cell on a phone and keeps it on desktop', () => {
     renderRow(makeEvent({ monitored: false }), windowSeries(10, 20))
-    const dash = screen.getByTitle('No open signal, and no monitor (alert rule) covers this event')
+    const dash = screen.getByTitle('No open signal, and no alert rule covers this event')
     // Hidden below md only: the desktop column still reads "quiet".
     expect(dash.closest('td')).toHaveClass('max-md:hidden')
     expect(dash.closest('td')?.className).not.toMatch(/(^|\s)hidden(\s|$)/)

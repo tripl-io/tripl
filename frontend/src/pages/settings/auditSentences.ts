@@ -178,7 +178,7 @@ const ACTION_SENTENCE: Record<string, string> = {
   'scan_config.metrics_replay': 'Replayed metrics for scan',
   'scan_config.event_groups.apply': 'Applied event groups from scan',
   // Accept on an inbox row the plan already had an event for: nothing created.
-  'shadow_event.link': 'Linked a shadow event to an existing event',
+  'shadow_event.link': 'Linked an undocumented event to an existing event',
   'metric_definition.bulk_update': 'Updated metrics in bulk',
   'metric.preview': 'Previewed a SQL metric',
   'metric.fact_preview': 'Previewed a metric filter on fact table',
@@ -284,7 +284,7 @@ export const TARGET_NOUN: Record<string, string> = {
   schema_drift: 'schema drift',
   metric_definition: 'metric',
   fact_table: 'fact table',
-  shadow_event: 'shadow event',
+  shadow_event: 'undocumented event',
   alert_rule: 'alert rule',
   alert_destination: 'alert destination',
   alert_delivery: 'alert delivery',

@@ -445,7 +445,9 @@ def test_an_ordinary_item_still_renders_its_percentage_unchanged() -> None:
     markdown = _render_in(_item(0), ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2)
 
     assert "actual=15403, expected=32048, delta=16645 (51.9%)" in plain
-    assert "delta=16645 \\(51\\.9%\\)" in markdown
+    # ``=`` is escaped since the default MarkdownV2 item template stopped
+    # sending it bare, which Telegram rejects.
+    assert "delta\\=16645 \\(51\\.9%\\)" in markdown
     assert "no baseline" not in plain
 
 

@@ -44,10 +44,10 @@ describe('buildDocumentTitle', () => {
 describe('resolveTitleFromPath: project routes', () => {
   it('labels a project surface and carries its slug', () => {
     expect(resolveTitleFromPath('/p/acme/anomalies')).toEqual({ label: 'Anomalies', slug: 'acme' })
-    expect(resolveTitleFromPath('/p/acme/overview')).toEqual({ label: 'Overview', slug: 'acme' })
+    expect(resolveTitleFromPath('/p/acme/overview')).toEqual({ label: 'Home', slug: 'acme' })
     expect(resolveTitleFromPath('/o/org-1/p/acme/duplicates')).toEqual({ label: 'Duplicates', slug: 'acme' })
     // A bare project address redirects to the project's home.
-    expect(resolveTitleFromPath('/p/acme')).toEqual({ label: 'Overview', slug: 'acme' })
+    expect(resolveTitleFromPath('/p/acme')).toEqual({ label: 'Home', slug: 'acme' })
   })
 
   it('titles the Annotations page by its name, not as a 404', () => {
@@ -73,9 +73,9 @@ describe('resolveTitleFromPath: project routes', () => {
   })
 
   it('keeps redirect-only surfaces on a real label so they never flash not-found', () => {
-    expect(resolveTitleFromPath('/p/acme/settings/alerting')).toMatchObject({ label: 'Alerting' })
+    expect(resolveTitleFromPath('/p/acme/settings/alerting')).toMatchObject({ label: 'Alerts' })
     expect(resolveTitleFromPath('/p/acme/settings/audit')).toMatchObject({ label: 'Audit log' })
-    expect(resolveTitleFromPath('/p/acme/settings/scans')).toMatchObject({ label: 'Scans' })
+    expect(resolveTitleFromPath('/p/acme/settings/scans')).toMatchObject({ label: 'Data' })
     expect(resolveTitleFromPath('/p/acme/settings/event-types/abc123')).toMatchObject({ label: 'Event types' })
     expect(resolveTitleFromPath('/p/acme/fact-tables')).toMatchObject({ label: 'Fact tables' })
     expect(resolveTitleFromPath('/p/acme/monitors')).toMatchObject({ label: 'Alert rules' })
@@ -214,10 +214,10 @@ describe('composeDocumentTitle', () => {
   it('names a project page after the project, never its slug', () => {
     const route = resolveTitleFromPath('/p/demo-0793b8/overview')
     expect(composeDocumentTitle(route, { projectName: 'Demo Project' })).toBe(
-      `Overview${SEP}Demo Project${SEP}tripl`,
+      `Home${SEP}Demo Project${SEP}tripl`,
     )
     // Until the name is known the project is left out, not echoed from the address.
-    expect(composeDocumentTitle(route)).toBe(`Overview${SEP}tripl`)
+    expect(composeDocumentTitle(route)).toBe(`Home${SEP}tripl`)
   })
 
   it('says "Project not found" for a project the shell could not find', () => {
@@ -290,7 +290,7 @@ describe('useDocumentTitle', () => {
     const client = withProjects([])
     client.setQueryData(projectQueryOptions('fresh').queryKey, { slug: 'fresh', name: 'Fresh demo' } as Project)
     renderAt('/p/fresh/overview', client)
-    expect(document.title).toBe(`Overview${SEP}Fresh demo${SEP}tripl`)
+    expect(document.title).toBe(`Home${SEP}Fresh demo${SEP}tripl`)
   })
 
   it('leads with the entity a detail page has named', () => {

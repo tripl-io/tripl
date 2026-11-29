@@ -762,10 +762,10 @@ describe('MonitoringDetailPage back affordance', () => {
     })
   }
 
-  it('names Observe and the scope in the eyebrow of a project-total drilldown', async () => {
+  it('names Checks and the scope in the eyebrow of a project-total drilldown', async () => {
     // navigation.ts assigns /monitoring/project-total/ (and /monitoring/
-    // event-type/) to Anomalies, under Observe. The eyebrow names the nav group
-    // and the scope, as on every Observe page, in place of the separate back
+    // event-type/) to Anomalies, under More › Checks. The eyebrow names the nav
+    // group and the scope, as on every Checks page, in place of the separate back
     // button that sat above the header; it must never point the
     // reader at Events, where they had not been.
     installProjectTotalOnlyFetch()
@@ -774,7 +774,7 @@ describe('MonitoringDetailPage back affordance', () => {
     // Titled for what it shows; the eyebrow still names the scope.
     await screen.findByRole('heading', { level: 1, name: 'Total volume' })
     expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent(
-      'Observe · Project total',
+      'Checks · Project total',
     )
     expect(screen.queryByRole('button', { name: /back to/i })).toBeNull()
   })
@@ -1349,11 +1349,11 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     const { container } = renderEventDetail()
     const heading = await screen.findByRole('heading', { level: 1, name: 'checkout_completed' })
 
-    // The top bar already carries "Plan › Events › <name>"; the in-page trail
+    // The top bar already carries "Events › <name>"; the in-page trail
     // under it repeated that 120px lower.
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
     // The eyebrow names the nav group and the collection instead.
-    expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent('Plan · Event')
+    expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent('Events · Event')
     // A display name, set in the page title's sans, not mono.
     expect(heading).not.toHaveClass('mono')
     // The KPI strip sits in the header's stats slot.

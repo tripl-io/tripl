@@ -6,6 +6,7 @@ import InvitePage, { type InviteSignedInAccount } from './InvitePage'
 import { AUTH_QUERY_KEY } from '@/components/auth-context'
 import { authStatusKey } from '@/lib/queryKeys'
 import { at } from '@/test/at'
+import { INVITED_FACTS, WHAT_TRIPL_IS } from '@/lib/firstContact'
 
 
 function jsonResponse(data: unknown, status = 200) {
@@ -48,6 +49,95 @@ afterEach(() => {
 })
 
 describe('InvitePage', () => {
+  it('names the inviter and the organization and says what tripl is', async () => {
+    // The invitee did not choose tripl: before any form they read who sent the
+    // link, where to, what the tool does and that there is nothing to set up.
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = urlOf(input)
+      if (url.includes(`/auth/invitations/${TOKEN}`)) {
+        return Promise.resolve(
+          jsonResponse({
+            email: 'invitee@example.com',
+            role: 'member',
+            expires_at: '2026-08-01T00:00:00Z',
+            inviter_name: 'Ann Lee',
+            organization_name: 'Acme',
+          }),
+        )
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderInvitePage()
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Join Acme on tripl' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Ann Lee')).toBeInTheDocument()
+    expect(screen.getByText(/invited you to/).textContent).toBe('Ann Lee invited you to Acme.')
+    expect(
+      screen.getByText(`${WHAT_TRIPL_IS} There is nothing for you to set up.`),
+    ).toBeInTheDocument()
+    // The three facts about the invitee themselves.
+    for (const fact of INVITED_FACTS) {
+      expect(screen.getByText(fact.title)).toBeInTheDocument()
+      expect(screen.getByText(fact.body)).toBeInTheDocument()
+    }
+  })
+
+  it('gives an invited admin only what tripl is, not the member facts', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = urlOf(input)
+      if (url.includes(`/auth/invitations/${TOKEN}`)) {
+        return Promise.resolve(
+          jsonResponse({
+            email: 'invitee@example.com',
+            role: 'admin',
+            expires_at: '2026-08-01T00:00:00Z',
+            inviter_name: 'Ann Lee',
+            organization_name: 'Acme',
+          }),
+        )
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderInvitePage()
+
+    expect(await screen.findByText(WHAT_TRIPL_IS)).toBeInTheDocument()
+    expect(screen.queryByText(/nothing for you to set up/)).not.toBeInTheDocument()
+    for (const fact of INVITED_FACTS) {
+      expect(screen.queryByText(fact.title)).not.toBeInTheDocument()
+    }
+  })
+
+  it('says "You were invited" when the inviter can no longer be named', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = urlOf(input)
+      if (url.includes(`/auth/invitations/${TOKEN}`)) {
+        return Promise.resolve(
+          jsonResponse({
+            email: 'invitee@example.com',
+            role: 'member',
+            expires_at: '2026-08-01T00:00:00Z',
+            inviter_name: null,
+            organization_name: 'Acme',
+          }),
+        )
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderInvitePage()
+
+    expect(
+      await screen.findByText(
+        (_content, element) =>
+          element?.tagName === 'P' && element.textContent === 'You were invited to Acme.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows who the invitation is for and the role it grants', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       const url = urlOf(input)

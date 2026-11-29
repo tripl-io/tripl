@@ -20,6 +20,31 @@ definition on hover and opens its entry on the in-app Concepts page.
 
 ---
 
+## Start with six words
+
+Someone told "from now on you use tripl", or who first meets it as a Slack or
+Telegram message, can start with these six.
+
+- **Source** — the warehouse your app's events already land in, connected
+  once. tripl reads it on a schedule and never writes to it.
+- **Event** — one thing that happens in your product, under the exact name your
+  app sends: `checkout_completed`, `screen_view`. Everything else in tripl is
+  about events.
+- **Field** — a piece of data an event carries, such as `price` or
+  `screen_name`.
+- **Tracking plan** — the written list of the events you expect and the fields
+  each one carries. tripl checks it against what really arrives: **undocumented
+  events** arrive without being in it, **missing events** are in it but stopped
+  arriving.
+- **Incident** — a problem tripl found, such as a spike, a drop or a schema
+  drift, that an alert rule sent to your team. It waits in the Inbox until
+  somebody acts on it.
+- **Alert** — the message about an incident that reaches Slack, Telegram, email
+  or another destination. An [alert rule](#alert-rule) decides which problems
+  send one, and where.
+
+---
+
 ## The big picture
 
 There are three things tripl helps you do, and they build on each other:
@@ -65,7 +90,7 @@ past their sunset date or whose replacement stays silent.
 ### Event type
 
 An **event type** groups related events and defines their shared fields,
-ownership and naming — a way to keep a catalog of hundreds of events
+ownership and naming — a way to keep a tracking plan of hundreds of events
 organized. For example, a `Commerce` event type might contain `cart_opened`,
 `checkout_started`, and `checkout_completed`.
 
@@ -79,7 +104,7 @@ carrying **personal or sensitive data** so everyone knows to handle it carefully
 
 A **meta field** is a documentation attribute every event can carry, whatever
 its type — the owning team, a Jira ticket, a review date. You define it once at
-the project level (**Plan › Meta fields**) and fill it in per event; the fields
+the project level (**More › Plan › Meta fields**) and fill it in per event; the fields
 an event sends in its payload are defined on its event type instead.
 
 ### Property
@@ -104,7 +129,7 @@ A **relation** declares a join between event types: a field on one holds the
 same value as a field on another (for example `purchase.user_id →
 signup.user_id`), so drift and coverage can follow the join. Relations are
 created, edited in place (**Edit** on a relation's row) and deleted from
-**Plan › Relations**.
+**More › Plan › Relations**.
 
 ### Metric
 
@@ -232,7 +257,7 @@ A catalog-only scan has no schedule, so it contributes none of this history.
 
 ## Watching the data
 
-### Monitor & signal
+### Signal {#monitor--signal}
 
 tripl itself learns what "normal" looks like for every event — including the
 fact that traffic is higher at lunchtime than at 3am, and higher on weekdays
@@ -242,12 +267,11 @@ unexpected **drop**, or a change in **shape**. This detection is automatic once
 a monitoring scan is collecting metrics; nothing else has to be set up, and
 Detection settings only tune its sensitivity.
 
-A **monitor** is an [alert rule](#alert-rule) attached to a scope, together
-with its live state — firing, warning, or healthy (a monitor can also be
-muted, which is an independent flag). The **Observe → Alerting → Rules**
-tab lists them. A monitor doesn't detect anything itself: it decides which
-signals matter and where they go. "Monitor" and "rule" name the same object,
-and they share one screen.
+Every [alert rule](#alert-rule) attached to a scope carries a live state —
+firing, warning, or healthy (it can also be muted, which is an independent
+flag). The **Alerts → Rules** tab lists them. An alert rule doesn't
+detect anything itself: it decides which signals matter and where they go. The
+API and older links call the same object a *monitor*.
 
 Detection watches three levels: the **whole project**, an **event type**, or a
 single **event** — and each active **metric** is watched the same way, as its
@@ -258,7 +282,7 @@ own scope. The per-event volume drilldown — chart, forecast, heatmap — is th
 
 **Annotations** are markers on monitoring charts — a deploy, a release, a note —
 and **expected windows**: a campaign or a sale during which a spike or a drop is
-expected rather than news. **Observe › Annotations** lists every one in the
+expected rather than news. **More › Checks › Annotations** lists every one in the
 project, newest first.
 
 ### Schema drift
@@ -266,7 +290,7 @@ project, newest first.
 **Schema drift** is when the *structure* of your data changes, not just the
 volume: a field shows up that you never documented, one you relied on stops
 appearing, or a field starts carrying values it never used to. tripl watches for
-this and surfaces it alongside the catalog.
+this and surfaces it alongside the tracking plan.
 
 ### Property value drift
 
@@ -291,9 +315,10 @@ a documented `10` and `True` a documented `true`.
 **Reconciliation** is the plan-versus-reality report. It answers two questions
 at once:
 
-- **Dead events** — documented in the plan, but no longer arriving in the data.
-- **Shadow events** (undocumented) — arriving in the data, but missing from the
-  plan.
+- **Missing events** — documented in the plan, but no longer arriving in the
+  data. The API calls them dead events.
+- **Undocumented events** — arriving in the data, but not in the plan. The API
+  calls them shadow events.
 
 It's the fastest way to find the gaps between what you think you track and what
 you actually track.
@@ -358,9 +383,8 @@ only drops, or both), by how big the change is, and it can stay quiet for a
 over. It also defines the **message template** — what the notification actually
 says.
 
-An alert rule and a [monitor](#monitor--signal) are two views of the same
-thing: the rule is the configuration, and the monitor is that rule as you see
-it live on the Rules tab, together with its current state. Detection and
+The Rules tab shows each alert rule with its current state beside its
+configuration (the API calls that live view a *monitor*). Detection and
 rules work in sequence: tripl's automatic detection decides *whether* something
 looks wrong (it raises signals), while an **alert rule** decides *whether a
 signal is worth telling you about* and *where to send it* — it routes signals
@@ -415,7 +439,7 @@ admin. The full table is in the admin guide's
 
 ### Duplicates
 
-**Duplicates** (**Govern › Duplicates**) are events that look like the same
+**Duplicates** (**More › Checks › Duplicates**) are events that look like the same
 thing under different names. Keep one and retire the others with it as their
 successor. See [Duplicates & naming](./duplicates-and-naming.md).
 
@@ -432,6 +456,23 @@ the details.
 
 The **audit log** records every meaningful change in a project — who did it, what
 they changed, and when — so you can always answer "how did this get like this?".
+
+---
+
+## Word in the app, name in the API
+
+The app uses one word for each thing. The API, the CLI, MCP and saved links keep
+the older names, so a script, an agent or a bookmark keeps working:
+
+| In the app | In the API, CLI and addresses |
+| --- | --- |
+| Source | data source (`data_source_id`) |
+| Tracking plan | plan (`main` and plan branches) |
+| Undocumented events | shadow events (`/reconciliation/shadow-events`) |
+| Missing events | dead events (`/reconciliation/dead-events`) |
+| Alert rule | rule, monitor (`?section=monitors`, `/monitors/<id>`) |
+| Property | variable (`/variables`) |
+| Alert | delivery |
 
 ---
 

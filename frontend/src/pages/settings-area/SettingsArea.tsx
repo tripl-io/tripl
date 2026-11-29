@@ -16,7 +16,7 @@ import { SETTINGS_STORAGE_KEY, sectionLabel, sectionRefusedOnPublicDemo } from '
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { LEAVE_CONFIRMED } from '@/components/settings/unsaved-changes'
 import type { Project } from '@/types'
-import { activeOrgRole, isOwner as isOwnerRole, isPlatformAdmin } from '@/lib/permissions'
+import { activeOrgRole, isPlatformAdmin, useIsOwner } from '@/lib/permissions'
 import { LAST_PROJECT_SLUG_KEY, orgStorageKey } from '@/lib/activeOrg'
 import { ORG_SECTION_PATHS, orgSectionForPath } from './org-settings/orgSettingsModel'
 import { ORG_TRACKERS_PATH } from './org-settings/orgTrackersModel'
@@ -114,7 +114,10 @@ function StateHeader({ section }: { section: string }) {
  */
 export default function SettingsArea({ section }: { section: string }) {
   const auth = useAuth()
-  const isOwner = isOwnerRole(auth.user?.role)
+  // The role in the organization on screen, read from the memberships:
+  // `user.role` is the default organization's wherever ActiveOrgProvider
+  // has not rewritten it.
+  const isOwner = useIsOwner()
   // Single sign-on is an OWNER's alone (F20), not an admin's.
   const isOrgOwner = activeOrgRole(auth.user) === 'owner'
   const platformAdmin = isPlatformAdmin(auth.user)

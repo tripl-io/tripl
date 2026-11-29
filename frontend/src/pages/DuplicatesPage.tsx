@@ -246,12 +246,12 @@ export default function DuplicatesPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Govern"
+        eyebrow="Checks"
         title="Duplicates"
         description="Events that look like the same thing under different names. Keep one, and retire the others with it as their successor."
         actions={
           slug ? (
-            // The sibling Govern view, drawn as Coverage draws its link there.
+            // The sibling Checks view, drawn as Coverage draws its link there.
             <Button asChild variant="outline" size="sm">
               <Link to={projectPath(currentOrgSlug(), slug, '/reconciliation')} className="no-underline">
                 <ArrowRight aria-hidden="true" />

@@ -532,7 +532,7 @@ export const CHAPTER_BLURBS: Record<ChapterId, string> = {
   'edit-event': 'Open a planned event, set a documented field value, save it.',
   variables: 'Compare observed values against the documented list and review a drift.',
   branches: 'Open the seeded feature branch, read its diff, leave a comment.',
-  reconcile: 'Accept a shadow event and resolve a schema drift.',
+  reconcile: 'Accept an undocumented event and resolve a schema drift.',
   alerting: 'Create a rule on the local demo sink and simulate a firing.',
   explore: 'Coverage, the anomaly drilldown, and search — the rest of the map.',
 }
@@ -584,7 +584,7 @@ export function buildChapterSteps(
           instruction: 'Run a scan to pull fresh volume from the demo warehouse.',
           cue: 'Click Run now.',
           to: scans,
-          ctaLabel: 'Open Scans',
+          ctaLabel: 'Open Data',
           // Read only by the scan header (ScanConfigDetailView), where Run now is
           // right-aligned and the header's own causal note runs 620px out to its
           // left. `align: 'end'` opened the card back across that note and cut it
@@ -634,7 +634,7 @@ export function buildChapterSteps(
         {
           id: 'edit-event/open-editor',
           title: 'Open an event',
-          instruction: `Open ${SCENARIO_SEEDED.editedEventName} in the events catalog to edit it.`,
+          instruction: `Open ${SCENARIO_SEEDED.editedEventName} in the tracking plan to edit it.`,
           cue: `Click the pencil next to ${SCENARIO_SEEDED.editedEventName}.`,
           to: `${base}/events`,
           ctaLabel: 'Open Events',
@@ -678,7 +678,7 @@ export function buildChapterSteps(
           id: 'variables/open-variables',
           title: 'Open Properties',
           instruction: 'Open the Properties settings — the templating layer behind field values.',
-          cue: 'Click Properties in the sidebar.',
+          cue: 'Click Properties in the sidebar, under More.',
           to: `${base}/variables`,
           ctaLabel: 'Open Properties',
         },
@@ -711,7 +711,7 @@ export function buildChapterSteps(
           id: 'branches/open-branches',
           title: 'Open Branches',
           instruction: 'Open plan branches — version control for the tracking plan.',
-          cue: 'Click Plan branches in the sidebar.',
+          cue: 'Click Plan branches in the sidebar, under More.',
           to: `${base}/branches`,
           ctaLabel: 'Open Branches',
         },
@@ -751,15 +751,15 @@ export function buildChapterSteps(
           id: 'reconcile/open-reconciliation',
           title: 'Open Reconciliation',
           instruction: 'Open Reconciliation — what the warehouse sees vs what the plan says.',
-          cue: 'Click Reconciliation in the sidebar.',
+          cue: 'Click Reconciliation in the sidebar, under More.',
           to: `${base}/reconciliation`,
           ctaLabel: 'Open Reconciliation',
         },
         {
           id: 'reconcile/accept-shadow',
-          title: 'Accept a shadow event',
+          title: 'Accept an undocumented event',
           instruction: `Accept ${SCENARIO_SEEDED.shadowCandidateName} — warehouse traffic with no planned event.`,
-          cue: `Click Accept on the ${SCENARIO_SEEDED.shadowCandidateName} row in the Shadow events inbox.`,
+          cue: `Click Accept on the ${SCENARIO_SEEDED.shadowCandidateName} row under Undocumented events.`,
           to: `${base}/reconciliation`,
           ctaLabel: 'Open Reconciliation',
           coach: { side: 'bottom', align: 'end', emphasis: 'ring' },
@@ -778,11 +778,11 @@ export function buildChapterSteps(
       return [
         {
           id: 'alerting/open-alerting',
-          title: 'Open Alerting',
-          instruction: 'Open alerting — destinations, rules and the local demo sink.',
-          cue: 'Click Alerting in the sidebar.',
+          title: 'Open Alerts',
+          instruction: 'Open Alerts — destinations, rules and the local demo sink.',
+          cue: 'Click Alerts in the sidebar.',
           to: `${base}/alerting`,
-          ctaLabel: 'Open Alerting',
+          ctaLabel: 'Open Alerts',
         },
         {
           id: 'alerting/create-rule',
@@ -810,7 +810,7 @@ export function buildChapterSteps(
           id: 'explore/visit-coverage',
           title: 'Check coverage',
           instruction: 'Open Coverage — which platforms and event types actually report.',
-          cue: 'Click Coverage in the sidebar.',
+          cue: 'Click Coverage in the sidebar, under More.',
           to: `${base}/coverage`,
           ctaLabel: 'Open Coverage',
         },
@@ -831,7 +831,7 @@ export function buildChapterSteps(
             'Press Ctrl K (or ⌘K) and try "purchase funnel" or "money back" — search matches meaning, not just names.',
           cue: 'Press Ctrl K (⌘K on a Mac), or click Search in the sidebar.',
           to: `${base}/overview`,
-          ctaLabel: 'Open Overview',
+          ctaLabel: 'Open Home',
         },
       ]
   }

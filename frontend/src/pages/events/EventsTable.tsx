@@ -534,7 +534,7 @@ export function EventsTable({
                           type="button"
                           onClick={() => onSortOrderChange?.(leastHealthyFirst ? 'catalog' : 'health')}
                           className={SORT_HEAD_BUTTON_CLASS}
-                          aria-label={leastHealthyFirst ? 'Health, least healthy first. Sort by catalog order' : 'Health. Sort least healthy first'}
+                          aria-label={leastHealthyFirst ? 'Health, least healthy first. Sort by plan order' : 'Health. Sort least healthy first'}
                         >
                           {leastHealthyFirst && <ArrowUp className="size-3" aria-hidden="true" />}
                           Health
@@ -558,7 +558,7 @@ export function EventsTable({
                         type="button"
                         onClick={() => onSortOrderChange?.(busiestFirst ? 'catalog' : 'volume')}
                         className={SORT_HEAD_BUTTON_CLASS}
-                        aria-label={busiestFirst ? `${ROW_METRICS_LABEL}, busiest first. Sort by catalog order` : `${ROW_METRICS_LABEL}. Sort busiest first`}
+                        aria-label={busiestFirst ? `${ROW_METRICS_LABEL}, busiest first. Sort by plan order` : `${ROW_METRICS_LABEL}. Sort busiest first`}
                       >
                         {busiestFirst && <ArrowDown className="size-3" aria-hidden="true" />}
                         <span className="normal-case">{ROW_METRICS_LABEL}</span>

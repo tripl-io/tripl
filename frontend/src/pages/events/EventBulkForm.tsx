@@ -82,7 +82,7 @@ const STATUS_LABEL: Record<BulkRow['status'], string> = {
   incomplete: 'missing values',
   invalid: 'invalid value',
   duplicate: 'repeated above',
-  exists: 'already in the catalog',
+  exists: 'already in the tracking plan',
 }
 
 const STATUS_COLOR: Record<BulkRow['status'], string> = {
@@ -397,7 +397,7 @@ export default function EventBulkForm() {
       <div>
         <PageHeader
           className="mb-[18px]"
-          eyebrow="Plan · Event"
+          eyebrow="Events · Event"
           title="Add many events"
           back={<EventsBackButton onClick={goBack} />}
         />
@@ -539,9 +539,9 @@ export default function EventBulkForm() {
                 title={`${ready.length} of ${rows.length} lines will be created`}
                 subtitle={
                   checking
-                    ? 'Checking the names against the catalog…'
+                    ? 'Checking the names against the tracking plan…'
                     : uncheckedCount > 0
-                      ? `${countOf(uncheckedCount, 'name', 'names')} could not be checked against the catalog; the server checks ${pluralize(uncheckedCount, 'it', 'them')} on submit.`
+                      ? `${countOf(uncheckedCount, 'name', 'names')} could not be checked against the tracking plan; the server checks ${pluralize(uncheckedCount, 'it', 'them')} on submit.`
                       : undefined
                 }
               >

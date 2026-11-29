@@ -42,7 +42,7 @@ import { type ScanFormMode, scanModeOf } from './scanMode'
 const FORM_NOTE: Record<ScanFormMode, string | null> = {
   monitoring:
     'Metric points are recorded on the schedule, not by Run now. Signals appear on Anomalies;'
-    + ' alerts go out from Alerting.',
+    + ' alerts go out from Alerts.',
   catalog: null,
 }
 

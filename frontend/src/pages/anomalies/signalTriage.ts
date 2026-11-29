@@ -86,7 +86,7 @@ export function clearVerdictLabel(signal: MonitoringSignal): string {
 export const CLEAR_AND_REOPEN_CONFIRM = {
   title: 'Clear the verdict and reopen the incident?',
   message:
-    'This signal belongs to an incident its verdict updated. Clearing the verdict reopens the incident in Alerting.',
+    'This signal belongs to an incident its verdict updated. Clearing the verdict reopens the incident in Alerts.',
   confirmLabel: 'Clear and reopen',
   variant: 'danger',
 } as const

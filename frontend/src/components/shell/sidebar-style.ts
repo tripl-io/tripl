@@ -23,7 +23,7 @@ export function navIconColor(active: boolean): string {
  * sidebar was a 1.02:1 change in light theme, i.e. no feedback.
  */
 // 28px rows (`min-h-7 py-1`), not 30: with a real project's event types the
-// last Observe/Govern rows sat under the fold at 1440×900 (#238).
+// last rows sat under the fold at 1440×900 (#238).
 export const NAV_LINK_CLASS =
   'relative flex min-h-7 items-center gap-2 rounded-control px-2 py-1 font-medium no-underline transition-colors hover:bg-sidebar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
 export const ACTIVE_MARKER_CLASS =

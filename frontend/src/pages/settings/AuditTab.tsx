@@ -345,7 +345,7 @@ export function AuditLog({ source }: { source: AuditSource }) {
           The project scope gets the shared page header: a real
           h1, no inline icon. */}
       {!workspace && (
-        <PageHeader eyebrow="Govern" title="Audit log" description={summaryLine} />
+        <PageHeader eyebrow="Admin" title="Audit log" description={summaryLine} />
       )}
       <details className="text-body-sm">
         <summary className="w-fit cursor-pointer text-caption font-medium text-fg-secondary">

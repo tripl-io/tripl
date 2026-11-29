@@ -150,16 +150,20 @@ export function CollapsedSidebar({
         </RailTip>
         <div className="mt-1 flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-y-auto">
           {navGroups.map((group) => (
-            <div key={group.label} className="flex flex-col items-center gap-0.5">
+            <div key={group.id} className="flex flex-col items-center gap-0.5">
               {/* The group's initial, not a bare hairline: three 20px rules
-                  were all that told Plan from Observe from Govern (#238). */}
-              <div
-                aria-hidden="true"
-                title={group.label}
-                className="micro-label mt-1.5 mb-0.5 text-fg-tertiary"
-              >
-                {group.label.charAt(0)}
-              </div>
+                  were all that told one group from the next (#238). The rail
+                  has no room to fold More, so its groups follow the main
+                  pages, each under its initial; the main pages have none. */}
+              {group.label && (
+                <div
+                  aria-hidden="true"
+                  title={group.more ? `More › ${group.label}` : group.label}
+                  className="micro-label mt-1.5 mb-0.5 text-fg-tertiary"
+                >
+                  {group.label.charAt(0)}
+                </div>
+              )}
               {group.items.map((item) => (
                 <RailLink
                   key={item.id}

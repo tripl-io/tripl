@@ -26,7 +26,7 @@ vi.mock('@/api/sourceFreshness', () => ({
   sourceFreshnessApi: { list: vi.fn() },
 }))
 // The project's sources decide the monitoring-off state's way forward: with
-// one, "Go to Scans"; with none, connecting one (AnomaliesPage.empty.test.tsx).
+// one, "Go to Data"; with none, connecting one (AnomaliesPage.empty.test.tsx).
 vi.mock('@/api/dataSources', () => ({
   dataSourcesApi: { list: vi.fn() },
 }))
@@ -940,12 +940,12 @@ describe('AnomaliesPage — filter chips', () => {
 // Anomalies sat beside Metrics and Coverage under the kit's own page
 // head (22px title, 12px description) while its siblings used PageHeader.
 describe('AnomaliesPage — the shared page header', () => {
-  it('renders the same title element as its Observe siblings', async () => {
+  it('renders the same title element as its Checks siblings', async () => {
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([])
     renderAnomalies()
     const heading = await screen.findByRole('heading', { level: 1, name: 'Anomalies' })
 
-    const { container } = render(<PageHeader eyebrow="Observe" title="Metrics" />)
+    const { container } = render(<PageHeader eyebrow="Checks" title="Metrics" />)
     const reference = container.querySelector('h1')
     expect(reference).not.toBeNull()
     expect(heading.className).toBe(reference?.className)
@@ -973,9 +973,9 @@ describe('AnomaliesPage — page states', () => {
 
     expect(await screen.findByRole('heading', { name: 'Monitoring isn’t running yet' }))
       .toBeInTheDocument()
-    // "Go to Scans": the button opens the page a scan is run from, and
+    // "Go to Data": the button opens the page a scan is run from, and
     // "Run a scan" promised a run it could not start.
-    expect(await screen.findByRole('link', { name: 'Go to Scans' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(await screen.findByRole('link', { name: 'Go to Data' })).toHaveAttribute('href', '/p/demo/scans')
     expect(screen.queryByRole('link', { name: 'Run a scan' })).not.toBeInTheDocument()
     // Once, in the header: with nothing collected there is nothing to tune, so
     // the empty state does not offer it a second time.
@@ -999,14 +999,14 @@ describe('AnomaliesPage — page states', () => {
     expect(screen.queryByText('Open signals')).not.toBeInTheDocument()
   })
 
-  it('points at Alerting as the place where triage happens', async () => {
+  it('points at Alerts as the place where triage happens', async () => {
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([makeSignal({ scope_name: 'A' })])
 
     renderAnomalies()
 
     await screen.findByRole('link', { name: 'Spike on Metric · A' })
     expect(screen.getByText(/Signals are what detection found/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Alerting' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Alerts' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )

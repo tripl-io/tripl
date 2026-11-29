@@ -1441,3 +1441,76 @@ describe('AlertingInbox — owners (F07, #260)', () => {
     expect(screen.queryByText(/^(?:Event type )?Owners?:/)).toBeNull()
   })
 })
+
+describe('AlertingInbox — the reader who came from a message', () => {
+  it('says under each action what it does, not only in a tooltip', () => {
+    renderInbox({ inbox: makeInbox({ items: [makeGroup({ status: 'acknowledged' })] }) })
+
+    const captions: ReadonlyArray<[RegExp, string]> = [
+      [/^Acknowledge /, "I'm on it"],
+      [/^Resolve /, 'Filed as handled'],
+      [/^Mute /, "Don't notify for a set time"],
+      [/^Reopen /, 'Back to open'],
+      [/as a false positive$/, 'Wrong alert: detection gets stricter for good'],
+    ]
+    for (const [name, caption] of captions) {
+      const button = screen.getByRole('button', { name })
+      // Visible text beside the button, and the button's description.
+      expect(screen.getByText(caption)).toBeVisible()
+      expect(button).toHaveAccessibleDescription(caption)
+    }
+    // Resolve no longer explains itself as "a different bucket in the filter".
+    expect(screen.getByRole('button', { name: /^Resolve / })).not.toHaveAttribute(
+      'title',
+      expect.stringMatching(/bucket/),
+    )
+  })
+
+  it('captions the Unmute slot on a muted incident', () => {
+    renderInbox({ inbox: makeInbox({ items: [makeGroup({ status: 'muted', muted: true })] }) })
+
+    expect(screen.getByRole('button', { name: /^Unmute / })).toHaveAccessibleDescription('Notify again now')
+  })
+
+  it('maps the words above the incident a message linked to, and only that one', () => {
+    renderInbox({
+      inbox: makeInbox({
+        items: [makeGroup(), makeGroup({ correlation_group_id: 'grp-2', scope_ref: 'scope-b' })],
+        total: 2,
+      }),
+      focusIncidentId: 'grp-2',
+    })
+
+    const lines = screen.getAllByTestId('incident-from-message')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toHaveTextContent(
+      'Messages call this an alert; here it is an incident. Check what changed, then say below what it was.',
+    )
+    // Directly above the linked card.
+    expect(lines[0]!.nextElementSibling).toHaveAttribute('id', 'incident-grp-2')
+  })
+
+  it('shows no such line without a link from a message', () => {
+    renderInbox()
+
+    expect(screen.queryByTestId('incident-from-message')).toBeNull()
+  })
+
+  it('names who can act to a viewer', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      const body = url.includes('/users')
+        ? [{ id: 'u-o', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' }]
+        : url.includes('/projects/demo/members')
+          ? [{ user_id: 'u-e', name: 'Ed', email: 'ed@example.com', role: 'editor', added_at: '2026-01-01T00:00:00Z' }]
+          : null
+      if (body === null) throw new Error(`Unhandled fetch: ${url}`)
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    renderInbox({}, 'viewer')
+
+    expect(await screen.findByText(/Owners: Olga\. Editors: Ed\./)).toHaveTextContent(
+      /you have the viewer role in this project/,
+    )
+  })
+})

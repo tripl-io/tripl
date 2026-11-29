@@ -126,7 +126,7 @@ describe('ProjectsPage — deleting a project', () => {
     renderPage()
 
     const dialog = await openDeleteDialog()
-    expect(dialog).toHaveTextContent(/scans, metrics, monitors, alert rules/)
+    expect(dialog).toHaveTextContent(/scans, metrics, alert rules and the whole history/)
     expect(dialog).toHaveTextContent(/cannot be undone/i)
 
     const confirm = within(dialog).getByRole('button', { name: /delete project/i })

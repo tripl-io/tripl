@@ -123,7 +123,7 @@ def _recurring_table(drift_fields: Collection[str]) -> list[str]:
     for name, every, offset, hour, hours in calendar._UNPLANNED_SCHEDULE:
         lines.append(
             f"| `{name}`, a name no plan documents | every {every} days (day ≡ {offset}), "
-            f"{_clock(hour)}, {_hours(hours)} | a shadow event candidate |"
+            f"{_clock(hour)}, {_hours(hours)} | an undocumented event candidate |"
         )
     return lines
 

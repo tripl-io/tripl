@@ -8,6 +8,7 @@ import { scansApi } from '@/api/scans'
 import { ActiveProjectContext } from '@/components/active-project-context'
 import { AuthContext } from '@/components/auth-context'
 import { MAIN_CONTENT_ID, SIDEBAR_ID } from '@/components/landmarks'
+import { useSidebarReveal } from '@/components/shell/nav-reveal'
 import { QUICK_START_URL } from '@/lib/docsSite'
 import { authStatusKey } from '@/lib/queryKeys'
 import type { MetricDefinitionDetailResponse, Project, ScanJob } from '@/types'
@@ -271,6 +272,28 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
     expect(tag()).toHaveTextContent('Click here')
   })
 
+  it('unfolds the sidebar\'s More to ring a page folded inside it', () => {
+    stubRects(() => ({ top: 200, left: 16, width: 200, height: 32 }))
+    // A folded More renders none of its rows: the link exists only once the
+    // guide has said where it points, as AppSidebar's More does.
+    function FoldedSidebar() {
+      const pointedAt = useSidebarReveal()
+      return (
+        <nav id={SIDEBAR_ID}>
+          <a href={EVENTS_ROUTE}>Events</a>
+          {pointedAt === SCANS_ROUTE && <a href={SCANS_ROUTE}>Data</a>}
+        </nav>
+      )
+    }
+    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE, { shell: <FoldedSidebar /> })
+
+    advance(GUIDE_DELAY_MS)
+    advance(FRAME_MS)
+
+    expect(screen.getByRole('link', { name: 'Data' })).toBeInTheDocument()
+    expect(ring()).not.toBeNull()
+  })
+
   it('scrolls the sidebar to an item below its fold', () => {
     // A long sidebar scrolls, and Scans sat below its fold, ringed where
     // nobody could see it.
@@ -300,7 +323,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
     advance(MISSING_TARGET_DELAY_MS * 2)
 
     const note = screen.getByRole('note', { name: 'Demo hint' })
-    // "Click Properties in the sidebar" already is the way there.
+    // "Click Properties in the sidebar, under More" already is the way there.
     expect(within(note).getByText(cueOf(OPEN_VARIABLES))).toBeInTheDocument()
     expect(takeMeThere()).toHaveAttribute('href', `/p/${SLUG}/variables`)
     // A visit step has no control to go missing.

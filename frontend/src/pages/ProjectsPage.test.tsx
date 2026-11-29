@@ -1234,8 +1234,10 @@ describe('ProjectsPage', () => {
     renderProjectsPage('member')
 
     expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: /Generate demo project/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /New project/i })).toBeInTheDocument()
+    // A member reads who to ask first; the demo and a project of their own
+    // are still offered, as the two links under that note.
+    expect(await screen.findByRole('button', { name: /Try a demo project/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Start a project of your own/i })).toBeInTheDocument()
   })
 
   it('returns the stat band and header CTAs once the first project exists', async () => {

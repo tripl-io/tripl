@@ -97,7 +97,8 @@ export interface paths {
          *
          *     Unauthenticated by necessity — the whole point is that this person cannot
          *     sign in yet. It discloses nothing the token holder does not already have:
-         *     the address it was issued to, the organization role it grants, and when it lapses. It
+         *     the address it was issued to, the organization role it grants, when it lapses,
+         *     and who sent it to which organization (the invitation email says both). It
          *     does not reveal whether the instance has other users, or who they are.
          *
          *     Shares the cheap /status bucket rather than the redeem bucket: previewing
@@ -12817,7 +12818,8 @@ export interface components {
          * InvitationPreview
          * @description What the redeem screen may show before an account exists.
          *
-         *     Reveals only what the person holding the link already has, so it stays
+         *     Reveals only what the person holding the link already has (the invitation
+         *     email names the inviter and the organization too), so it stays
          *     unauthenticated. Notably it does NOT confirm whether the instance has other
          *     users or what they are.
          */
@@ -12829,6 +12831,10 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+            /** Inviter Name */
+            inviter_name?: string | null;
+            /** Organization Name */
+            organization_name?: string | null;
             role: components["schemas"]["OrganizationRole"];
         };
         /**

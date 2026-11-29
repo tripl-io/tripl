@@ -663,9 +663,7 @@ def test_a_catalog_metric_takes_its_place_in_the_top_anomalies(
 
     top_lines = _top_anomaly_lines(message)
     assert len(top_lines) == 5
-    assert top_lines[0] == (
-        "- catalog metric:Signup conversion drop actual=1.0 expected=10.0 z=-12.0"
-    )
+    assert top_lines[0] == ("- catalog metric:Signup conversion drop actual=1.0 expected=10.0")
     # The weakest scan row is the one it displaced, not a sixth line.
     assert "checkout:completed-4" not in message
     # The two ways a widened query still ships an unreadable line.
@@ -698,7 +696,7 @@ def test_a_scan_backed_anomaly_still_reads_exactly_as_it_did(
 
     assert "- Metric anomalies: 1" in message
     assert _top_anomaly_lines(message) == [
-        "- Checkout scan event:checkout:completed spike actual=200.0 expected=20.0 z=5.0"
+        "- Checkout scan event:checkout:completed spike actual=200.0 expected=20.0"
     ]
 
 

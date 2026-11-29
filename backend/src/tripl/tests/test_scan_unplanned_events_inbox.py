@@ -44,7 +44,7 @@ from tripl.tests.test_metrics_tasks import _create_scan_config
 from tripl.tests.test_scan_dry_run import _FakeAdapter, _run, _seed
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 
-INBOX_WARNING = "This scan sends unplanned events to the reconciliation inbox"
+INBOX_WARNING = "This scan sends undocumented events to the reconciliation inbox"
 
 
 @pytest.fixture
@@ -632,7 +632,7 @@ def test_the_dry_run_warns_when_its_new_events_would_go_to_the_inbox(
         assert warned == []
     else:
         assert warned == [
-            f"{INBOX_WARNING}: the 1 new event(s) below would not be added to the catalog. "
+            f"{INBOX_WARNING}: the 1 new event(s) below would not be added to the tracking plan. "
             "They appear under Reconciliation once metrics are collected."
         ]
 

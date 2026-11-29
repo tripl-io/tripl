@@ -29,7 +29,7 @@ function NewScanRoute({ slug }: { slug: string }) {
 }
 
 /**
- * Govern › Scans, as a top-level project surface at `/p/:slug/scans`.
+ * Data (the scans), as a top-level project surface at `/p/:slug/scans`.
  *
  * Scans are an operational surface — you run them, watch them, and read what
  * they changed — not project configuration, so they no longer live under

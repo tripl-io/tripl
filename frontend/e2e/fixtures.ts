@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { test as base, expect, type BrowserContext, type Page } from '@playwright/test'
+import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 export interface Account {
   email: string
@@ -130,10 +130,19 @@ export function allowDemoBuild(): void {
   test.setTimeout(test.info().timeout + DEMO_BUILD_TIMEOUT_MS)
 }
 
+/**
+ * The empty workspace's demo button. An owner sees "Generate demo project";
+ * a member who sees only the projects they are added to (the accounts these
+ * tests sign up) gets it as "Try a demo project" under the access note.
+ */
+export function demoButton(page: Page): Locator {
+  return page.getByRole('button', { name: /^(Generate demo project|Try a demo project)$/ })
+}
+
 /** Generate the demo from the empty workspace and wait for its overview. */
 async function buildDemo(page: Page): Promise<string> {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Generate demo project' }).click()
+  await demoButton(page).click()
   await expect(page.getByRole('heading', { name: 'Generating demo project' })).toBeVisible()
   await page.waitForURL(/\/p\/demo-[a-z0-9-]+\/overview$/, { timeout: DEMO_BUILD_TIMEOUT_MS })
   const slug = /\/p\/(demo-[a-z0-9-]+)\//.exec(page.url())?.[1]
@@ -176,7 +185,7 @@ export async function deleteDemo(page: Page): Promise<void> {
   await banner.getByRole('button', { name: /^Manage demo/ }).click()
   await page.getByRole('menuitem', { name: 'Delete…' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete demo' }).click()
-  await expect(page.getByRole('button', { name: 'Generate demo project' })).toBeVisible()
+  await expect(demoButton(page)).toBeVisible()
 }
 
 export { expect }

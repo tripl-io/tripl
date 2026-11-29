@@ -403,7 +403,7 @@ function ProjectFacts({
         <span>No open signals</span>
       )}
 
-      {/* The same number the sidebar's Alerting badge shows. */}
+      {/* The same number the sidebar's Alerts badge shows. */}
       {summary.open_incident_count > 0 && (
         <Chip tone="danger" size="xs">
           {pluralize(
@@ -436,7 +436,7 @@ function ProjectDetails({ project, isOwner }: { project: Project; isOwner: boole
             <Metric label="Event types" value={String(summary.event_type_count)} />
             <Metric label="Active events" value={String(summary.active_event_count)} />
             <Metric label="Properties" value={String(summary.variable_count)} />
-            {/* Incidents awaiting triage, as the sidebar's Alerting badge
+            {/* Incidents awaiting triage, as the sidebar's Alerts badge
                 counts them. "Alerts" used to show the destination count, so
                 the sidebar could say 1 while this said 2. */}
             <Metric

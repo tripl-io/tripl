@@ -6,8 +6,8 @@ sidebar_position: 6
 # Alerting rules
 
 Alerting turns the anomaly and drift **signals** tripl finds during a scan into
-notifications and tickets. You configure it per project on the **Alerting** tab
-(**Observe → Alerting**). Any member can read alerting config; creating,
+notifications and tickets. You configure it per project on the **Alerts** page
+(**Alerts**). Any member can read alerting config; creating,
 editing, retrying, or muting requires the **editor** or **owner** role.
 
 The model has three layers:
@@ -995,7 +995,7 @@ scan-bound rule, check that scan's own **Distribution drift** list before
 concluding the scope can fire. The monitor detail now names that scan for you:
 the **Condition** panel's **Scan** row shows which one to open, so the check is
 no longer a hunt for *which* scan. The row is text, though — opening it is still
-a trip through **Scans**. The direct link to a scan's own settings appears only
+a trip through **Data** (the scans list). The direct link to a scan's own settings appears only
 in the notice above, and that notice shows only when *nothing* in the project
 feeds distribution drift, which is the opposite of the case this warning is
 about. The verdict itself is still the project's.
@@ -1034,7 +1034,7 @@ Deleting a scan does **not** delete the rules bound to it, and does not silently
 re-aim them at the whole project (which would start paging on every other scan).
 Each such rule is unbound back to **All scans** *and disabled*, so it keeps its
 name, thresholds, templates and filters and is visible, switched off, on the
-Alerting tab until you re-aim and re-enable it.
+Alerts page until you re-aim and re-enable it.
 :::
 
 **Filters** narrow further by `event_type`, `event`, `metric`, or `direction`,
@@ -1299,7 +1299,16 @@ property is rejected, so a typo fails fast rather than sending a broken message)
 
 - **Message-level:** `${project_name}`, `${project_slug}`, `${org_slug}`,
   `${channel}`, `${destination_name}`, `${rule_name}`, `${scan_name}`,
-  `${matched_count}`, `${items_count}`, `${items_text}`.
+  `${matched_count}`, `${items_count}`, `${items_text}`, `${footer_line}`.
+
+  The default message templates name the project in the first line
+  (`[tripl · Shop] 2 alerts`), list the items, put the rule, the scan and the
+  destination on one line at the end, and close with `${footer_line}`: a blank
+  line and one sentence on what tripl is and what to do, for the reader who did
+  not set tripl up. `${footer_line}` is empty on Jira, Linear, PagerDuty and
+  webhook destinations, and it is escaped for the rule's message format. A
+  template you saved yourself renders exactly as before: nothing is added to it,
+  and you can add `${footer_line}` where you want it.
 
   `${org_slug}` is the slug of the organization the project belongs to.
   `${project_slug}` is still the bare project slug, and a project slug is unique
@@ -1420,7 +1429,7 @@ total, an event type or an event (drift, release regression, catalog metrics).
 
 ## The page
 
-**Observe → Alerting** is four tabs, selected with `?section=`:
+**Alerts** is four tabs, selected with `?section=`:
 
 | Tab | For |
 |---|---|
@@ -1444,12 +1453,12 @@ also a separate nav item until it was merged in. It listed the same
 redirects to `?section=monitors`; `/p/<slug>/monitors/<rule_id>` still opens that
 rule's fired history.
 
-The third tab is named **Delivery log** rather than *Audit*, because **Govern →
+The third tab is named **Delivery log** rather than *Audit*, because **More › Admin →
 Audit log** already means something else entirely — who changed what — while this
 one is the messages behind the Inbox's incidents. Its `?section=` key is still
 `audit`, so every alert link written so far keeps working.
 
-The sidebar badge beside **Alerting** counts **open incidents**, not
+The sidebar badge beside **Alerts** counts **open incidents**, not
 destinations: `open_incident_count` in the `summary` of
 `GET /api/v1/projects/{slug}` is how many Inbox rows have an effective status of
 `open`, worked out with the Inbox's own 30-day window and its own status rules —
@@ -1582,7 +1591,7 @@ window rather than a scope over a bucket:
   monitoring view that can reproduce these numbers: the event's chart shows all
   versions over its own range, scored against the seasonal baseline — a
   different numerator, denominator, window and estimator. So `details:` opens
-  this delivery's own row in **Observe → Alerting → Delivery log**
+  this delivery's own row in **Alerts → Delivery log**
   (`/p/<slug>/alerting`), expanded, with
   the exact scope, actual, expected and percentage the message quoted. Those are
   read back from the delivery's frozen record, so the page can never drift from
@@ -1638,7 +1647,7 @@ list, and its **Create a rule** button opens the rule form on the Rules
 tab (`?section=monitors&new=rule`).
 
 The top bar's bell, titled **Alerts**, previews the same queue. Its badge counts
-open incidents — the same number as the sidebar's Alerting badge. The popover
+open incidents — the same number as the sidebar's Alerts badge. The popover
 lists **Open incidents** first, each linking to its Inbox card; then **Active
 signals** (the four largest, then **+N more** to Anomalies); then **Recent alert
 deliveries**, each reading like *Failed · Slack · 3 matched · 2h ago* and
@@ -2112,7 +2121,7 @@ links, and are still held here if they are still silenced.
 What they do **not** do is keep counting. The sidebar's open-incident badge is
 computed over the same capped row set, so an incident the cap dropped leaves the
 badge as well as the list. Nothing about the incident changed — it was not
-resolved and nobody handled it — but the number beside **Alerting** stops
+resolved and nobody handled it — but the number beside **Alerts** stops
 including it, and that is the one respect in which a shortened window is lossy
 rather than merely narrower.
 
@@ -2327,7 +2336,7 @@ and tightened nothing".
 
 ## Set up your first alert
 
-1. **Observe → Alerting → Destinations** — add a destination (e.g. a
+1. **Alerts → Destinations** — add a destination (e.g. a
    Slack webhook) and press **Test**, which sends one message through the real
    channel and answers whether it arrived — see
    [Testing a destination](#testing-a-destination).

@@ -48,8 +48,8 @@ describe('ConceptsPage', () => {
       'Anomalies',
       'Scopes',
       'Reconciliation',
-      'Shadow events',
-      'Dead events',
+      'Undocumented events',
+      'Missing events',
     ]
     for (const term of keyTerms) {
       expect(
@@ -85,7 +85,7 @@ describe('ConceptsPage', () => {
   it('defines the nav terms it used to miss, each with an anchor (#238)', () => {
     const { container } = renderConcepts()
     for (const term of [
-      'Overview',
+      'Home',
       'Metrics',
       'Metric points',
       'Fact tables',
@@ -164,9 +164,36 @@ describe('ConceptsPage', () => {
 
   it('makes each concept-map chip a jump to its glossary row (#238)', () => {
     const { container } = renderConcepts()
-    const chip = container.querySelector('a[href="#term-shadow-events"]')
-    expect(chip).toHaveTextContent('Shadow events')
+    const chip = container.querySelector('a[href="#term-undocumented-events"]')
+    expect(chip).toHaveTextContent('Undocumented events')
+    expect(container.querySelector('#term-undocumented-events')).not.toBeNull()
+  })
+
+  it('keeps the anchors of the old names, so a link written before still lands', () => {
+    const { container } = renderConcepts()
     expect(container.querySelector('#term-shadow-events')).not.toBeNull()
+    expect(container.querySelector('#term-dead-events')).not.toBeNull()
+    // The old names are no longer headings the reader meets.
+    expect(screen.queryByRole('heading', { name: 'Shadow events' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Dead events' })).toBeNull()
+  })
+
+  it('leads with the six first-contact words, ahead of the map', () => {
+    renderConcepts()
+    const first = screen.getByRole('heading', { name: 'Start with six words', level: 2 })
+    const map = screen.getByRole('heading', { name: /How tripl models your plan/ })
+    expect(first.compareDocumentPosition(map) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    for (const word of ['Source', 'Event', 'Field', 'Tracking plan', 'Incident', 'Alert']) {
+      expect(screen.getByRole('heading', { name: word, level: 3 })).toBeInTheDocument()
+    }
+  })
+
+  it('maps each renamed word to the name the API still uses', () => {
+    renderConcepts()
+    const table = screen.getByRole('table')
+    expect(table).toHaveTextContent(/Undocumented events\s*shadow events/)
+    expect(table).toHaveTextContent(/Missing events\s*dead events/)
+    expect(table).toHaveTextContent(/Alert rule\s*rule, monitor/)
   })
 
   it('teaches the scan chain in the glossary, not only on the scan screens', () => {
@@ -196,9 +223,9 @@ describe('ConceptsPage', () => {
     expect(
       screen.getByRole('link', { name: 'Open Reconciliation in the app' }),
     ).toHaveAttribute('href', '/p/demo/reconciliation')
-    // The rules section of Alerting, not the standalone page: that page
+    // The rules section of Alerts, not the standalone page: that page
     // rendered the same alert rules under a second noun and was merged in.
-    expect(screen.getByRole('link', { name: 'Open Alerting, for Alert rules' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open Alerts, for Alert rules' })).toHaveAttribute(
       'href',
       '/p/demo/alerting?section=monitors',
     )

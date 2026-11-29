@@ -19,12 +19,12 @@ const TABS: { id: MetricsTab; label: string; path: (slug: string) => string }[] 
 ]
 
 /**
- * Metrics surface (area "Observe"). The header + tab bar are URL-driven: each
+ * Metrics surface (area "Checks"). The header + tab bar are URL-driven: each
  * tab is its own route (`/metrics` and `/metrics/fact-tables`), so tabs are
  * deep-linkable and browser back/forward switches them. Fact tables exist only
  * to back fact metrics, so they live here as a tab rather than as a standalone
  * sidebar entry. The body and the primary action are contextual to the active
- * tab; the H1 stays "Metrics" so the breadcrumb reads "Observe › Metrics".
+ * tab; the H1 stays "Metrics" so the breadcrumb reads "Checks › Metrics".
  */
 export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
   const { slug } = useParams<{ slug: string }>()
@@ -61,7 +61,7 @@ export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
         {/* Fact tables are a panel, not the page's title, so the hint rides the
             Metrics header while their tab is open (#238). */}
         <PageHeader
-          eyebrow="Observe"
+          eyebrow="Checks"
           title="Metrics"
           titleAddon={slug && tab === 'fact-tables' && <TermHint slug={slug} {...TERM_HINTS.factTables} />}
           actions={action}

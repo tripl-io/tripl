@@ -27,6 +27,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
+    ALERT_FOOTER_TEXT,
     ALERT_MESSAGE_FORMAT_PLAIN,
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
@@ -242,7 +243,7 @@ def test_the_digest_marks_recurring_lines_and_lists_them_after_new_ones() -> Non
     slider_drop, slider_spike, view_spike, checkout_drop = items
     assert text.splitlines() == [
         # A first-time drop is named, not the chronic 100% one.
-        "[tripl] 4 alerts · 2 down, 2 up · worst checkout_open down 40%",
+        "[tripl · shop] 4 alerts · 2 down, 2 up · worst checkout_open down 40%",
         "Nov 26, 10:00–15:00 Europe/Berlin",
         "2 down",
         *f"▼ 10:00 checkout_open 60 vs 100 (40.0%){url(checkout_drop)}".splitlines(),
@@ -257,6 +258,9 @@ def test_the_digest_marks_recurring_lines_and_lists_them_after_new_ones() -> Non
             "▲ 15:00 slider_moved 581 vs 110.4 (426.3%) ↕ dropped at 13:00, spiked at 15:00"
             f" · recurring: 20 deliveries since Sep 2{url(slider_spike)}"
         ).splitlines(),
+        # The default digest closes with what tripl is and what to do.
+        "",
+        ALERT_FOOTER_TEXT,
     ]
 
 
