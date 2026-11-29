@@ -135,6 +135,9 @@ export function ProductTour({ slug, open, onOpenChange }: ProductTourProps) {
   // shows it, the sidebar unfolds More so the reader finds the row it names.
   const revealPath = open && !step.action ? (step.to.split('?')[0] ?? null) : null
   useEffect(() => {
+    // A closed copy says nothing: the other copy of the tour, or the demo
+    // guide, may be the one pointing.
+    if (revealPath === null) return
     revealInSidebar(revealPath)
     return () => revealInSidebar(null)
   }, [revealPath])

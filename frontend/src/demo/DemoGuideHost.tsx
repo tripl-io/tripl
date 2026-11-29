@@ -215,7 +215,8 @@ export function DemoGuideHost() {
   // A page folded under the sidebar's More has no row to ring until More
   // unfolds: say where the guide points, and the sidebar opens itself.
   useEffect(() => {
-    revealInSidebar(pointSidebar ? path : null)
+    if (!pointSidebar) return
+    revealInSidebar(path)
     return () => revealInSidebar(null)
   }, [pointSidebar, path])
   useEffect(() => {

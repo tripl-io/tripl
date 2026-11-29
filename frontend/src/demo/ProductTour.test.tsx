@@ -7,6 +7,7 @@ import { ProductTour, TourDock } from './ProductTour'
 import { buildTourSteps } from './tourSteps'
 import { setWelcomeDismissed } from './welcomeDismissal'
 import { expectNoAxeViolations } from '@/test/axe'
+import { useSidebarReveal } from '@/components/shell/nav-reveal'
 
 // Derived, not hardcoded: adding a tour step must not break these tests.
 const TOTAL_STEPS = buildTourSteps('acme').length
@@ -22,6 +23,35 @@ function renderTour(onOpenChange: (open: boolean) => void = () => {}) {
 
 afterEach(() => {
   window.localStorage.clear()
+})
+
+describe('ProductTour — points the sidebar at a page folded under More', () => {
+  function RevealProbe() {
+    return <output data-testid="reveal">{useSidebarReveal() ?? 'none'}</output>
+  }
+
+  it('names More\'s sub-heading on the step, and points the sidebar at its page while open', () => {
+    const steps = buildTourSteps('acme')
+    const coverage = steps.findIndex((step) => step.id === 'coverage')
+    window.localStorage.setItem('tripl-tour:acme', String(coverage))
+    const tree = (open: boolean) => (
+      <MemoryRouter>
+        <RevealProbe />
+        <ProductTour slug="acme" open={open} onOpenChange={() => {}} />
+      </MemoryRouter>
+    )
+    const { rerender } = render(tree(true))
+    expect(screen.getByText('More › Checks')).toBeInTheDocument()
+    // The sidebar unfolds More for a page inside it (app-sidebar.test.tsx).
+    expect(screen.getByTestId('reveal')).toHaveTextContent('/p/acme/coverage')
+
+    fireEvent.click(screen.getByRole('button', { name: /^next$/i }))
+    expect(screen.getByTestId('reveal')).toHaveTextContent(steps[coverage + 1]!.to)
+
+    // Closed, it points nowhere.
+    rerender(tree(false))
+    expect(screen.getByTestId('reveal')).toHaveTextContent('none')
+  })
 })
 
 describe('ProductTour — progress survives the navigation it asks for', () => {
