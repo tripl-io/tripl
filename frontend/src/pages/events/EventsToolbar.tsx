@@ -61,6 +61,8 @@ export function EventsToolbar({
   onFilterReviewedChange,
   filterOpenQuestions,
   onFilterOpenQuestionsChange,
+  filterOwnedByMe = false,
+  onFilterOwnedByMeChange,
   filterProperty = '',
   onClearFilterProperty,
   sortOrder,
@@ -108,6 +110,9 @@ export function EventsToolbar({
    *  discussion thread. */
   filterOpenQuestions: boolean | undefined
   onFilterOpenQuestionsChange: (value: boolean | undefined) => void
+  /** `?owner=me`: only events you own. Shown only when a handler is given. */
+  filterOwnedByMe?: boolean
+  onFilterOwnedByMeChange?: (value: boolean) => void
   /** Only events whose property list carries this property (F23): set from
    *  the Properties catalog, so the chip only shows it and clears it. */
   filterProperty?: string
@@ -168,6 +173,7 @@ export function EventsToolbar({
     (filterSilentDays !== undefined ? 1 : 0) +
     (filterReviewed !== undefined ? 1 : 0) +
     (filterOpenQuestions !== undefined ? 1 : 0) +
+    (filterOwnedByMe ? 1 : 0) +
     (filterProperty ? 1 : 0)
   // A search is a filter to the reader: "Clear filters" appears for it and
   // clears it too.
@@ -363,6 +369,17 @@ export function EventsToolbar({
           ]}
           anyValue={ANY}
         />
+        {/* "Events I own", resolved by the server from who is asking, so a
+            shared link shows each reader their own. */}
+        {onFilterOwnedByMeChange && (
+          <FilterSelect
+            label="Owner"
+            value={filterOwnedByMe ? 'me' : ANY}
+            onValueChange={value => onFilterOwnedByMeChange(value === 'me')}
+            options={[{ value: 'me', label: 'Me' }]}
+            anyValue={ANY}
+          />
+        )}
         {/* Sort orders the rows, it filters nothing, so it does not wear the
             dashed filter-chip look: a quiet ghost control with a sort
             icon, never tinted as "set", not counted by "Clear filters". The

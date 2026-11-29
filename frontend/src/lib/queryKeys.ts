@@ -533,6 +533,8 @@ export const eventsListKey = (
     sort: string
     /** F23; last and only when set, so every other key keeps its shape. */
     filterProperty?: string
+    /** `?owner=me`; after it and only when set, for the same reason. */
+    filterOwnedByMe?: boolean
   },
 ) =>
   [
@@ -546,6 +548,7 @@ export const eventsListKey = (
     filters.filterOpenQuestions,
     filters.sort,
     ...(filters.filterProperty ? [filters.filterProperty] : []),
+    ...(filters.filterOwnedByMe ? ['owner:me'] : []),
   ] as const
 
 /**

@@ -156,6 +156,18 @@ describe('EventsToolbar More menu', () => {
     expect(onFilterOpenQuestionsChange).toHaveBeenCalledWith(true)
   })
 
+  it('offers "Owner: Me", the events you own', async () => {
+    const onFilterOwnedByMeChange = vi.fn()
+    renderToolbar({ onFilterOwnedByMeChange })
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /^Owner filter/ }), {
+      key: 'Enter',
+    })
+    fireEvent.click(await screen.findByRole('option', { name: 'Me' }))
+
+    expect(onFilterOwnedByMeChange).toHaveBeenCalledWith(true)
+  })
+
   it('withholds the export until the loaded view matches the current filters', async () => {
     // The export sweeps from the loaded page's `total`, so offering it against a
     // not-yet-loaded (or stale placeholder) page downloads a header-only file.

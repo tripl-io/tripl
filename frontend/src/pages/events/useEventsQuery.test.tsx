@@ -116,6 +116,23 @@ describe('useEventsQuery.fetchAllMatchingIds', () => {
     )
   })
 
+  it('asks the server for "my" events as owner=me, and keeps it out of the default request', async () => {
+    const { result } = renderEventsQuery()
+    await waitFor(() => expect(result.current.eventsQuery.isSuccess).toBe(true))
+    expect(
+      vi.mocked(eventsApi.list).mock.calls.every(([, params]) => params?.owner === undefined),
+    ).toBe(true)
+
+    act(() => result.current.setFilterOwnedByMe(true))
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(eventsApi.list).mock.calls.some(([, params]) => params?.owner === 'me'),
+      ).toBe(true),
+    )
+    expect(result.current.filterOwnedByMe).toBe(true)
+  })
+
   it('sends the property filter to the server, and clears it back to the default request', async () => {
     const { result } = renderEventsQuery()
     await waitFor(() => expect(result.current.eventsQuery.isSuccess).toBe(true))

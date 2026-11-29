@@ -191,6 +191,8 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     filterReviewed,
     setFilterReviewed,
     filterOpenQuestions,
+    filterOwnedByMe,
+    setFilterOwnedByMe,
     setFilterOpenQuestions,
     filterProperty,
     setFilterProperty,
@@ -298,6 +300,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     filterSilentDays,
     filterReviewed,
     filterOpenQuestions,
+    filterOwnedByMe,
     filterProperty,
     filterTag,
     hiddenColumns,
@@ -789,6 +792,8 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
               filterReviewed={filterReviewed}
               onFilterReviewedChange={setFilterReviewed}
               filterOpenQuestions={filterOpenQuestions}
+              filterOwnedByMe={filterOwnedByMe}
+              onFilterOwnedByMeChange={setFilterOwnedByMe}
               onFilterOpenQuestionsChange={setFilterOpenQuestions}
               filterProperty={filterProperty}
               onClearFilterProperty={() => setFilterProperty('')}
@@ -859,6 +864,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
                 filterSilentDays,
                 filterReviewed,
                 filterOpenQuestions,
+                filterOwnedByMe,
                 filterProperty,
                 hasColumnFilters:
                   Object.values(fieldFilters).some(Boolean) || Object.values(metaFilters).some(Boolean),
