@@ -89,7 +89,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.distribution_drift import DistributionDrift
-from tripl.models.domain_enums import DistributionDriftBand
+from tripl.models.domain_enums import DistributionDriftBand, MetricScopeType
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
@@ -98,9 +98,15 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
+from tripl.models.user import User
 from tripl.services import app_settings_service, llm_service
-from tripl.services.alert_owner_routing import owned_scope_of, resolve_owners_sync
+from tripl.services.alert_owner_routing import (
+    display_name,
+    owned_scope_of,
+    resolve_owners_sync,
+)
 from tripl.services.attribution_text import attribution_line_for_scope
+from tripl.services.project_access import project_member_clause
 from tripl.services.project_links import project_org_slugs_sync, project_url
 from tripl.worker.tasks.alerts_ai_grounding import grounding_lines, history_clause
 from tripl.worker.tasks.alerts_health_digest import _health_digest_lines
@@ -365,11 +371,13 @@ def _resolve_item_owners(
 ) -> dict[uuid.UUID, tuple[str, ...]]:
     """Owner names per item id for ``${summary_sentence}``, in a few bulk queries.
 
-    The owners an owner notification would email (``alert_owner_routing``):
-    an event's type's owners, an event type's own, a catalog metric's owner,
-    current project members only. One resolution for the whole delivery,
-    never a query per item. Items already in the cache keep what it holds.
-    Best-effort like the sparkline: a failed read costs the names, not the alert.
+    The owner set on the event itself (the Owner column of the Events page)
+    when it has one; otherwise the owners an owner notification would email
+    (``alert_owner_routing``): the event's type's owners, an event type's own,
+    a catalog metric's owner. Current project members only. One resolution for
+    the whole delivery, never a query per item. Items already in the cache keep
+    what it holds. Best-effort like the sparkline: a failed read costs the
+    names, not the alert.
     """
     if session is None or project_id is None:
         return {}
@@ -383,13 +391,55 @@ def _resolve_item_owners(
             owners = resolve_owners_sync(
                 session, project_id, [owned_scope_of(item) for item in pending]
             )
+            event_owner = _event_owner_names(session, project_id, pending)
     except Exception:  # noqa: BLE001
         logger.warning("Failed to resolve the alert item owners", exc_info=True)
         return {}
     return {
-        item.id: tuple(contact.name for contact in contacts)
+        item.id: (
+            (event_owner[event_id],)
+            if (event_id := _item_event_id(item)) in event_owner
+            else tuple(contact.name for contact in contacts)
+        )
         for item, contacts in zip(pending, owners, strict=True)
     }
+
+
+def _item_event_id(item: AlertDeliveryItem) -> uuid.UUID | None:
+    """The event an item's sentence is about, when it is one event.
+
+    None for a lifecycle item: a silent-successor sentence names the successor,
+    not the deprecated event the item hangs on.
+    """
+    if item.scope_type == MetricScopeType.lifecycle.value:
+        return None
+    if item.event_id is not None:
+        return item.event_id
+    if item.scope_type != MetricScopeType.event.value:
+        return None
+    try:
+        return uuid.UUID(str(item.scope_ref))
+    except ValueError:
+        return None
+
+
+def _event_owner_names(
+    session: Session, project_id: uuid.UUID, items: list[AlertDeliveryItem]
+) -> dict[uuid.UUID, str]:
+    """The owner set on each event, by event id, in one query; members only."""
+    event_ids = {event_id for item in items if (event_id := _item_event_id(item)) is not None}
+    if not event_ids:
+        return {}
+    rows = session.execute(
+        select(Event.id, User.name, User.email)
+        .join(User, User.id == Event.owner_id)
+        .where(
+            Event.project_id == project_id,
+            Event.id.in_(event_ids),
+            project_member_clause(User.id, project_id),
+        )
+    ).all()
+    return {event_id: display_name(name, email or "") for event_id, name, email in rows}
 
 
 def _load_item_attribution(

@@ -1345,8 +1345,9 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   15:00 (owner: Ann).` It has a wording for each kind of finding: a drop or a
   rise, an event that stopped arriving, a scope with no baseline yet, a metric
   (in points when its unit is a percentage), a release regression, a late
-  source, a lifecycle finding and each drift. The owners are the people an
-  owner notification would email; the sentence names two and counts the rest.
+  source, a lifecycle finding and each drift. The owner is the one set on the
+  event itself; without one, the people an owner notification would email. The
+  sentence names two and counts the rest.
   The default immediate item templates lead with it, on its own line above the
   numbers line:
 
@@ -1593,8 +1594,8 @@ volume over the rollout-overlap window — so the message writes it as
 
 ```
 - home:open:map: arrived 52% less often in 15.7.5 than in 15.7.4.
-  Release regression home:open:map:: down, actual=345, expected=715.7 (adoption-adjusted), delta=370.7 (51.8%)
-  release: dropped in 15.7.5 vs 15.7.4 over the 51h rollout overlap; 715.7 is 15.7.4's share of this event at 15.7.5's own volume, so 51.8% is share-for-share
+  Release regression home:open:map:: down, actual=345, expected=715.7 (adoption-adjusted), delta=-370.7 (-51.8%)
+  release: dropped in 15.7.5 vs 15.7.4 over the 51h rollout overlap; 715.7 is 15.7.4's share of this event at 15.7.5's own volume, so -51.8% is share-for-share
   details: https://your-tripl/o/acme/p/shop-ios/alerting/<delivery-id>?item=release_regression:<scope-ref>
 ```
 

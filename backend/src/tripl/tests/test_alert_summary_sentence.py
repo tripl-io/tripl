@@ -10,10 +10,13 @@ from __future__ import annotations
 import contextlib
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from tripl.alert_templates import (
     ALERT_ITEM_TEMPLATE_VARIABLES,
@@ -29,8 +32,16 @@ from tripl.alert_templates import (
     summary_sentence,
 )
 from tripl.alert_timeline import BucketClock
+from tripl.models import Base
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import MetricScopeType
+from tripl.models.event import Event
+from tripl.models.event_type import EventType
+from tripl.models.event_type_owner import EventTypeOwner
+from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
+from tripl.models.project import Project
+from tripl.models.project_member import ProjectMember
+from tripl.models.user import User
 from tripl.services.alert_owner_routing import OwnerContact
 from tripl.tests.test_alert_digest_timeline import _assert_strict_markdownv2
 from tripl.worker.tasks import alerts_messages as am
@@ -263,6 +274,54 @@ def test_the_variable_is_listed_for_saved_templates() -> None:
 
 # ── the send ──────────────────────────────────────────────────────────────
 
+
+def test_a_near_total_drop_never_reads_as_nothing_arrived() -> None:
+    assert _sentence(MetricScopeType.event.value, actual=2, percent=99.8) == (
+        "checkout_open arrived 99% less often than usual between 14:00 and 15:00."
+    )
+
+
+@pytest.mark.parametrize(
+    ("scope_type", "drift", "expected"),
+    [
+        (
+            MetricScopeType.source_freshness.value,
+            {
+                "drift_type": "source_late",
+                "drift_field": "Production events",
+                "sample_value": "newest event 7h ago (expected within 3h)",
+            },
+            "Data for Production events is late.",
+        ),
+        (
+            MetricScopeType.lifecycle.value,
+            {
+                "drift_type": "sunset_overdue",
+                "drift_field": "signup",
+                "sample_value": "signup still receives 1,240/day, sunset 2026-09-01",
+            },
+            "signup is past its sunset date and still arrives.",
+        ),
+    ],
+)
+def test_a_status_item_does_not_print_its_line_twice(
+    scope_type: str, drift: dict[str, str], expected: str
+) -> None:
+    assert _sentence(scope_type, **drift) == expected
+    item = _item(
+        "Production events",
+        scope_type=scope_type,
+        event_id=None,
+        expected_count=0.0,
+        **drift,
+    )
+    text = am._build_items_text(
+        [item], message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=None
+    )
+    assert text.startswith(f"- {expected}\n")
+    assert text.count(drift["sample_value"]) == 1
+
+
 _HOSTILE = "a_b*c[d](e)~f`g>h#i+j-k=l|m{n}o.p!q\\r<b>&s"
 
 
@@ -308,6 +367,7 @@ def owner_lookups(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         ]
 
     monkeypatch.setattr(am, "resolve_owners_sync", fake_resolve)
+    monkeypatch.setattr(am, "_event_owner_names", lambda *_args: {})
     return calls
 
 
@@ -382,3 +442,77 @@ def test_the_preview_fills_the_sentence() -> None:
     )
     assert previewed.startswith("checkout_open arrived 40% more often than usual")
     assert "owner" not in previewed
+
+
+# ── owners from real rows ─────────────────────────────────────────────────
+
+
+def test_the_send_names_the_events_own_owner_else_its_types(tmp_path: Path) -> None:
+    """Through the real lookup: the Owner set on the event (the Events page
+    column) wins; an event without one, or whose owner left the project,
+    names its type's owners."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'summary_owners.db'}")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine, expire_on_commit=False) as session:
+            project = Project(id=uuid.uuid4(), name="Shop", slug="shop")
+            event_type = EventType(
+                id=uuid.uuid4(), project_id=project.id, name="page", display_name="Page"
+            )
+            session.add(project)
+            session.flush()
+            session.add(event_type)
+            session.flush()
+
+            def user(name: str, *, member: bool) -> uuid.UUID:
+                row = User(
+                    id=uuid.uuid4(),
+                    email=f"{name.lower()}@example.com",
+                    name=name,
+                    password_hash="x",
+                )
+                session.add(row)
+                session.flush()
+                if member:
+                    session.add(
+                        OrganizationMember(
+                            organization_id=DEFAULT_ORG_ID, user_id=row.id, role="member"
+                        )
+                    )
+                    session.add(ProjectMember(project_id=project.id, user_id=row.id, role="editor"))
+                return row.id
+
+            ann = user("Ann", member=True)
+            bob = user("Bob", member=True)
+            gone = user("Gone", member=False)
+            session.add(EventTypeOwner(event_type_id=event_type.id, user_id=ann))
+            events = {
+                name: Event(
+                    id=uuid.uuid4(),
+                    project_id=project.id,
+                    event_type_id=event_type.id,
+                    name=name,
+                    owner_id=owner,
+                )
+                for name, owner in (("owned", bob), ("unowned", None), ("left", gone))
+            }
+            session.add_all(events.values())
+            session.commit()
+
+            items = [
+                _item(name, event_id=None, scope_ref=str(event.id))
+                for name, event in events.items()
+            ]
+            text = am._build_items_text(
+                items,
+                message_format=ALERT_MESSAGE_FORMAT_PLAIN,
+                items_template="${summary_sentence}",
+                session=session,
+                project_id=project.id,
+            )
+    finally:
+        engine.dispose()
+    owned, unowned, left = text.split("\n")
+    assert owned.endswith("(owner: Bob).")
+    assert unowned.endswith("(owner: Ann).")
+    assert left.endswith("(owner: Ann).")

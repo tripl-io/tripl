@@ -1066,9 +1066,13 @@ def _trim_number(value: float, *, decimals: int = 1) -> str:
 
 
 def _percent_words(percent_delta: float) -> str:
-    """``40%``, ``7.5%``: whole above ten, one decimal below it."""
+    """``40%``, ``7.5%``: whole above ten, one decimal below it.
+
+    Never ``100%`` short of 100: "arrived 100% less often" says nothing came.
+    """
     value = abs(percent_delta)
-    return f"{_trim_number(value, decimals=0 if value >= 10 else 1)}%"
+    text = _trim_number(value, decimals=0 if value >= 10 else 1)
+    return "99%" if text == "100" and value < 100 else f"{text}%"
 
 
 def _times_words(actual_count: float, expected_count: float) -> str:
@@ -1198,6 +1202,25 @@ def _drift_sentence(facts: SummaryFacts) -> str:
     ).format(name=name)
 
 
+# A stale source and a lifecycle finding: what the line under the sentence
+# details, said without its numbers, so the item does not print it twice.
+_STATUS_SENTENCES = {
+    AlertDriftType.source_late.value: "Data for {name} is late",
+    AlertDriftType.source_overdue.value: "The {name} scan has not run on time",
+    LIFECYCLE_KIND_SUNSET_OVERDUE: "{name} is past its sunset date and still arrives",
+    LIFECYCLE_KIND_SUCCESSOR_SILENT: "{name} replaces a deprecated event but does not arrive",
+}
+
+
+def _status_sentence(drift: DriftLineFacts) -> str:
+    name = drift.drift_field or "the scan"
+    if drift.scope_type == _SCOPE_SOURCE_FRESHNESS:
+        fallback = _STATUS_SENTENCES[AlertDriftType.source_late.value]
+    else:
+        fallback = "{name} needs attention in the tracking plan"
+    return _STATUS_SENTENCES.get(drift.drift_type or "", fallback).format(name=name)
+
+
 def summary_sentence(facts: SummaryFacts) -> str:
     """``${summary_sentence}``: one plain-English sentence for one item, unescaped.
 
@@ -1211,10 +1234,8 @@ def summary_sentence(facts: SummaryFacts) -> str:
     scope_type = facts.drift.scope_type
     if scope_type == _SCOPE_RELEASE_REGRESSION:
         text = _release_sentence(facts)
-    elif scope_type == _SCOPE_SOURCE_FRESHNESS:
-        text = source_freshness_line(facts.drift)
-    elif scope_type == _SCOPE_LIFECYCLE:
-        text = lifecycle_line(facts.drift)
+    elif scope_type in (_SCOPE_SOURCE_FRESHNESS, _SCOPE_LIFECYCLE):
+        text = _status_sentence(facts.drift)
     elif not scope_has_direction(scope_type):
         text = _drift_sentence(facts)
     elif scope_type == _SCOPE_METRIC:
