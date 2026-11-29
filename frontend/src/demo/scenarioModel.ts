@@ -2,8 +2,9 @@
  * The coached demo scenario — pure model, v3: chapters.
  *
  * v1 was a single four-step chain. v2 turns the scenario into
- * an ordered set of CHAPTERS — live-loop, edit-event, variables, branches,
- * reconcile, alerting, explore — each a short step chain over one product area.
+ * an ordered set of CHAPTERS — find-what-broke, added-to-project, edit-event,
+ * variables, branches, reconcile, alerting, explore, live-loop — each a short
+ * step chain over one product area.
  * One chapter is active at a time; per-chapter progress, dismissal and restart
  * are all first-class, and the strip offers the next chapter when one lands.
  *
@@ -18,7 +19,8 @@
  *
  * The persisted shape shares the v1 localStorage key. Valid v1/v2 blobs migrate
  * forward; v2 edit-event progress restarts because its deterministic target
- * changed. Unknown/malformed versions read fresh. Kept free of React so every
+ * changed. A stored state nobody touched, saved when live-loop still opened the
+ * scenario, reads as today's fresh state. Unknown/malformed versions read fresh. Kept free of React so every
  * transition is unit-testable without rendering.
  */
 
@@ -28,6 +30,8 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { orgStorageKey } from '@/lib/activeOrg'
 
 export type ChapterId =
+  | 'find-what-broke'
+  | 'added-to-project'
   | 'live-loop'
   | 'edit-event'
   | 'variables'
@@ -36,20 +40,36 @@ export type ChapterId =
   | 'alerting'
   | 'explore'
 
+/**
+ * The order the picker lists chapters in and the strip offers them. The first
+ * chapter is the product's point (a mismatch, the slice behind it, a verdict);
+ * live-loop, the machinery that produces those mismatches, comes last.
+ */
 export const CHAPTER_IDS: readonly ChapterId[] = [
-  'live-loop',
+  'find-what-broke',
+  'added-to-project',
   'edit-event',
   'variables',
   'branches',
   'reconcile',
   'alerting',
   'explore',
+  'live-loop',
 ]
+
+/** The chapter a fresh scenario opens on. */
+export const FIRST_CHAPTER: ChapterId = 'find-what-broke'
 
 export type ChapterStatus = 'not_started' | 'active' | 'completed' | 'dismissed'
 
 /** Step ids are chapter-scoped ('chapter/step') so one flat set covers the app. */
 export type ScenarioStepId =
+  | 'find-what-broke/open-mismatch'
+  | 'find-what-broke/see-slice'
+  | 'find-what-broke/give-verdict'
+  | 'added-to-project/find-event'
+  | 'added-to-project/open-signal'
+  | 'added-to-project/watch'
   | 'live-loop/run-scan'
   | 'live-loop/watch-scan'
   | 'live-loop/collect-metric'
@@ -76,6 +96,16 @@ export type ScenarioStepId =
   | 'explore/use-search'
 
 export const CHAPTER_STEP_IDS: Record<ChapterId, readonly [ScenarioStepId, ...ScenarioStepId[]]> = {
+  'find-what-broke': [
+    'find-what-broke/open-mismatch',
+    'find-what-broke/see-slice',
+    'find-what-broke/give-verdict',
+  ],
+  'added-to-project': [
+    'added-to-project/find-event',
+    'added-to-project/open-signal',
+    'added-to-project/watch',
+  ],
   'live-loop': [
     'live-loop/run-scan',
     'live-loop/watch-scan',
@@ -202,8 +232,8 @@ function freshChapterState(chapter: ChapterId): ChapterState {
 export function initialScenarioState(): ScenarioState {
   return {
     v: 3,
-    activeChapter: 'live-loop',
-    chapters: { 'live-loop': freshChapterState('live-loop') },
+    activeChapter: FIRST_CHAPTER,
+    chapters: { [FIRST_CHAPTER]: freshChapterState(FIRST_CHAPTER) },
   }
 }
 
@@ -364,10 +394,13 @@ export function scenarioReducer(state: ScenarioState, event: ScenarioEvent): Sce
     const next = steps[steps.indexOf(event.step) + 1]
     // The editor the user actually opened is where the remaining edit-event
     // controls live — remember it so set-value/save deep-link back inside.
+    // added-to-project keeps the event page the visitor found: Watch lives there.
     const artifacts =
       event.step === 'edit-event/open-editor' && event.path
         ? { ...chapter.artifacts, editorPath: event.path }
-        : chapter.artifacts
+        : event.step === 'added-to-project/find-event' && event.path
+          ? { ...chapter.artifacts, eventPath: event.path }
+          : chapter.artifacts
     const updated: ChapterState = next
       ? { ...chapter, step: next, artifacts, hint: undefined }
       : { ...chapter, status: 'completed', artifacts, hint: undefined }
@@ -518,7 +551,9 @@ export interface ScenarioStep {
 }
 
 export const CHAPTER_TITLES: Record<ChapterId, string> = {
-  'live-loop': 'Run the live loop',
+  'find-what-broke': 'Find what broke',
+  'added-to-project': 'You were added to a project',
+  'live-loop': 'How it works inside',
   'edit-event': 'Edit an event',
   variables: 'Properties & value drift',
   branches: 'Review a branch',
@@ -528,7 +563,11 @@ export const CHAPTER_TITLES: Record<ChapterId, string> = {
 }
 
 export const CHAPTER_BLURBS: Record<ChapterId, string> = {
-  'live-loop': 'Run a scan, watch it land, collect a metric, see the chart move.',
+  'find-what-broke': 'Open a mismatch, see the slice that explains it, give a verdict.',
+  'added-to-project':
+    'Someone else set the project up: find an event, open a signal from a message, press Watch.',
+  'live-loop':
+    'The machinery behind a mismatch: run a scan, watch it land, collect a metric, see the chart move.',
   'edit-event': 'Open a planned event, set a documented field value, save it.',
   variables: 'Compare observed values against the documented list and review a drift.',
   branches: 'Open the seeded feature branch, read its diff, leave a comment.',
@@ -574,6 +613,72 @@ export function buildChapterSteps(
   const base = projectPath(currentOrgSlug(), slug)
   const scans = `${base}/scans`
   switch (chapterId) {
+    case 'find-what-broke':
+      return [
+        {
+          id: 'find-what-broke/open-mismatch',
+          title: 'Open a mismatch',
+          instruction:
+            'Open the highlighted incident: an hour where the warehouse disagrees with what the plan expects.',
+          cue: 'Click the highlighted incident to open its chart.',
+          to: `${base}/anomalies`,
+          ctaLabel: 'Open Anomalies',
+          coach: { side: 'top', align: 'start', emphasis: 'ring' },
+        },
+        {
+          id: 'find-what-broke/see-slice',
+          title: 'See the slice that explains it',
+          instruction:
+            'Why it changed splits the change by slice. Here one platform carries most of it: that is where to look.',
+          cue: 'Click the top value under platform in Why it changed.',
+          entry: 'find-what-broke/open-mismatch',
+          to: `${base}/anomalies`,
+          ctaLabel: 'Open Anomalies',
+          coach: { side: 'top', align: 'start', emphasis: 'ring' },
+        },
+        {
+          id: 'find-what-broke/give-verdict',
+          title: 'Give a verdict',
+          instruction:
+            'Say what it was: expected, a tracking bug, or a real change. The verdict stays with the incident and the next alert.',
+          cue: 'Pick a verdict in the Signal card and click Save verdict.',
+          entry: 'find-what-broke/open-mismatch',
+          to: `${base}/anomalies`,
+          ctaLabel: 'Open Anomalies',
+          coach: { side: 'top', align: 'start', emphasis: 'ring', tag: 'Pick a verdict' },
+        },
+      ]
+    case 'added-to-project': {
+      const eventPath = state.chapters['added-to-project']?.artifacts?.eventPath
+      return [
+        {
+          id: 'added-to-project/find-event',
+          title: 'Find an event',
+          instruction: `Find an event you know by name, say ${SCENARIO_SEEDED.schemaDriftEventName}: its page shows when it last arrived, its volume and its owner.`,
+          cue: 'Press Ctrl K (⌘K on a Mac), type the name and pick the event.',
+          to: `${base}/overview`,
+          ctaLabel: 'Open Home',
+        },
+        {
+          id: 'added-to-project/open-signal',
+          title: 'Open a signal from a message',
+          instruction:
+            'Alerts reach you as a message in the team channel. Open one in the Delivery log and follow its link to the chart.',
+          cue: 'Expand a delivery and click the link beside its event.',
+          to: `${base}/alerting?section=audit`,
+          ctaLabel: 'Open Delivery log',
+        },
+        {
+          id: 'added-to-project/watch',
+          title: 'Press Watch',
+          instruction:
+            "Press Watch on an event you work with. The channel is for everyone; Watch sends that event's signals and comments to you alone.",
+          cue: 'Click Watch in the event header.',
+          to: eventPath ?? `${base}/events`,
+          ctaLabel: eventPath ? 'Open the event' : 'Open Events',
+        },
+      ]
+    }
     case 'live-loop': {
       const scan = scenarioScanArtifact(state)
       const metric = scenarioMetricArtifact(state)
@@ -857,10 +962,10 @@ export function buildChapterList(slug: string, state: ScenarioState): ChapterLis
   }))
 }
 
-/** The active chapter's current step (first step of live-loop as a fallback,
- *  so consumers never hold a null step — mirrors v1's activeScenarioStep). */
+/** The active chapter's current step (first step of the first chapter as a
+ *  fallback, so consumers never hold a null step — mirrors v1's activeScenarioStep). */
 export function activeScenarioStep(slug: string, state: ScenarioState): ScenarioStep {
-  const chapterId = state.activeChapter ?? 'live-loop'
+  const chapterId = state.activeChapter ?? FIRST_CHAPTER
   const steps = buildChapterSteps(slug, chapterId, state)
   const stepId = state.chapters[chapterId]?.step
   return steps.find((step) => step.id === stepId) ?? steps[0]
@@ -878,6 +983,12 @@ export function stepCompletedByPath(
 ): boolean {
   const base = projectPath(currentOrgSlug(), slug)
   switch (step) {
+    case 'find-what-broke/open-mismatch':
+      // The incident's drilldown, as for the explore chapter's anomaly step.
+      return pathname.startsWith(`${base}/monitoring/`)
+    case 'added-to-project/find-event':
+      // Search opens an event on its drilldown page, where Watch lives.
+      return pathname.startsWith(`${base}/monitoring/event/`)
     case 'edit-event/open-editor':
       // /p/:slug/events/:tab/:eventId/edit — the editor for ANY event counts;
       // the coach mark steers towards the seeded one, but the model cannot
@@ -1029,15 +1140,43 @@ function migrateV2(candidate: Record<string, unknown>): ScenarioState | null {
   return { v: 3, activeChapter, chapters }
 }
 
+/**
+ * Before "Find what broke" led the order, every fresh scenario was saved
+ * sitting on live-loop's first step. A visitor who never touched it still has
+ * that state stored: it reads as the new fresh state, so they too open on the
+ * first chapter. Anything they did themselves (engaged, other chapters,
+ * live-loop progress or a hint) is kept exactly as stored.
+ */
+function withoutUntouchedLiveLoop(state: ScenarioState): ScenarioState {
+  if (state.engaged || state.activeChapter !== 'live-loop') return state
+  const ids = Object.keys(state.chapters)
+  const liveLoop = state.chapters['live-loop']
+  const untouched =
+    ids.length === 1 &&
+    liveLoop?.status === 'active' &&
+    liveLoop.step === CHAPTER_STEP_IDS['live-loop'][0] &&
+    liveLoop.artifacts === undefined &&
+    liveLoop.hint === undefined
+  return untouched ? initialScenarioState() : state
+}
+
 function parseScenarioState(raw: string): ScenarioState | null {
   const parsed: unknown = JSON.parse(raw)
   if (typeof parsed !== 'object' || parsed === null) return null
   const candidate = parsed as Record<string, unknown>
 
-  if (candidate.v === 1) return migrateV1(candidate)
-  if (candidate.v === 2) return migrateV2(candidate)
-  if (candidate.v !== 3) return null
+  const state =
+    candidate.v === 1
+      ? migrateV1(candidate)
+      : candidate.v === 2
+        ? migrateV2(candidate)
+        : candidate.v === 3
+          ? parseV3(candidate)
+          : null
+  return state ? withoutUntouchedLiveLoop(state) : null
+}
 
+function parseV3(candidate: Record<string, unknown>): ScenarioState | null {
   const stored = parseStoredChapters(candidate)
   if (!stored) return null
   return candidate.engaged === true ? { v: 3, ...stored, engaged: true } : { v: 3, ...stored }
