@@ -63,7 +63,7 @@ export function OwnerInstructionsButton({
                 rows={Math.min(12, instructions.split('\n').length + 1)}
                 className="font-mono text-body-sm"
               />
-              <p role="status" className="m-0 text-body-sm text-fg-secondary">
+              <p role="status" className="text-body-sm text-fg-secondary">
                 {state === 'copied' && 'Copied to the clipboard.'}
                 {state === 'failed' && 'Couldn’t reach the clipboard. The text above is selected — press Ctrl/⌘+C to copy it.'}
               </p>

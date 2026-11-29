@@ -55,14 +55,14 @@ export function ScanBackfillOffer({
     >
       <History className="mt-0.5 size-4 shrink-0 text-fg-secondary" aria-hidden="true" />
       <div className="min-w-0 flex-1 space-y-1">
-        <h2 id="backfill-offer-title" className="m-0 text-body font-semibold">
+        <h2 id="backfill-offer-title" className="text-body font-semibold">
           Fill in the last {BACKFILL_DAYS} days?
         </h2>
-        <p className="m-0 text-body-sm text-fg-secondary">
+        <p className="text-body-sm text-fg-secondary">
           The first read worked and went back {firstReadReach(scanConfig)}. Replay the last {BACKFILL_DAYS} days
           to give charts and baselines a longer history.
         </p>
-        <p className="m-0 text-body-sm text-fg-secondary">
+        <p className="text-body-sm text-fg-secondary">
           tripl has no cost estimate for a replay.{' '}
           {rowsRead != null
             ? `The first read went through ${formatNumber(rowsRead)} rows; a replay reads every interval of the period the same way.`
