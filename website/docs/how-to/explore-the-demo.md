@@ -45,7 +45,7 @@ broke**.
 A chapter is a short hands-on lesson. A strip under the banner names the next
 step, a ring and a small tag mark the button to press, and the demo guide in a
 corner of the window says what to do and where to go. The first chapter,
-**Find what broke**, is the job tripl does every day: open a mismatch on
+**Find what broke**, is the job tripl does every day: open an incident on
 Anomalies, see the slice that explains it under *Why it changed*, and give it a
 verdict. The second, **You were added to a project**, is for the analyst who
 lands in a project someone else set up: find an event, open a signal from a
@@ -65,7 +65,7 @@ demo project that has been open for a minute, so its first scans have landed.
 1. **Say what it is for (15 s).** One sentence: *tripl checks your team's
    tracking plan against the events that arrive in the warehouse and posts to
    your channel when something breaks.*
-2. **Open a mismatch (20 s).** **More › Checks › Anomalies**. Open a spike: the
+2. **Open an incident (20 s).** **More › Checks › Anomalies**. Open a spike: the
    chart shows the hour the warehouse disagreed with the event's usual volume.
 3. **Show the slice that explains it (25 s).** Under *Why it changed*, the
    platform column names one value, `platform = ios`, carrying most of the
@@ -82,8 +82,8 @@ demo project that has been open for a minute, so its first scans have landed.
 6. **Press Watch (10 s).** Back on the event, **Watch**: the channel is for
    everyone; Watch sends that event's signals and comments to you alone.
 
-The incident calendar puts a spike on ios and a web campaign on most days; a
-drop spreads over every platform, so pick a spike for step 3. **Start: Find what
+The demo opens one incident a day, in a rotation of five kinds. Only a spike (on
+ios) and a web campaign land on one platform, so pick one of those for step 3. **Start: Find what
 broke** on the welcome panel rings the right row for you.
 
 ## 3. Look around on your own

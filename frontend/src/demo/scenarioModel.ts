@@ -42,8 +42,8 @@ export type ChapterId =
 
 /**
  * The order the picker lists chapters in and the strip offers them. The first
- * chapter is the product's point (a mismatch, the slice behind it, a verdict);
- * live-loop, the machinery that produces those mismatches, comes last.
+ * chapter is the product's point (an incident, the slice behind it, a verdict);
+ * live-loop, the machinery that produces those incidents, comes last.
  */
 export const CHAPTER_IDS: readonly ChapterId[] = [
   'find-what-broke',
@@ -563,11 +563,11 @@ export const CHAPTER_TITLES: Record<ChapterId, string> = {
 }
 
 export const CHAPTER_BLURBS: Record<ChapterId, string> = {
-  'find-what-broke': 'Open a mismatch, see the slice that explains it, give a verdict.',
+  'find-what-broke': 'Open an incident, see the slice that explains it, give a verdict.',
   'added-to-project':
     'Someone else set the project up: find an event, open a signal from a message, press Watch.',
   'live-loop':
-    'The machinery behind a mismatch: run a scan, watch it land, collect a metric, see the chart move.',
+    'The machinery behind an incident: run a scan, watch it land, collect a metric, see the chart move.',
   'edit-event': 'Open a planned event, set a documented field value, save it.',
   variables: 'Compare observed values against the documented list and review a drift.',
   branches: 'Open the seeded feature branch, read its diff, leave a comment.',
@@ -620,9 +620,8 @@ export function buildChapterSteps(
       return [
         {
           id: 'find-what-broke/open-mismatch',
-          title: 'Open a mismatch',
-          instruction:
-            'Open the highlighted incident: an hour where the warehouse disagrees with what the plan expects.',
+          title: 'Open an incident',
+          instruction: "Open the highlighted incident: an hour when the warehouse disagreed with the event's usual volume.",
           cue: 'Click the highlighted incident to open its chart.',
           to: `${base}/anomalies`,
           ctaLabel: 'Open Anomalies',

@@ -118,7 +118,7 @@ what the pipeline observes, and what is intentionally unavailable.
 
 **Start with the coached chapters.** The welcome panel's **Start: Find what
 broke** opens the first of them, and **Tour & chapters** lists them all — short
-hands-on lessons: find what broke (open a mismatch, see the slice that explains
+hands-on lessons: find what broke (open an incident, see the slice that explains
 it, give a verdict), you were added to a project (find an event, open a signal
 from a message, press Watch), edit an event, properties & value drift, review a
 branch, reconcile the plan, route an alert, explore the rest, and last, how it

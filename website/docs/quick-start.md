@@ -109,7 +109,7 @@ strip under the demo banner, a ring and a small tag on the exact button to
 press, and the demo guide in a corner of the window. **Tour & chapters** lists
 them all. **Find what broke** is the job tripl does every day:
 
-1. **Open a mismatch** — open an incident on **Anomalies**.
+1. **Open an incident** — open an incident on **Anomalies**.
 2. **See the slice that explains it** — under *Why it changed*, follow the top
    value, such as `platform = ios` on a spike.
 3. **Give a verdict** — pick one in the *Signal* card and save it.

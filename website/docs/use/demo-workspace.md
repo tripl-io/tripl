@@ -428,7 +428,7 @@ The demo offers two guides, and they do different jobs.
   one thing happen end to end. The first, **Find what broke**, is the job
   tripl does every day:
 
-  1. **Open a mismatch** — open an incident on *Anomalies*. The guide rings
+  1. **Open an incident** — open an incident on *Anomalies*. The guide rings
      one whose change one slice explains, such as a spike that landed almost
      all on `platform = ios`.
   2. **See the slice that explains it** — under *Why it changed*, follow the

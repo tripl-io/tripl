@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CHAPTER_BLURBS,
   CHAPTER_IDS,
   CHAPTER_STEP_IDS,
   SCENARIO_SEEDED,
@@ -574,6 +575,21 @@ describe('the first chapters', () => {
     expect(stepCompletedByPath(SLUG, 'find-what-broke/open-mismatch', '/p/acme/anomalies')).toBe(false)
     expect(stepCompletedByPath(SLUG, 'find-what-broke/see-slice', '/p/acme/monitoring/event/e-1')).toBe(false)
     expect(stepCompletedByPath(SLUG, 'find-what-broke/give-verdict', '/p/acme/monitoring/event/e-1')).toBe(false)
+  })
+
+  it('calls the thing on Anomalies an incident and measures it against usual volume', () => {
+    // One noun for one thing: the Anomalies page lists incidents. The detector
+    // judges a series by its own history; the tracking plan sets no volume.
+    const steps = buildChapterSteps(SLUG, 'find-what-broke', initialScenarioState())
+    const text = [
+      CHAPTER_BLURBS['find-what-broke'],
+      CHAPTER_BLURBS['live-loop'],
+      ...steps.flatMap((step) => [step.title, step.instruction, step.cue ?? '']),
+    ].join(' ')
+    expect(text).not.toMatch(/mismatch/i)
+    expect(text).not.toMatch(/plan expects/i)
+    expect(steps[0].title).toBe('Open an incident')
+    expect(steps[0].instruction).toContain('usual volume')
   })
 
   it('sends Watch to the event page the visitor found', () => {
