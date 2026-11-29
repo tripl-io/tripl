@@ -345,7 +345,7 @@ def test_points_carry_the_stored_baseline_and_omit_it_elsewhere() -> None:
         metric_rows=[(quiet, 100), (flagged, 400)],
         anomalies=[],
         # A baseline for a bucket the series does not have adds no point.
-        baselines={quiet: (101.0, 10.0), _bucket(5): (1.0, 1.0)},
+        baselines={quiet: (101.0, 10.0, None), _bucket(5): (1.0, 1.0, None)},
     )
 
     assert [point.bucket for point in points] == [quiet, flagged]

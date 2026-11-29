@@ -49641,6 +49641,21 @@
               }
             ],
             "title": "Baseline Stddev"
+          },
+          "unflagged_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sparse_low",
+                  "usual_burst"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unflagged Reason"
           }
         },
         "type": "object",

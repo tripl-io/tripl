@@ -679,6 +679,51 @@ describe('CustomTooltip', () => {
     expect(screen.getByText('Spring sale')).toBeInTheDocument()
   })
 
+  it('says why a bucket outside its band was not flagged', () => {
+    render(
+      <CustomTooltip
+        active
+        payload={[
+          {
+            value: 0,
+            payload: { ...point, count: 0, expected_count: 520, stddev: 26, band: [416, 624], unflagged_reason: 'sparse_low' },
+          },
+        ]}
+        label="2026-01-01T10:00:00Z"
+        granularity="hour"
+        seriesLabel="events"
+      />,
+    )
+
+    expect(screen.getByTestId('unflagged-tooltip-line')).toHaveTextContent(
+      'Not flagged: this series is often empty, so a low value is ordinary for it',
+    )
+  })
+
+  it('keeps the unflagged note off a flagged bucket', () => {
+    render(
+      <CustomTooltip
+        active
+        payload={[
+          {
+            value: 0,
+            payload: {
+              ...point,
+              is_anomaly: true,
+              anomaly_direction: 'drop',
+              unflagged_reason: 'usual_burst',
+            },
+          },
+        ]}
+        label="2026-01-01T10:00:00Z"
+        granularity="hour"
+        seriesLabel="events"
+      />,
+    )
+
+    expect(screen.queryByTestId('unflagged-tooltip-line')).toBeNull()
+  })
+
   it('names the zone of a sub-day bucket and not of a calendar day', () => {
     const { rerender } = render(
       <CustomTooltip

@@ -41,7 +41,13 @@ produces on each scan. In short: for each scope the detector compares the latest
 bucket against a seasonal baseline and scores the gap as
 `z = (actual − expected) / spread`, recording a **spike** or **drop** when
 `|z| ≥ sigma_threshold` (default 4) and the expected volume clears
-`min_expected_count` (default 50). It also emits **distribution-drift** signals
+`min_expected_count` (default 50). On a sparse, bursty event — one that is
+often empty at hours that are normally busy and otherwise arrives in bursts —
+it does not flag the empty buckets and bursts that the event's own history
+calls ordinary, so such an event stops filling every digest with "0 vs 520,
+down 100%" lines (see
+[A sparse, bursty event is judged by its own history](./anomaly-detection.md#sparse-bursty-series)).
+It also emits **distribution-drift** signals
 (a value mix shifted) and **release-regression** signals (a new app version
 under-fires an event), plus **value drift** when an event observes
 values outside its effective documented property list, and **property drift**
