@@ -46,8 +46,8 @@ from tripl.services.demo_service import create_demo_project
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks import alerts as alerts_task
 
-# The first line of the default plain template: "[tripl] ${matched_count} alerts".
-_HEADER_COUNT = re.compile(r"^\[tripl\] (\d+) alerts", re.MULTILINE)
+# The first line of the default plain template: "[tripl · ${project_name}] ${matched_count} alerts".
+_HEADER_COUNT = re.compile(r"^\[tripl · [^\]]+\] (\d+) alerts", re.MULTILINE)
 
 
 @pytest.fixture
