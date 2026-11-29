@@ -1253,7 +1253,16 @@ property is rejected, so a typo fails fast rather than sending a broken message)
 
 - **Message-level:** `${project_name}`, `${project_slug}`, `${org_slug}`,
   `${channel}`, `${destination_name}`, `${rule_name}`, `${scan_name}`,
-  `${matched_count}`, `${items_count}`, `${items_text}`.
+  `${matched_count}`, `${items_count}`, `${items_text}`, `${footer_line}`.
+
+  The default message templates name the project in the first line
+  (`[tripl · Shop] 2 alerts`), list the items, put the rule, the scan and the
+  destination on one line at the end, and close with `${footer_line}`: a blank
+  line and one sentence on what tripl is and what to do, for the reader who did
+  not set tripl up. `${footer_line}` is empty on Jira, Linear, PagerDuty and
+  webhook destinations, and it is escaped for the rule's message format. A
+  template you saved yourself renders exactly as before: nothing is added to it,
+  and you can add `${footer_line}` where you want it.
 
   `${org_slug}` is the slug of the organization the project belongs to.
   `${project_slug}` is still the bare project slug, and a project slug is unique

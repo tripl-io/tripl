@@ -460,18 +460,21 @@ def test_a_split_digest_says_which_part_the_reader_is_holding() -> None:
 def test_the_part_marker_never_pushes_a_part_over_the_ceiling() -> None:
     """The marker is reserved during packing precisely so this cannot happen.
 
-    336 rather than a round number: the marker is stamped AFTER packing, so it
+    438 rather than a round number: the marker is stamped AFTER packing, so it
     can only overflow a part that packing left within its own width of the
-    ceiling. Sweeping every ceiling from 300 to 1200 over this delivery, 42 of
+    ceiling. Sweeping every ceiling from 300 to 1200 over this delivery, 62 of
     them do exactly that without the reserve — this is one, overflowing by 6 —
     and none of them do with it. A ceiling picked for roundness misses the
-    hazard entirely and pins nothing.
+    hazard entirely and pins nothing. (It moved from 336 when the default
+    templates gained their footer line: below about 440 every part is one item
+    that alone exceeds the ceiling, which the marker reserve cannot help.)
     """
-    parts = _split_digest(12, max_chars=336)
+    parts = _split_digest(12, max_chars=438)
 
     assert len(parts) > 1
+    assert any(len(part_items) > 1 for _text, part_items in parts)
     for text, _items in parts:
-        assert am.telegram_visible_length(text, ALERT_MESSAGE_FORMAT_TELEGRAM_HTML) <= 336
+        assert am.telegram_visible_length(text, ALERT_MESSAGE_FORMAT_TELEGRAM_HTML) <= 438
 
 
 def test_a_split_digest_still_loses_no_item() -> None:

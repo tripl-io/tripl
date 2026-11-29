@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from tripl.alert_templates import (
+    ALERT_FOOTER_TEXT,
     ALERT_ITEM_TEMPLATE_VARIABLES,
     ALERT_MESSAGE_FORMAT_PLAIN,
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
@@ -188,8 +189,9 @@ def test_the_windy_ios_digest_says_when_and_ties_the_drop_to_its_spike() -> None
         f" ↕ {link('e56b054e', 'dropped at Nov 26 13:00')}, {link('e2ec356b', 'spiked at 14:00')}"
     )
     assert text.splitlines() == [
-        # The headline is unchanged: it counts incidents per direction.
-        "*[tripl] 11 alerts · 3 down, 8 up · worst custom_price_middle_choose down 100%*",
+        # The headline counts incidents per direction, after the project name.
+        "*[tripl · windy-ios] 11 alerts · 3 down, 8 up"
+        " · worst custom_price_middle_choose down 100%*",
         "Nov 26 10:00 – Nov 27 06:00 Europe/Moscow",
         "*3 down*",
         "▼ Nov 26 13:00 "
@@ -208,6 +210,9 @@ def test_the_windy_ios_digest_says_when_and_ties_the_drop_to_its_spike() -> None
         "▲ Nov 26 14:00 "
         f"{link('7bc48b3c', 'meteostation_wind_chart_scroll')} 453 vs 220.9 (105.1%)",
         f"▲ Nov 26 14:00 {link('a1f8ca57', 'map_close_settings')} 117 vs 57.9 (102.2%)",
+        # What tripl is and what to do, for the reader who never chose it.
+        "",
+        ALERT_FOOTER_TEXT,
     ]
 
 
@@ -369,9 +374,11 @@ def test_every_line_stays_one_line() -> None:
         ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
     ):
         text = _render_digest(_windy_items(), fmt)
-        body = text.splitlines()[2:]
-        # Two headings, eleven items, one blank line between the groups.
+        body = text.splitlines()[2:-2]
+        # Two headings, eleven items, one blank line between the groups; then
+        # a blank line and the footer.
         assert len(body) == 2 + 11 + 1, fmt
+        assert text.splitlines()[-2] == "", fmt
 
 
 # ── escaping, per format ──────────────────────────────────────────────────
@@ -408,11 +415,13 @@ def _assert_strict_markdownv2(text: str) -> None:
     """Fail on anything Telegram would refuse with "can't parse entities".
 
     Outside a link URL every reserved character must be backslash-escaped,
-    except the markup this renderer emits: ``*`` bold pairs and ``[label](url)``.
-    Inside the URL only ``)`` and ``\\`` must be.
+    except the markup this renderer emits: ``*`` bold pairs, ``[label](url)``
+    and the default templates' `` `code` `` spans. Inside the URL only ``)`` and
+    ``\\`` must be; inside a code span only `` ` `` and ``\\``.
     """
     bold_open = False
     in_label = False
+    in_code = False
     index = 0
     while index < len(text):
         char = text[index]
@@ -420,7 +429,11 @@ def _assert_strict_markdownv2(text: str) -> None:
             assert index + 1 < len(text), "dangling backslash"
             index += 2
             continue
-        if char == "*":
+        if char == "`":
+            in_code = not in_code
+        elif in_code:
+            pass
+        elif char == "*":
             bold_open = not bold_open
         elif char == "[" and not in_label:
             in_label = True
@@ -436,6 +449,7 @@ def _assert_strict_markdownv2(text: str) -> None:
         index += 1
     assert not bold_open, "unbalanced bold"
     assert not in_label, "unclosed link label"
+    assert not in_code, "unclosed code span"
 
 
 def test_the_validator_rejects_what_telegram_rejects() -> None:
@@ -443,6 +457,9 @@ def test_the_validator_rejects_what_telegram_rejects() -> None:
     with pytest.raises(AssertionError):
         _assert_strict_markdownv2("x 0 vs 1 (100\\.0%)")
     _assert_strict_markdownv2("*a* [b\\_c](https://x/y?z=\\)) \\(1\\.0%\\)")
+    _assert_strict_markdownv2("Scan: `a.b (c)` \\. \\`")
+    with pytest.raises(AssertionError):
+        _assert_strict_markdownv2("Scan: `a.b")
 
 
 def test_markdownv2_escapes_every_reserved_character_in_the_new_text() -> None:

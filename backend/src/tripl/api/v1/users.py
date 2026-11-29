@@ -94,6 +94,7 @@ async def create_invitation(
             recipient=invitation.email,
             organization_id=invitation.organization_id,
             accept_path=accept_path,
+            inviter_name=invitation_service.display_name(current_user),
         )
         if mail is not None:
             background_tasks.add_task(invitation_email.send, mail)

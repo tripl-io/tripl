@@ -136,6 +136,7 @@ export function makeFilterUid() {
 export const TEMPLATE_VARIABLE_OPTIONS = [
   { name: 'project_name', description: 'Project display name' },
   { name: 'project_slug', description: 'Project slug' },
+  { name: 'org_slug', description: 'Organization slug of the project' },
   { name: 'channel', description: 'Destination channel' },
   { name: 'destination_name', description: 'Destination name' },
   { name: 'rule_name', description: 'Rule name' },
@@ -161,6 +162,11 @@ export const TEMPLATE_VARIABLE_OPTIONS = [
     name: 'ai_explanation_block',
     description:
       'The AI note with its trailing blank line, or empty when there is none (digests only)',
+  },
+  {
+    name: 'footer_line',
+    description:
+      'What tripl is and what to do, with a leading newline, on chat and email destinations; empty on ticket, paging and webhook destinations',
   },
 ] as const
 
@@ -221,38 +227,37 @@ export const ITEM_TEMPLATE_VARIABLE_OPTIONS = [
   { name: 'attribution_line', description: 'Rendered attribution line with leading newline when one exists' },
 ] as const
 
+// MIRRORS backend `alert_templates.DEFAULT_ALERT_MESSAGE_TEMPLATES`, and a
+// backend test asserts that: a rule saved with exactly this text is stored as
+// "use the default", so a stale copy here would pin every such rule to it.
 export const DEFAULT_MESSAGE_TEMPLATES: Record<AlertMessageFormat, string> = {
   plain: [
-    '[tripl] ${matched_count} alerts',
-    'Project delivery via ${channel}: ${destination_name}',
-    'Rule: ${rule_name}',
-    'Scan: ${scan_name}',
+    '[tripl · ${project_name}] ${matched_count} alerts',
     '',
     '${items_text}',
+    '',
+    'Rule: ${rule_name} · Scan: ${scan_name} · Sent to ${channel}: ${destination_name}${footer_line}',
   ].join('\n'),
   slack_mrkdwn: [
-    '*[tripl] ${matched_count} alerts*',
-    'Project delivery via ${channel}: ${destination_name}',
-    'Rule: *${rule_name}*',
-    'Scan: `${scan_name}`',
+    '*[tripl · ${project_name}] ${matched_count} alerts*',
     '',
     '${items_text}',
+    '',
+    'Rule: *${rule_name}* · Scan: `${scan_name}` · Sent to ${channel}: ${destination_name}${footer_line}',
   ].join('\n'),
   telegram_html: [
-    '<b>[tripl] ${matched_count} alerts</b>',
-    'Project delivery via ${channel}: ${destination_name}',
-    'Rule: <b>${rule_name}</b>',
-    'Scan: <code>${scan_name}</code>',
+    '<b>[tripl · ${project_name}] ${matched_count} alerts</b>',
     '',
     '${items_text}',
+    '',
+    'Rule: <b>${rule_name}</b> · Scan: <code>${scan_name}</code> · Sent to ${channel}: ${destination_name}${footer_line}',
   ].join('\n'),
   telegram_markdownv2: [
-    '*tripl: ${matched_count} alerts*',
-    'Project delivery via ${channel}: ${destination_name}',
-    'Rule: *${rule_name}*',
-    'Scan: `${scan_name}`',
+    '*tripl · ${project_name}: ${matched_count} alerts*',
     '',
     '${items_text}',
+    '',
+    'Rule: *${rule_name}* · Scan: `${scan_name}` · Sent to ${channel}: ${destination_name}${footer_line}',
   ].join('\n'),
 }
 
@@ -271,7 +276,7 @@ export const DEFAULT_ITEMS_TEMPLATES: Record<AlertMessageFormat, string> = {
   plain: '- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
   slack_mrkdwn: '- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
   telegram_html: '- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} (${percent_delta_label})${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
-  telegram_markdownv2: '\\- ${scope_label} ${scope_name}: ${direction_label}, actual=${actual_count}, expected=${expected_count}${expected_basis}, delta=${absolute_delta} \\(${percent_delta_label}\\)${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
+  telegram_markdownv2: '\\- ${scope_label} ${scope_name}: ${direction_label}, actual\\=${actual_count}, expected\\=${expected_count}${expected_basis}, delta\\=${absolute_delta} \\(${percent_delta_label}\\)${drift_line}${details_line}${monitoring_line}${attribution_line}${top_movers_line}${sparkline_line}',
 }
 
 export const MESSAGE_FORMAT_OPTIONS: Record<AlertDestinationType, { value: AlertMessageFormat; label: string }[]> = {

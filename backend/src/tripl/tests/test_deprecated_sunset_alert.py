@@ -104,6 +104,7 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
     DIGEST_ALERT_MESSAGE_TEMPLATES,
+    render_footer_line,
 )
 from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
@@ -698,6 +699,17 @@ def _headlines(parts) -> list[str]:
     return [_visible(text).splitlines()[0] for text, _items in parts]
 
 
+def _wrapper_width(project: Project) -> int:
+    """What the default digest wrapper adds to EVERY part: " · <project>" and the footer.
+
+    The ceilings below were measured before the wrapper existed. It adds the
+    same width to every part, so a ceiling shifted by it packs exactly as the
+    measured one did, and the sweeps' findings carry over unchanged.
+    """
+    footer = am.telegram_visible_length(render_footer_line("telegram", _TG), _TG)
+    return footer + len(f" · {project.name}")
+
+
 def _window_lines(parts) -> list[str]:
     return [_visible(text).splitlines()[1] for text, _items in parts]
 
@@ -737,7 +749,7 @@ def test_every_part_of_a_resumed_digest_summarises_the_whole_digest() -> None:
         remainder,
         summary_items=list(items),
         part_offset=2,
-        max_chars=400,
+        max_chars=400 + _wrapper_width(project),
     )
 
     # Fixture guard, not the contract: with one part the header comes from the
@@ -778,7 +790,7 @@ def test_a_resumed_digest_numbers_its_parts_after_the_ones_already_sent() -> Non
         remainder,
         summary_items=list(items),
         part_offset=2,
-        max_chars=400,
+        max_chars=400 + _wrapper_width(project),
     )
     first_attempt = _resume_parts(
         delivery,
@@ -788,7 +800,7 @@ def test_a_resumed_digest_numbers_its_parts_after_the_ones_already_sent() -> Non
         remainder,
         summary_items=list(items),
         part_offset=0,
-        max_chars=400,
+        max_chars=400 + _wrapper_width(project),
     )
 
     assert _markers(resumed) == ["3/4", "4/4"]
@@ -880,15 +892,15 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
     test_alert_digest_rendering.py's ``test_the_part_marker_never_pushes_a_part
     _over_the_ceiling`` closes for first attempts.
 
-    296 rather than a round number, and offset 97 rather than the 2 the cases
-    above use, for the reason that test picks 336. The deficit here is two
-    units, so it can only overflow a part that packing left within two units of
-    the ceiling. Sweeping ceilings 290-349 at offsets 2, 9, 97 and 998 without
-    the widened reserve, exactly 296, 297, 342 and 343 overflow and only at
-    offsets of 9 and up — at offsets 2 and 4 the marker never grows past "8/8"
-    and there is no deficit to find. A sweep at a small offset, or in steps of
-    ten, is green against the broken code and pins nothing; this one was,
-    before it was measured.
+    296 (plus ``_wrapper_width``) rather than a round number, and offset 97
+    rather than the 2 the cases above use, for the reason that test picks its
+    own ceiling. The deficit here is two units, so it can only overflow a part
+    that packing left within two units of the ceiling. Sweeping ceilings 290-349
+    at offsets 2, 9, 97 and 998 without the widened reserve, exactly 296, 297,
+    342 and 343 overflow and only at offsets of 9 and up — at offsets 2 and 4
+    the marker never grows past "8/8" and there is no deficit to find. A sweep
+    at a small offset, or in steps of ten, is green against the broken code and
+    pins nothing; this one was, before it was measured.
 
     Revert ``widest_part = part_offset + len(delivery_items)`` to
     ``len(delivery_items)`` and the pinned assertion fails by those two units.
@@ -931,6 +943,7 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
         assert am.telegram_visible_length(text, fmt) <= base + marker_cost - 1
 
     remainder = items[4:]
+    wrapper = _wrapper_width(project)
     pinned = _resume_parts(
         delivery,
         destination,
@@ -939,16 +952,16 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
         remainder,
         summary_items=list(items),
         part_offset=97,
-        max_chars=296,
+        max_chars=296 + wrapper,
     )
     assert len(pinned) > 1, "a single part would never have been measured against the budget"
     for text, _part_items in pinned:
-        assert am.telegram_visible_length(text, fmt) <= 296, _markers(pinned)
+        assert am.telegram_visible_length(text, fmt) <= 296 + wrapper, _markers(pinned)
 
     # Every ceiling in the band, because which ones sit within the deficit of a
     # part boundary is a property of the rendered text, not something to guess.
     for part_offset in (2, 9, 97, 998):
-        for max_chars in range(290, 350):
+        for max_chars in range(290 + wrapper, 350 + wrapper):
             parts = _resume_parts(
                 delivery,
                 destination,

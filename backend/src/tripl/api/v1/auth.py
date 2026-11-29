@@ -257,7 +257,8 @@ async def preview_invitation(session: SessionDep, token: str) -> InvitationPrevi
 
     Unauthenticated by necessity — the whole point is that this person cannot
     sign in yet. It discloses nothing the token holder does not already have:
-    the address it was issued to, the organization role it grants, and when it lapses. It
+    the address it was issued to, the organization role it grants, when it lapses,
+    and who sent it to which organization (the invitation email says both). It
     does not reveal whether the instance has other users, or who they are.
 
     Shares the cheap /status bucket rather than the redeem bucket: previewing
@@ -265,11 +266,16 @@ async def preview_invitation(session: SessionDep, token: str) -> InvitationPrevi
     redeem. Unknown, expired and used tokens all return the same 400.
     """
     invitation = await invitation_service.get_valid_invitation(session, token)
+    inviter_name, organization_name = await invitation_service.invitation_sender(
+        session, invitation
+    )
     return InvitationPreview(
         email=invitation.email,
         # The organization role the invitee joins with.
         role=OrganizationRole(invitation.org_role),
         expires_at=invitation.expires_at,
+        inviter_name=inviter_name,
+        organization_name=organization_name,
     )
 
 

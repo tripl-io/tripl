@@ -39,6 +39,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from tripl.alert_templates import render_footer_line
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
@@ -61,6 +62,18 @@ COMBINABLE_CHANNELS = frozenset(
 # (alert_templates.py), and a rule may carry a custom one, so a wrapper would
 # either duplicate that or require dropping the operator's template.
 _SECTION_SEPARATOR = "\n\n"
+
+
+def _join_sections(texts: list[str], footer: str) -> str:
+    """The sections of one combined digest, with ``footer`` said once, at the end.
+
+    Each section is rendered on its own and so ends with the default
+    templates' ``${footer_line}``; three rules on one channel would otherwise
+    explain what tripl is three times in one message.
+    """
+    if footer:
+        texts = [text.removesuffix(footer) for text in texts[:-1]] + texts[-1:]
+    return _SECTION_SEPARATOR.join(texts)
 
 
 @celery_app.task(  # type: ignore[untyped-decorator]
@@ -304,7 +317,10 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             if not active_members:
                 continue
             members = active_members
-            body = _SECTION_SEPARATOR.join(text for _delivery, text in members)
+            body = _join_sections(
+                [text for _delivery, text in members],
+                render_footer_line(destination.type, message_format),
+            )
             try:
                 # The toggle as of NOW, not as of the prepare loop that cleared
                 # this member. Everything between the two is

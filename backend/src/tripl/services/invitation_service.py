@@ -325,6 +325,36 @@ async def revoke_invitation(
     await session.commit()
 
 
+def display_name(user: User | None) -> str | None:
+    """How an invitation names the person who sent it: their name, else their address.
+
+    ``None`` when the inviter's account is gone (``invited_by_user_id`` is
+    ``ON DELETE SET NULL``), and the texts then say "You were invited".
+    """
+    if user is None:
+        return None
+    return (user.name or "").strip() or user.email
+
+
+async def invitation_sender(
+    session: AsyncSession, invitation: Invitation
+) -> tuple[str | None, str | None]:
+    """``(inviter's display name, organization name)`` of ``invitation``.
+
+    What the email already told the invitee, so the redeem screen may say it
+    too: who asked them to join, and where.
+    """
+    inviter = (
+        await session.get(User, invitation.invited_by_user_id)
+        if invitation.invited_by_user_id is not None
+        else None
+    )
+    organization_name = await session.scalar(
+        select(Organization.name).where(Organization.id == invitation.organization_id)
+    )
+    return display_name(inviter), organization_name
+
+
 async def get_valid_invitation(session: AsyncSession, raw_token: str) -> Invitation:
     """Resolve a redeemable invitation, or raise the single neutral 400.
 

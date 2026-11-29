@@ -20,6 +20,8 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { Field, NativeSelect, SCard, TextInput } from '@/components/settings/kit'
 import { RoleChip } from '@/components/settings/role-chip'
 import { OneTimeSecretField } from '@/components/settings/one-time-secret'
+import { InviteMessageField } from '@/components/settings/invite-message'
+import { inviteMessage } from '@/lib/firstContact'
 import { ROLE_OPTIONS, type Role, type UserListItem } from '@/types'
 import { formatDate } from '@/lib/datetime'
 import { getErrorMessage } from '@/lib/utils'
@@ -77,6 +79,7 @@ function roleLabel(role: Role): string {
  */
 export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean }) {
   const publicDemo = usePublicDemo()
+  const { membership } = useActiveOrg()
   const qc = useQueryClient()
   const [email, setEmail] = useState('')
   const [emailError, setEmailError] = useState<string | null>(null)
@@ -304,6 +307,15 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
               noun="link"
               onCopied={() => setEverCopied(true)}
             />
+            {/* The public demo's invitee only signs in to look around: no
+                channel, no messages, so the first-contact text would mislead. */}
+            {!publicDemo && (
+              <InviteMessageField
+                key={`message-${acceptUrl}`}
+                value={inviteMessage({ organizationName: membership?.name, link: acceptUrl })}
+                onCopied={() => setEverCopied(true)}
+              />
+            )}
           </div>
         )}
       </SCard>
