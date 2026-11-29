@@ -18,11 +18,12 @@ import { DemoSourceBadge } from '@/demo/capabilityBadges'
 import { DemoHistoryFillNotice } from '@/demo/DemoHistoryFillNotice'
 import { DemoWelcomePanel } from '@/demo/DemoWelcomePanel'
 import { Chip } from '@/components/primitives/chip'
-import { Dot } from '@/components/primitives/dot'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
 import { Sparkline } from '@/components/primitives/sparkline'
 import { Panel } from '@/components/settings/kit'
 import { OverviewPlanHealthPanel } from './OverviewPlanHealthPanel'
+import { OverviewBuckets } from './OverviewBuckets'
+import { OverviewMine } from './OverviewMine'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { EmptyState } from '@/components/empty-state'
@@ -41,19 +42,13 @@ import { useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
 import { formatPlanCoverage, planCoverageTone } from '@/lib/coverage'
-import {
-  dataSourceHealthLexeme,
-  signalDirectionColor,
-  signalDirectionTone,
-  type StatusLexeme,
-} from '@/lib/statusLexicon'
-import { formatDateTime, formatRelativeTime, formatShortTimestamp } from '@/lib/datetime'
+import { dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
+import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import { APP_LOCALE, formatNumber } from '@/lib/format'
 import { formatRatioDelta } from '@/lib/percentDelta'
 import { countOf } from '@/lib/plural'
-import { formatSignalEffect, formatSignalEffectDetail, getMonitoringPath } from '@/lib/monitoring'
+import { getMonitoringPath } from '@/lib/monitoring'
 import { selectSignificantSignals } from '@/lib/signalMagnitude'
-import { formatSignalValues, signalTimeTitle } from '@/lib/signalMetricFormat'
 import { useExpandedSignals } from '@/hooks/useExpandedSignals'
 import { useSourceFreshness } from '@/hooks/useSourceFreshness'
 import { FreshnessChip } from '@/components/source-freshness/freshness-chip'
@@ -61,18 +56,12 @@ import { dataSourceFreshness } from '@/components/data-sources/data-source-fresh
 import { holdingItems } from '@/lib/sourceFreshness'
 import { useLiveTimeRange } from '@/hooks/useLiveTimeRange'
 import { useActiveBranchId } from '@/hooks/useBranch'
-import {
-  signalScopeLabel,
-  signalScopeRefLabel,
-  unnamedScopeLabel,
-} from '@/lib/signalScope'
 import { useAdaptiveRefetchInterval } from '@/realtime/streamContext'
 import {
   dbTypeLabel,
   type AuthUser,
   type DataSource,
   type EventMetricPoint,
-  type MonitoringSignal,
   type Project,
   type SourceFreshnessItem,
 } from '@/types'
@@ -85,7 +74,6 @@ import {
   projectQueryOptions,
 } from '@/lib/queryKeys'
 
-const SIGNAL_LIMIT = 6
 const ACTIVITY_LIMIT = 8
 // The magnitude gate lives in @/lib/signalMagnitude, shared with AnomaliesPage,
 // the top-bar bell and the backend's metrics_insights_service. Gating the "Open
@@ -329,6 +317,25 @@ export default function OverviewPage() {
         />
       ) : (
       <>
+      {/* Where the plan and the warehouse disagree, first: undocumented,
+          missing, changed sharply. Each count is its full list's total. The
+          capped list of open signals that sat under the KPIs is the third
+          bucket now, so the page lists them once. */}
+      {slug && projectQuery.isSuccess && (
+        <OverviewBuckets
+          slug={slug}
+          branchId={branchId}
+          signals={signals}
+          signalsPending={isSignalsPending}
+          signalsError={signalsQuery.isError}
+        />
+      )}
+
+      {/* What the reader owns or watches, with its open signals. */}
+      {slug && projectQuery.isSuccess && authUser && (
+        <OverviewMine slug={slug} userId={authUser.id} signals={signals} />
+      )}
+
       {/* KPI strip. The exception tiles link where the work is. */}
       {projectQuery.isError ? (
         <ErrorState
@@ -430,59 +437,6 @@ export default function OverviewPage() {
           )}
         </MiniStatStrip>
       )}
-
-      {/* Active signals, straight under the KPIs: the widget that answers "is
-          anything wrong?" sat fourth, below the fold at 1440. Capped at
-          SIGNAL_LIMIT rows while the headline can count dozens, so the full
-          list is one click away. */}
-      <Panel
-        title="Active signals"
-        right={
-          slug && signals.length > 0 ? (
-            <Link
-              to={projectPath(currentOrgSlug(), slug, '/anomalies')}
-              className="rounded-md px-2 py-1 text-body-sm no-underline transition-colors hover:bg-[var(--surface-hover)] text-accent"
-            >
-              View all ({formatNumber(signals.length)})
-            </Link>
-          ) : undefined
-        }
-      >
-        <div className="p-4">
-        {signalsQuery.isError && (
-          <ErrorState
-            title="Signals unavailable"
-            error={signalsQuery.error}
-            onRetry={() => {
-              void signalsQuery.refetch()
-            }}
-            retryLabel="Retry"
-            compact
-          />
-        )}
-        {!signalsQuery.isError && isSignalsPending && (
-          <RowsSkeleton rows={3} label="Loading signals…" />
-        )}
-        {!signalsQuery.isError && !isSignalsPending && signals.length === 0 && (
-          <div className="text-body-sm text-fg-tertiary">
-            No active monitoring signals.
-          </div>
-        )}
-        {signals.length > 0 && slug && (
-          <div className="divide-y border-border-subtle">
-            {signals.slice(0, SIGNAL_LIMIT).map((signal) => (
-              <SignalRow
-                // Signals are per scan config: two scans watching one event
-                // each open their own, and a scope-only key collided.
-                key={`${signal.scan_config_id ?? 'metric'}:${signal.scope_type}:${signal.scope_ref}:${signal.bucket}`}
-                slug={slug}
-                signal={signal}
-              />
-            ))}
-          </div>
-        )}
-        </div>
-      </Panel>
 
       {/* Volume — one scan config, named. Once labelled "project total", where it plotted 2.4 % of
           acme-ios's volume directly above a "Top events" row 12× larger. */}
@@ -1033,59 +987,6 @@ function newEventsTrendLabel(counts: number[]): string {
   const min = Math.min(...counts)
   const max = Math.max(...counts)
   return `New events added per day over the last 14 days. Latest ${formatNumber(latest)}, range ${formatNumber(min)} to ${formatNumber(max)}.`
-}
-
-function SignalRow({
-  slug,
-  signal,
-}: {
-  slug: string
-  signal: MonitoringSignal
-}) {
-  const verb = signal.direction === 'drop' ? 'Drop' : 'Spike'
-  const scopeLabel = signalScopeLabel(signal)
-  // Full text drives both the visible label and its hover tooltip so a long
-  // scope name (e.g. page_value_question_page_value_…) stays readable when the
-  // row ellipsizes. When the server could not name the scope the tooltip is
-  // where its ref goes — visible, that hex prefix reads as a name and puts a
-  // second name on an incident the activity rail already named.
-  const signalSummary = `${verb} on ${scopeLabel ?? unnamedScopeLabel(signal)}`
-  const signalTitle = `${verb} on ${scopeLabel ?? signalScopeRefLabel(signal)}`
-  return (
-    <Link
-      to={getMonitoringPath(slug, signal)}
-      className="flex min-h-(--row-h) items-center gap-2 py-1 no-underline transition-colors hover:bg-[var(--surface-hover)] text-inherit"
-    >
-      {/* Static: only the Open signals KPI pulses, so motion still means
-          "live" rather than shimmering down every row. */}
-      <Dot tone={signalDirectionTone(signal.direction)} size={7} />
-      <span className="flex-1 truncate text-body-sm font-medium" title={signalTitle}>
-        {signalSummary}
-      </span>
-      {/* "7,173 vs 2,403 expected" and the bucket it counts, as the Anomalies
-          page's columns say: bare "7,173 vs 2,403" named neither the baseline
-          nor the time. */}
-      <span className="tnum hidden shrink-0 text-caption sm:inline text-fg-tertiary">
-        {`${formatSignalValues(signal)} expected`}
-      </span>
-      <time
-        dateTime={signal.bucket}
-        title={signalTimeTitle('Bucket starting', signal.bucket)}
-        className="tnum hidden shrink-0 text-caption md:inline text-fg-tertiary"
-      >
-        {formatShortTimestamp(signal.bucket, { today: true })}
-      </time>
-      {/* "+203%", not z=40.7: the change in the reader's terms, with the
-          magnitude word and z-score on hover. */}
-      <span
-        className="tnum w-24 shrink-0 text-right text-caption font-semibold"
-        style={{ color: signalDirectionColor(signal.direction) }}
-        title={formatSignalEffectDetail(signal)}
-      >
-        {formatSignalEffect(signal)}
-      </span>
-    </Link>
-  )
 }
 
 // A green "healthy" badge over a months-old check is misleading. When the last

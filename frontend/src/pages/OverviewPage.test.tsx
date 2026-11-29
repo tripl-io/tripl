@@ -71,6 +71,14 @@ interface MockOpts {
   holdVolume?: boolean
   /** Fields merged over PROJECT on `GET /projects/demo` (a demo's fill state). */
   project?: Record<string, unknown>
+  shadow?: { items: unknown[]; total: number; new_count: number }
+  dead?: { items: unknown[]; total: number; days: number }
+  drifts?: { items: unknown[]; total: number }
+  ownedEvents?: Array<{ id: string; name: string }>
+  watchedEvents?: Array<{ id: string; name: string }>
+  watchedTypes?: unknown[]
+  typeOwners?: unknown[]
+  eventTypes?: Array<{ id: string; name: string }>
 }
 
 function mockFetch(opts?: MockOpts) {
@@ -103,6 +111,23 @@ function mockFetch(opts?: MockOpts) {
     // lookup: every signal carries its own `scope_name`, so those three requests
     // are gone and any survivor lands on the throw below.
     if (url.includes('/anomalies/signals')) return jsonResponse(opts?.signals ?? [])
+    // Home's three buckets and its "Mine" block.
+    if (url.includes('/reconciliation/shadow-events')) {
+      return jsonResponse(opts?.shadow ?? { items: [], total: 0, new_count: 0 })
+    }
+    if (url.includes('/reconciliation/dead-events')) {
+      return jsonResponse(opts?.dead ?? { items: [], total: 0, days: 30 })
+    }
+    if (url.includes('/property-drifts')) {
+      return jsonResponse(opts?.drifts ?? { items: [], total: 0 })
+    }
+    if (url.includes('/projects/demo/events?')) {
+      const mine = url.includes('owner=me') ? opts?.ownedEvents : opts?.watchedEvents
+      return jsonResponse({ items: mine ?? [], total: mine?.length ?? 0 })
+    }
+    if (url.includes('/projects/demo/subscriptions')) return jsonResponse(opts?.watchedTypes ?? [])
+    if (url.includes('/projects/demo/event-type-owners')) return jsonResponse(opts?.typeOwners ?? [])
+    if (url.includes('/projects/demo/event-types')) return jsonResponse(opts?.eventTypes ?? [])
     if (url.includes('/activity/projects/')) return jsonResponse(opts?.activity ?? [])
     if (url.includes('/data-sources')) return jsonResponse(opts?.sources ?? [])
     if (url.includes('/source-freshness')) return jsonResponse(opts?.freshness ?? [])
@@ -334,7 +359,7 @@ describe('OverviewPage', () => {
     renderOverview()
 
     // The rest of the page has settled...
-    expect(await screen.findByText('No active monitoring signals.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing changed sharply.')).toBeInTheDocument()
     expect(await screen.findByText('No recent activity.')).toBeInTheDocument()
 
     // ...while the volume card holds its shape instead of a bare string.
@@ -468,12 +493,13 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByText('Open signals')).toBeInTheDocument()
     // The panel renders no rows...
-    expect(await screen.findByText('No active monitoring signals.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing changed sharply.')).toBeInTheDocument()
     // ...so the headline must read 0 — never the superset monitoring_signal_count (5).
     // Widgets now wait for the project query to confirm the slug exists (the .9
     // 404 short-circuit), so the signals stat resolves a tick after the panel —
     // await it rather than reading synchronously.
-    expect(await screen.findByText('0')).toBeInTheDocument()
+    const tile = await screen.findByRole('link', { name: /Open signals/ })
+    await waitFor(() => expect(tile).toHaveTextContent(/Open signals\s*0/))
     expect(screen.queryByText('5')).not.toBeInTheDocument()
   })
 
@@ -647,6 +673,9 @@ describe('OverviewPage', () => {
     const nameCalls = fetchSpy.mock.calls
       .map(([input]) => String(input))
       .filter((url) => /\/events(\/|\?|$)|\/event-types|\/metrics(\?|$)/.test(url))
+      // The "Mine" block's two short lists of what the reader owns and
+      // watches are not a name lookup for the signals.
+      .filter((url) => !/[?&](owner=me|watched=true)(&|$)/.test(url))
     expect(nameCalls).toEqual([])
   })
 
@@ -1013,7 +1042,8 @@ describe('OverviewPage — design review follow-ups', () => {
     expect(screen.queryByRole('link', { name: 'Connect a data source' })).not.toBeInTheDocument()
     expect(screen.queryByText('Top events · 48h')).not.toBeInTheDocument()
     expect(screen.queryByText('Source health')).not.toBeInTheDocument()
-    expect(screen.queryByText('Active signals')).not.toBeInTheDocument()
+    expect(screen.queryByText('What disagrees')).not.toBeInTheDocument()
+    expect(screen.queryByText('Mine')).not.toBeInTheDocument()
   })
 
   it('gives a viewer the newcomer card instead of the setup checklist', async () => {
