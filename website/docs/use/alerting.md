@@ -951,7 +951,7 @@ scan-bound rule, check that scan's own **Distribution drift** list before
 concluding the scope can fire. The monitor detail now names that scan for you:
 the **Condition** panel's **Scan** row shows which one to open, so the check is
 no longer a hunt for *which* scan. The row is text, though — opening it is still
-a trip through **Scans**. The direct link to a scan's own settings appears only
+a trip through **Data** (the scans list). The direct link to a scan's own settings appears only
 in the notice above, and that notice shows only when *nothing* in the project
 feeds distribution drift, which is the opposite of the case this warning is
 about. The verdict itself is still the project's.
@@ -1588,7 +1588,7 @@ list, and its **Create a rule** button opens the rule form on the Rules
 tab (`?section=monitors&new=rule`).
 
 The top bar's bell, titled **Alerts**, previews the same queue. Its badge counts
-open incidents — the same number as the sidebar's Alerting badge. The popover
+open incidents — the same number as the sidebar's Alerts badge. The popover
 lists **Open incidents** first, each linking to its Inbox card; then **Active
 signals** (the four largest, then **+N more** to Anomalies); then **Recent alert
 deliveries**, each reading like *Failed · Slack · 3 matched · 2h ago* and
