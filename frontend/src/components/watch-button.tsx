@@ -93,21 +93,21 @@ export function WatchButton({
     // The demo's "press Watch" step rings the button on an event page; it stays
     // quiet outside the demo and once the reader watches.
     <ScenarioCoachMark step="added-to-project/watch" when={entityType === 'event' && !watching}>
-    <Button
-      type="button"
-      variant="outline"
-      size={size}
-      title={watchTitle(entityType, watching, state.reasons)}
-      disabled={isPending}
-      onClick={() =>
-        watching
-          ? setWatching(false)
-          : setWatching(true, () => notifyStepCompleted('added-to-project/watch'))
-      }
-    >
-      <Icon aria-hidden="true" />
-      {watching ? 'Unwatch' : 'Watch'}
-    </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size={size}
+        title={watchTitle(entityType, watching, state.reasons)}
+        disabled={isPending}
+        onClick={() =>
+          watching
+            ? setWatching(false)
+            : setWatching(true, () => notifyStepCompleted('added-to-project/watch'))
+        }
+      >
+        <Icon aria-hidden="true" />
+        {watching ? 'Unwatch' : 'Watch'}
+      </Button>
     </ScenarioCoachMark>
   )
 }

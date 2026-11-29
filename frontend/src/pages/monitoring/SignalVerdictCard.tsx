@@ -188,20 +188,20 @@ export function SignalVerdictCard({
       {editable && (
         <div className="mt-3 grid gap-3 border-t pt-3">
           <ScenarioCoachMark step="find-what-broke/give-verdict">
-          <div role="group" aria-label="Verdict" className="flex flex-wrap gap-2">
-            {VERDICT_OPTIONS.map((option) => (
-              <Button
-                key={option.verdict}
-                type="button"
-                size="sm"
-                variant={choice === option.verdict ? 'secondary' : 'outline'}
-                aria-pressed={choice === option.verdict}
-                onClick={() => setChoice(option.verdict)}
-              >
-                {option.label}
-              </Button>
-            ))}
-          </div>
+            <div role="group" aria-label="Verdict" className="flex flex-wrap gap-2">
+              {VERDICT_OPTIONS.map((option) => (
+                <Button
+                  key={option.verdict}
+                  type="button"
+                  size="sm"
+                  variant={choice === option.verdict ? 'secondary' : 'outline'}
+                  aria-pressed={choice === option.verdict}
+                  onClick={() => setChoice(option.verdict)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
           </ScenarioCoachMark>
           {choice && (
             <>
