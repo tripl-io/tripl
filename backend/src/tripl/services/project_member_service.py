@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl.models.domain_enums import ProjectMemberRole
 from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
+from tripl.models.notification import NotificationKind
 from tripl.models.organization import OrganizationMember
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
@@ -36,7 +37,8 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.schemas.project_member import ProjectMemberResponse
-from tripl.services import auth_service, project_access
+from tripl.services import auth_service, notification_service, project_access, project_links
+from tripl.services.first_contact import WHAT_TRIPL_IS
 
 NOT_A_MEMBER_DETAIL = "User is not a member of this project"
 ORG_ADMIN_ALWAYS_HAS_ACCESS = (
@@ -263,9 +265,48 @@ async def add_member(
     if role == ProjectMemberRole.none:
         # An opt-out: whatever the default gave them in this project goes too.
         await _drop_grants_unless_still_member(session, project.id, user_id)
+    else:
+        await session.flush()
+        await _announce_added(session, project, user_id=user_id, role=role, added_by=added_by)
     await session.commit()
     await session.refresh(member)
     return _serialize(member, user)
+
+
+def added_title(project_name: str, role: ProjectMemberRole) -> str:
+    """The notice's one line: ``You were added to <project> as <role>``."""
+    return f"You were added to {project_name} as {role.value}"
+
+
+async def _announce_added(
+    session: AsyncSession,
+    project: Project,
+    *,
+    user_id: uuid.UUID,
+    role: ProjectMemberRole,
+    added_by: uuid.UUID | None,
+) -> None:
+    """Tell ``user_id`` in the bell (and by email) that they were added. No commit.
+
+    The person often did not choose tripl: the notice names the project and the
+    role, says in one sentence what tripl is, and links to the project's Home.
+    It is emailed as directly as an @mention is (``notification_email``), since
+    nobody would wait for a digest to learn they can now open a project. Adding
+    oneself announces nothing.
+    """
+    await notification_service.notify(
+        session,
+        project_id=project.id,
+        kind=NotificationKind.project_member_added.value,
+        entity_type="project",
+        entity_id=project.id,
+        title=added_title(project.name, role),
+        body=WHAT_TRIPL_IS,
+        url=await project_links.project_link(session, project.id, "/overview"),
+        actor_user_id=added_by,
+        user_ids=[user_id],
+        honour_mute=False,
+    )
 
 
 async def update_member(

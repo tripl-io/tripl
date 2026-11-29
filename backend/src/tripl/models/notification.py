@@ -34,6 +34,9 @@ class NotificationKind(enum.StrEnum):
     # A scan found a property drift on a watched event (F23, #306). Added to
     # the check by c3e5a7b9d1f2.
     property_drift = "property_drift"
+    # Someone was added to a project (``project_member_service.add_member``).
+    # Added to the check by e7a9c1d3f5b8, with the entity type ``project``.
+    project_member_added = "project_member_added"
 
 
 NOTIFICATION_KIND_CHECK = "kind IN ({})".format(
@@ -46,7 +49,7 @@ class Notification(UUIDMixin, Base):
     __table_args__ = (
         CheckConstraint(NOTIFICATION_KIND_CHECK, name="ck_notification_kind"),
         CheckConstraint(
-            "entity_type IN ('event', 'event_type', 'metric', 'branch', 'doc')",
+            "entity_type IN ('event', 'event_type', 'metric', 'branch', 'doc', 'project')",
             name="ck_notification_entity_type",
         ),
         Index("ix_notification_user_read_created", "user_id", "read_at", "created_at"),

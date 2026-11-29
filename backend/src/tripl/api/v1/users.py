@@ -36,7 +36,13 @@ from tripl.schemas.invitation import (
     InvitationResponse,
 )
 from tripl.schemas.pagination import Offset
-from tripl.services import audit_service, invitation_email, invitation_service, user_service
+from tripl.services import (
+    audit_service,
+    invitation_email,
+    invitation_project,
+    invitation_service,
+    user_service,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -71,6 +77,12 @@ async def create_invitation(
     members plus unexpired pending invitations (409 when full), and ten mints
     per rolling hour per organization and inviter (429 when exhausted).
 
+    With ``project_id`` the invitee also starts in that project of the
+    organization at ``project_role`` (``viewer`` by default), which takes a
+    caller who may manage that project's members, at a role not above their
+    own there (403); a project of another organization is 404. ``note`` is a
+    short plain-text note shown on the invite page and in the email.
+
     The invitation belongs to the organization the request acts in: the one an
     ``/orgs/{org}/users/invitations`` URL names, else the legacy default.
     """
@@ -85,6 +97,9 @@ async def create_invitation(
         org_role=data.role,
         organization_id=require_org_id(),
         invited_by_user_id=current_user.id,
+        project_id=data.project_id,
+        project_role=data.project_role,
+        note=data.note,
     )
     # The service files the ``user.invite`` audit row in the mint's transaction.
     accept_path = f"/invite/{raw_token}"
@@ -96,6 +111,9 @@ async def create_invitation(
             accept_path=accept_path,
             inviter_name=invitation_service.display_name(current_user),
             role=str(data.role),
+            project_name=await invitation_project.project_name(session, invitation),
+            project_role=invitation.project_role,
+            note=invitation.note,
         )
         if mail is not None:
             background_tasks.add_task(invitation_email.send, mail)

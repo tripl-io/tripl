@@ -13,8 +13,9 @@ Three entry points, ONE delivery routine (:func:`_deliver`):
 Who gets what (``UserNotificationPrefs``; no row means the defaults ``daily`` +
 mention emails on):
 
-* an @mention is emailed instantly when ``mentions_email`` is on, whatever
-  ``email_mode`` says, and never when it is off (not in a digest either);
+* an @mention, and the notice that someone added you to a project, is emailed
+  instantly when ``mentions_email`` is on, whatever ``email_mode`` says, and
+  never when it is off (not in a digest either);
 * everything else follows ``email_mode``: ``instant`` -> the instant path,
   ``daily`` / ``weekly`` -> that digest, ``off`` -> never.
 
@@ -84,7 +85,12 @@ _email_mode: ColumnElement[str] = func.coalesce(
     UserNotificationPrefs.email_mode, DEFAULT_EMAIL_MODE
 )
 _mentions_email = func.coalesce(UserNotificationPrefs.mentions_email, DEFAULT_MENTIONS_EMAIL)
-_IS_MENTION = Notification.kind == NotificationKind.mention.value
+# A notice addressed to one person about them: an @mention, or being added to
+# a project. Emailed at once when ``mentions_email`` is on, whatever
+# ``email_mode`` says.
+_IS_MENTION = Notification.kind.in_(
+    [NotificationKind.mention.value, NotificationKind.project_member_added.value]
+)
 
 
 @dataclass(frozen=True)

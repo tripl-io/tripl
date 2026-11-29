@@ -2,12 +2,45 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import OrganizationRole
-from tripl.schemas.auth import PASSWORD_MAX_LENGTH, validate_password_strength
+from tripl.schemas.auth import (
+    PASSWORD_MAX_LENGTH,
+    AuthUserResponse,
+    validate_password_strength,
+)
+
+# How long the inviter's note may be. Short on purpose: it says who you are and
+# why, not a manual. Matches ``invitations.note``.
+INVITATION_NOTE_MAX_LENGTH = 500
+
+# The project roles an invitation may carry. ``none`` would invite someone into
+# a project to take it away, and ``owner`` is an organization role.
+InvitationProjectRole = Literal["viewer", "editor"]
+
+
+def clean_note(value: str | None) -> str | None:
+    """The note as stored: plain text, trimmed, ``None`` when empty.
+
+    Control characters other than line breaks and tabs are dropped, so a note
+    cannot carry terminal escapes or invisible text into an email.
+    """
+    if value is None:
+        return None
+    kept = "".join(ch for ch in value if ch in "\n\t" or ch.isprintable())
+    return kept.strip() or None
 
 
 class InvitationCreate(BaseModel):
@@ -19,6 +52,27 @@ class InvitationCreate(BaseModel):
     # quietly more privileged than the door it replaces. Inviting an owner
     # takes an owner.
     role: OrganizationRole = OrganizationRole.member
+    # Optional: the project of this organization the invitee starts in, and
+    # their role there. Only someone who may manage that project's members can
+    # name it, and never at a role above their own in it.
+    project_id: uuid.UUID | None = None
+    project_role: InvitationProjectRole | None = None
+    # Optional: a short plain-text note shown on the invite page and in the email.
+    note: str | None = Field(default=None, max_length=INVITATION_NOTE_MAX_LENGTH)
+
+    @field_validator("note")
+    @classmethod
+    def _clean_note(cls, value: str | None) -> str | None:
+        return clean_note(value)
+
+    @model_validator(mode="after")
+    def _role_needs_project(self) -> Self:
+        if self.project_role is not None and self.project_id is None:
+            raise ValueError("project_role needs a project_id")
+        if self.project_id is not None and self.project_role is None:
+            # A viewer by default: the least an invitation into a project grants.
+            self.project_role = "viewer"
+        return self
 
 
 class InvitationResponse(BaseModel):
@@ -39,6 +93,11 @@ class InvitationResponse(BaseModel):
     invited_by_user_id: uuid.UUID | None
     expires_at: datetime
     created_at: datetime
+    # The project the invitee starts in and their role there; ``None`` for an
+    # organization-only invitation (or once that project was deleted).
+    project_id: uuid.UUID | None = None
+    project_role: InvitationProjectRole | None = None
+    note: str | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -84,6 +143,10 @@ class InvitationPreview(BaseModel):
     # inviter's display name (else address), ``None`` once their account is gone.
     inviter_name: str | None = None
     organization_name: str | None = None
+    # The project the invitee starts in, by name only (no id, slug or anything
+    # else about it), and the inviter's note. Both ``None`` when not given.
+    project_name: str | None = None
+    note: str | None = None
 
 
 class InvitationAcceptRequest(BaseModel):
@@ -105,3 +168,14 @@ class InvitationAcceptRequest(BaseModel):
     @classmethod
     def _enforce_password_policy(cls, value: str | None) -> str | None:
         return None if value is None else validate_password_strength(value)
+
+
+class InvitationAcceptResponse(AuthUserResponse):
+    """The account after accepting, plus where it starts.
+
+    ``project_path`` is the org-qualified path of the project's Home when the
+    invitation named a project and the account now reaches it; ``None``
+    otherwise, and the app picks the organization's home.
+    """
+
+    project_path: str | None = None

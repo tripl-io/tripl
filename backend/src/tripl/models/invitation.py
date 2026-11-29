@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import CheckConstraint, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
@@ -37,6 +37,12 @@ class Invitation(UUIDMixin, TimestampMixin, Base):
     """
 
     __tablename__ = "invitations"
+    __table_args__ = (
+        CheckConstraint(
+            "project_role IS NULL OR project_role IN ('viewer', 'editor')",
+            name="ck_invitation_project_role",
+        ),
+    )
 
     email: Mapped[str] = mapped_column(String(320), index=True)
     # The organization role the invitee joins with.
@@ -57,3 +63,14 @@ class Invitation(UUIDMixin, TimestampMixin, Base):
     )
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
     used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    # The project the invitee starts in, with ``project_role`` there, both chosen
+    # by someone who manages that project's members. ``None`` for an
+    # organization-only invitation. ``SET NULL`` when the project is deleted: the
+    # invitation still admits the person to the organization.
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    project_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # A short note from the inviter, shown on the invite page and in the email as
+    # plain text. Never rendered as markup anywhere.
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)

@@ -19,17 +19,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.organization import Organization
 from tripl.services import account_mail, app_settings_service, invitation_service
+from tripl.services.first_contact import WHAT_TRIPL_IS
 
 # What tripl is, for someone who did not choose it: the invitation is often the
 # first they hear of it, and "You have been invited to join Acme on tripl" alone
 # answers none of "what is it for me, what will arrive, what do you want from
 # me". The same words are on the invite page and in the paste-ready text of the
 # invite dialog (frontend ``lib/firstContact.ts``; ``test_first_contact_mirror``
-# keeps the two copies equal).
-WHAT_TRIPL_IS = (
-    "tripl checks your team's tracking plan against the events that arrive in the "
-    "warehouse and posts to your channel when something breaks."
-)
+# keeps the two copies equal). ``WHAT_TRIPL_IS`` lives in ``first_contact`` because
+# the "added to a project" notice says it too.
 NOTHING_TO_SET_UP = "There is nothing for you to set up."
 INVITED_FACTS: tuple[tuple[str, str], ...] = (
     (
@@ -63,6 +61,11 @@ class InvitationMail:
     # The organization role granted. An admin or an owner is invited to run
     # tripl, so their email carries only what tripl is, not the member's facts.
     role: str = "member"
+    # The project the invitee starts in and their role there, when the
+    # invitation names one; and the inviter's plain-text note.
+    project_name: str | None = None
+    project_role: str | None = None
+    note: str | None = None
 
 
 async def prepare(
@@ -73,6 +76,9 @@ async def prepare(
     accept_path: str,
     inviter_name: str | None = None,
     role: str = "member",
+    project_name: str | None = None,
+    project_role: str | None = None,
+    note: str | None = None,
 ) -> InvitationMail | None:
     """The mail to send, or ``None`` when the operator has no working SMTP.
 
@@ -91,7 +97,20 @@ async def prepare(
         email_config=mail.config,
         inviter_name=inviter_name,
         role=role,
+        project_name=project_name,
+        project_role=project_role,
+        note=note,
     )
+
+
+def _quoted(note: str) -> str:
+    """The note as a quoted plain-text block: every line starts with ``> ``.
+
+    The mail is plain text, so nothing in a note is markup; quoting each line
+    keeps the inviter's words visibly apart from tripl's own text, so a note
+    cannot pass itself off as part of the message around it.
+    """
+    return "\n".join(f"> {line}".rstrip() for line in note.splitlines())
 
 
 def build(mail: InvitationMail) -> tuple[str, str]:
@@ -107,8 +126,19 @@ def build(mail: InvitationMail) -> tuple[str, str]:
     else:
         facts = "\n".join(f"{title}: {text}" for title, text in INVITED_FACTS)
         about = f"{WHAT_TRIPL_IS} {NOTHING_TO_SET_UP}\n\n{facts}\n\n"
+    start = (
+        f"You will start in the project {mail.project_name} as {mail.project_role or 'viewer'}.\n\n"
+        if mail.project_name
+        else ""
+    )
+    note = ""
+    if mail.note:
+        sender = mail.inviter_name or "The person who invited you"
+        note = f"{sender} wrote:\n{_quoted(mail.note)}\n\n"
     body = (
         f"{who} to join {mail.organization_name} on tripl.\n\n"
+        f"{start}"
+        f"{note}"
         f"{about}"
         f"Accept the invitation here (valid for {invitation_service.INVITATION_TTL_HOURS} "
         f"hours):\n{mail.link}\n\n"
