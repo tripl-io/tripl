@@ -98,8 +98,10 @@ export interface paths {
          *     Unauthenticated by necessity — the whole point is that this person cannot
          *     sign in yet. It discloses nothing the token holder does not already have:
          *     the address it was issued to, the organization role it grants, when it lapses,
-         *     and who sent it to which organization (the invitation email says both). It
-         *     does not reveal whether the instance has other users, or who they are.
+         *     and who sent it to which organization (the invitation email says both), and
+         *     when the invitation names a project, that project's name and the inviter's
+         *     note, nothing else about the project. It does not reveal whether the
+         *     instance has other users, or who they are.
          *
          *     Shares the cheap /status bucket rather than the redeem bucket: previewing
          *     is a read, and it must not consume the quota the invitee needs to actually
@@ -126,6 +128,10 @@ export interface paths {
         /**
          * Accept Invitation
          * @description Redeem an invitation: into a new account, or into the signed-in one.
+         *
+         *     When the invitation names a project the account is added to it at the
+         *     invitation's role, if the inviter still manages that project's members, and
+         *     ``project_path`` is that project's Home for the app to open.
          *
          *     Signed in (a browser session cookie): the invitation adds a membership of
          *     its organization to THIS account, but only when the account's email is the
@@ -6114,6 +6120,12 @@ export interface paths {
          *     sent. Only the member organization role is allowed, with at most ten
          *     members plus unexpired pending invitations (409 when full), and ten mints
          *     per rolling hour per organization and inviter (429 when exhausted).
+         *
+         *     With ``project_id`` the invitee also starts in that project of the
+         *     organization at ``project_role`` (``viewer`` by default), which takes a
+         *     caller who may manage that project's members, at a role not above their
+         *     own there (403); a project of another organization is 404. ``note`` is a
+         *     short plain-text note shown on the invite page and in the email.
          *
          *     The invitation belongs to the organization the request acts in: the one an
          *     ``/orgs/{org}/users/invitations`` URL names, else the legacy default.
@@ -12870,6 +12882,55 @@ export interface components {
             password?: string | null;
         };
         /**
+         * InvitationAcceptResponse
+         * @description The account after accepting, plus where it starts.
+         *
+         *     ``project_path`` is the org-qualified path of the project's Home when the
+         *     invitation named a project and the account now reaches it; ``None``
+         *     otherwise, and the app picks the organization's home.
+         */
+        InvitationAcceptResponse: {
+            /** Active Step Ins */
+            active_step_ins?: components["schemas"]["ActiveStepInOut"][];
+            api_key_scope?: components["schemas"]["ApiKeyScope"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Email */
+            email: string;
+            /**
+             * Email Verified
+             * @default false
+             */
+            email_verified: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Is Platform Admin
+             * @default false
+             */
+            is_platform_admin: boolean;
+            /** Name */
+            name: string | null;
+            /** Org */
+            org?: string | null;
+            /** Orgs */
+            orgs?: components["schemas"]["OrgMembershipOut"][];
+            /** Project Path */
+            project_path?: string | null;
+            role: components["schemas"]["OrganizationRole"] | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
          * InvitationCreate
          * @description What an owner submits to invite one person.
          */
@@ -12879,6 +12940,12 @@ export interface components {
              * Format: email
              */
             email: string;
+            /** Note */
+            note?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /** Project Role */
+            project_role?: ("viewer" | "editor") | null;
             /** @default member */
             role: components["schemas"]["OrganizationRole"];
         };
@@ -12920,8 +12987,12 @@ export interface components {
             expires_at: string;
             /** Inviter Name */
             inviter_name?: string | null;
+            /** Note */
+            note?: string | null;
             /** Organization Name */
             organization_name?: string | null;
+            /** Project Name */
+            project_name?: string | null;
             role: components["schemas"]["OrganizationRole"];
         };
         /**
@@ -12961,6 +13032,12 @@ export interface components {
              *     to see that a link they sent no longer works.
              */
             readonly is_expired: boolean;
+            /** Note */
+            note?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /** Project Role */
+            project_role?: ("viewer" | "editor") | null;
             role: components["schemas"]["OrganizationRole"];
         };
         /** LifecycleFindingListResponse */
@@ -14300,7 +14377,7 @@ export interface components {
              * Entity Type
              * @enum {string}
              */
-            entity_type: "event" | "event_type" | "metric" | "branch" | "doc";
+            entity_type: "event" | "event_type" | "metric" | "branch" | "doc" | "project";
             /**
              * Id
              * Format: uuid
@@ -14310,7 +14387,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "comment" | "reply" | "mention" | "open_question" | "signal" | "branch_review_requested" | "branch_approved" | "branch_merged" | "lifecycle" | "property_drift";
+            kind: "comment" | "reply" | "mention" | "open_question" | "signal" | "branch_review_requested" | "branch_approved" | "branch_merged" | "lifecycle" | "property_drift" | "project_member_added";
             /**
              * Project Id
              * Format: uuid
@@ -19616,7 +19693,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthUserResponse"];
+                    "application/json": components["schemas"]["InvitationAcceptResponse"];
                 };
             };
             /** @description Validation Error */

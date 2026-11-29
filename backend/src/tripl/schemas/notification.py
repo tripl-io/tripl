@@ -10,8 +10,9 @@ from pydantic import BaseModel, Field, model_validator
 
 SubscriptionEntityTypeLiteral = Literal["event", "event_type", "metric", "branch"]
 # What a notification may be about: every subscribable entity, plus a docs
-# catalog note (an @mention in a note, F24 part 2), which has no subscriptions.
-NotificationEntityTypeLiteral = Literal["event", "event_type", "metric", "branch", "doc"]
+# catalog note (an @mention in a note, F24 part 2), which has no subscriptions,
+# and a project (someone was added to it), which has none either.
+NotificationEntityTypeLiteral = Literal["event", "event_type", "metric", "branch", "doc", "project"]
 SubscriptionReasonLiteral = Literal["author", "owner", "commenter", "reviewer", "manual"]
 NotificationKindLiteral = Literal[
     "comment",
@@ -24,6 +25,7 @@ NotificationKindLiteral = Literal[
     "branch_merged",
     "lifecycle",
     "property_drift",
+    "project_member_added",
 ]
 EmailModeLiteral = Literal["off", "instant", "daily", "weekly"]
 
