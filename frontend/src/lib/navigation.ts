@@ -533,7 +533,7 @@ export function switchProjectPath(
 /**
  * Resolve which nav area (group) and item a project-scoped pathname belongs to,
  * for breadcrumbs like "project › Plan › Properties". `area` is null for the
- * main pages (Home, Events, Alerts, Data), which sit under no heading: their
+ * main pages (Home, Events, Alerts, Data, Reconciliation), which sit under no heading: their
  * trail is "project › Events". Returns null when no nav item matches (e.g.
  * project general settings).
  *
