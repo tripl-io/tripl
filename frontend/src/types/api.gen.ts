@@ -4479,6 +4479,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/plan/import-csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Plan Csv */
+        post: operations["apply_plan_csv_api_v1_projects__slug__plan_import_csv_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/plan/import-csv/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Plan Csv */
+        post: operations["preview_plan_csv_api_v1_projects__slug__plan_import_csv_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/plan/validate": {
         parameters: {
             query?: never;
@@ -15073,6 +15107,91 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * PlanCsvChange
+         * @description One thing the import would create, update or leave as it is.
+         */
+        PlanCsvChange: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "skip";
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "event_type" | "event" | "property" | "event_property";
+            /**
+             * Line
+             * @description The file line that first names this thing (the header is 1).
+             */
+            line: number;
+            /** Name */
+            name: string;
+        };
+        /** PlanCsvCounts */
+        PlanCsvCounts: {
+            /**
+             * Create
+             * @default 0
+             */
+            create: number;
+            /**
+             * Skip
+             * @default 0
+             */
+            skip: number;
+            /**
+             * Update
+             * @default 0
+             */
+            update: number;
+        };
+        /**
+         * PlanCsvImportRequest
+         * @description The file's text. The size and row limits are checked by the service, so the
+         *     refusal can say which limit was crossed instead of a generic validation error.
+         */
+        PlanCsvImportRequest: {
+            /** Csv */
+            csv: string;
+        };
+        /** PlanCsvPreview */
+        PlanCsvPreview: {
+            /**
+             * Applied
+             * @default false
+             */
+            applied: boolean;
+            /**
+             * Can Apply
+             * @description True when the file has no errors and would change something.
+             */
+            can_apply: boolean;
+            /** Changes */
+            changes: components["schemas"]["PlanCsvChange"][];
+            counts: components["schemas"]["PlanCsvCounts"];
+            /** Errors */
+            errors: components["schemas"]["PlanCsvRowError"][];
+            /**
+             * Rows
+             * @description Data rows read, blank lines left out.
+             */
+            rows: number;
+        };
+        /** PlanCsvRowError */
+        PlanCsvRowError: {
+            /** Line */
+            line: number;
+            /** Message */
+            message: string;
         };
         /** PlanDiff */
         PlanDiff: {
@@ -35737,6 +35856,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanExportJsonSchemaBundle"] | components["schemas"]["PlanExportCodegenModel"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_plan_csv_api_v1_projects__slug__plan_import_csv_post: {
+        parameters: {
+            query?: {
+                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
+                branch?: string | null;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanCsvImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCsvPreview"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_plan_csv_api_v1_projects__slug__plan_import_csv_preview_post: {
+        parameters: {
+            query?: {
+                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
+                branch?: string | null;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanCsvImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCsvPreview"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */
