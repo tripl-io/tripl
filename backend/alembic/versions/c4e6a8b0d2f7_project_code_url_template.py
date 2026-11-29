@@ -7,7 +7,7 @@ NULL, the default, shows the places as plain text.
 Downgrade drops the column.
 
 Revision ID: c4e6a8b0d2f7
-Revises: b2d4f6a8c0e5
+Revises: d4f6b8a0c2e7
 Create Date: 2026-11-27 12:00:00.000000
 
 """
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c4e6a8b0d2f7"
-down_revision: str | None = "b2d4f6a8c0e5"
+down_revision: str | None = "d4f6b8a0c2e7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
