@@ -1148,6 +1148,60 @@ describe('AnomaliesPage — coached demo scenario', () => {
     expect(screen.getByText(rowLabel('Spike on Event · Home Screen View'))).not.toHaveAttribute('data-coach-target')
   })
 
+  it('rings the incident one slice explains for Find what broke, over a newer one none does', async () => {
+    // The next step shows the slice behind the change, so the first one opens
+    // an incident that has one: the spike (85 % on ios), not the newer drop
+    // spread over every platform in proportion.
+    const split = (parts: Record<string, number>) => {
+      const delta = Object.values(parts).reduce((sum, part) => sum + part, 0)
+      return {
+        delta,
+        columns: [
+          {
+            column: 'platform',
+            explained_share: 1,
+            values: Object.entries(parts).map(([value, part]) => ({
+              value,
+              delta: part,
+              share: part / delta,
+              actual: 0,
+              expected: 0,
+            })),
+          },
+        ],
+      }
+    }
+    writeScenarioState('demo', chapterState('find-what-broke', 'find-what-broke/open-mismatch'))
+    vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([
+      makeSignal({
+        scope_type: 'event',
+        scope_ref: 'ev-home',
+        event_id: 'ev-home',
+        scope_name: 'Home Screen View',
+        bucket: '2026-07-01T13:00:00Z',
+        attribution_status: 'ready',
+        attribution: split({ ios: 85, android: 10, web: 5 }),
+      }),
+      makeSignal({
+        scope_type: 'event',
+        scope_ref: 'ev-checkout',
+        event_id: 'ev-checkout',
+        scope_name: 'Checkout Started',
+        direction: 'drop',
+        actual_count: 10,
+        expected_count: 80,
+        bucket: '2026-07-01T14:00:00Z',
+        attribution_status: 'ready',
+        attribution: split({ ios: -45, android: -35, web: -20 }),
+      }),
+    ])
+    renderDemo()
+
+    const coached = await screen.findByText(rowLabel('Spike on Event · Home Screen View'))
+    await waitFor(() => expect(coached).toHaveAttribute('data-coach-target', 'find-what-broke/open-mismatch'))
+    expect(screen.getByText(rowLabel('Drop on Event · Checkout Started'))).not.toHaveAttribute('data-coach-target')
+  })
+
   it('offers the volume chart when no incident is open', async () => {
     // Between incidents there is no row to ring; the step still needs a way
     // forward, and the project's volume is the drilldown an incident opens.
