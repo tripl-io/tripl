@@ -80,9 +80,9 @@ drawer opened from the top bar, and below 1600px the activity rail is too. Badge
 the cheap project summary: Events (active events), Event types, Properties,
 Anomalies (the open monitoring signals that have no
 [verdict](./anomaly-detection.md#signal-verdicts) yet — the same number the
-Anomalies page's default **Needs verdict** view shows — when any are open), and Alerting (open incidents, in solid red, when any
+Anomalies page's default **Needs verdict** view shows — when any are open), and Alerts (open incidents, in solid red, when any
 are open). The Plan counts describe main, so they are hidden while a branch is
-active. Meta fields, Relations, Docs, Metrics, Plan branches, Coverage, Scans, and
+active. Meta fields, Relations, Docs, Metrics, Plan branches, Coverage, Data, and
 Audit log carry no count.
 
 **Keyboard shortcuts.** Letter keys work anywhere outside a text field. **?**
