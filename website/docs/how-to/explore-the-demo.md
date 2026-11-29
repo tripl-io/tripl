@@ -59,7 +59,7 @@ A good order, once the first chapter is done:
 
 | Open | What you will find |
 | --- | --- |
-| **Events** | The catalog: every event, its status, its fields and how busy it is. |
+| **Events** | The tracking plan: every event, its status, its fields and how busy it is. |
 | **Home** | The state of the project on one screen. |
 | **More → Checks → Anomalies** | The moves detection found, waiting for a verdict. |
 | **Alerts** | The incidents alert rules raised, and what was sent. |

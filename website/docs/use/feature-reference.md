@@ -1518,7 +1518,7 @@ surfaces never disagree silently. On a working branch the Event volume chart app
 the page's tag, status and search filters to the branch's own events — the ones
 the table lists — and charts the volume their main-branch counterparts collected,
 so a tag or status changed on the branch selects the same events in the chart as
-in the table. The first card on the Overview depends on who is reading it.
+in the table. The first card on Home depends on who is reading it.
 Whoever manages the project (an owner or admin of the organization, or the
 editor who created it) sees a **Get started**
 checklist (with a **What is this?** link to Concepts) that ticks steps off
@@ -1900,7 +1900,7 @@ constantly flagged — see [How anomaly detection works](./anomaly-detection.md)
 ### Anomaly signals
 
 A signal is emitted when the latest bucket for a scope deviates from its
-baseline. Signals appear on the overview, as catalog row badges, in the activity
+baseline. Signals appear on Home, as row badges in the events list, in the activity
 feed, and on the monitoring detail. Tuning lives at the project **Detection
 settings** (route `/p/<slug>/settings/monitoring`): toggle anomaly detection,
 choose the scopes to watch (project total / event types / events / metrics), and set the

@@ -307,7 +307,7 @@ export function ProductTour({ slug, open, onOpenChange }: ProductTourProps) {
             onClick={showWelcome}
             className="self-start rounded-sm px-1 text-body-sm font-medium underline-offset-2 hover:underline text-accent"
           >
-            Show the welcome panel on Overview
+            Show the welcome panel on Home
           </button>
         )}
 

@@ -111,7 +111,7 @@ tripl is organised around three jobs: **Plan**, **Observe**, and **Govern**.
     <td width="33%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="website/static/img/screenshots/overview.dark.webp" />
-        <img src="website/static/img/screenshots/overview.light.webp" alt="A project's Overview: open signals, plan coverage, a week of volume and the busiest events" />
+        <img src="website/static/img/screenshots/overview.light.webp" alt="A project's Home: open signals, plan coverage, a week of volume and the busiest events" />
       </picture>
       <p><strong>📊 Observe</strong><br/>Anomaly detection that learns each event's daily and weekly rhythm, plus schema drift, release regressions, and a metrics catalog. Every signal shows <em>which slice</em> of the data moved.</p>
     </td>
