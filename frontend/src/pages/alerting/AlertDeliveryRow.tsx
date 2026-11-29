@@ -28,6 +28,7 @@ import {
   ownerNotificationTone,
   ownerNotificationWho,
 } from "./ownerNotifications"
+import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
 
 /**
  * The delivery table: its fixed columns, their widths, and the rows.
@@ -601,6 +602,8 @@ export function AlertDeliveryRow({
                         const basisNote = expectedBasisNote(item)
                         const isAnchored = anchoredItemFound && alertItemKey(item) === anchoredItemKey
                         const scopePath = getScopeMonitoringPath(slug, item)
+                        const recurrence = recurrenceNote(item)
+                        const rescore = rescoreNote(item, detail.created_at)
                         return (
                           <TableRow
                             key={item.id}
@@ -632,6 +635,18 @@ export function AlertDeliveryRow({
                                 )}
                               </div>
                               <div className="text-fg-tertiary">{scopeKindLabel(item.scope_type)}</div>
+                              {recurrence && (
+                                <div className="mt-0.5 text-micro text-fg-tertiary">{recurrence}</div>
+                              )}
+                              {/* The row keeps what was delivered; the series
+                                  behind the scope link may no longer mark the
+                                  bucket, and the reader is told so here rather
+                                  than left to find an unmarked point. */}
+                              {rescore && (
+                                <div role="note" className="mt-0.5 max-w-80 text-micro leading-snug text-(--warning)">
+                                  {rescore}
+                                </div>
+                              )}
                             </TableCell>
                             <TableCell className="text-body-sm">{item.direction}</TableCell>
                             {/* All three are declared `float` on

@@ -513,6 +513,34 @@ describe('AlertDeliveryRow items table', () => {
     expect(screen.queryByText(/No per-scope rows were stored/)).toBeNull()
   })
 
+  it('keeps a delivered row and says a later re-score no longer flags it', async () => {
+    // Anomaly rows are rewritten on every collection, so a delivered bucket can
+    // be unmarked on the chart behind the link a day later. The row says so
+    // instead of leaving the reader to choose between the two.
+    expandRow({
+      ...mockDelivery({ status: 'sent', error_message: null, matched_count: 2 }),
+      items: [
+        mockItem({
+          still_flagged: false,
+          detected_at: '2026-01-01T00:05:00Z',
+          group_prior_deliveries: 34,
+          group_first_delivered_at: '2025-11-08T07:00:00Z',
+        }),
+        mockItem({ id: 'item-2', scope_name: 'signup_started', still_flagged: true }),
+      ],
+    })
+
+    const notes = await screen.findAllByRole('note')
+    const rescore = notes.filter((note) => /re-score/.test(note.textContent ?? ''))
+    expect(rescore).toHaveLength(1)
+    expect(rescore[0]).toHaveTextContent(
+      `Delivered as an anomaly at ${formatDateTime('2026-01-01T00:05:00Z')}; a later re-score no longer flags this bucket.`,
+    )
+    expect(screen.getByText(/^Recurring: 34 earlier deliveries since /)).toBeInTheDocument()
+    // The delivered numbers stay on the row.
+    expect(screen.getAllByText('12').length).toBeGreaterThan(0)
+  })
+
   it('links each item to the scope it fired on', async () => {
     expandRow({ ...mockDelivery({ status: 'sent', error_message: null }), items: [mockItem()] })
 

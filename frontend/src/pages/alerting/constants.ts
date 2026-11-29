@@ -201,6 +201,11 @@ export const ITEM_TEMPLATE_VARIABLE_OPTIONS = [
     description:
       'In a digest, when the scope both dropped and spiked in the window: its incidents in time order with a leading space, e.g. " ↕ dropped at 03:00, spiked at 14:00", each linked on formats that support links; empty otherwise',
   },
+  {
+    name: 'recurrence',
+    description:
+      'When this incident was delivered before: a leading separator and how often since when, e.g. " · recurring: 34 deliveries since Aug 8"; empty for a first delivery',
+  },
   { name: 'details_url', description: 'Details URL' },
   { name: 'monitoring_url', description: 'Monitoring URL' },
   { name: 'details_line', description: 'Rendered details line with leading newline when URL exists' },
