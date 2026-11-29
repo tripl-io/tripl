@@ -13,7 +13,9 @@ export type CopyState = 'idle' | 'copied' | 'failed'
  * `copy` also resolves to whether it worked, for callers that report it some
  * other way (a toast).
  */
-export function useCopyToClipboard(fallbackRef?: RefObject<HTMLInputElement | null>) {
+export function useCopyToClipboard(
+  fallbackRef?: RefObject<HTMLInputElement | HTMLTextAreaElement | null>,
+) {
   const [state, setState] = useState<CopyState>('idle')
 
   const copy = useCallback(

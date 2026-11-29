@@ -24,6 +24,7 @@ import { ScanDetail } from './ScanDetail'
 import { ScanCausalNote } from './scans/ScanCausalNote'
 import { ScanConfigurationTab } from './scans/ScanConfigForm'
 import { ReplayDialog } from './scans/ReplayDialog'
+import { BACKFILL_DAYS, ScanBackfillOffer } from './scans/ScanBackfillOffer'
 import { ScanBadges } from './scans/ScanConfigRow'
 import { INTERVAL_LABEL, SCAN_STATUS_LABEL, STATUS_META } from './scans/scanLayoutConstants'
 import { deriveScanRunInfo } from './scans/scanUtils'
@@ -63,6 +64,8 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
   // reset that cannot miss a field (#247).
   const [configFormKey, setConfigFormKey] = useState(0)
   const [replayOpen, setReplayOpen] = useState(false)
+  // The backfill offer opens the same dialog seeded with BACKFILL_DAYS.
+  const [replayDays, setReplayDays] = useState<number | undefined>(undefined)
   const unsaved = useUnsavedChangesGuard(configDirty)
   const setTab = (next: DetailTab) => {
     if (next === tab) return
@@ -244,7 +247,14 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
                   history and deletes nothing (#247). Owner-only, and only
                   for a scan that collects metrics. */}
               {isOwner && canReplay && (
-                <Button variant="outline" size="sm" onClick={() => setReplayOpen(true)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setReplayDays(undefined)
+                    setReplayOpen(true)
+                  }}
+                >
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                   Replay a period…
                 </Button>
@@ -270,8 +280,24 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
       />
 
       {replayOpen && (
-        <ReplayDialog slug={slug} scanConfig={sc} open={replayOpen} onOpenChange={setReplayOpen} />
+        <ReplayDialog
+          slug={slug}
+          scanConfig={sc}
+          open={replayOpen}
+          onOpenChange={setReplayOpen}
+          days={replayDays}
+        />
       )}
+
+      <ScanBackfillOffer
+        scanConfig={sc}
+        jobs={jobs}
+        isOwner={isOwner}
+        onReplay={() => {
+          setReplayDays(BACKFILL_DAYS)
+          setReplayOpen(true)
+        }}
+      />
 
       {runMut.isError && (
         <p className="text-body text-danger">{getErrorMessage(runMut.error)}</p>
