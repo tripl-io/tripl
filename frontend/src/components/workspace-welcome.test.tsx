@@ -87,6 +87,18 @@ describe('WorkspaceWelcome', () => {
     expect(screen.getByRole('button', { name: /New project/i })).toBeInTheDocument()
   })
 
+  it('names who can add the member, above the pitch', () => {
+    renderWelcome({ memberSeesOnlyAddedProjects: true, adminNames: ['Ann Lee', 'bo@example.com'] })
+
+    const note = screen.getByText(/You see a project here once you are added to it/)
+    expect(note).toHaveTextContent(
+      'ask Ann Lee or bo@example.com (organization owner or admin) to add you',
+    )
+    // The newcomer reads where they stand before what tripl is.
+    const pitch = screen.getByText(/single place where your team writes down what you/)
+    expect(note.compareDocumentPosition(pitch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('says nothing about access to someone who sees every project', () => {
     renderWelcome({ memberSeesOnlyAddedProjects: false })
 

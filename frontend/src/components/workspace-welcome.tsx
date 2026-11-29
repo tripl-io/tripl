@@ -13,10 +13,20 @@ interface WorkspaceWelcomeProps {
    * none. Their list can be empty while the team's projects exist.
    */
   memberSeesOnlyAddedProjects: boolean
+  /** The organization's owners and admins by name; empty names the role instead. */
+  adminNames?: readonly string[]
   isProvisioningDemo: boolean
   onGenerateDemo: () => void
   /** Absent where blank projects are not offered (a public demo). */
   onCreateProject?: () => void
+}
+
+/** "Ann Lee or Bo Chen (organization owner or admin)", or the role alone. */
+function whoToAsk(names: readonly string[]): string {
+  if (names.length === 0) return 'an organization owner or admin'
+  const listed =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+  return `${listed} (organization owner or admin)`
 }
 
 /**
@@ -26,6 +36,7 @@ interface WorkspaceWelcomeProps {
  */
 export function WorkspaceWelcome({
   memberSeesOnlyAddedProjects,
+  adminNames = [],
   isProvisioningDemo,
   onGenerateDemo,
   onCreateProject,
@@ -35,6 +46,22 @@ export function WorkspaceWelcome({
   // and the cards' text sat flush against each other.
   return (
     <section className="flex flex-col gap-10 py-6">
+      {/* An empty list is not an empty organization for a member: the team's
+          projects stay out of it until someone adds them. Said FIRST, above the
+          pitch: the teammate who just joined did not come to evaluate tripl,
+          and reading a fresh instance they make a second copy of a project
+          that already exists. Named people, where known, are who to ask. */}
+      {memberSeesOnlyAddedProjects && (
+        <div className="mx-auto flex max-w-2xl items-start gap-2.5 rounded-card border px-4 py-3 text-body-sm bg-surface border-border text-fg-secondary">
+          <Users className="mt-0.5 h-4 w-4 shrink-0 text-fg-tertiary" aria-hidden="true" />
+          <p className="m-0">
+            You see a project here once you are added to it. If your team already has projects,
+            ask {whoToAsk(adminNames)} to add you under Settings › Project › Access, or start one
+            of your own below.
+          </p>
+        </div>
+      )}
+
       <div className="mx-auto flex max-w-2xl flex-col items-center gap-4 text-center">
         {/* The sign-in page tells the same story from the same words. */}
         <Chip tone="accent" size="sm">
@@ -53,21 +80,6 @@ export function WorkspaceWelcome({
           you already have (ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Trino, Athena, Greenplum, or PostgreSQL) and only ever reads from it.
         </p>
       </div>
-
-      {/* An empty list is not an empty organization for a member: the team's
-          projects stay out of it until someone adds them. Said here, or the
-          teammate who just joined reads a fresh instance and makes a second
-          copy of a project that already exists. */}
-      {memberSeesOnlyAddedProjects && (
-        <div className="mx-auto flex max-w-2xl items-start gap-2.5 rounded-card border px-4 py-3 text-body-sm bg-surface border-border text-fg-secondary">
-          <Users className="mt-0.5 h-4 w-4 shrink-0 text-fg-tertiary" aria-hidden="true" />
-          <p className="m-0">
-            You see a project here once you are added to it. If your team already has projects,
-            ask an organization owner or admin to add you under Settings › Project › Access, or
-            start one of your own below.
-          </p>
-        </div>
-      )}
 
       <div className="mx-auto flex max-w-2xl flex-col justify-center gap-x-10 gap-y-5 sm:flex-row sm:items-start">
         <div className="flex flex-col gap-2 sm:items-center sm:text-center">

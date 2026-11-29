@@ -22,6 +22,7 @@ import { useAutoStartDemo } from '@/demo/autoStartDemo'
 import { useDemoProvisioning } from '@/demo/useDemoProvisioning'
 import { forgetDemoLocalState, sweepOrphanedDemoLocalState } from '@/demo/demoLocalState'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useOrgAdminNames } from '@/hooks/useOrgAdminNames'
 import { useOrgDefaultProjectRole } from '@/hooks/useOrgDefaultProjectRole'
 import { deleteProjectConfirmation } from '@/lib/projectDeletion'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -191,6 +192,9 @@ export default function MainPage() {
   })
   const memberSeesOnlyAddedProjects =
     !isOwner && !publicDemo && defaultProjectRole === 'none'
+  // Who that member can ask, by name: "an owner or admin" is no one in particular
+  // to someone who just joined.
+  const adminNames = useOrgAdminNames({ enabled: isEmptyWorkspace && memberSeesOnlyAddedProjects })
   // A public demo's newcomer signed in for a demo of their own: in the empty
   // workspace that is theirs, the create starts by itself, once
   // (autoStartDemo.ts). Never on a list still being re-read — an empty one
@@ -285,6 +289,7 @@ export default function MainPage() {
       {isEmptyWorkspace && (
         <WorkspaceWelcome
           memberSeesOnlyAddedProjects={memberSeesOnlyAddedProjects}
+          adminNames={adminNames}
           isProvisioningDemo={isProvisioningDemo}
           onGenerateDemo={() => void handleGenerateDemo()}
           onCreateProject={canCreateBlank ? () => setShowForm(true) : undefined}
