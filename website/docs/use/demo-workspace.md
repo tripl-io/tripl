@@ -425,8 +425,33 @@ The demo offers two guides, and they do different jobs.
   of the tour expands a direct index of every surface and metric building block.
 - **The coached chapters** (**Start: &lt;chapter&gt;** on the welcome panel, or
   **Hands-on chapters** at the top of the *Tour &amp; chapters* dialog) each make
-  one thing happen end to end. The first,
-  **Run the live loop**, is the core:
+  one thing happen end to end. The first, **Find what broke**, is the job
+  tripl does every day:
+
+  1. **Open a mismatch** — open an incident on *Anomalies*. The guide rings
+     one whose change one slice explains, such as a spike that landed almost
+     all on `platform = ios`.
+  2. **See the slice that explains it** — under *Why it changed*, follow the
+     top value of the first column.
+  3. **Give a verdict** — pick one in the *Signal* card and save it.
+
+  The second, **You were added to a project**, is for the analyst who lands in
+  a project someone else set up:
+
+  1. **Find an event** — open one from *Events* or with Ctrl K (the guide
+     suggests `Recipe Saved`).
+  2. **Open a signal from a message** — follow a link from the *Delivery log*,
+     the demo's record of every message it sent.
+  3. **Press Watch** — on that event, so its signals and comments reach you
+     alone.
+
+  The other chapters walk one area apiece: **Edit an event** (on `Trial Started`,
+  replace the current Product ID value with `prod_monthly`; the guide advances
+  automatically, then asks you to type `$`, select `${product_id}`, and save),
+  **Properties & value drift**, **Review a branch** (up to the merge preview —
+  merging stays your call), **Reconcile the plan**, **Route an alert** (against
+  the local demo sink), and **Explore the rest**. The last, **How it works
+  inside**, runs the loop underneath it all:
 
   1. **Run a scan** — from any scan's *Run now*.
   2. **Watch it land** — the run completes and shows what it changed.
@@ -434,13 +459,6 @@ The demo offers two guides, and they do different jobs.
   4. **See the chart move** — open that metric and see the series your
      collection recomputed (a daily metric gains a new point only once a day
      has closed).
-
-  The other chapters walk one area apiece: **Edit an event** (on `Trial Started`,
-  replace the current Product ID value with `prod_monthly`; the guide advances
-  automatically, then asks you to type `$`, select `${product_id}`, and save),
-  **Properties & value drift**, **Review a branch** (up to the merge preview —
-  merging stays your call), **Reconcile the plan**, **Route an alert** (against
-  the local demo sink), and **Explore the rest**.
 
   A strip joined to the bottom of the demo banner — one bar, not two cards —
   tracks which chapter and step you are on and links to where the next action
