@@ -1393,6 +1393,11 @@
               }
             ],
             "title": "Webhook Url"
+          },
+          "weekly_digest_enabled": {
+            "default": true,
+            "title": "Weekly Digest Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1938,6 +1943,11 @@
           "webhook_set": {
             "title": "Webhook Set",
             "type": "boolean"
+          },
+          "weekly_digest_enabled": {
+            "default": true,
+            "title": "Weekly Digest Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2334,6 +2344,17 @@
               }
             ],
             "title": "Webhook Url"
+          },
+          "weekly_digest_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Digest Enabled"
           }
         },
         "title": "AlertDestinationUpdate",

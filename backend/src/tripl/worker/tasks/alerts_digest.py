@@ -193,6 +193,9 @@ def send_weekly_plan_digest() -> dict[str, int]:
                 Project.is_demo.is_(False),
                 project_in_active_org(),
                 AlertDestination.enabled.is_(True),
+                # The destination's own switch: its alerts keep going out, only
+                # the weekly digest stops.
+                AlertDestination.weekly_digest_enabled.is_(True),
                 AlertDestination.type.in_(
                     [AlertDestinationType.slack.value, AlertDestinationType.email.value]
                 ),

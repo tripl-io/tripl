@@ -6664,6 +6664,11 @@ export interface components {
             webhook_header_value?: string | null;
             /** Webhook Url */
             webhook_url?: string | null;
+            /**
+             * Weekly Digest Enabled
+             * @default true
+             */
+            weekly_digest_enabled: boolean;
         };
         /**
          * AlertDestinationDraftTestRequest
@@ -6828,6 +6833,11 @@ export interface components {
             webhook_header_name: string | null;
             /** Webhook Set */
             webhook_set: boolean;
+            /**
+             * Weekly Digest Enabled
+             * @default true
+             */
+            weekly_digest_enabled: boolean;
         };
         /**
          * AlertDestinationTestResponse
@@ -6906,6 +6916,8 @@ export interface components {
             webhook_header_value?: string | null;
             /** Webhook Url */
             webhook_url?: string | null;
+            /** Weekly Digest Enabled */
+            weekly_digest_enabled?: boolean | null;
         };
         /**
          * AlertDriftType

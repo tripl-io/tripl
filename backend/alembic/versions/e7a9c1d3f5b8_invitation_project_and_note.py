@@ -11,8 +11,12 @@ invitation working for the organization alone.
 The notification checks gain the kind ``project_member_added`` and the entity
 type ``project``: someone added to a project hears about it in the bell.
 
+Alert destinations gain ``weekly_digest_enabled`` (NOT NULL, default true):
+a per-destination switch for the weekly plan digest. Every existing
+destination keeps receiving it.
+
 Downgrade deletes the notifications of the new kind, restores both checks and
-drops the three columns.
+drops the new columns.
 
 Revision ID: e7a9c1d3f5b8
 Revises: c4e6a8b0d2f7
@@ -78,9 +82,14 @@ def upgrade() -> None:
     )
     _replace_check("ck_notification_kind", _in("kind", _KINDS_AFTER))
     _replace_check("ck_notification_entity_type", _in("entity_type", _ENTITY_TYPES_AFTER))
+    op.add_column(
+        "alert_destinations",
+        sa.Column("weekly_digest_enabled", sa.Boolean(), nullable=False, server_default=sa.true()),
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("alert_destinations", "weekly_digest_enabled")
     op.execute(
         "DELETE FROM notifications WHERE kind = 'project_member_added' OR entity_type = 'project'"
     )

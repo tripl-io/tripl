@@ -47,6 +47,13 @@ class AlertDestination(UUIDMixin, TimestampMixin, Base):
     type: Mapped[str] = mapped_column(db_enum(AlertDestinationType, "alert_destination_type"))
     name: Mapped[str] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Whether this destination also receives the weekly plan digest
+    # (``send_weekly_plan_digest``, Slack and email destinations only). On by
+    # default, which is what every destination created before the switch got.
+    # Turning it off keeps the destination's alerts and stops only the digest.
+    weekly_digest_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true"
+    )
     # Demo-only, and only on a ``demo_sink``: the FIRST send attempt of each
     # delivery fails with a labelled simulated error, so a demo can show a
     # failed delivery and its Retry without reaching anything real (the second

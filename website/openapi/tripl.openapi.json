@@ -37898,6 +37898,11 @@
             "title": "Enabled",
             "default": true
           },
+          "weekly_digest_enabled": {
+            "type": "boolean",
+            "title": "Weekly Digest Enabled",
+            "default": true
+          },
           "delivery_schedule_cron": {
             "anyOf": [
               {
@@ -38452,6 +38457,11 @@
             "type": "boolean",
             "title": "Enabled"
           },
+          "weekly_digest_enabled": {
+            "type": "boolean",
+            "title": "Weekly Digest Enabled",
+            "default": true
+          },
           "webhook_set": {
             "type": "boolean",
             "title": "Webhook Set"
@@ -38845,6 +38855,17 @@
               }
             ],
             "title": "Enabled"
+          },
+          "weekly_digest_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Digest Enabled"
           },
           "delivery_schedule_cron": {
             "anyOf": [
