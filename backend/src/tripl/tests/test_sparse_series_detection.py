@@ -206,6 +206,73 @@ def test_a_burst_far_larger_than_usual_is_still_a_spike() -> None:
     assert all(a.actual_count > usual.largest_usual_burst for a in spikes)
 
 
+# Production loads three weeks of history before the window it scores.
+_PRODUCTION_HISTORY = 3 * _WEEK
+
+
+def _with_hourly_dropouts(counts: list[int], share: float, seed: int = 7) -> list[int]:
+    """A dense series that drops out for single busy hours now and then."""
+    rng = random.Random(seed)
+    return [
+        0 if index % 24 >= 6 and rng.random() < share else count
+        for index, count in enumerate(counts)
+    ]
+
+
+@pytest.mark.parametrize("share", [0.06, 0.08])
+def test_a_dense_series_with_chronic_dropouts_still_reports_a_fall_and_a_night_spike(
+    share: float,
+) -> None:
+    # About one or two empty busy hours a day, every day: often enough to
+    # clear the empty-run rate, but every hour it does send is at its usual
+    # level, so it is not a bursty series.
+    counts = _with_hourly_dropouts(_dense_counts()[: _PRODUCTION_HISTORY + 48], share)
+    history = counts[:_PRODUCTION_HISTORY]
+    assert sum(1 for count in history if count == 0) / (len(history) / 24) > 1.0
+    assert _profile(history) is None
+
+    for factor in (2, 10):
+        # The last ten hours fall to a half, then a tenth, of their level.
+        fallen = counts[:-10] + [count // factor for count in counts[-10:]]
+        result = _detect(fallen, window=10)
+        drops = [a for a in result.anomalies if a.direction == "drop" and a.actual_count > 0]
+        fall_start = _START + _HOUR * (len(fallen) - 10)
+        assert drops and drops[0].bucket <= fall_start + _HOUR
+        assert _reasons(result) == {}
+
+    # Three night hours at three times their level, still under the daytime
+    # peak: unusual for the hour, ordinary for the series as a whole.
+    night = list(counts)
+    night_hours = [
+        i for i in range(len(night) - 24, len(night)) if 1 <= i % 24 <= 3 and night[i] > 0
+    ]
+    assert night_hours
+    for index in night_hours:
+        night[index] *= 3
+    assert all(night[i] < max(history) for i in night_hours)
+    result = _detect(night, window=24)
+    spikes = {a.bucket for a in result.anomalies if a.direction == "spike"}
+    assert {_START + _HOUR * i for i in night_hours} <= spikes
+    assert _reasons(result) == {}
+
+
+@pytest.mark.parametrize("seed", [0, 3])
+def test_a_bursty_series_that_dies_to_a_trickle_still_alerts(seed: int) -> None:
+    # Three weeks of the bursty series, then three days of one row an hour: a
+    # stuck device, or a release that fires the event once instead of per step.
+    counts = _bursty_counts(seed)[: _PRODUCTION_HISTORY + 72]
+    trickle = counts[:-72] + [1] * 72
+
+    result = _detect(trickle, window=72)
+
+    drops = [a for a in result.anomalies if a.direction == "drop"]
+    assert drops
+    assert all(a.actual_count == 1.0 for a in drops)
+    # One row an hour is below anything the series sends when it sends at all.
+    profile = _profile(trickle, cut=_PRODUCTION_HISTORY)
+    assert profile is not None and profile.is_empty(1.0)
+
+
 # --------------------------------------------------------------------------- #
 # The classification
 # --------------------------------------------------------------------------- #
@@ -305,6 +372,24 @@ def test_an_empty_run_longer_than_usual_is_flagged_once_it_outgrows_the_usual() 
     assert [r.bucket for r in kept] == [_START + _HOUR * i for i in busy_hours[usual:]]
     assert set(reasons) == {_START + _HOUR * i for i in busy_hours[:usual]}
     assert set(reasons.values()) == {SPARSE_LOW}
+
+
+def test_a_trickle_is_judged_by_the_empty_run_rule() -> None:
+    counts = _bursty_counts()
+    profile = _profile(counts)
+    assert profile is not None
+    usual = profile.longest_usual_empty_run
+    death = _LENGTH - 24
+    trickle = counts[:death] + [1] * 24
+    busy_hours = [index for index in range(death, _LENGTH) if index % _WEEK in profile.busy_phases]
+    rows = [_row(index, 1.0, "drop") for index in busy_hours]
+
+    kept, reasons = _decide(trickle, rows)
+
+    # Exactly like an empty run: the first ``usual`` busy hours are ordinary,
+    # the rest alert.
+    assert [r.bucket for r in kept] == [_START + _HOUR * i for i in busy_hours[usual:]]
+    assert set(reasons) == {_START + _HOUR * i for i in busy_hours[:usual]}
 
 
 def test_low_non_empty_buckets_and_usual_bursts_are_ordinary_but_not_on_a_dense_series() -> None:

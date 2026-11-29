@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -1117,6 +1117,31 @@ def _outage_anchor(
     return expanded[start].bucket
 
 
+def _sparse_reason(
+    anomaly: DetectedAnomaly,
+    idx: int,
+    profile: SparseProfile,
+    counts: Sequence[float],
+    slots: Sequence[int],
+    profile_before: Callable[[int], SparseProfile | None],
+) -> str | None:
+    """Why a row on a sparse series is ordinary, or ``None`` to keep it."""
+    if anomaly.direction == "spike":
+        return USUAL_BURST if anomaly.actual_count <= profile.largest_usual_burst else None
+    if not profile.is_empty(counts[idx]):
+        return SPARSE_LOW
+    run_start = idx
+    while run_start > 0 and profile.is_empty(counts[run_start - 1]):
+        run_start -= 1
+    before_run = profile_before(run_start)
+    if (
+        before_run is not None
+        and before_run.busy_buckets(slots, run_start, idx + 1) <= before_run.longest_usual_empty_run
+    ):
+        return SPARSE_LOW
+    return None
+
+
 def _spare_ordinary_sparse_points(
     primary: list[DetectedAnomaly],
     counts: Sequence[float],
@@ -1135,13 +1160,16 @@ def _spare_ordinary_sparse_points(
 
     Each row is judged against the history BEFORE it, and an empty bucket
     against the history before the empty run it belongs to, so an outage's own
-    empty buckets never argue that being empty is normal:
+    empty buckets never argue that being empty is normal. "Empty" includes a
+    bucket below what the series usually sends when it sends anything at all,
+    so a series that dies to a trickle is judged like one that dies to zero:
 
-    * a drop to a non-empty value is ordinary for a sparse series, which is
-      often lower than that (it is often empty);
-    * a drop to zero is ordinary while the run of empty buckets it belongs to is
-      no longer, in normally-busy buckets, than the series' usual empty runs.
-      Past that, it is flagged, and the outage collapse announces the run once;
+    * a drop to an empty bucket is ordinary while the run of empty buckets it
+      belongs to is no longer, in normally-busy buckets, than the series' usual
+      empty runs. Past that, it is flagged, and the outage collapse announces
+      the run once;
+    * a drop to a value within the series' usual non-empty range is ordinary
+      for a sparse series, which is often lower than that (it is often empty);
     * a spike is ordinary while it is no larger than the series' usual bursts.
 
     A dense series is never sparse, so every row on it is kept unchanged.
@@ -1165,25 +1193,12 @@ def _spare_ordinary_sparse_points(
     reasons: dict[datetime, str] = {}
     for anomaly in primary:
         idx = index_by_bucket[anomaly.bucket]
-        reason: str | None = None
-        if anomaly.direction == "spike":
-            profile = profile_before(idx)
-            if profile is not None and anomaly.actual_count <= profile.largest_usual_burst:
-                reason = USUAL_BURST
-        elif counts[idx] > 0:
-            if profile_before(idx) is not None:
-                reason = SPARSE_LOW
-        else:
-            run_start = idx
-            while run_start > 0 and counts[run_start - 1] <= 0:
-                run_start -= 1
-            profile = profile_before(run_start)
-            if (
-                profile is not None
-                and profile.busy_buckets(slots, run_start, idx + 1)
-                <= profile.longest_usual_empty_run
-            ):
-                reason = SPARSE_LOW
+        profile = profile_before(idx)
+        reason = (
+            None
+            if profile is None
+            else _sparse_reason(anomaly, idx, profile, counts, slots, profile_before)
+        )
         if reason is None:
             kept.append(anomaly)
         else:
