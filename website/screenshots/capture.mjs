@@ -33,6 +33,7 @@ const KEEP_DEMO = process.env.KEEP_DEMO === '1'
 // A demo opens before its history is replayed; the pages are only worth
 // photographing once the whole history is in. On a slow machine that is long.
 const DEMO_TIMEOUT_MS = 90 * 60_000
+const NAV_TIMEOUT_MS = 180_000
 const THEMES = (process.env.THEMES ?? 'light,dark').split(',').map(t => t.trim()).filter(Boolean)
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',').map(s => s.trim())) : null
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
@@ -288,6 +289,9 @@ async function main() {
   })
   try {
     const setup = await browser.newPage()
+    // The Vite dev server compiles on first request; on a slow machine the
+    // first page takes far longer than puppeteer's 30 s default.
+    setup.setDefaultNavigationTimeout(NAV_TIMEOUT_MS)
     await signIn(setup)
     const ctx = await seed(setup)
     console.log(`demo project ${ctx.slug}`)
@@ -296,6 +300,7 @@ async function main() {
     for (const theme of THEMES) {
       for (const shot of shots) {
         const page = await browser.newPage()
+        page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS)
         await page.setViewport({ ...VIEWPORT, ...(shot.viewport ?? {}) })
         await page.evaluateOnNewDocument(
           (t, css) => {
