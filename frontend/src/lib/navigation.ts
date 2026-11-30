@@ -38,9 +38,9 @@ export {
 } from '@/lib/activeOrg'
 
 /**
- * Shared navigation model: four pages a newcomer needs (Home, Events, Alerts,
- * Data) and a folded More holding the rest under three sub-headings (Plan,
- * Checks, Admin). Both the sidebar (rendering) and the top-bar breadcrumbs
+ * Shared navigation model: five pages a newcomer needs (Home, Events, Alerts,
+ * Data, Reconciliation) and a folded More holding the rest under three
+ * sub-headings (Plan, Checks, Admin). Both the sidebar (rendering) and the top-bar breadcrumbs
  * (area resolution) consume this so the two stay in sync.
  */
 
@@ -84,13 +84,13 @@ export type NavGroup = {
   items: NavItem[]
   /**
    * Folded under the sidebar's More, its label a sub-heading there. The menu
-   * is the same for every role: a newcomer meets four pages, and the rest is
+   * is the same for every role: a newcomer meets five pages, and the rest is
    * one click away rather than gone.
    */
   more?: boolean
 }
 
-/** The project's main pages: Home, Events, Alerts and Data, under no heading. */
+/** The project's main pages: Home, Events, Alerts, Data and Reconciliation, under no heading. */
 export const NAV_MAIN_GROUP_ID = 'main'
 
 /**
@@ -208,6 +208,16 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           href: `${base}/scans`,
           match: (p) => p.startsWith(`${base}/scans`),
         },
+        {
+          // The plan beside the data: the missing events and the undocumented
+          // events. It answers the question tripl exists for, so it sits with
+          // the main pages rather than under More.
+          id: 'reconciliation',
+          label: 'Reconciliation',
+          icon: GitCompare,
+          href: `${base}/reconciliation`,
+          match: (p) => p.startsWith(`${base}/reconciliation`),
+        },
       ],
     },
     {
@@ -290,13 +300,6 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
       more: true,
       items: [
         {
-          id: 'reconciliation',
-          label: 'Reconciliation',
-          icon: GitCompare,
-          href: `${base}/reconciliation`,
-          match: (p) => p.startsWith(`${base}/reconciliation`),
-        },
-        {
           id: 'anomalies',
           label: 'Anomalies',
           icon: AlertTriangle,
@@ -330,8 +333,8 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
         },
         {
           // Likely duplicates already in the catalog, and what to keep (F12,
-          // #265). Beside Reconciliation: both ask whether the plan and the
-          // data describe each event once.
+          // #265). Like Reconciliation on the main menu, it asks whether
+          // the plan and the data describe each event once.
           id: 'duplicates',
           label: 'Duplicates',
           icon: Copy,
@@ -530,7 +533,7 @@ export function switchProjectPath(
 /**
  * Resolve which nav area (group) and item a project-scoped pathname belongs to,
  * for breadcrumbs like "project › Plan › Properties". `area` is null for the
- * main pages (Home, Events, Alerts, Data), which sit under no heading: their
+ * main pages (Home, Events, Alerts, Data, Reconciliation), which sit under no heading: their
  * trail is "project › Events". Returns null when no nav item matches (e.g.
  * project general settings).
  *

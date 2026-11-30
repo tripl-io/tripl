@@ -136,7 +136,7 @@ Then look around in roughly this order:
   current state and the condition it watches for. To study a signal's volume
   chart, forecast, heatmap, and the breakdown of what moved, open the event (or
   click its signal) — that opens the monitoring detail.
-- **More › Checks › Reconciliation** — missing events (in the plan, no longer
+- **Reconciliation** — missing events (in the plan, no longer
   arriving) and undocumented events (arriving, not in the plan).
 
 Reset or delete the demo any time — it never touches real projects. What the

@@ -751,7 +751,7 @@ export function buildChapterSteps(
           id: 'reconcile/open-reconciliation',
           title: 'Open Reconciliation',
           instruction: 'Open Reconciliation — what the warehouse sees vs what the plan says.',
-          cue: 'Click Reconciliation in the sidebar, under More.',
+          cue: 'Click Reconciliation in the sidebar.',
           to: `${base}/reconciliation`,
           ctaLabel: 'Open Reconciliation',
         },

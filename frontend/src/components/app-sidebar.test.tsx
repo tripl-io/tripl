@@ -503,12 +503,12 @@ describe('AppSidebar', () => {
 describe('AppSidebar More', () => {
   const moreButton = () => screen.getByRole('button', { name: /^More/ })
 
-  it('meets a newcomer with the four main pages and More folded', async () => {
+  it('meets a newcomer with the five main pages and More folded', async () => {
     mockProjectsFetch()
     renderSidebar('/p/demo/events')
     await screen.findByText('10')
 
-    for (const name of [/^Home/, /^Events/, /^Alerts/, /^Data/]) {
+    for (const name of [/^Home/, /^Events/, /^Alerts/, /^Data/, /^Reconciliation/]) {
       expect(screen.getByRole('link', { name })).toBeInTheDocument()
     }
     expect(moreButton()).toHaveAttribute('aria-expanded', 'false')
@@ -572,6 +572,8 @@ describe('AppSidebar More', () => {
 
     // A guide pointing at a main page leaves More alone.
     act(() => revealInSidebar('/p/demo/alerting'))
+    expect(moreButton()).toHaveAttribute('aria-expanded', 'false')
+    act(() => revealInSidebar('/p/demo/reconciliation'))
     expect(moreButton()).toHaveAttribute('aria-expanded', 'false')
 
     act(() => revealInSidebar('/p/demo/coverage'))

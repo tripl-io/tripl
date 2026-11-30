@@ -24,6 +24,7 @@ import {
   type ScenarioState,
 } from './scenarioModel'
 import { at } from '@/test/at'
+import { buildNavGroups } from '@/lib/navigation'
 
 const SLUG = 'acme'
 const KEY = `tripl-demo-scenario:${SLUG}`
@@ -78,6 +79,28 @@ describe('scenario chapter browser contracts', () => {
     // Visitors read an instruction and still could not tell which control it
     // meant — a ⋮ menu, a pencil — so the guide names it.
     for (const step of ALL_STEPS) expect(step.cue, step.id).toBeTruthy()
+  })
+
+  it('says "under More" for a sidebar page exactly when the sidebar folds it there', () => {
+    // A cue that sends a visitor into More for a main page (or leaves More out
+    // for a folded one) points at a row that is not where it says.
+    const folded = new Map(
+      buildNavGroups(SLUG, undefined).flatMap(group =>
+        group.items.map(item => [item.label, group.more === true] as const),
+      ),
+    )
+    let checked = 0
+    for (const step of ALL_STEPS) {
+      const match = /^Click (.+) in the sidebar/.exec(step.cue ?? '')
+      if (!match) continue
+      const label = match[1]!
+      expect(folded.has(label), `${step.id}: ${label}`).toBe(true)
+      expect(step.cue!.includes('under More'), step.id).toBe(folded.get(label))
+      checked += 1
+    }
+    expect(checked).toBeGreaterThan(0)
+    const reconcile = ALL_STEPS.find(step => step.id === 'reconcile/open-reconciliation')
+    expect(reconcile?.cue).toBe('Click Reconciliation in the sidebar.')
   })
 
   it('keeps every beacon tag short enough to sit beside its control', () => {

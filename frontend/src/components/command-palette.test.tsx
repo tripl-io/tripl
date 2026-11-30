@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1550,6 +1550,18 @@ describe('CommandPalette reach and noise (#238)', () => {
       expect(screen.getByText(heading)).toBeInTheDocument()
     }
     expect(screen.queryByText(/^(Observe|Govern) — /)).toBeNull()
+  })
+
+  it('finds Reconciliation by name among the main pages, not under More', async () => {
+    mockDemo()
+    renderHarness('/p/demo/events')
+    fireEvent.click(screen.getByTestId('open-palette'))
+    const input = await screen.findByPlaceholderText(/Search projects/i)
+    await screen.findByText('Demo')
+
+    fireEvent.change(input, { target: { value: 'reconciliation' } })
+    const pages = await screen.findByRole('group', { name: 'Pages — Demo' })
+    expect(within(pages).getByRole('option', { name: 'Reconciliation' })).toBeInTheDocument()
   })
 
   it('matches a multi-word query word by word, and keeps the old page name as a keyword', async () => {

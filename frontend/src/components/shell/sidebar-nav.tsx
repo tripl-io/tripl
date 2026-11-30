@@ -105,9 +105,9 @@ function foldedNews(groups: NavGroup[]): string | null {
 }
 
 /**
- * The pages past the main four, folded under one row with their groups as
+ * The pages past the main five, folded under one row with their groups as
  * sub-headings (Plan, Checks, Admin). The same for every role: a newcomer meets
- * four pages, and nothing is taken away from anyone.
+ * five pages, and nothing is taken away from anyone.
  *
  * It unfolds itself when the page on screen is inside it, and when a guide
  * (the demo guide, the product tour) points at a page inside it; it remembers

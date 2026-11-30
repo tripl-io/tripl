@@ -56,6 +56,7 @@ describe('buildTourSteps', () => {
     expect(byId.get('events')?.area).toBeNull()
     expect(byId.get('scans')?.area).toBeNull()
     expect(byId.get('alerting')?.area).toBeNull()
+    expect(byId.get('reconciliation')?.area).toBeNull()
     expect(byId.get('monitors')?.area).toBe(placeOf('alerting'))
     // A page folded under More says how to get there.
     expect(byId.get('branches')?.area).toBe(placeOf('branches'))

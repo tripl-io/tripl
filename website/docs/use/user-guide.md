@@ -22,13 +22,14 @@ with a screenshot of every screen: connecting a warehouse, setting up an alert,
 investigating a signal, inviting the team.
 :::
 
-Inside a project, the left sidebar starts with four pages — **Home**,
-**Events**, **Alerts** and **Data** — and folds the rest under **More**, in three
-sub-headings: **Plan**, **Checks** and **Admin**. The menu is the same for every
-role. More opens by itself when the page you are on, or the page the demo guide
-or the product tour points at, is inside it, and it remembers whether you left it
-open. **Connect** is not in the sidebar: wiring up a warehouse is done once in the
-organization's settings rather than per project. This guide's chapters follow
+Inside a project, the left sidebar starts with five pages — **Home**,
+**Events**, **Alerts**, **Data** and **Reconciliation** — and folds the rest
+under **More**, in three sub-headings: **Plan**, **Checks** and **Admin**. The
+menu is the same for every role. More opens by itself when the page you are on,
+or the page the demo guide or the product tour points at, is inside it, and it
+remembers whether you left it open. **Connect** is not in the sidebar: wiring
+up a warehouse is done once in the organization's settings rather than per
+project. This guide's chapters follow
 the order you usually set things up in, **Connect → Plan → Observe → Govern**,
 not the menu. Press `⌘K` (or
 `Ctrl-K`) anywhere to search or jump. The palette's **Actions** group also
@@ -138,7 +139,7 @@ Then a good order to look around:
   where they route. Then open an event that is showing a signal and study its
   monitoring detail: the volume chart, the forecast, the heatmap, and the
   breakdown of what moved.
-- **More › Checks › Reconciliation** — see the missing events (in the plan, no
+- **Reconciliation** — see the missing events (in the plan, no
   longer arriving) and the undocumented ones (arriving, not in the plan).
 
 Once that makes sense, the sections below show how to build the same thing from
@@ -973,8 +974,8 @@ Replaying the rule against recent data is the quickest way to confirm whether it
 
 ## Govern: keep plan and reality honest
 
-![More › Checks › Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
-![More › Checks › Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
+![Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.light.webp#gh-light-mode-only)
+![Reconciliation: data match, undocumented events to accept and missing events to archive](/img/screenshots/reconciliation.dark.webp#gh-dark-mode-only)
 
 - **Reconciliation** — run this regularly. It's your gap checklist:
   missing events (in the plan, no longer arriving) to retire, and undocumented

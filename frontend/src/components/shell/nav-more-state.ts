@@ -26,7 +26,7 @@ function usedBefore(storage: Storage): boolean {
  * Whether More starts unfolded: as the reader left it, and on the first load
  * after the menu folded the rest away, unfolded for a browser that used the
  * product before — the pages they knew stay where they saw them — and folded
- * for a newcomer, who meets the four main pages.
+ * for a newcomer, who meets the five main pages.
  */
 export function initialMoreOpen(): { open: boolean; remembered: boolean } {
   try {

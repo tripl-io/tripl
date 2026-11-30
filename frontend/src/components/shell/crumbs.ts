@@ -88,7 +88,7 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
   // template leaking into the UI.
   // Plain strings are nav groups (not pages); a surface passes a Crumb with
   // its link. The project crumb opens the project's home.
-  // A null area is a main page's (Home, Events, Alerts, Data): no heading.
+  // A null area is a main page's (Home, Events, Alerts, Data, Reconciliation): no heading.
   const withProject = (...rest: (string | Crumb | null)[]): Crumb[] => {
     const trail = rest
       .filter((crumb): crumb is string | Crumb => crumb !== null)

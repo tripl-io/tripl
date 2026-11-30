@@ -42,7 +42,7 @@ function projectSummary(overrides: Partial<ProjectSummary> = {}): ProjectSummary
 }
 
 describe('buildNavGroups', () => {
-  it('puts four main pages first, and folds the rest under More in Plan, Checks and Admin', () => {
+  it('puts five main pages first, and folds the rest under More in Plan, Checks and Admin', () => {
     const groups = buildNavGroups('demo', undefined)
     expect(groups.map((g) => [g.id, g.label, g.more ?? false])).toEqual([
       ['main', '', false],
@@ -50,7 +50,10 @@ describe('buildNavGroups', () => {
       ['checks', 'Checks', true],
       ['admin', 'Admin', true],
     ])
-    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data'])
+    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data', 'Reconciliation'])
+    // Reconciliation left Checks for the main menu; Anomalies stayed.
+    expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).not.toContain('reconciliation')
+    expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).toContain('anomalies')
   })
 
   it('keeps every page it had: the fold moves rows, it removes none', () => {
@@ -346,7 +349,7 @@ describe('resolveNavLocation', () => {
     ['/p/demo/metrics', 'Checks', 'Metrics'],
     ['/p/demo/anomalies', 'Checks', 'Anomalies'],
     ['/p/demo/alerting', null, 'Alerts'],
-    ['/p/demo/reconciliation', 'Checks', 'Reconciliation'],
+    ['/p/demo/reconciliation', null, 'Reconciliation'],
     ['/p/demo/duplicates', 'Checks', 'Duplicates'],
     ['/p/demo/coverage', 'Checks', 'Coverage'],
     ['/p/demo/scans', null, 'Data'],
