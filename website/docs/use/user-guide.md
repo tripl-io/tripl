@@ -793,8 +793,8 @@ shape. That detection is automatic and needs no setup.
 Open an event's **monitoring detail** (from the event or one of its signals) to
 see, across tabs:
 
-![An event with a spike: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event with a spike: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event with a drop: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event with a drop: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
 - **Volume** (**Value** for a catalog metric) — every drilldown opens on the
   last 7 days, at hourly granularity or the metric's collection interval if

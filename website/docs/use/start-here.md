@@ -73,8 +73,8 @@ it, so the channel hears no more about it while you work, and ping the mobile
 team with something specific instead of "analytics looks weird". Had nobody
 done anything, the incident would have stayed open.
 
-![An event with an open spike: the chart, the signal, and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event with an open spike: the chart, the signal, and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event with an open drop: the chart, the signal, and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event with an open drop: the chart, the signal, and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
 **Wednesday.** A PM asks whether you already track "user removed an item from
 the basket". You press `⌘K`, type "remove basket item", and find

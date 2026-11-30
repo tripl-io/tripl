@@ -363,8 +363,8 @@ message like *"run a scan to start collecting volume metrics"* means exactly
 that, not that something is broken.
 :::
 
-![An event with a spike: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event with a spike: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event with a drop: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event with a drop: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
 If detection is too twitchy or too quiet, tune the thresholds in the project's
 **Detection settings** — [How anomaly detection works](./use/anomaly-detection.md)
