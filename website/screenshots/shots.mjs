@@ -43,6 +43,14 @@ export const SHOTS = [
   {
     id: 'branches',
     url: ctx => ctx.projectUrl(`branches/${ctx.branch.id}`),
+    prepare: async (page, h) => {
+      // The Impact panel's wait has no spinner, so settle does not see it.
+      await page.waitForFunction(
+        () => !document.body.textContent?.includes("Working out what this branch's changes touch"),
+        { timeout: 120_000 },
+      )
+      await h.settle()
+    },
   },
   {
     id: 'docs-note',
