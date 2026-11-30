@@ -45,6 +45,7 @@ const CLEAN_CSS = `
   [data-demo-banner], section[aria-labelledby="demo-welcome-heading"],
   [role="note"][aria-label="Demo hint"] { display: none !important; }
   [data-coach-target] { box-shadow: none !important; outline: none !important; }
+  .coach-ring, .coach-tag { display: none !important; }
 `
 const STILL_CSS = `
   [data-sonner-toaster] { display: none !important; }
@@ -109,12 +110,16 @@ async function signIn(page) {
  * Waits until nothing on the page says it is loading, then a beat more. Throws
  * if the page never goes quiet, so a loading skeleton is never saved as a shot.
  */
-async function settle(page, { timeout = 20_000 } = {}) {
+async function settle(page, { timeout = 60_000 } = {}) {
   const started = Date.now()
   let quietSince = 0
   while (Date.now() - started < timeout) {
     const busy = await page.evaluate(
-      () => document.querySelectorAll('.animate-pulse, [aria-busy="true"], .animate-spin').length,
+      // The last one is the app's full-screen "Checking session…" / "Loading…".
+      () =>
+        document.querySelectorAll(
+          '.animate-pulse, [aria-busy="true"], .animate-spin, div.min-h-screen[role="status"]',
+        ).length,
     )
     if (busy === 0) {
       if (!quietSince) quietSince = Date.now()
