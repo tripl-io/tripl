@@ -20,7 +20,8 @@ export interface OnboardingStep {
   href: string
   done: boolean
   /**
-   * Actionable only by an owner (e.g. connecting a data source). For a non-owner
+   * Actionable only by an owner (connecting a data source, creating the first
+   * scan). For a non-owner
    * such a step is shown but never counted toward progress, so it can't block
    * the checklist from completing.
    */
@@ -158,6 +159,12 @@ export function buildOnboardingSteps(
       // A seeded ScanConfig (scan_count > 0) does NOT count — require an
       // actually-executed job.
       done: hasExecutedScanJob(summary),
+      // Creating a scan is for an organization owner or admin (the create
+      // route's owner gate in backend/src/tripl/api/v1/scans.py); running an
+      // existing one is an editor's. So the step waits on an owner only
+      // until the project has its first scan.
+      ownerOnly: summary.scan_count === 0,
+      ownerHint: 'Managed by owners — ask an owner to create the first scan.',
     },
     {
       id: 'review',
