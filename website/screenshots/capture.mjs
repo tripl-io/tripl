@@ -291,6 +291,9 @@ async function main() {
     headless: true,
     args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars'],
     defaultViewport: VIEWPORT,
+    // A loaded machine can take longer than the 180 s default to answer a
+    // single DevTools call (signing in, an API call through the page).
+    protocolTimeout: NAV_TIMEOUT_MS * 3,
   })
   try {
     const setup = await browser.newPage()
