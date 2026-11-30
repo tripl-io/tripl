@@ -16,12 +16,12 @@ const NOW = new Date('2026-09-12T14:37:00Z')
 /** The 15m boundary the two clock-skew cases below sit either side of. */
 const QUARTER_BOUNDARY = Date.UTC(2026, 8, 12, 14, 30)
 
-function renderDialog(interval: IntervalCode | null) {
+function renderDialog(interval: IntervalCode | null, days?: number) {
   const scanConfig = { id: 'scan-1', interval } as unknown as ScanConfig
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <ReplayDialog slug="demo" scanConfig={scanConfig} open onOpenChange={() => {}} />
+      <ReplayDialog slug="demo" scanConfig={scanConfig} open onOpenChange={() => {}} days={days} />
     </QueryClientProvider>,
   )
 }
@@ -99,5 +99,12 @@ describe('ReplayDialog — the seeded period must be one the backend accepts', (
     renderDialog(null)
 
     expect(instantOf('To')).toBe(Date.UTC(2026, 8, 12, 14))
+  })
+
+  it('seeds the last 30 days when the backfill offer opens it', () => {
+    renderDialog('1h', 30)
+
+    expect(instantOf('To')).toBe(Date.UTC(2026, 8, 12, 14))
+    expect(instantOf('To') - instantOf('From')).toBe(30 * 24 * 60 * 60 * 1000)
   })
 })

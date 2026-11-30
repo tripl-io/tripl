@@ -1432,6 +1432,7 @@ describe('ProjectSettingsPage', () => {
     fireEvent.change(screen.getByLabelText('Time column'), { target: { value: 'created_at' } })
     fireEvent.change(screen.getByLabelText('Schedule'), { target: { value: '1h' } })
 
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     fireEvent.click(screen.getByRole('button', { name: /Event names and grouping/ }))
     // JSON keys are discovered on demand via a separate job, not by the fast preview.
     fireEvent.click(screen.getByRole('button', { name: 'Discover JSON keys' }))
@@ -1634,6 +1635,7 @@ describe('ProjectSettingsPage', () => {
     // App version is orthogonal to monitoring, so this scan is catalog-only —
     // which is exactly the mode where leaving the schedule empty is legitimate.
     fireEvent.click(screen.getByRole('radio', { name: 'Catalog only' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     fireEvent.click(screen.getByRole('button', { name: /App version/ }))
     fireEvent.change(screen.getByLabelText('App version column'), {
       target: { value: 'app_version' },
@@ -2136,6 +2138,7 @@ describe('ProjectSettingsPage', () => {
 
     // Named before the check runs, so the answer the panel renders is the answer
     // for a draft that reserves them — not a stale one the button would hide for.
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     fireEvent.click(screen.getByRole('button', { name: /App version/ }))
     fireEvent.change(screen.getByLabelText('App version column'), {
       target: { value: 'app_version' },

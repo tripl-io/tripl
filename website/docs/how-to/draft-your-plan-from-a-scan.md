@@ -34,11 +34,12 @@ The first question decides the rest:
 ## 2. Point it at your events
 
 1. Give it a **Name** and pick the **Data source**.
-2. Write the **Base query**: usually just the table, such as
-   `SELECT * FROM analytics.events`. tripl uses it as a subquery, so a `WHERE`
-   that leaves out test traffic belongs here too.
+2. Pick the **Table** your events land in. That writes the **Base query** for
+   you, such as `SELECT * FROM analytics.events`. tripl uses it as a subquery,
+   so edit it by hand when a `WHERE` should leave out test traffic.
 3. Press **Load preview**. tripl reads a few rows so the next questions can offer
-   your real columns. Nothing is written.
+   your real columns. Nothing is written. Settings the first read does not
+   need sit under **Advanced**, closed, with their defaults.
 
 ## 3. Answer what the columns unlock
 

@@ -357,6 +357,8 @@ describe('ProjectAlertingTab — guided setup', () => {
 
     expect(await screen.findByText('Connect a data source and run a scan')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Go to Data' })).toHaveAttribute('href', '/p/demo/scans')
+    // Nothing can alert yet, so the one-step card waits for a scan.
+    expect(screen.queryByRole('heading', { name: 'Where should alerts go?' })).toBeNull()
   })
 
   it('skips the scan step on a project that has one', async () => {
@@ -365,6 +367,8 @@ describe('ProjectAlertingTab — guided setup', () => {
 
     expect(await screen.findByText('Set up alerting')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Connect a data source and run a scan')).toBeNull())
+    // With a scan in place, alerting is one step: a channel, and a digest on it.
+    expect(screen.getByRole('heading', { name: 'Where should alerts go?' })).toBeInTheDocument()
   })
 
   it('explains an Inbox that cannot hold anything yet, rather than listing nothing', async () => {

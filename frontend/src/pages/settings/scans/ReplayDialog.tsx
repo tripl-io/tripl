@@ -68,7 +68,10 @@ const GRANULARITY_FOR_INTERVAL: Record<IntervalCode, MetricsGranularity> = {
  * complete bucket), so the dialog's own defaults were rejected on any 6h/1d/1w
  * scan.
  */
-function defaultReplayWindow(interval: IntervalCode | null): { from: string; to: string } {
+function defaultReplayWindow(
+  interval: IntervalCode | null,
+  days = 1,
+): { from: string; to: string } {
   const granularity = GRANULARITY_FOR_INTERVAL[interval ?? '1h']
   const now = Date.now()
   const latest = new Date(getBucketStart(new Date(now).toISOString(), granularity))
@@ -83,7 +86,7 @@ function defaultReplayWindow(interval: IntervalCode | null): { from: string; to:
   // see that constant. Below the margin the previous boundary is the newest one
   // the backend is certain to accept.
   const to = now - latest.getTime() < CLOCK_SKEW_MARGIN_MS ? previous : latest
-  const from = new Date(to.getTime() - Math.max(DAY_MS, width))
+  const from = new Date(to.getTime() - Math.max(days * DAY_MS, width))
   return { from: toLocalDateTimeValue(from), to: toLocalDateTimeValue(to) }
 }
 
@@ -93,11 +96,14 @@ export function ReplayDialog({
   scanConfig,
   open,
   onOpenChange,
+  days,
 }: {
   slug: string
   scanConfig: ScanConfig
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** How many days the seeded period covers (default one). The backfill offer seeds 30. */
+  days?: number
 }) {
   const qc = useQueryClient()
   // Seeded once, at least 24h wide and ending on the last complete bucket of
@@ -105,7 +111,7 @@ export function ReplayDialog({
   // adjust before replaying. Resolved in ONE call so both ends come off the same
   // instant — two calls either side of a bucket boundary would seed a period one
   // bucket wider than it looks.
-  const [seed] = useState(() => defaultReplayWindow(scanConfig.interval))
+  const [seed] = useState(() => defaultReplayWindow(scanConfig.interval, days))
   const [from, setFrom] = useState(seed.from)
   const [to, setTo] = useState(seed.to)
   // Inline "Required" after a submit with a cleared end, not a browser

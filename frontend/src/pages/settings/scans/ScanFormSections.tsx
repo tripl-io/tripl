@@ -15,6 +15,7 @@ import { ScanCausalNote } from './ScanCausalNote'
 import { ScanPreviewPanel } from './ScanPreviewPanel'
 import { PresetColumnFields, SetupPresetChoice } from './ScanSetupPresetFields'
 import { JsonStringColumnsPicker } from './JsonStringColumnsPicker'
+import { ScanTablePicker } from './ScanTablePicker'
 import { LazySqlEditor } from '@/components/sql-editor-lazy'
 import { Field, NativeSelect, SCard } from '@/components/settings/kit'
 import { FieldError } from '@/components/forms/FieldError'
@@ -348,6 +349,16 @@ export function ScanEssentialsSection({
           />
         )}
       </Field>
+      {/* Source, then table, then preview: a new scan reads a table without
+          anyone writing SQL. A saved scan keeps its query as written. */}
+      {!sourceLocked && !readOnly && (
+        <ScanTablePicker
+          tables={schemaData?.tables}
+          dialect={selectedSource?.db_type}
+          baseQuery={state.baseQuery}
+          onBaseQueryChange={setBaseQuery}
+        />
+      )}
       {/* id={false}: SqlEditor is a CodeMirror contenteditable, not a labelable
           element — it names itself with ariaLabel below. */}
       <Field label="Base query" htmlFor={false} hint="Used as a subquery. tripl wraps it to scan windows.">
