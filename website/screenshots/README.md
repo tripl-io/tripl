@@ -34,6 +34,13 @@ light and the dark theme. The pictures land in
    | `CHROME_PATH` | Chromium or Chrome in the usual places | The browser; `puppeteer-core` brings none. |
    | `THEMES` | `light,dark` | Which themes to take. |
    | `ONLY` | every shot | Comma-separated shot ids, to retake a few. |
+   | `KEEP_DEMO` | unset | `1` reuses the demo project already there instead of generating a new one. |
+
+   A new demo opens before the worker has replayed its history, so the script
+   waits until the project reports its history complete before it takes a
+   picture. That takes minutes on a laptop and can take an hour on a small
+   machine; once one run has built the demo, `KEEP_DEMO=1` retakes shots
+   against it without waiting again.
 
 4. Look at the pictures before you commit them, and commit them with the change
    that made them necessary.

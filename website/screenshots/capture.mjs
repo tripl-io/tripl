@@ -12,6 +12,7 @@
 //   CHROME_PATH     a Chrome or Chromium binary (puppeteer-core brings none)
 //   THEMES          light,dark (default: both)
 //   ONLY            comma-separated shot ids, to retake a few
+//   KEEP_DEMO       1 reuses the demo project already there instead of generating one
 //
 // See README.md for the whole routine.
 
@@ -28,6 +29,10 @@ const BASE = (process.env.TRIPL_URL ?? 'http://localhost:5173').replace(/\/$/, '
 const EMAIL = process.env.TRIPL_EMAIL ?? 'maria@acme.example'
 const PASSWORD = process.env.TRIPL_PASSWORD ?? 'DocsShots-2026!x'
 const NAME = 'Maria Chen'
+const KEEP_DEMO = process.env.KEEP_DEMO === '1'
+// A demo opens before its history is replayed; the pages are only worth
+// photographing once the whole history is in. On a slow machine that is long.
+const DEMO_TIMEOUT_MS = 90 * 60_000
 const THEMES = (process.env.THEMES ?? 'light,dark').split(',').map(t => t.trim()).filter(Boolean)
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',').map(s => s.trim())) : null
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
@@ -216,13 +221,42 @@ const NOTES = {
   ].join('\n'),
 }
 
-async function seed(page) {
-  // One demo at a time, so the new one is plainly "Demo Project" and not
-  // "Demo Project 2". Only demo projects are touched.
-  for (const old of await must(page, 'GET', '/projects')) {
-    if (old.is_demo) await must(page, 'DELETE', `/projects/demo/${old.slug}`)
+const finished = p => p.generation_status === 'ready' && p.demo_history_status === 'complete'
+
+// The worker seeds a demo after POST /projects/demo answers, then replays its
+// history: wait for both, or every page shows an empty project.
+async function waitForDemo(page, slug) {
+  const deadline = Date.now() + DEMO_TIMEOUT_MS
+  let last = ''
+  for (;;) {
+    const p = await must(page, 'GET', `/projects/${slug}`)
+    if (p.generation_status === 'failed' || p.demo_history_status === 'failed') {
+      throw new Error(`demo ${slug} failed to build`)
+    }
+    if (finished(p)) return p
+    const now = `${p.generation_status} ${p.generation_stage ?? ''} ${p.demo_history_status ?? ''} ${
+      p.demo_history_progress ?? p.generation_progress ?? ''
+    }`
+    if (now !== last) console.log(`waiting for demo ${slug}: ${now}`)
+    last = now
+    if (Date.now() > deadline) throw new Error(`demo ${slug} not ready: ${now}`)
+    await new Promise(r => setTimeout(r, 10_000))
   }
-  const project = await must(page, 'POST', '/projects/demo', {})
+}
+
+async function seed(page) {
+  const demos = (await must(page, 'GET', '/projects')).filter(p => p.is_demo)
+  const kept = KEEP_DEMO
+    ? demos.find(p => p.generation_status !== 'failed' && p.demo_history_status !== 'failed')
+    : undefined
+  let project = kept && (await waitForDemo(page, kept.slug))
+  if (!project) {
+    // One demo at a time, so the new one is plainly "Demo Project" and not
+    // "Demo Project 2". Only demo projects are touched.
+    for (const old of demos) await must(page, 'DELETE', `/projects/demo/${old.slug}`)
+    const created = await must(page, 'POST', '/projects/demo', {})
+    project = await waitForDemo(page, created.slug)
+  }
   const slug = project.slug
   const events = await must(page, 'GET', `/projects/${slug}/events?limit=100`)
   const byName = Object.fromEntries((events.items ?? events).map(e => [e.name, e]))
