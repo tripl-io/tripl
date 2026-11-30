@@ -38,8 +38,8 @@ Back on **Plan branches**, select your branch. Its page shows the review steps
 (*Draft · In review · Approved · Merged*) and, under **Changes**, every entity the
 branch changed. Expand a row to see the change field by field.
 
-![A branch under review: its steps, Submit for review, the impact and the list of changes](/img/screenshots/branches.light.webp#gh-light-mode-only)
-![A branch under review: its steps, Submit for review, the impact and the list of changes](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
+![A branch in review: its steps, Approve and Request changes, the impact and the list of changes](/img/screenshots/branches.light.webp#gh-light-mode-only)
+![A branch in review: its steps, Approve and Request changes, the impact and the list of changes](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
 
 1. Press **Reviewer** next to *Reviewers* and pick who should look.
 2. Press **Submit for review**.

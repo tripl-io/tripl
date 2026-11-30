@@ -457,8 +457,8 @@ branch instead — the same idea as a pull request for code.
    selected branch lives in the page URL, so a review can be shared as a link.
    The reviewer leaves named comments and either requests changes or approves.
 
-   ![A branch with one modified event, its review steps and Submit for review](/img/screenshots/branches.light.webp#gh-light-mode-only)
-   ![A branch with one modified event, its review steps and Submit for review](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
+   ![A branch with one modified event, its review steps, Approve and Request changes](/img/screenshots/branches.light.webp#gh-light-mode-only)
+   ![A branch with one modified event, its review steps, Approve and Request changes](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
 
 5. **Merge.** tripl matches events by name, so nothing is duplicated and the
    metrics, history, and alerts already attached to an event stay attached.
