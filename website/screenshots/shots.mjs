@@ -1,7 +1,7 @@
 // What capture.mjs photographs. Each shot is a page (`url`), optionally an
 // action on it (`prepare`), and optionally an element to crop to (`clip`).
 // `ctx` is the freshly generated demo project: `ctx.projectUrl('events')`,
-// `ctx.events['Home Screen View'].id`, `ctx.branch`, `ctx.project.id`.
+// `ctx.events['Recipe Saved'].id`, `ctx.branch`, `ctx.project.id`.
 //
 // A page that uses a shot names it as
 //   ![What it shows](/img/screenshots/<id>.light.webp#gh-light-mode-only)
@@ -23,7 +23,12 @@ export const SHOTS = [
   },
   {
     id: 'event-monitoring',
-    url: ctx => ctx.projectUrl(`monitoring/event/${ctx.events['Home Screen View'].id}`),
+    url: ctx => ctx.projectUrl(`monitoring/event/${ctx.events['Recipe Saved'].id}`),
+    // The hero's Charts button scrolls to the volume chart and Why it changed.
+    prepare: async (page, h) => {
+      await h.click('Charts')
+      await h.settle()
+    },
   },
   {
     id: 'anomalies',

@@ -311,8 +311,17 @@ async function main() {
         page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS)
         await page.setViewport({ ...VIEWPORT, ...(shot.viewport ?? {}) })
         await page.evaluateOnNewDocument(
-          (t, css) => {
+          (t, css, muteKey) => {
             localStorage.setItem('tripl-ui-theme', t)
+            // A running demo chapter points at its next page in the sidebar,
+            // unfolding More and scrolling the menu to it. Outside the demo's
+            // own shot the guide is muted, as "Hide hints" does.
+            if (muteKey) sessionStorage.setItem(muteKey, '1')
+            // Every shot starts from the menu a newcomer meets: More folded,
+            // the event-type list under Events closed. One browser takes all
+            // the shots, so a page that unfolded them would carry it over.
+            localStorage.setItem('tripl-sidebar-more-open', '0')
+            localStorage.setItem('tripl-sidebar-event-types-expanded', '0')
             const add = () => {
               const s = document.createElement('style')
               s.textContent = css
@@ -323,6 +332,7 @@ async function main() {
           },
           theme,
           (shot.showDemo ? '' : CLEAN_CSS) + STILL_CSS,
+          shot.showDemo ? null : `tripl-demo-hints-muted:${ctx.slug}`,
         )
         try {
           await page.goto(shot.url(ctx), { waitUntil: 'domcontentloaded' })
