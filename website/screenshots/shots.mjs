@@ -1,7 +1,7 @@
 // What capture.mjs photographs. Each shot is a page (`url`), optionally an
 // action on it (`prepare`), and optionally an element to crop to (`clip`).
 // `ctx` is the freshly generated demo project: `ctx.projectUrl('events')`,
-// `ctx.events['Home Screen View'].id`, `ctx.branch`.
+// `ctx.events['Home Screen View'].id`, `ctx.branch`, `ctx.project.id`.
 //
 // A page that uses a shot names it as
 //   ![What it shows](/img/screenshots/<id>.light.webp#gh-light-mode-only)
@@ -88,6 +88,22 @@ export const SHOTS = [
     prepare: (page, h) => h.click('Destinations'),
   },
   {
+    // A Slack destination's dialog, scrolled to its weekly digest switch.
+    id: 'destination-edit',
+    url: ctx => ctx.projectUrl('alerting'),
+    prepare: async (page, h) => {
+      await h.click('Destinations')
+      await h.click('Edit destination Slack', { exact: false })
+      await page.evaluate(() => {
+        const label = [...document.querySelectorAll('[role="dialog"] label')].find(el =>
+          el.textContent.includes('weekly digest'),
+        )
+        label?.scrollIntoView({ block: 'center' })
+      })
+      await h.settle()
+    },
+  },
+  {
     id: 'branch-new',
     url: ctx => ctx.projectUrl('branches'),
     prepare: async (page, h) => {
@@ -119,7 +135,14 @@ export const SHOTS = [
   {
     id: 'invitations',
     url: ctx => ctx.url('/settings/invitations'),
-    prepare: (page, h) => h.type('input[type="email"]', 'alex@acme.example'),
+    prepare: async (page, h, ctx) => {
+      await h.type('input[type="email"]', 'alex@acme.example')
+      // Invite straight into the demo project, as an editor, with a note.
+      await page.select('#invite-project', ctx.project.id)
+      await h.settle()
+      await page.select('#invite-project-role', 'editor')
+      await h.type('#invite-note', 'We use this for the checkout events; start with Home.')
+    },
   },
   {
     id: 'project-access',

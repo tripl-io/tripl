@@ -235,6 +235,7 @@ async function seed(page) {
   }
   return {
     slug,
+    project,
     events: byName,
     branch: (branches.items ?? branches)[0],
     scan: (scans.items ?? scans)[0],
