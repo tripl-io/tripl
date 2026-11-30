@@ -48,7 +48,7 @@ describe('public demo invitations', () => {
     expect(screen.getByRole('option', { name: 'Member' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'colleague@example.com' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }))
-    await waitFor(() => expect(create).toHaveBeenCalledWith('colleague@example.com', 'member'))
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ email: 'colleague@example.com', role: 'member' }))
     expect(await screen.findByLabelText('Invite link')).toHaveValue(`${window.location.origin}/invite/demo-token`)
     expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
   })

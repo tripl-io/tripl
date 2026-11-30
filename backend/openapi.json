@@ -1393,6 +1393,11 @@
               }
             ],
             "title": "Webhook Url"
+          },
+          "weekly_digest_enabled": {
+            "default": true,
+            "title": "Weekly Digest Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1938,6 +1943,11 @@
           "webhook_set": {
             "title": "Webhook Set",
             "type": "boolean"
+          },
+          "weekly_digest_enabled": {
+            "default": true,
+            "title": "Weekly Digest Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2334,6 +2344,17 @@
               }
             ],
             "title": "Webhook Url"
+          },
+          "weekly_digest_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Digest Enabled"
           }
         },
         "title": "AlertDestinationUpdate",
@@ -17309,6 +17330,117 @@
         "title": "InvitationAcceptRequest",
         "type": "object"
       },
+      "InvitationAcceptResponse": {
+        "description": "The account after accepting, plus where it starts.\n\n``project_path`` is the org-qualified path of the project's Home when the\ninvitation named a project and the account now reaches it; ``None``\notherwise, and the app picks the organization's home.",
+        "properties": {
+          "active_step_ins": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveStepInOut"
+            },
+            "title": "Active Step Ins",
+            "type": "array"
+          },
+          "api_key_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiKeyScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "email_verified": {
+            "default": false,
+            "title": "Email Verified",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_platform_admin": {
+            "default": false,
+            "title": "Is Platform Admin",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "org": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org"
+          },
+          "orgs": {
+            "items": {
+              "$ref": "#/components/schemas/OrgMembershipOut"
+            },
+            "title": "Orgs",
+            "type": "array"
+          },
+          "project_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Path"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrganizationRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "role",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "InvitationAcceptResponse",
+        "type": "object"
+      },
       "InvitationCreate": {
         "description": "What an owner submits to invite one person.",
         "properties": {
@@ -17316,6 +17448,45 @@
             "format": "email",
             "title": "Email",
             "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "viewer",
+                  "editor"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Role"
           },
           "role": {
             "$ref": "#/components/schemas/OrganizationRole",
@@ -17375,6 +17546,17 @@
             ],
             "title": "Inviter Name"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "organization_name": {
             "anyOf": [
               {
@@ -17385,6 +17567,17 @@
               }
             ],
             "title": "Organization Name"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
           },
           "role": {
             "$ref": "#/components/schemas/OrganizationRole"
@@ -17437,6 +17630,44 @@
             "readOnly": true,
             "title": "Is Expired",
             "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "viewer",
+                  "editor"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Role"
           },
           "role": {
             "$ref": "#/components/schemas/OrganizationRole"
@@ -21177,7 +21408,8 @@
               "event_type",
               "metric",
               "branch",
-              "doc"
+              "doc",
+              "project"
             ],
             "title": "Entity Type",
             "type": "string"
@@ -21198,7 +21430,8 @@
               "branch_approved",
               "branch_merged",
               "lifecycle",
-              "property_drift"
+              "property_drift",
+              "project_member_added"
             ],
             "title": "Kind",
             "type": "string"
@@ -25707,6 +25940,15 @@
           "role": {
             "$ref": "#/components/schemas/ProjectMemberRole",
             "default": "viewer"
+          },
+          "subscribe_event_type_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Subscribe Event Type Ids",
+            "type": "array"
           },
           "user_id": {
             "format": "uuid",
@@ -34707,7 +34949,7 @@
     },
     "/api/v1/auth/invitations/{token}": {
       "get": {
-        "description": "Show who an invitation is for, before the invitee has an account.\n\nUnauthenticated by necessity \u2014 the whole point is that this person cannot\nsign in yet. It discloses nothing the token holder does not already have:\nthe address it was issued to, the organization role it grants, when it lapses,\nand who sent it to which organization (the invitation email says both). It\ndoes not reveal whether the instance has other users, or who they are.\n\nShares the cheap /status bucket rather than the redeem bucket: previewing\nis a read, and it must not consume the quota the invitee needs to actually\nredeem. Unknown, expired and used tokens all return the same 400.",
+        "description": "Show who an invitation is for, before the invitee has an account.\n\nUnauthenticated by necessity \u2014 the whole point is that this person cannot\nsign in yet. It discloses nothing the token holder does not already have:\nthe address it was issued to, the organization role it grants, when it lapses,\nand who sent it to which organization (the invitation email says both), and\nwhen the invitation names a project, that project's name and the inviter's\nnote, nothing else about the project. It does not reveal whether the\ninstance has other users, or who they are.\n\nShares the cheap /status bucket rather than the redeem bucket: previewing\nis a read, and it must not consume the quota the invitee needs to actually\nredeem. Unknown, expired and used tokens all return the same 400.",
         "operationId": "preview_invitation_api_v1_auth_invitations__token__get",
         "parameters": [
           {
@@ -34750,7 +34992,7 @@
     },
     "/api/v1/auth/invitations/{token}/accept": {
       "post": {
-        "description": "Redeem an invitation: into a new account, or into the signed-in one.\n\nSigned in (a browser session cookie): the invitation adds a membership of\nits organization to THIS account, but only when the account's email is the\ninvitation's (case-insensitive) \u2014 else 403 and the invitation stays unused;\non a hosted instance the account must also have verified its address (403);\n409 when the account is already a member. Answers 200 and leaves the\nsession as it is (F20 PR6).\n\nNot signed in: the new-account path. ``password`` is required, the account\nis created with the invitation's address and the new user is signed\nstraight in (201). Self-hosted the account counts as email-verified. Hosted\nit starts unverified \u2014 the inviter was handed the raw link, so redeeming it\nproves nothing about the address \u2014 and a verification link is mailed\nthrough the operator relay after the commit (a failed send is logged; the\nuser can resend).\nReachable regardless of ``registration_mode`` \u2014\nan owner-issued, single-use, expiring, address-bound invitation is a\ndifferent mechanism from the instance-wide door, so a closed instance can\nstill onboard exactly the people its owner named.\n\nOn the register rate-limit bucket, so guessing tokens costs the same as\nhammering signup.\n\nPublic demos require an already signed-in, verified account matching the\ninvitation. Anonymous password redemption is refused with 403, without\ncreating an account or sending verification mail. Acceptance grants the\nmember organization role and viewer access to its existing ready demos;\nexisting project grants are preserved. A full demo organization returns 409.",
+        "description": "Redeem an invitation: into a new account, or into the signed-in one.\n\nWhen the invitation names a project the account is added to it at the\ninvitation's role, if the inviter still manages that project's members, and\n``project_path`` is that project's Home for the app to open.\n\nSigned in (a browser session cookie): the invitation adds a membership of\nits organization to THIS account, but only when the account's email is the\ninvitation's (case-insensitive) \u2014 else 403 and the invitation stays unused;\non a hosted instance the account must also have verified its address (403);\n409 when the account is already a member. Answers 200 and leaves the\nsession as it is (F20 PR6).\n\nNot signed in: the new-account path. ``password`` is required, the account\nis created with the invitation's address and the new user is signed\nstraight in (201). Self-hosted the account counts as email-verified. Hosted\nit starts unverified \u2014 the inviter was handed the raw link, so redeeming it\nproves nothing about the address \u2014 and a verification link is mailed\nthrough the operator relay after the commit (a failed send is logged; the\nuser can resend).\nReachable regardless of ``registration_mode`` \u2014\nan owner-issued, single-use, expiring, address-bound invitation is a\ndifferent mechanism from the instance-wide door, so a closed instance can\nstill onboard exactly the people its owner named.\n\nOn the register rate-limit bucket, so guessing tokens costs the same as\nhammering signup.\n\nPublic demos require an already signed-in, verified account matching the\ninvitation. Anonymous password redemption is refused with 403, without\ncreating an account or sending verification mail. Acceptance grants the\nmember organization role and viewer access to its existing ready demos;\nexisting project grants are preserved. A full demo organization returns 409.",
         "operationId": "accept_invitation_api_v1_auth_invitations__token__accept_post",
         "parameters": [
           {
@@ -34778,7 +35020,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthUserResponse"
+                  "$ref": "#/components/schemas/InvitationAcceptResponse"
                 }
               }
             },
@@ -71289,7 +71531,7 @@
         ]
       },
       "post": {
-        "description": "Invite one person into the request's organization, at an organization role.\n\n``OwnerUserDep`` is org owner/admin-only AND rejects API keys of any scope, so\nminting an account always requires an interactive session \u2014 an automation\ntoken can never conjure a new identity. Inviting at ``owner`` takes an\nowner: an admin cannot mint an account more privileged than their own.\n\nThe redeem link is returned in the body, not merely emailed: SMTP is\noptional and unconfigured on many instances, so a body-only path is the one\nthat always works. It appears here and nowhere else. When the operator has\nSMTP configured the link is also mailed, through the operator's relay (never\nan organization's), after the response.\n\nOn a public demo the link is the only delivery: no mail is prepared or\nsent. Only the member organization role is allowed, with at most ten\nmembers plus unexpired pending invitations (409 when full), and ten mints\nper rolling hour per organization and inviter (429 when exhausted).\n\nThe invitation belongs to the organization the request acts in: the one an\n``/orgs/{org}/users/invitations`` URL names, else the legacy default.",
+        "description": "Invite one person into the request's organization, at an organization role.\n\n``OwnerUserDep`` is org owner/admin-only AND rejects API keys of any scope, so\nminting an account always requires an interactive session \u2014 an automation\ntoken can never conjure a new identity. Inviting at ``owner`` takes an\nowner: an admin cannot mint an account more privileged than their own.\n\nThe redeem link is returned in the body, not merely emailed: SMTP is\noptional and unconfigured on many instances, so a body-only path is the one\nthat always works. It appears here and nowhere else. When the operator has\nSMTP configured the link is also mailed, through the operator's relay (never\nan organization's), after the response.\n\nOn a public demo the link is the only delivery: no mail is prepared or\nsent. Only the member organization role is allowed, with at most ten\nmembers plus unexpired pending invitations (409 when full), and ten mints\nper rolling hour per organization and inviter (429 when exhausted).\n\nWith ``project_id`` the invitee also starts in that project of the\norganization at ``project_role`` (``viewer`` by default), which takes a\ncaller who may manage that project's members, at a role not above their\nown there (403); a project of another organization is 404. ``note`` is a\nshort plain-text note shown on the invite page and in the email.\n\nThe invitation belongs to the organization the request acts in: the one an\n``/orgs/{org}/users/invitations`` URL names, else the legacy default.",
         "operationId": "create_invitation_api_v1_users_invitations_post",
         "requestBody": {
           "content": {

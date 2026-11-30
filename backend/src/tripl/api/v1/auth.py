@@ -35,13 +35,18 @@ from tripl.schemas.auth import (
     VerifyEmailConfirmRequest,
     validate_password_strength,
 )
-from tripl.schemas.invitation import InvitationAcceptRequest, InvitationPreview
+from tripl.schemas.invitation import (
+    InvitationAcceptRequest,
+    InvitationAcceptResponse,
+    InvitationPreview,
+)
 from tripl.services import (
     account_mail,
     audit_service,
     auth_service,
     email_verification_service,
     google_login_service,
+    invitation_project,
     invitation_service,
     oidc_login_service,
 )
@@ -258,8 +263,10 @@ async def preview_invitation(session: SessionDep, token: str) -> InvitationPrevi
     Unauthenticated by necessity — the whole point is that this person cannot
     sign in yet. It discloses nothing the token holder does not already have:
     the address it was issued to, the organization role it grants, when it lapses,
-    and who sent it to which organization (the invitation email says both). It
-    does not reveal whether the instance has other users, or who they are.
+    and who sent it to which organization (the invitation email says both), and
+    when the invitation names a project, that project's name and the inviter's
+    note, nothing else about the project. It does not reveal whether the
+    instance has other users, or who they are.
 
     Shares the cheap /status bucket rather than the redeem bucket: previewing
     is a read, and it must not consume the quota the invitee needs to actually
@@ -276,12 +283,14 @@ async def preview_invitation(session: SessionDep, token: str) -> InvitationPrevi
         expires_at=invitation.expires_at,
         inviter_name=inviter_name,
         organization_name=organization_name,
+        project_name=await invitation_project.project_name(session, invitation),
+        note=invitation.note,
     )
 
 
 @router.post(
     "/invitations/{token}/accept",
-    response_model=AuthUserResponse,
+    response_model=InvitationAcceptResponse,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(enforce(invitation_accept_rate_limiter))],
 )
@@ -292,8 +301,12 @@ async def accept_invitation(
     token: str,
     data: InvitationAcceptRequest,
     background_tasks: BackgroundTasks,
-) -> AuthUserResponse:
+) -> InvitationAcceptResponse:
     """Redeem an invitation: into a new account, or into the signed-in one.
+
+    When the invitation names a project the account is added to it at the
+    invitation's role, if the inviter still manages that project's members, and
+    ``project_path`` is that project's Home for the app to open.
 
     Signed in (a browser session cookie): the invitation adds a membership of
     its organization to THIS account, but only when the account's email is the
@@ -350,7 +363,7 @@ async def accept_invitation(
             ) from None
         await _record_acceptance(session, signed_in, invitation, existing_account=True)
         response.status_code = status.HTTP_200_OK
-        return await auth_service.build_auth_user_response(session, signed_in)
+        return await _accept_response(session, signed_in, invitation)
 
     if tenancy.public_demo():
         raise HTTPException(
@@ -369,7 +382,18 @@ async def accept_invitation(
     if email_verification_service.verification_required():
         await _mail_verification_link(session, background_tasks, user)
     _set_session_cookie(response, session_token)
-    return await auth_service.build_auth_user_response(session, user)
+    return await _accept_response(session, user, invitation)
+
+
+async def _accept_response(
+    session: AsyncSession, user: User, invitation: Invitation
+) -> InvitationAcceptResponse:
+    """The account after an acceptance, with the Home of the project it starts in."""
+    account = await auth_service.build_auth_user_response(session, user)
+    return InvitationAcceptResponse(
+        **account.model_dump(),
+        project_path=await invitation_project.landing_path(session, invitation, user),
+    )
 
 
 async def _mail_verification_link(

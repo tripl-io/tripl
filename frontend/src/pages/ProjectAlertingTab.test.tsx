@@ -2579,11 +2579,12 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
   const CHANNELS: [string, string, Record<string, string>, Record<string, unknown>][] = [
     ['Slack', 'slack', { 'Webhook URL': 'https://hooks.slack.com/services/T/B/X' }, {
       webhook_url: 'https://hooks.slack.com/services/T/B/X',
+      weekly_digest_enabled: true,
     }],
     ['Webhook', 'webhook', { 'Target URL': 'https://example.com/hook' }, {
       target_url: 'https://example.com/hook',
     }],
-    ['Email', 'email', { Recipients: 'a@example.com' }, { email_recipients: 'a@example.com' }],
+    ['Email', 'email', { Recipients: 'a@example.com' }, { email_recipients: 'a@example.com', weekly_digest_enabled: true }],
     ['Jira', 'jira', {
       'Base URL': 'https://acme.atlassian.net',
       'Auth email': 'a@example.com',

@@ -17,7 +17,7 @@ export default function InvitationsSection() {
     <div>
       <SHeader
         title="Invitations"
-        description="Invite people into this organization. An invitation grants an organization role; which projects they see is set per project under Project settings › Access."
+        description="Invite people into this organization. An invitation grants an organization role and can start them in one project; other projects are set per project under Project settings › Access."
       />
       {isOwner ? (
         <InviteMemberCard actorIsOrgOwner={actorIsOrgOwner} />

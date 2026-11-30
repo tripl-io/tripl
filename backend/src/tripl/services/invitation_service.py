@@ -21,7 +21,12 @@ from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import audit_service, auth_service, email_verification_service
+from tripl.services import (
+    audit_service,
+    auth_service,
+    email_verification_service,
+    invitation_project,
+)
 from tripl.services.org_resolution import ORG_IS_ACTIVE
 
 # Long enough that an owner can hand the link over out of band (SMTP is
@@ -114,10 +119,17 @@ async def create_invitation(
     org_role: OrganizationRole,
     organization_id: uuid.UUID,
     invited_by_user_id: uuid.UUID,
+    project_id: uuid.UUID | None = None,
+    project_role: str | None = None,
+    note: str | None = None,
 ) -> tuple[Invitation, str]:
     """Mint a single-use invitation into ``organization_id`` and return it with its raw token.
 
-    The invitee joins that organization at ``org_role``.
+    The invitee joins that organization at ``org_role``. With ``project_id``
+    they also start in that project at ``project_role``, which takes an
+    inviter who may manage its members (:mod:`invitation_project`); ``note`` is
+    the inviter's plain-text note. A public demo takes neither: its invitations
+    are member-only and grant the demos, and its links carry no free text.
 
     The raw token is returned to the caller ONCE and never stored, so the route
     can put the redeem URL in its response body. That is the primary delivery
@@ -138,6 +150,11 @@ async def create_invitation(
             raise HTTPException(
                 status_code=403, detail="Public demo invitations allow only members."
             )
+        if project_id is not None or note:
+            raise HTTPException(
+                status_code=403,
+                detail="Public demo invitations cannot name a project or carry a note.",
+            )
         await acquire_demo_mint_locks(session, organization_id, invited_by_user_id)
 
     existing_member: uuid.UUID | None = await session.scalar(
@@ -152,6 +169,18 @@ async def create_invitation(
                 "That email already has an account in this organization. "
                 "Change their role from Members instead."
             ),
+        )
+
+    if project_id is not None:
+        inviter = await session.get(User, invited_by_user_id)
+        if inviter is None:  # pragma: no cover - the route passes the signed-in user
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+        await invitation_project.check_project_for_invitation(
+            session,
+            organization_id=organization_id,
+            inviter=inviter,
+            project_id=project_id,
+            project_role=project_role or "viewer",
         )
 
     if tenancy.public_demo():
@@ -177,6 +206,9 @@ async def create_invitation(
         token_hash=_hash_token(raw_token),
         invited_by_user_id=invited_by_user_id,
         expires_at=_expires_at(),
+        project_id=project_id,
+        project_role=(project_role or "viewer") if project_id is not None else None,
+        note=note or None,
     )
     session.add(invitation)
     await session.flush()
@@ -184,6 +216,9 @@ async def create_invitation(
     # public-demo quota counts these rows under the locks taken above, so the
     # row must be durable exactly when the invitation is.
     payload: dict[str, object] = {"role": invitation.org_role}
+    if invitation.project_id is not None:
+        payload["project_id"] = str(invitation.project_id)
+        payload["project_role"] = invitation.project_role
     if tenancy.public_demo():
         payload["public_demo"] = True
     await audit_service.record(
@@ -442,6 +477,7 @@ async def redeem_invitation(
         organization_id=invitation.organization_id,
         org_role=OrganizationRole(invitation.org_role),
     )
+    await invitation_project.grant_invited_project(session, invitation, user)
 
     invitation.used_at = datetime.now(UTC)
     session_token = await auth_service.create_session_for_user(session, user.id)
@@ -515,6 +551,8 @@ async def accept_as_signed_in(session: AsyncSession, *, raw_token: str, user: Us
     await extensions.on_membership_restored(session, invitation.organization_id, user.id)
     if tenancy.public_demo():
         await _grant_demo_project_access(session, invitation, user)
+    else:
+        await invitation_project.grant_invited_project(session, invitation, user)
     invitation.used_at = datetime.now(UTC)
     await session.flush()
     return invitation

@@ -401,3 +401,33 @@ def test_digest_mails_each_organization_through_its_own_relay(
     ]
     assert "There" in str(outbox.emails[1]["body"])
     assert _emailed(factory, there) is not None
+
+
+def test_being_added_to_a_project_is_emailed_at_once_like_a_mention(
+    factory: sessionmaker[Session], outbox: Outbox
+) -> None:
+    with factory() as session:
+        world = _world(session)
+        # Oleg is on the daily digest, but nobody waits a day to learn they can
+        # open a project; Ivan switched mention emails off, which covers this too.
+        oleg_note = _note(
+            session,
+            world.oleg,
+            world.project_id,
+            kind="project_member_added",
+            title="You were added to Shop as viewer",
+        )
+        ivan_note = _note(
+            session,
+            world.ivan,
+            world.project_id,
+            kind="project_member_added",
+            title="You were added to Shop as viewer",
+        )
+
+    result = notification_email.send_notification_emails.run([str(oleg_note), str(ivan_note)])
+
+    assert result["sent"] == 1
+    assert outbox.recipients() == ["oleg@example.com"]
+    assert outbox.emails[0]["subject"] == "[Shop] You were added to Shop as viewer"
+    assert _emailed(factory, ivan_note) is None

@@ -14,10 +14,15 @@ export type NotificationKind =
   | 'branch_merged'
   | 'lifecycle'
   | 'property_drift'
+  /** Someone added the reader to a project. */
+  | 'project_member_added'
 
 export type SubscriptionEntityType = 'event' | 'event_type' | 'metric' | 'branch'
-/** What a notification is about: a subscribable entity, or a note (a docs @mention). */
-export type NotificationEntityType = SubscriptionEntityType | 'doc'
+/**
+ * What a notification is about: a subscribable entity, a note (a docs
+ * @mention), or a project (being added to it).
+ */
+export type NotificationEntityType = SubscriptionEntityType | 'doc' | 'project'
 
 export type SubscriptionReason = 'author' | 'owner' | 'commenter' | 'reviewer' | 'manual'
 

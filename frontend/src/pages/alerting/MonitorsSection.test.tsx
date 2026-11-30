@@ -95,6 +95,7 @@ function makeDestination(overrides: Partial<AlertDestination> = {}): AlertDestin
     pagerduty_routing_key_set: false,
     pagerduty_severity: null,
     teams_webhook_set: false,
+    weekly_digest_enabled: true,
     is_local: false,
     delivery_count: 115,
     incident_count: 57,

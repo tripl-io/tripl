@@ -682,6 +682,11 @@ sunset date the plan gave them. A demo project's destinations receive neither,
 because a demo project is zero-egress — the worker leaves it out for the same
 reason the API refuses it a real destination.
 
+Each Slack or email destination has its own **Also send the weekly digest
+here** switch in its dialog, on by default. Turn it off for a channel that
+should get alerts only, such as an on-call channel: its alerts keep arriving,
+and only the weekly digest stops.
+
 The weekly digest counts metric anomalies by their **observation bucket** in
 the reporting week, the same window definition used by rule replay. A backfill
 written this week for an older bucket does not raise this week's count. This

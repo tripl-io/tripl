@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 
-import { invitationsApi, type Invitation, type InvitationCreated } from '@/api/invitations'
+import {
+  INVITATION_NOTE_MAX_LENGTH,
+  invitationsApi,
+  type Invitation,
+  type InvitationCreated,
+  type InvitationProjectRole,
+} from '@/api/invitations'
 import { orgGroupsKey, orgMembersKey } from '@/api/orgGroups'
 import { orgsApi, type OrgMemberRemoved } from '@/api/orgs'
 import { usersApi } from '@/api/users'
@@ -17,7 +23,7 @@ import { FilterSearch } from '@/components/ui/filter-bar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UserAvatar } from '@/components/ui/user-avatar'
 import { useConfirm } from '@/hooks/useConfirm'
-import { Field, NativeSelect, SCard, TextInput } from '@/components/settings/kit'
+import { Field, NativeSelect, SCard, TextArea, TextInput } from '@/components/settings/kit'
 import { RoleChip } from '@/components/settings/role-chip'
 import { OneTimeSecretField } from '@/components/settings/one-time-secret'
 import { InviteMessageField } from '@/components/settings/invite-message'
@@ -26,7 +32,7 @@ import { ROLE_OPTIONS, type Role, type UserListItem } from '@/types'
 import { formatDate } from '@/lib/datetime'
 import { getErrorMessage } from '@/lib/utils'
 import { useIsOrgOwner, useIsOwner } from '@/lib/permissions'
-import { invitationsKey, usersKey } from '@/lib/queryKeys'
+import { invitationsKey, projectsQueryOptions, usersKey } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { SAVED_FEEDBACK_MS, useTransientFlag } from './settings-area/projectGeneralFields'
 import { focusFirstInvalid } from '@/components/forms/validation'
@@ -65,6 +71,15 @@ function roleLabel(role: Role): string {
   return ROLE_OPTIONS.find((r) => r.value === role)?.label ?? role
 }
 
+/** The project roles an invitation may grant: never manager or above. */
+const INVITE_PROJECT_ROLE_OPTIONS: { value: InvitationProjectRole; label: string }[] = [
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'editor', label: 'Editor' },
+]
+
+/** The select's "no project" value: an organization-only invitation. */
+const NO_PROJECT = ''
+
 /**
  * Invite one person without opening the instance to the world.
  *
@@ -84,6 +99,9 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
   const [email, setEmail] = useState('')
   const [emailError, setEmailError] = useState<string | null>(null)
   const [role, setRole] = useState<Role>('member')
+  const [projectId, setProjectId] = useState<string>(NO_PROJECT)
+  const [projectRole, setProjectRole] = useState<InvitationProjectRole>('viewer')
+  const [note, setNote] = useState('')
   const [minted, setMinted] = useState<InvitationCreated | null>(null)
   const [everCopied, setEverCopied] = useState(false)
   const { confirm, dialog } = useConfirm()
@@ -107,14 +125,31 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
     queryKey: invitationsKey(),
     queryFn: () => invitationsApi.list(),
   })
+  // The projects an invitation can start someone in. The public demo grants its
+  // demo projects on its own, so it offers none.
+  const projectsQuery = useQuery({ ...projectsQueryOptions(), enabled: !publicDemo })
+  const projects = publicDemo ? [] : projectsQuery.data ?? []
+  const projectName = (id: string | null | undefined) =>
+    id ? projects.find((project) => project.id === id)?.name ?? null : null
   const createMut = useMutation({
     // Rendered in the card (role="alert" below), so no toast as well.
     meta: SILENT_ERROR_META,
-    mutationFn: () => invitationsApi.create(email.trim(), publicDemo ? 'member' : role),
+    mutationFn: () =>
+      invitationsApi.create(
+        publicDemo
+          ? { email: email.trim(), role: 'member' }
+          : {
+              email: email.trim(),
+              role,
+              ...(projectId !== NO_PROJECT ? { project_id: projectId, project_role: projectRole } : {}),
+              ...(note.trim() ? { note: note.trim() } : {}),
+            },
+      ),
     onSuccess: (created) => {
       setMinted(created)
       setEverCopied(false)
       setEmail('')
+      setNote('')
       qc.invalidateQueries({ queryKey: invitationsKey() })
     },
   })
@@ -202,7 +237,7 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
         title="Invite a member"
         description={publicDemo
           ? 'Creates a single-use link for a colleague. No email is sent: copy the link and share it yourself. They sign in with Google at this address and receive viewer access to the demo projects of this organization, including ones generated later.'
-          : 'Creates a single-use link for one address, at the role you pick. They see no project until they are added to one under Project settings › Access.'}
+          : 'Creates a single-use link for one address, at the role you pick. Pick a project to start them in it; otherwise they see no project until they are added to one under Project settings › Access.'}
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
             {createMut.isError && (
@@ -260,7 +295,7 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
                 </span>
               ) : undefined
             }
-            last={!minted}
+            last={publicDemo && !minted}
           >
             {/* The kit's Select, not a bare one. A native <select> keeps the
                 platform's own widget: Chrome paints it with the UA's light
@@ -274,6 +309,56 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
               aria-describedby={!publicDemo && role === 'owner' ? 'invite-owner-warning' : undefined}
             />
           </Field>
+          {/* Where they start: the project they open first, at a role no higher
+              than editor. The organization role above still applies. */}
+          {!publicDemo && (
+            <>
+              <Field
+                label="Project"
+                htmlFor="invite-project"
+                hint="Optional. They land on this project's Home when they accept."
+              >
+                <NativeSelect
+                  id="invite-project"
+                  value={projectId}
+                  onChange={setProjectId}
+                  options={[
+                    { value: NO_PROJECT, label: 'No project' },
+                    ...projects.map((project) => ({ value: project.id, label: project.name })),
+                  ]}
+                  width="fill"
+                />
+              </Field>
+              {projectId !== NO_PROJECT && (
+                <Field label="Project role" htmlFor="invite-project-role">
+                  <NativeSelect
+                    id="invite-project-role"
+                    value={projectRole}
+                    onChange={(next) => setProjectRole(next as InvitationProjectRole)}
+                    options={INVITE_PROJECT_ROLE_OPTIONS}
+                    width="fill"
+                  />
+                </Field>
+              )}
+              <Field
+                label="Note"
+                htmlFor="invite-note"
+                hint={`Optional, shown as plain text on the invite page and in the email. Up to ${INVITATION_NOTE_MAX_LENGTH} characters.`}
+                stacked
+                last={!minted}
+              >
+                <TextArea
+                  id="invite-note"
+                  value={note}
+                  onChange={setNote}
+                  maxLength={INVITATION_NOTE_MAX_LENGTH}
+                  rows={2}
+                  autoGrow
+                  placeholder="e.g. We use this for the checkout events; start with Home."
+                />
+              </Field>
+            </>
+          )}
         </form>
 
         {minted && (
@@ -360,6 +445,12 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
                     {inv.email}
                   </span>
                   <RoleChip role={inv.role} />
+                  {inv.project_id && (
+                    <span className="shrink-0 text-caption text-fg-tertiary">
+                      {projectName(inv.project_id) ?? 'A project'}
+                      {inv.project_role ? ` · ${inv.project_role === 'editor' ? 'Editor' : 'Viewer'}` : ''}
+                    </span>
+                  )}
                   <span
                     className="w-[120px] shrink-0 text-right text-caption"
                     style={{ color: inv.is_expired ? 'var(--danger)' : 'var(--fg-subtle)' }}

@@ -53,7 +53,12 @@ async def add_member(
     project = await resolve_project(session, slug)
     project_member_service.require_member_manager(project_role, current_user, project)
     member = await project_member_service.add_member(
-        session, project, user_id=data.user_id, role=data.role, added_by=current_user.id
+        session,
+        project,
+        user_id=data.user_id,
+        role=data.role,
+        added_by=current_user.id,
+        subscribe_event_type_ids=data.subscribe_event_type_ids,
     )
     await audit_service.record(
         session,
@@ -63,7 +68,15 @@ async def add_member(
         target_id=member.user_id,
         target_name=member.email,
         project=project,
-        payload={"user_id": str(member.user_id), "role": member.role.value},
+        payload={
+            "user_id": str(member.user_id),
+            "role": member.role.value,
+            **(
+                {"subscribed_event_type_ids": [str(i) for i in data.subscribe_event_type_ids]}
+                if data.subscribe_event_type_ids
+                else {}
+            ),
+        },
     )
     return member
 

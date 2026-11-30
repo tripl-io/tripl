@@ -20,6 +20,7 @@ refused (422) rather than stored as a rule that would not hold.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fastapi import HTTPException
@@ -29,14 +30,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl.models.domain_enums import ProjectMemberRole
 from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
+from tripl.models.notification import NotificationKind
 from tripl.models.organization import OrganizationMember
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
+from tripl.models.subscription import SubscriptionReason
 from tripl.models.user import User
 from tripl.schemas.project_member import ProjectMemberResponse
-from tripl.services import auth_service, project_access
+from tripl.services import (
+    auth_service,
+    notification_service,
+    project_access,
+    project_links,
+    subscription_service,
+)
+from tripl.services.first_contact import WHAT_TRIPL_IS
 
 NOT_A_MEMBER_DETAIL = "User is not a member of this project"
 ORG_ADMIN_ALWAYS_HAS_ACCESS = (
@@ -224,6 +234,7 @@ async def add_member(
     user_id: uuid.UUID,
     role: ProjectMemberRole,
     added_by: uuid.UUID | None,
+    subscribe_event_type_ids: Sequence[uuid.UUID] = (),
 ) -> ProjectMemberResponse:
     # The lock a removal from the organization holds (``org_service.remove_member``),
     # so the membership read below still stands at the insert: a removal landing
@@ -253,6 +264,7 @@ async def add_member(
     _refuse_no_access_for_org_admin(role, org_role)
     if await _get_member(session, project.id, user_id) is not None:
         raise HTTPException(status_code=409, detail="User is already a member of this project")
+    watch_ids = await _event_types_to_watch(session, project, role, subscribe_event_type_ids)
     member = ProjectMember(
         project_id=project.id,
         user_id=user_id,
@@ -263,9 +275,90 @@ async def add_member(
     if role == ProjectMemberRole.none:
         # An opt-out: whatever the default gave them in this project goes too.
         await _drop_grants_unless_still_member(session, project.id, user_id)
+    else:
+        await session.flush()
+        for event_type_id in watch_ids:
+            await subscription_service.subscribe(
+                session,
+                user_id=user_id,
+                project_id=project.id,
+                entity_type=subscription_service.EVENT_TYPE,
+                entity_id=event_type_id,
+                reason=SubscriptionReason.manual.value,
+            )
+        await _announce_added(session, project, user_id=user_id, added_by=added_by)
     await session.commit()
     await session.refresh(member)
     return _serialize(member, user)
+
+
+async def _event_types_to_watch(
+    session: AsyncSession,
+    project: Project,
+    role: ProjectMemberRole,
+    event_type_ids: Sequence[uuid.UUID],
+) -> list[uuid.UUID]:
+    """The event types a new member is subscribed to, checked before anything is written.
+
+    Each must be one of this project's event types: an id of another project
+    answers the same 422 as an unknown one, so the field is no oracle. A
+    ``none`` row cannot see the project, so it watches nothing.
+    """
+    wanted = list(dict.fromkeys(event_type_ids))
+    if not wanted:
+        return []
+    if role == ProjectMemberRole.none:
+        raise HTTPException(
+            status_code=422,
+            detail="A member with no access to the project cannot watch its event types",
+        )
+    found = set(
+        await session.scalars(
+            select(EventType.id).where(EventType.id.in_(wanted), EventType.project_id == project.id)
+        )
+    )
+    if len(found) != len(wanted):
+        raise HTTPException(status_code=422, detail="Event type not found in this project")
+    return wanted
+
+
+def added_title(project_name: str, role: str) -> str:
+    """The notice's one line: ``You were added to <project> as <role>``."""
+    return f"You were added to {project_name} as {role}"
+
+
+async def _announce_added(
+    session: AsyncSession,
+    project: Project,
+    *,
+    user_id: uuid.UUID,
+    added_by: uuid.UUID | None,
+) -> None:
+    """Tell ``user_id`` in the bell (and by email) that they were added. No commit.
+
+    The person often did not choose tripl: the notice names the project and the
+    role, says in one sentence what tripl is, and links to the project's Home.
+    It is emailed as directly as an @mention is (``notification_email``), since
+    nobody would wait for a digest to learn they can now open a project. Adding
+    oneself announces nothing. The role named is the one the person now holds
+    there: an organization owner or admin is ``owner`` whatever the row says.
+    """
+    role = await project_access._member_role(session, user_id, project.id, fenced=False)
+    if role is None:  # pragma: no cover - add_member announces only rows that grant access
+        return
+    await notification_service.notify(
+        session,
+        project_id=project.id,
+        kind=NotificationKind.project_member_added.value,
+        entity_type="project",
+        entity_id=project.id,
+        title=added_title(project.name, role),
+        body=WHAT_TRIPL_IS,
+        url=await project_links.project_link(session, project.id, "/overview"),
+        actor_user_id=added_by,
+        user_ids=[user_id],
+        honour_mute=False,
+    )
 
 
 async def update_member(

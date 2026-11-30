@@ -191,13 +191,15 @@ async def test_preview_shows_who_the_invitation_is_for(client: AsyncClient) -> N
     assert preview.json()["email"] == "preview@example.com"
     assert preview.json()["role"] == "admin"
     # Discloses nothing beyond what the invitation email says: who it is for,
-    # who sent it and where to.
+    # who sent it and where to, and the project and note it may carry.
     assert set(preview.json()) == {
         "email",
         "role",
         "expires_at",
         "inviter_name",
         "organization_name",
+        "project_name",
+        "note",
     }
     assert preview.json()["inviter_name"] == "Test User"
     assert preview.json()["organization_name"]

@@ -225,4 +225,78 @@ describe('UsersPage', () => {
       else Reflect.deleteProperty(navigator, 'clipboard')
     }
   })
+
+  describe('inviting into a project', () => {
+    const PROJECT = { id: 'p-1', name: 'Checkout', slug: 'checkout' }
+
+    function stubFetch(posted: (body: unknown) => void, invitations: unknown[] = []) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = urlOf(input)
+          if (url.endsWith('/api/v1/users/invitations') && init?.method === 'POST') {
+            posted(JSON.parse(String(init.body)))
+            return Promise.resolve(
+              jsonResponse({
+                invitation: INVITATION,
+                accept_path: '/invite/tok-123',
+                expires_at: '2026-09-01T00:00:00Z',
+              }),
+            )
+          }
+          if (url.endsWith('/api/v1/users/invitations')) return Promise.resolve(jsonResponse(invitations))
+          if (url.split('?')[0]!.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse([PROJECT]))
+          return Promise.resolve(jsonResponse([]))
+        },
+      )
+    }
+
+    it('sends the project, the project role and the note with the invitation', async () => {
+      const posted = vi.fn()
+      stubFetch(posted)
+      renderUsersPage()
+
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'newcomer@example.com' } })
+      // No project role to pick until a project is.
+      expect(screen.queryByLabelText('Project role')).toBeNull()
+      const project = screen.getByLabelText('Project')
+      await screen.findByRole('option', { name: 'Checkout' })
+      fireEvent.change(project, { target: { value: 'p-1' } })
+      const role = screen.getByLabelText('Project role')
+      // Never above editor: an invitation cannot hand out manager.
+      expect(Array.from((role as HTMLSelectElement).options).map((o) => o.value)).toEqual(['viewer', 'editor'])
+      fireEvent.change(role, { target: { value: 'editor' } })
+      const note = screen.getByLabelText('Note')
+      expect(note).toHaveAttribute('maxlength', '500')
+      fireEvent.change(note, { target: { value: '  Start with Home.  ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }))
+
+      await waitFor(() => expect(posted).toHaveBeenCalled())
+      expect(posted.mock.calls[0]![0]).toEqual({
+        email: 'newcomer@example.com',
+        role: 'member',
+        project_id: 'p-1',
+        project_role: 'editor',
+        note: 'Start with Home.',
+      })
+    })
+
+    it('sends an organization-only invitation when no project is picked', async () => {
+      const posted = vi.fn()
+      stubFetch(posted)
+      renderUsersPage()
+
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'newcomer@example.com' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }))
+
+      await waitFor(() => expect(posted).toHaveBeenCalled())
+      expect(posted.mock.calls[0]![0]).toEqual({ email: 'newcomer@example.com', role: 'member' })
+    })
+
+    it('names the project on a pending invitation', async () => {
+      stubFetch(vi.fn(), [{ ...INVITATION, project_id: 'p-1', project_role: 'viewer' }])
+      renderUsersPage()
+
+      expect(await screen.findByText('Checkout · Viewer')).toBeInTheDocument()
+    })
+  })
 })

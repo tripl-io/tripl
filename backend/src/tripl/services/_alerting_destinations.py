@@ -357,6 +357,7 @@ def destination_to_response(
         type=destination.type,
         name=destination.name,
         enabled=destination.enabled,
+        weekly_digest_enabled=destination.weekly_digest_enabled,
         webhook_set=bool(destination.webhook_url_encrypted),
         bot_token_set=bool(destination.bot_token_encrypted),
         chat_id=destination.chat_id,
@@ -707,6 +708,7 @@ async def create_destination(
         type=data.type,
         name=data.name,
         enabled=data.enabled,
+        weekly_digest_enabled=data.weekly_digest_enabled,
         webhook_url_encrypted=_encrypt_secret(data.webhook_url) if slack else None,
         bot_token_encrypted=_encrypt_secret(data.bot_token) if telegram else None,
         chat_id=data.chat_id if telegram else None,
@@ -826,6 +828,8 @@ async def update_destination(
         )
     if "name" in update_dict:
         destination.name = update_dict["name"]
+    if "weekly_digest_enabled" in update_dict:
+        destination.weekly_digest_enabled = update_dict["weekly_digest_enabled"]
     if "delivery_schedule_cron" in update_dict:
         cadence = update_dict["delivery_schedule_cron"]
         if cadence != destination.delivery_schedule_cron:

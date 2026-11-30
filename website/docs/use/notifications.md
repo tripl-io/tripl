@@ -75,6 +75,7 @@ do not want to lose the subscription tripl gave you as author.
 | **Lifecycle finding** opened on an event | the people watching the event or its event type |
 | **Branch review requested** | the reviewers you asked |
 | **Branch approved**, **branch merged** | the branch's author, its reviewers and everyone watching the branch |
+| **You were added to a project** | the person someone else added to a project as an editor or a viewer |
 
 A mention counts once: if a comment mentions you, you get the mention and not
 also the plain comment or open-question notification for it.
@@ -135,6 +136,10 @@ Notifications**:
 - **Email me when I am mentioned** controls mentions separately from the
   frequency, so you can keep a quiet digest and still hear about mentions by
   email, or turn mention emails off entirely.
+- **You were added to a project** is emailed like a mention: at once, whatever
+  the email frequency says, and never when mention emails are off. It names the
+  project and your role, says in one sentence what tripl is for, and links to
+  the project's Home.
 - A notification is emailed at most once, whichever path sends it.
 - Emails use the project organization's email settings (its own, or the
   platform's it inherits). Without SMTP only in-app

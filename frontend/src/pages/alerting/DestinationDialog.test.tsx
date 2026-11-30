@@ -38,6 +38,7 @@ function makeSlack(overrides: Partial<AlertDestination> = {}): AlertDestination 
     pagerduty_routing_key_set: false,
     pagerduty_severity: null,
     teams_webhook_set: false,
+    weekly_digest_enabled: true,
     is_local: false,
     delivery_count: 0,
     incident_count: 0,
