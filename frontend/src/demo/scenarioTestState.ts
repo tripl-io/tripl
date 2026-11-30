@@ -19,12 +19,16 @@ interface LiveLoopOptions {
   metric?: ScenarioMetricArtifact
   hint?: ScenarioHint
   status?: ChapterState['status']
+  /** Marks the state as one the visitor engaged with. Without it, an untouched
+   *  live-loop on its first step reads back as the fresh scenario, which now
+   *  opens on the first chapter instead. */
+  engaged?: boolean
 }
 
 /** A v3 state with only the live-loop chapter, on `step`, active by default. */
 export function liveLoopState(
   step: ScenarioStepId,
-  { scan, metric, hint, status = 'active' }: LiveLoopOptions = {},
+  { scan, metric, hint, status = 'active', engaged = false }: LiveLoopOptions = {},
 ): ScenarioState {
   const artifacts: Record<string, string> = {}
   if (scan) {
@@ -47,6 +51,7 @@ export function liveLoopState(
         ...(hint ? { hint } : {}),
       },
     },
+    ...(engaged ? { engaged: true as const } : {}),
   }
 }
 

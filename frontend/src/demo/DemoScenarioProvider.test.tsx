@@ -100,6 +100,11 @@ function renderProvider(
   }
 }
 
+/** The scenario now opens on Find what broke; these tests start on live-loop. */
+function onLiveLoop() {
+  writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
+}
+
 const step = () => screen.getByTestId('step').textContent
 const status = () => screen.getByTestId('status').textContent
 const chapter = () => screen.getByTestId('chapter').textContent
@@ -116,6 +121,7 @@ afterEach(() => {
 
 describe('DemoScenarioProvider — watching the scan the user started', () => {
   it('advances to watch-scan on the run, then to collect-metric when that job completes', async () => {
+    onLiveLoop()
     renderProvider(demoProject())
     expect(step()).toBe('live-loop/run-scan')
 
@@ -130,6 +136,7 @@ describe('DemoScenarioProvider — watching the scan the user started', () => {
   })
 
   it('synchronizes the completed watched job into the same-tab scan list cache', async () => {
+    onLiveLoop()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     client.setQueryData(['scanJobs', SLUG, 'sc-1'], [scanJob('running')])
     // The Scans list's capped history, cached under the same prefix.
@@ -149,6 +156,7 @@ describe('DemoScenarioProvider — watching the scan the user started', () => {
   })
 
   it('seeds and invalidates an initially absent scan list cache on completion', async () => {
+    onLiveLoop()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
     vi.mocked(scansApi.getJob).mockResolvedValue(scanJob('completed'))
@@ -166,6 +174,7 @@ describe('DemoScenarioProvider — watching the scan the user started', () => {
   })
 
   it('sends a failed job back to run-scan with a hint', async () => {
+    onLiveLoop()
     vi.mocked(scansApi.getJob).mockResolvedValue(scanJob('failed'))
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))
@@ -175,6 +184,7 @@ describe('DemoScenarioProvider — watching the scan the user started', () => {
   })
 
   it('treats a job that vanished under a demo reset as stale', async () => {
+    onLiveLoop()
     vi.mocked(scansApi.getJob).mockRejectedValue(new ApiError('gone', 404))
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))
@@ -184,6 +194,7 @@ describe('DemoScenarioProvider — watching the scan the user started', () => {
   })
 
   it('keeps watching the newest job when Run is fired twice', async () => {
+    onLiveLoop()
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))
     fireEvent.click(screen.getByText('run again'))
@@ -228,6 +239,7 @@ describe('DemoScenarioProvider — watching the scan the user started', () => {
 
 describe('DemoScenarioProvider — watching the collection the user started', () => {
   async function reachCollectStep() {
+    onLiveLoop()
     vi.mocked(scansApi.getJob).mockResolvedValue(scanJob('completed'))
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))
@@ -331,6 +343,7 @@ describe('DemoScenarioProvider — notify- and visit-driven chapters', () => {
   })
 
   it('starting a chapter leaves the previous one’s progress intact', () => {
+    onLiveLoop()
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))
     fireEvent.click(screen.getByText('start edit-event'))
@@ -348,7 +361,7 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
 
     // The notify actions are noops — a real project never persists a scenario.
     fireEvent.click(screen.getByText('run'))
-    expect(step()).toBe('live-loop/run-scan')
+    expect(step()).toBe('find-what-broke/open-mismatch')
     expect(window.localStorage.getItem(`tripl-demo-scenario:${SLUG}`)).toBeNull()
   })
 
@@ -363,6 +376,7 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
   })
 
   it('dismiss stops the chapter and survives a remount; restart revives it', () => {
+    onLiveLoop()
     const first = renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))
     fireEvent.click(screen.getByText('dismiss live-loop'))
@@ -380,6 +394,7 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
   })
 
   it('muting the hints keeps the scenario running, and a restart unmutes', () => {
+    onLiveLoop()
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('mute'))
     expect(screen.getByTestId('muted').textContent).toBe('true')
@@ -401,7 +416,7 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
 
   it('adopts progress another tab made instead of overwriting it', () => {
     renderProvider(demoProject())
-    expect(step()).toBe('live-loop/run-scan')
+    expect(step()).toBe('find-what-broke/open-mismatch')
 
     // The other tab starts edit-event and persists it; this tab only hears the
     // storage event.
@@ -425,6 +440,7 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
   })
 
   it('polls the live-loop scan only while its chapter is active', async () => {
+    onLiveLoop()
     vi.useFakeTimers()
     renderProvider(demoProject())
     fireEvent.click(screen.getByText('run'))

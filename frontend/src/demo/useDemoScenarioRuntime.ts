@@ -41,6 +41,7 @@ import {
 } from './demoScenarioContext'
 import {
   activeChapterState,
+  FIRST_CHAPTER,
   activeScenarioStep,
   buildChapterList,
   buildChapterSteps,
@@ -363,7 +364,7 @@ export function useDemoScenarioRuntime(
       state,
       activeChapter: state.activeChapter,
       step: activeScenarioStep(slug, state),
-      steps: buildChapterSteps(slug, state.activeChapter ?? 'live-loop', state),
+      steps: buildChapterSteps(slug, state.activeChapter ?? FIRST_CHAPTER, state),
       chapters,
       nextChapter: nextId ? (chapters.find((entry) => entry.id === nextId) ?? null) : null,
       isWatching: isScenarioWatching(state),

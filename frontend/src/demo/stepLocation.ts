@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
-import { useDemoScenario } from './demoScenarioContext'
+import { INERT_SCENARIO, useDemoScenario } from './demoScenarioContext'
 import { useWelcomeDismissed } from './welcomeDismissal'
 
 interface Place {
@@ -80,7 +80,7 @@ export function useLingeringFlag(value: boolean, delayMs: number): boolean {
  * banner + strip + panel stacked three demo blocks above the page title.
  * Until the user engages, the panel stands in for the coaching there instead
  * of beside it. Engaging is more than leaving the first step: a user who
- * picked "Run the live loop" or pressed Restart is on that very step too, and
+ * picked "Find what broke" or pressed Restart is on that very step too, and
  * must keep the coaching.
  */
 export function useWelcomeStandsIn(): boolean {
@@ -93,6 +93,8 @@ export function useWelcomeStandsIn(): boolean {
     !welcomeDismissed &&
     location.pathname === projectPath(currentOrgSlug(), slug, '/overview')
   const untouched =
-    !state.engaged && activeChapter === 'live-loop' && step.id === 'live-loop/run-scan'
+    !state.engaged &&
+    activeChapter === INERT_SCENARIO.state.activeChapter &&
+    step.id === INERT_SCENARIO.step.id
   return welcomeShowing && untouched
 }

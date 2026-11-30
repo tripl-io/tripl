@@ -222,7 +222,7 @@ afterEach(() => {
 
 describe('DemoGuideHost — a step with no mark on screen', () => {
   it("says what to do after a moment, with the way to the step's page", () => {
-    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE)
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), EVENTS_ROUTE)
 
     // Not at once: a route change unmounts one page's mark before the next
     // page mounts its own, and the guide would flicker in between.
@@ -249,7 +249,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
 
   it('rings the sidebar item that leads there', () => {
     stubRects(() => ({ top: 200, left: 16, width: 200, height: 32 }))
-    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE, {
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), EVENTS_ROUTE, {
       shell: (
         <nav id={SIDEBAR_ID}>
           <a href={EVENTS_ROUTE}>Events</a>
@@ -285,7 +285,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
         </nav>
       )
     }
-    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE, { shell: <FoldedSidebar /> })
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), EVENTS_ROUTE, { shell: <FoldedSidebar /> })
 
     advance(GUIDE_DELAY_MS)
     advance(FRAME_MS)
@@ -303,7 +303,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
         : { top: 500, left: 16, width: 200, height: 32 },
     )
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
-    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE, {
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), EVENTS_ROUTE, {
       shell: (
         <nav id={SIDEBAR_ID} style={{ overflow: 'auto' }}>
           <a href={SCANS_ROUTE}>Scans</a>
@@ -340,7 +340,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
   })
 
   it('leaves an untouched first visit to the Overview to the welcome panel', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/overview`)
+    renderHost(initialScenarioState(), `/p/${SLUG}/overview`)
     advance(MISSING_TARGET_DELAY_MS * 2)
 
     expect(guide()).toBeNull()
@@ -350,7 +350,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
     act(() => {
       setWelcomeDismissed(SLUG, true)
     })
-    renderHost(liveLoopState('live-loop/run-scan'), `/p/${SLUG}/overview`)
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/overview`)
     advance(GUIDE_DELAY_MS)
 
     expect(guide()).not.toBeNull()
@@ -365,7 +365,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
   })
 
   it('folds to its face on its own Hide hints, and the face brings them back', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE)
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), EVENTS_ROUTE)
     advance(GUIDE_DELAY_MS)
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide hints' }))
@@ -442,14 +442,19 @@ function everyChapterLanded(): ScenarioState {
 describe('DemoGuideHost — a chapter that has landed', () => {
   it('says so, and offers the next chapter where the user is looking', () => {
     // The strip offered it alone, scrolled away above the page.
-    renderHost(liveLoopState('live-loop/see-chart', { status: 'completed' }), EVENTS_ROUTE)
+    renderHost(
+      chapterState('find-what-broke', 'find-what-broke/give-verdict', 'completed'),
+      EVENTS_ROUTE,
+    )
 
     const note = screen.getByRole('note', { name: 'Demo hint' })
-    expect(note).toHaveTextContent(`Chapter complete · ${CHAPTER_TITLES['live-loop']}`)
-    expect(within(note).getByText(`Next: ${CHAPTER_TITLES['edit-event']}`)).toBeInTheDocument()
+    expect(note).toHaveTextContent(`Chapter complete · ${CHAPTER_TITLES['find-what-broke']}`)
+    expect(
+      within(note).getByText(`Next: ${CHAPTER_TITLES['added-to-project']}`),
+    ).toBeInTheDocument()
     expect(within(note).getByRole('link', { name: /Start the chapter/ })).toHaveAttribute(
       'href',
-      EVENTS_ROUTE,
+      `/p/${SLUG}/overview`,
     )
   })
 
@@ -481,7 +486,7 @@ describe('DemoGuideHost — a chapter that has landed', () => {
 
 describe('DemoGuideHost — standing back for a coach mark', () => {
   it('says nothing while a mark for the step is on screen', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), SCANS_ROUTE, { mark: runScanMark })
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), SCANS_ROUTE, { mark: runScanMark })
     advance(MISSING_TARGET_DELAY_MS * 2)
 
     // One guide: the mark's own, beside its ring.
@@ -506,7 +511,7 @@ describe('DemoGuideHost — standing back for a coach mark', () => {
 
 describe('DemoGuideHost — when the coached control is nowhere on screen', () => {
   it('says nothing about it at first, then flags the missing control after the grace period', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), SCANS_ROUTE)
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), SCANS_ROUTE)
 
     // The guide comes first, with the step's own gesture: this is its page.
     advance(GUIDE_DELAY_MS)
@@ -526,14 +531,14 @@ describe('DemoGuideHost — when the coached control is nowhere on screen', () =
   })
 
   it('offers the reset only to whoever can reset the demo (#251)', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), SCANS_ROUTE, { persona: 'owner' })
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), SCANS_ROUTE, { persona: 'owner' })
     advance(MISSING_TARGET_DELAY_MS)
 
     expect(screen.getByText(`${MISSING_COPY} ${RESET_COPY}`)).toBeInTheDocument()
   })
 
   it('tells a viewer the step needs edit access instead of pointing at a hidden control (#251)', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), SCANS_ROUTE, { persona: 'viewer' })
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), SCANS_ROUTE, { persona: 'viewer' })
     advance(MISSING_TARGET_DELAY_MS)
 
     expect(missingLine()).toBeNull()
@@ -542,7 +547,7 @@ describe('DemoGuideHost — when the coached control is nowhere on screen', () =
   })
 
   it('stays quiet about it away from the step surface, where a mark is not expected', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), EVENTS_ROUTE)
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), EVENTS_ROUTE)
     advance(MISSING_TARGET_DELAY_MS * 2)
 
     expect(guide()).not.toBeNull()
@@ -580,7 +585,7 @@ describe('DemoGuideHost — when the coached control is nowhere on screen', () =
   })
 
   it('Hide hints silences the fallback along with the marks', () => {
-    renderHost(liveLoopState('live-loop/run-scan'), SCANS_ROUTE, { mark: runScanMark })
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), SCANS_ROUTE, { mark: runScanMark })
 
     // Muting unmounts the mark, so presence empties — but the muted scenario
     // must not start warning about a control it was told to stop pointing at.

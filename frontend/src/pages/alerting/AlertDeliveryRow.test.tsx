@@ -15,6 +15,17 @@ const { toastSuccess, toastError } = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
 }))
+// The demo scenario's "open a signal from a message" step listens for the
+// scope link; outside a demo the hook is inert, so spying on it changes nothing else.
+const { notifyStepCompleted } = vi.hoisted(() => ({ notifyStepCompleted: vi.fn() }))
+vi.mock('@/demo/demoScenarioContext', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/demo/demoScenarioContext')>()
+  return {
+    ...actual,
+    useDemoScenarioActions: () => ({ ...actual.INERT_ACTIONS, notifyStepCompleted }),
+  }
+})
+
 vi.mock('sonner', () => ({
   toast: { success: toastSuccess, error: toastError },
   Toaster: () => null,
@@ -550,6 +561,16 @@ describe('AlertDeliveryRow items table', () => {
     // that caused it.
     const link = await screen.findByRole('link', { name: 'Open checkout_completed' })
     expect(link).toHaveAttribute('href', '/p/demo/monitoring/event/checkout_completed')
+  })
+
+  it('completes the demo\'s "open a signal from a message" step when the link is followed', async () => {
+    notifyStepCompleted.mockClear()
+    expandRow({ ...mockDelivery({ status: 'sent', error_message: null }), items: [mockItem()] })
+
+    const link = await screen.findByRole('link', { name: 'Open checkout_completed' })
+    expect(notifyStepCompleted).not.toHaveBeenCalled()
+    fireEvent.click(link)
+    expect(notifyStepCompleted).toHaveBeenCalledWith('added-to-project/open-signal')
   })
 
   it('labels the link by what it opens, not always "event"', async () => {

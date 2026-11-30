@@ -780,6 +780,7 @@ describe('ScansTab — coached demo scenario', () => {
   it('binds the scenario to the ScanJob "Run again" created', async () => {
     const runCalls: string[] = []
     setupDemoFetch([failedJob('job-f1', '2026-01-01T00:00:00Z')], runCalls)
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     renderInScenario(demoProject())
 
     fireEvent.click(await screen.findByRole('button', { name: /Run again/i }))
@@ -796,6 +797,7 @@ describe('ScansTab — coached demo scenario', () => {
   it('runs from the config row and binds the scenario to the returned ScanJob', async () => {
     const runCalls: string[] = []
     setupDemoFetch([], runCalls)
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     renderInScenario(demoProject())
 
     fireEvent.click(await screen.findByRole('button', { name: 'Run Main events scan now' }))
@@ -812,6 +814,7 @@ describe('ScansTab — coached demo scenario', () => {
 
   it('points the run-scan coach mark at the first config row for a ready demo', async () => {
     setupDemoFetch([])
+    writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
     renderInScenario(demoProject())
 
     // The step-1 coach mark renders on the surface the CTA opens (the list),

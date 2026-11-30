@@ -1,6 +1,7 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { DemoScenarioActionsContext, INERT_ACTIONS } from '@/demo/demoScenarioContext'
 import type { MonitoringSignal, SignalAttribution } from '@/types'
 import { breakdownValueSearch } from './useMonitoringDetailSearch'
 import { WhyChangedPanel } from './WhyChangedPanel'
@@ -185,5 +186,25 @@ describe('WhyChangedPanel (#255)', () => {
     expect(screen.getByTestId('why-changed-panel')).toHaveTextContent(
       'No attribution is stored for this signal (detected before attribution existed, or no breakdown data for this scope).',
     )
+  })
+})
+
+describe('WhyChangedPanel in the demo scenario', () => {
+  it('completes "see the slice" when the visitor opens a value', () => {
+    const notifyStepCompleted = vi.fn()
+    render(
+      <MemoryRouter>
+        <DemoScenarioActionsContext.Provider value={{ ...INERT_ACTIONS, notifyStepCompleted }}>
+          <WhyChangedPanel
+            signal={signal({ attribution, attribution_status: 'ready' })}
+            scanSettingsHref="/p/demo/scans/scan-1"
+            valueHref={(column, value) => `/p/demo/monitoring/event/event-1?column=${column}&value=${value}`}
+          />
+        </DemoScenarioActionsContext.Provider>
+      </MemoryRouter>,
+    )
+    expect(notifyStepCompleted).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: 'Open platform = ios' }))
+    expect(notifyStepCompleted).toHaveBeenCalledWith('find-what-broke/see-slice')
   })
 })

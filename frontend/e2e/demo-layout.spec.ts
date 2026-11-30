@@ -62,19 +62,25 @@ async function openTour(page: Page): Promise<Locator> {
 
 const RUN_SCAN_INSTRUCTION = 'Run a scan to pull fresh volume from the demo warehouse.'
 
-/** The control the first chapter's coach mark rings: Run, on the list or on the scan. */
+/** The control How it works inside's first coach mark rings: Run, on the list or on the scan. */
 function coachTarget(page: Page): Locator {
   return page.locator('[data-coach-target="live-loop/run-scan"]').first()
 }
 
 /**
- * Start the first chapter from the tour and wait for its demo guide to settle.
- * The chapter lands on Scans and may go on to the scan it coaches. The guide
+ * Start How it works inside from the tour and wait for its demo guide to
+ * settle. It is the chapter whose first coached control is always there: the
+ * first chapter rings an incident, and the demo opens one a day on its own
+ * calendar. The chapter lands on Scans and may go on to the scan it coaches. The guide
  * waited for is the coach mark's, beside the ring on Run: until the page's
  * rows land, the guide host speaks for the step with the same words.
  */
-async function startFirstChapter(page: Page, tour: Locator): Promise<Locator> {
-  await tour.getByRole('list', { name: 'Scenario chapters' }).getByRole('button').first().click()
+async function startLiveLoopChapter(page: Page, tour: Locator): Promise<Locator> {
+  await tour
+    .getByRole('list', { name: 'Scenario chapters' })
+    .getByRole('button')
+    .filter({ hasText: 'How it works inside' })
+    .click()
   await expect(page).toHaveURL(/\/scans(\/[0-9a-f-]+)?$/, { timeout: 60_000 })
   await expect(coachTarget(page)).toBeVisible({ timeout: 60_000 })
   // One guide: the host keeps quiet while a mark speaks.
@@ -156,7 +162,7 @@ for (const [name, viewport] of [
       expect(box.x + box.width, 'a chapter row runs past the tour').toBeLessThanOrEqual(tourBox.x + tourBox.width)
     }
 
-    const guide = await startFirstChapter(page, tour)
+    const guide = await startLiveLoopChapter(page, tour)
     await expectInsideViewport(page, guide, 'the demo guide')
     await expectNoSidewaysPageScroll(page)
     // In a corner, off the control it points at…
@@ -210,7 +216,7 @@ for (const [name, viewport] of [
 
 test('beside a wide dialog on a 1280px screen the demo guide keeps its words', async ({ browser }) => {
   const page = await openDemo(browser, LAPTOP)
-  await startFirstChapter(page, await openTour(page))
+  await startLiveLoopChapter(page, await openTour(page))
   // A property's editor: 896px wide, which leaves 192px of screen either side.
   // The guide folded to its face there, the step's words gone.
   await page.goto(`/p/${slug}/variables`)
@@ -249,7 +255,7 @@ for (const theme of ['light', 'dark'] as const) {
     const tour = await openTour(page)
     await expect.soft(tour).toHaveScreenshot(`tour-${theme}.png`, shot)
 
-    const guide = await startFirstChapter(page, tour)
+    const guide = await startLiveLoopChapter(page, tour)
     await expect.soft(banner.getByRole('region', { name: 'Demo scenario' })).toHaveScreenshot(`strip-${theme}.png`, shot)
     // The name is the coach card's, which the guide replaced.
     await expect.soft(guide).toHaveScreenshot(`coach-card-${theme}.png`, shot)

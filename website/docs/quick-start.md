@@ -103,27 +103,28 @@ warehouse, which keeps advancing on its own, with an incident every day.
 ![The demo project on first open: the demo banner, the welcome panel and Home](/img/screenshots/demo-welcome.light.webp#gh-light-mode-only)
 ![The demo project on first open: the demo banner, the welcome panel and Home](/img/screenshots/demo-welcome.dark.webp#gh-dark-mode-only)
 
-**Run the coached chapters.** The welcome panel's **Start: Run the live loop**
-opens the first of the chapters — short hands-on lessons, one per product area,
-each coached by a strip under the demo banner, a ring and a small tag on the
-exact button to press, and the demo guide in a corner of the window.
-**Tour & chapters** lists them all. **Run the live loop** is the
-product's core loop end to end:
+**Run the coached chapters.** The welcome panel's **Start: Find what broke**
+opens the first of the chapters — short hands-on lessons, each coached by a
+strip under the demo banner, a ring and a small tag on the exact button to
+press, and the demo guide in a corner of the window. **Tour & chapters** lists
+them all. **Find what broke** is the job tripl does every day:
 
-1. **Run a scan** — press **Run now** on any scan.
-2. **Watch it land** — the run completes and shows what it changed.
-3. **Collect a metric** — press **Collect now** on any metric.
-4. **See the chart move** — open that metric and see the series your
-   collection recomputed (a daily metric gains a new point only once a day
-   has closed).
+1. **Open an incident** — open an incident on **Anomalies**.
+2. **See the slice that explains it** — under *Why it changed*, follow the top
+   value, such as `platform = ios` on a spike.
+3. **Give a verdict** — pick one in the *Signal* card and save it.
 
-That loop — *scan the warehouse, collect metrics, watch the charts* — is the
-same loop your real project will run on a schedule. The other chapters walk
-the rest hands-on: **Edit an event** (on `Trial Started`, replace the current
-Product ID value with `prod_monthly`; the guide advances automatically, then
-asks you to type `$`, select `${product_id}`, and save), **Properties & value
-drift**, **Review a branch**, **Reconcile the plan**, **Route an alert**, and
-**Explore the rest**.
+**You were added to a project** is for the analyst who lands in a project
+someone else set up: find an event, open a signal from a message in the
+Delivery log, and press **Watch**. The other chapters walk the rest hands-on:
+**Edit an event** (on `Trial Started`, replace the current Product ID value
+with `prod_monthly`; the guide advances automatically, then asks you to type
+`$`, select `${product_id}`, and save), **Properties & value drift**, **Review
+a branch**, **Reconcile the plan**, **Route an alert**, and **Explore the
+rest**. The last, **How it works inside**, runs the loop underneath: run a
+scan, watch it land, collect a metric, and see the chart move. That loop —
+*scan the warehouse, collect metrics, watch the charts* — is the same loop
+your real project will run on a schedule.
 (Prefer to read first? **Tour & chapters** → **Quick overview** walks the same
 surfaces without asking you to do anything.)
 

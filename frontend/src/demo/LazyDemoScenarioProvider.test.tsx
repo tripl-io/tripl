@@ -77,7 +77,7 @@ describe('LazyDemoScenarioProvider', () => {
     expect(screen.getByTestId('scan-job')).toHaveTextContent('none')
     // Its actions do nothing without a scenario.
     fireEvent.click(screen.getByRole('button', { name: 'start edit-event' }))
-    expect(screen.getByTestId('step')).toHaveTextContent('live-loop/run-scan')
+    expect(screen.getByTestId('step')).toHaveTextContent('find-what-broke/open-mismatch')
   })
 
   it('shows the page at once and brings the scenario in when its model arrives', async () => {
@@ -91,7 +91,7 @@ describe('LazyDemoScenarioProvider', () => {
       await screen.findByText('true', { selector: '[data-testid="available"]' }, { timeout: 5000 }),
     ).toBeInTheDocument()
     expect(screen.getByTestId('active')).toHaveTextContent('true')
-    expect(screen.getByTestId('step')).toHaveTextContent('live-loop/run-scan')
+    expect(screen.getByTestId('step')).toHaveTextContent('find-what-broke/open-mismatch')
 
     fireEvent.click(screen.getByRole('button', { name: 'start edit-event' }))
     expect(await screen.findByText('edit-event/open-editor')).toBeInTheDocument()

@@ -54,7 +54,7 @@ import { VERDICT_OPTIONS, needsVerdict } from '@/lib/signalVerdict'
 import type { MonitoringSignal, SignalSeries, SignalVerdictKind } from '@/types'
 import { scansKey } from '@/lib/queryKeys'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
-import { pickCoachedIncident } from '@/demo/coachedIncident'
+import { pickCoachedIncident, pickCulpritIncident } from '@/demo/coachedIncident'
 import { useDemoScenario } from '@/demo/demoScenarioContext'
 import { SignalActions } from './anomalies/SignalActions'
 import { countHiddenSignals, signalIncidentId, triageStatusLabel } from './anomalies/signalTriage'
@@ -76,6 +76,9 @@ const ANOMALY_GRID =
 // so this page, the Overview headline, the top-bar bell and the backend badge
 // all rank and gate signals identically — they drifted apart twice when each
 // surface kept its own copy.
+
+/** The demo steps that send the visitor into an incident from this list. */
+type AnomalyCoachStep = 'explore/visit-anomaly' | 'find-what-broke/open-mismatch'
 
 // The four scopes that have a monitoring detail route (metric scope_ref is the
 // metric definition id, routed via getMetricMonitoringPath); getMonitoringPath
@@ -349,7 +352,17 @@ export default function AnomaliesPage() {
   // there is no single seeded row to name. Picked from the rows on screen, so
   // the ring lands on one the visitor can see. The coach mark itself stays
   // quiet outside a demo.
-  const coachedSignal = pickCoachedIncident(sorted)
+  // "Find what broke" needs an incident whose change one slice explains, so
+  // its next step has a slice to show; it falls back to the newest one. Its
+  // later steps name this row as their way back to the drilldown.
+  const demoStep = useDemoScenario().step.id
+  const anomalyCoachStep: AnomalyCoachStep = demoStep.startsWith('find-what-broke/')
+    ? 'find-what-broke/open-mismatch'
+    : 'explore/visit-anomaly'
+  const coachedSignal =
+    anomalyCoachStep === 'find-what-broke/open-mismatch'
+      ? (pickCulpritIncident(sorted) ?? pickCoachedIncident(sorted))
+      : pickCoachedIncident(sorted)
   // What "Show hidden" would bring back into THIS view: hidden signals that pass
   // the magnitude level and scan facet. Counting the whole list offered rows the
   // filters would then keep out. `hiddenTotal` (unfiltered) still decides
@@ -717,6 +730,7 @@ export default function AnomaliesPage() {
                         series={seriesQuery.byKey.get(signalSeriesLookupKey(signal))}
                         seriesPending={seriesQuery.isPending}
                         coached={signal === coachedSignal}
+                        coachStep={anomalyCoachStep}
                       />
                     ))}
                   </div>
@@ -753,6 +767,7 @@ function AnomalyRow({
   series,
   seriesPending,
   coached = false,
+  coachStep = 'explore/visit-anomaly',
 }: {
   slug?: string
   signal: MonitoringSignal
@@ -760,6 +775,8 @@ function AnomalyRow({
   seriesPending: boolean
   /** The row the demo scenario's anomaly step points at. */
   coached?: boolean
+  /** Which demo step points at it. */
+  coachStep?: AnomalyCoachStep
 }) {
   const sparkline = signalSparkline(series)
   const label = signalScopeLabel(signal)
@@ -803,7 +820,7 @@ function AnomalyRow({
         <Dot tone={signalDirectionTone(signal.direction)} size={7} />
         <DirIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: severityColor }} />
         {href ? (
-          <ScenarioCoachMark step="explore/visit-anomaly" when={coached}>
+          <ScenarioCoachMark step={coachStep} when={coached}>
             <Link
               to={href}
               data-anomaly-label=""

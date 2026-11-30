@@ -82,7 +82,8 @@ export function useSubscription(
     isLoading: enabled && query.isPending,
     isError: query.isError,
     isPending: watchMut.isPending || muteMut.isPending,
-    setWatching: (watch: boolean) => watchMut.mutate(watch),
+    setWatching: (watch: boolean, onDone?: () => void) =>
+      watchMut.mutate(watch, onDone ? { onSuccess: onDone } : undefined),
     setMuted: (muted: boolean) => muteMut.mutate(muted),
   }
 }

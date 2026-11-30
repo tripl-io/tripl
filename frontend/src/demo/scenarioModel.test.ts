@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CHAPTER_BLURBS,
   CHAPTER_IDS,
   CHAPTER_STEP_IDS,
   SCENARIO_SEEDED,
@@ -29,9 +30,18 @@ import { buildNavGroups } from '@/lib/navigation'
 const SLUG = 'acme'
 const KEY = `tripl-demo-scenario:${SLUG}`
 
+/** live-loop open on its first step, as a returning visitor stored it. */
+function liveLoopStart(): ScenarioState {
+  return {
+    v: 3,
+    activeChapter: 'live-loop',
+    chapters: { 'live-loop': { status: 'active', step: 'live-loop/run-scan' } },
+  }
+}
+
 /** State as it looks the moment the user's run is accepted. */
 function watching(): ScenarioState {
-  return scenarioReducer(initialScenarioState(), {
+  return scenarioReducer(liveLoopStart(), {
     type: 'scanRunStarted',
     scanConfigId: 'sc-1',
     scanJobId: 'job-1',
@@ -404,7 +414,7 @@ describe('scenarioReducer — chapter lifecycle', () => {
   })
 
   it('dismissChapter is per-chapter and clears the active pointer only for itself', () => {
-    let state = scenarioReducer(initialScenarioState(), {
+    let state = scenarioReducer(liveLoopStart(), {
       type: 'startChapter',
       chapter: 'variables',
     })
@@ -435,7 +445,7 @@ describe('progress helpers', () => {
 
   it('offers the next not-completed chapter in order, and null when all are done', () => {
     let state = initialScenarioState()
-    expect(nextChapterId(state)).toBe('edit-event')
+    expect(nextChapterId(state)).toBe('added-to-project')
 
     // Complete every chapter; the offer walks the order and then dries up.
     for (const chapter of CHAPTER_IDS) {
@@ -450,14 +460,14 @@ describe('progress helpers', () => {
 
   it('wraps the next-chapter offer past the end of the order', () => {
     let state = initialScenarioState()
-    // Complete everything except edit-event, ending with explore active.
+    // Complete everything except edit-event, ending with live-loop active.
     for (const chapter of CHAPTER_IDS.filter((id) => id !== 'edit-event')) {
       state = scenarioReducer(state, { type: 'startChapter', chapter })
       for (const step of CHAPTER_STEP_IDS[chapter]) {
         state = scenarioReducer(state, { type: 'stepCompleted', step })
       }
     }
-    expect(state.activeChapter).toBe('explore')
+    expect(state.activeChapter).toBe('live-loop')
     expect(nextChapterId(state)).toBe('edit-event')
   })
 })
@@ -508,9 +518,11 @@ describe('buildChapterSteps and the seeded deep links', () => {
   it('buildChapterList carries status and the first-step link for the picker', () => {
     const list = buildChapterList(SLUG, watching())
     expect(list.map((entry) => entry.id)).toEqual([...CHAPTER_IDS])
-    expect(at(list, 0).status).toBe('active')
-    expect(at(list, 1).status).toBe('not_started')
-    expect(at(list, 0).to).toBe('/p/acme/scans')
+    const last = at(list, list.length - 1)
+    expect(last.id).toBe('live-loop')
+    expect(last.status).toBe('active')
+    expect(at(list, 0).status).toBe('not_started')
+    expect(last.to).toBe('/p/acme/scans')
   })
 })
 
@@ -570,6 +582,54 @@ describe('stepCompletedByPath — arrival completes deep-link steps', () => {
     ['explore/use-search', `/p/${SLUG}/overview`, false],
   ] as const)('%s at %s -> %s', (step, pathname, expected) => {
     expect(stepCompletedByPath(SLUG, step, pathname)).toBe(expected)
+  })
+})
+
+describe('the first chapters', () => {
+  it('opens a fresh scenario on Find what broke, with live-loop last', () => {
+    expect(CHAPTER_IDS[0]).toBe('find-what-broke')
+    expect(CHAPTER_IDS.at(-1)).toBe('live-loop')
+    expect(initialScenarioState().activeChapter).toBe('find-what-broke')
+    expect(activeScenarioStep(SLUG, initialScenarioState()).id).toBe('find-what-broke/open-mismatch')
+  })
+
+  it('completes the mismatch step on the drilldown and the rest on the actions', () => {
+    expect(stepCompletedByPath(SLUG, 'find-what-broke/open-mismatch', '/p/acme/monitoring/event/e-1')).toBe(true)
+    expect(stepCompletedByPath(SLUG, 'find-what-broke/open-mismatch', '/p/acme/anomalies')).toBe(false)
+    expect(stepCompletedByPath(SLUG, 'find-what-broke/see-slice', '/p/acme/monitoring/event/e-1')).toBe(false)
+    expect(stepCompletedByPath(SLUG, 'find-what-broke/give-verdict', '/p/acme/monitoring/event/e-1')).toBe(false)
+  })
+
+  it('calls the thing on Anomalies an incident and measures it against usual volume', () => {
+    // One noun for one thing: the Anomalies page lists incidents. The detector
+    // judges a series by its own history; the tracking plan sets no volume.
+    const steps = buildChapterSteps(SLUG, 'find-what-broke', initialScenarioState())
+    const text = [
+      CHAPTER_BLURBS['find-what-broke'],
+      CHAPTER_BLURBS['live-loop'],
+      ...steps.flatMap((step) => [step.title, step.instruction, step.cue ?? '']),
+    ].join(' ')
+    expect(text).not.toMatch(/mismatch/i)
+    expect(text).not.toMatch(/plan expects/i)
+    expect(steps[0].title).toBe('Open an incident')
+    expect(steps[0].instruction).toContain('usual volume')
+  })
+
+  it('sends Watch to the event page the visitor found', () => {
+    let state = scenarioReducer(initialScenarioState(), {
+      type: 'startChapter',
+      chapter: 'added-to-project',
+    })
+    const eventPath = '/p/acme/monitoring/event/e-7'
+    expect(stepCompletedByPath(SLUG, 'added-to-project/find-event', eventPath)).toBe(true)
+    expect(stepCompletedByPath(SLUG, 'added-to-project/find-event', '/p/acme/monitoring/event_type/t')).toBe(false)
+    state = scenarioReducer(state, { type: 'stepCompleted', step: 'added-to-project/find-event', path: eventPath })
+    state = scenarioReducer(state, { type: 'stepCompleted', step: 'added-to-project/open-signal' })
+    const watch = activeScenarioStep(SLUG, state)
+    expect(watch.id).toBe('added-to-project/watch')
+    expect(watch.to).toBe(eventPath)
+    state = scenarioReducer(state, { type: 'stepCompleted', step: 'added-to-project/watch' })
+    expect(chapterStatus(state, 'added-to-project')).toBe('completed')
   })
 })
 
@@ -709,6 +769,48 @@ describe('persistence', () => {
   ])('reads %s as a fresh scenario', (_label, raw) => {
     window.localStorage.setItem(KEY, raw)
     expect(readScenarioState(SLUG)).toEqual(initialScenarioState())
+  })
+
+  it('opens a returning visitor who never touched the old first chapter on the new one', () => {
+    // Saved when live-loop opened every fresh scenario, before anyone acted.
+    window.localStorage.setItem(KEY, JSON.stringify(liveLoopStart()))
+    expect(readScenarioState(SLUG)).toEqual(initialScenarioState())
+    expect(readScenarioState(SLUG).activeChapter).toBe('find-what-broke')
+    // The same untouched run, from the v1 days.
+    window.localStorage.setItem(KEY, JSON.stringify({ v: 1, status: 'active', step: 'run-scan' }))
+    expect(readScenarioState(SLUG)).toEqual(initialScenarioState())
+  })
+
+  it.each([
+    ['who started live-loop themselves', { ...liveLoopStart(), engaged: true }],
+    [
+      'with a hint on live-loop',
+      {
+        ...liveLoopStart(),
+        chapters: { 'live-loop': { status: 'active', step: 'live-loop/run-scan', hint: 'scan-failed' } },
+      },
+    ],
+    [
+      'with another chapter done',
+      {
+        ...liveLoopStart(),
+        chapters: {
+          'live-loop': { status: 'active', step: 'live-loop/run-scan' },
+          variables: { status: 'completed', step: 'variables/see-drift' },
+        },
+      },
+    ],
+  ])('keeps the stored progress of a returning visitor %s', (_label, stored) => {
+    window.localStorage.setItem(KEY, JSON.stringify(stored))
+    expect(readScenarioState(SLUG)).toEqual(stored)
+  })
+
+  it('keeps a returning visitor mid-way through live-loop on their step', () => {
+    writeScenarioState(SLUG, watching())
+    const read = readScenarioState(SLUG)
+    expect(read.activeChapter).toBe('live-loop')
+    expect(read.chapters['live-loop']?.step).toBe('live-loop/watch-scan')
+    expect(activeScenarioStep(SLUG, read).title).toBe('Watch it land')
   })
 
   it('keeps each project on its own scenario', () => {

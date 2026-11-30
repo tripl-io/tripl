@@ -37,7 +37,7 @@ export function DemoWelcomePanel({ project }: { project: Project }) {
   if (dismissed) return null
 
   // The chapter the user is in, else the first one not finished yet. A fresh
-  // demo has "Run the live loop" active before anyone touched it, so it is
+  // demo has "Find what broke" active before anyone touched it, so it is
   // "Start" until the user engages, and "Continue" only after.
   const next: ChapterListEntry | undefined = available
     ? (chapters.find((chapter) => chapter.status === 'active') ??
@@ -81,7 +81,7 @@ export function DemoWelcomePanel({ project }: { project: Project }) {
       {/* No "Local synthetic data" badge here: the demo banner right above
           already carries it on every surface. With the chapters on offer, the
           line says what Start begins rather than repeating that banner: a
-          newcomer read "Start: Run the live loop" with nothing to say what a
+          newcomer read "Start: <chapter title>" with nothing to say what a
           chapter was. On a phone too, on a line of its own: hidden there, it
           left exactly that. */}
       <p className="min-w-0 basis-full text-caption md:basis-auto text-fg-secondary">

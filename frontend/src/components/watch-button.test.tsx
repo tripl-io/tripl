@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DemoScenarioActionsContext, INERT_ACTIONS } from '@/demo/demoScenarioContext'
 import { ThreadMuteToggle, WatchButton } from './watch-button'
 
 const { get, watch, unwatch, setMuted } = vi.hoisted(() => ({
@@ -106,5 +107,38 @@ describe('ThreadMuteToggle (#259)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Mute' }))
     await waitFor(() => expect(setMuted).toHaveBeenCalledWith('demo', 'event', 'e-1', true))
     expect(await screen.findByRole('button', { name: 'Unmute' })).toBeInTheDocument()
+  })
+})
+
+describe('WatchButton in the demo scenario', () => {
+  function renderWithNotify(notifyStepCompleted: () => void) {
+    return renderWithClient(
+      <DemoScenarioActionsContext.Provider value={{ ...INERT_ACTIONS, notifyStepCompleted }}>
+        <WatchButton slug="demo" entityType="event" entityId="e-1" />
+      </DemoScenarioActionsContext.Provider>,
+    )
+  }
+
+  it('completes "press Watch" once watching is on', async () => {
+    get.mockResolvedValue({ watching: false, muted: false, reasons: [] })
+    watch.mockResolvedValue({ watching: true, muted: false, reasons: ['manual'] })
+    const notifyStepCompleted = vi.fn()
+    renderWithNotify(notifyStepCompleted)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Watch' }))
+
+    await waitFor(() => expect(notifyStepCompleted).toHaveBeenCalledWith('added-to-project/watch'))
+  })
+
+  it('does not complete it on Unwatch', async () => {
+    get.mockResolvedValue({ watching: true, muted: false, reasons: ['manual'] })
+    unwatch.mockResolvedValue({ watching: false, muted: false, reasons: [] })
+    const notifyStepCompleted = vi.fn()
+    renderWithNotify(notifyStepCompleted)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Unwatch' }))
+
+    expect(await screen.findByRole('button', { name: 'Watch' })).toBeInTheDocument()
+    expect(notifyStepCompleted).not.toHaveBeenCalled()
   })
 })

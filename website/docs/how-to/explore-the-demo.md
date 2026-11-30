@@ -36,22 +36,55 @@ reading it.
 
 ## 2. Follow a chapter
 
-The project opens on **Home** with a welcome panel. Press **Start: Run the
-live loop**.
+The project opens on **Home** with a welcome panel. Press **Start: Find what
+broke**.
 
 ![The demo project's Home, with the demo banner and the welcome panel](/img/screenshots/demo-welcome.light.webp#gh-light-mode-only)
 ![The demo project's Home, with the demo banner and the welcome panel](/img/screenshots/demo-welcome.dark.webp#gh-dark-mode-only)
 
 A chapter is a short hands-on lesson. A strip under the banner names the next
 step, a ring and a small tag mark the button to press, and the demo guide in a
-corner of the window says what to do and where to go. The first chapter runs the
-loop the whole product is built on: run a scan, watch it land, collect a metric,
-see the chart move. **Tour & chapters** lists the others: editing an event,
-properties and value drift, reviewing a branch, reconciling the plan, routing an
-alert.
+corner of the window says what to do and where to go. The first chapter,
+**Find what broke**, is the job tripl does every day: open an incident on
+Anomalies, see the slice that explains it under *Why it changed*, and give it a
+verdict. The second, **You were added to a project**, is for the analyst who
+lands in a project someone else set up: find an event, open a signal from a
+message in the Delivery log, press **Watch**. **Tour & chapters** lists the
+others: editing an event, properties and value drift, reviewing a branch,
+reconciling the plan, routing an alert, and last, **How it works inside**, which
+runs a scan, watches it land, collects a metric and sees the chart move.
 
 Chapters move forward only when *you* act. The demo also runs scans on its own
 in the background, and those never skip a step for you.
+
+### Showing tripl to someone in two minutes
+
+A script for a person presenting the demo, live, to a colleague. It needs a
+demo project that has been open for a minute, so its first scans have landed.
+
+1. **Say what it is for (15 s).** One sentence: *tripl checks your team's
+   tracking plan against the events that arrive in the warehouse and posts to
+   your channel when something breaks.*
+2. **Open an incident (20 s).** **More › Checks › Anomalies**. Open a spike: the
+   chart shows the hour the warehouse disagreed with the event's usual volume.
+3. **Show the slice that explains it (25 s).** Under *Why it changed*, the
+   platform column names one value, `platform = ios`, carrying most of the
+   change. Click it: the chart narrows to that slice. This is the step that
+   saves an analyst an afternoon of SQL.
+4. **Give a verdict (20 s).** In the Signal card pick **Tracking bug** (or
+   **Expected** with a reason) and **Save verdict**. The verdict stays with the
+   incident and travels with the next alert.
+5. **Switch seats: you were added to a project (30 s).** Press Ctrl K (⌘K on a
+   Mac) and find an event by name, `Recipe Saved`. Its page shows when it last
+   arrived, its volume and its owner. Then **Alerts › Delivery log**: expand a
+   delivery to see the message the team channel received, and follow its link
+   to the chart.
+6. **Press Watch (10 s).** Back on the event, **Watch**: the channel is for
+   everyone; Watch sends that event's signals and comments to you alone.
+
+The demo opens one incident a day, in a rotation of five kinds. Only a spike (on
+ios) and a web campaign land on one platform, so pick one of those for step 3. **Start: Find what
+broke** on the welcome panel rings the right row for you.
 
 ## 3. Look around on your own
 

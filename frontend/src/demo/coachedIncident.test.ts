@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MonitoringSignal } from '@/types'
-import { pickCoachedIncident } from './coachedIncident'
+import { hasCulpritSlice, pickCoachedIncident, pickCulpritIncident } from './coachedIncident'
 
 function signal(overrides: Partial<MonitoringSignal>): MonitoringSignal {
   return {
@@ -63,5 +63,62 @@ describe('pickCoachedIncident', () => {
   it('finds nothing when nothing is open', () => {
     expect(pickCoachedIncident([])).toBeUndefined()
     expect(pickCoachedIncident([signal({ muted: true })])).toBeUndefined()
+  })
+})
+
+/** An attribution over the platform column with the given per-value deltas. */
+function byPlatform(split: Record<string, number>): MonitoringSignal['attribution'] {
+  const delta = Object.values(split).reduce((sum, value) => sum + value, 0)
+  return {
+    delta,
+    columns: [
+      {
+        column: 'platform',
+        explained_share: 1,
+        values: Object.entries(split).map(([value, part]) => ({
+          value,
+          delta: part,
+          share: part / delta,
+          actual: 0,
+          expected: 0,
+        })),
+      },
+    ],
+  }
+}
+
+describe('hasCulpritSlice', () => {
+  it('names a slice when one value carries most of the change', () => {
+    // A spike the warehouse put 85 % on ios.
+    expect(hasCulpritSlice(signal({ attribution: byPlatform({ ios: 85, android: 10, web: 5 }) }))).toBe(true)
+    // A drop: deltas are negative, the share is the same.
+    expect(hasCulpritSlice(signal({ direction: 'drop', attribution: byPlatform({ web: -40 }) }))).toBe(true)
+  })
+
+  it('names none when the change is spread over every value in proportion', () => {
+    expect(hasCulpritSlice(signal({ attribution: byPlatform({ ios: -45, android: -35, web: -20 }) }))).toBe(false)
+  })
+
+  it('names none without an attribution', () => {
+    expect(hasCulpritSlice(signal({}))).toBe(false)
+    expect(hasCulpritSlice(signal({ attribution: { delta: 0, columns: [] } }))).toBe(false)
+  })
+})
+
+describe('pickCulpritIncident', () => {
+  it('skips a newer incident that no slice explains', () => {
+    const spike = signal({
+      scope_ref: 'ev-spike',
+      bucket: '2026-07-01T13:00:00Z',
+      attribution: byPlatform({ ios: 85, android: 10, web: 5 }),
+    })
+    const drop = signal({
+      scope_ref: 'ev-drop',
+      direction: 'drop',
+      bucket: '2026-07-02T13:00:00Z',
+      attribution: byPlatform({ ios: -45, android: -35, web: -20 }),
+    })
+    expect(pickCulpritIncident([spike, drop])).toBe(spike)
+    expect(pickCulpritIncident([drop])).toBeUndefined()
   })
 })

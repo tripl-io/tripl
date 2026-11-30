@@ -26,7 +26,7 @@ function demoProject(): Project {
 }
 
 function renderStrip() {
-  writeScenarioState(SLUG, liveLoopState('live-loop/run-scan'))
+  writeScenarioState(SLUG, liveLoopState('live-loop/run-scan', { engaged: true }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>

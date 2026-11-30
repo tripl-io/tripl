@@ -23,6 +23,7 @@ import { TICKET_CHANNELS } from "@/lib/alertChannels"
 import { ChannelGlyph, channelLabel } from "./channelMeta"
 import { alertDeliveryKey } from "@/lib/queryKeys"
 import { watchRetriedDelivery, type RetryWatchOptions } from "./retryWatch"
+import { useDemoScenarioActions } from "@/demo/demoScenarioContext"
 import {
   ownerNotificationStatusLabel,
   ownerNotificationTone,
@@ -253,6 +254,7 @@ export function AlertDeliveryRow({
   // must not offer a Retry the other one hides. Same context either way, so
   // there is still exactly one answer per session.
   const canWrite = useCanWriteProject()
+  const { notifyStepCompleted } = useDemoScenarioActions()
   // Deep-linked rows arrive expanded: the link exists to show one delivery's
   // per-scope numbers, and landing on a collapsed row hides exactly those.
   const [open, setOpen] = useState(isFocused)
@@ -684,6 +686,7 @@ export function AlertDeliveryRow({
                                     to={scopePath}
                                     aria-label={`Open ${item.scope_name}`}
                                     className="text-primary underline"
+                                    onClick={() => notifyStepCompleted('added-to-project/open-signal')}
                                   >
                                     {scopeLinkLabel(item.scope_type)}
                                   </Link>

@@ -117,11 +117,13 @@ See **[The demo project](./demo-workspace.md)** for what the recipe writes,
 what the pipeline observes, and what is intentionally unavailable.
 :::
 
-**Start with the coached chapters.** The welcome panel's **Start: Run the live
-loop** opens the first of them, and **Tour & chapters** lists them all — short
-hands-on lessons, one per product area: run the live loop
-(scan → metric → chart), edit an event, properties & value drift, review a
-branch, reconcile the plan, route an alert, and a closing explore chapter. A
+**Start with the coached chapters.** The welcome panel's **Start: Find what
+broke** opens the first of them, and **Tour & chapters** lists them all — short
+hands-on lessons: find what broke (open an incident, see the slice that explains
+it, give a verdict), you were added to a project (find an event, open a signal
+from a message, press Watch), edit an event, properties & value drift, review a
+branch, reconcile the plan, route an alert, explore the rest, and last, how it
+works inside (scan → metric → chart). A
 strip under the demo banner tracks which chapter and step you are on and links
 to the next action, a ring and a small tag mark the button that performs it,
 and the demo guide in a corner of the window says what to do. Chapters

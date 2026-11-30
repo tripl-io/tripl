@@ -92,8 +92,8 @@ const NO_ARTIFACTS: ScenarioArtifacts = { scanConfigId: null, scanJobId: null, m
 
 /**
  * Written out rather than built by the model, so that the model stays off the
- * first load. It is what the model's own fresh state resolves to — live-loop's
- * first step — with the resolved lists left empty: nothing reads them while
+ * first load. It is what the model's own fresh state resolves to — the first
+ * chapter's first step — with the resolved lists left empty: nothing reads them while
  * `available` is false.
  */
 export const INERT_SCENARIO: DemoScenarioValue = {
@@ -101,11 +101,11 @@ export const INERT_SCENARIO: DemoScenarioValue = {
   active: false,
   state: {
     v: 3,
-    activeChapter: 'live-loop',
-    chapters: { 'live-loop': { status: 'active', step: 'live-loop/run-scan' } },
+    activeChapter: 'find-what-broke',
+    chapters: { 'find-what-broke': { status: 'active', step: 'find-what-broke/open-mismatch' } },
   },
   activeChapter: null,
-  step: { id: 'live-loop/run-scan', title: '', instruction: '', to: '', ctaLabel: '' },
+  step: { id: 'find-what-broke/open-mismatch', title: '', instruction: '', to: '', ctaLabel: '' },
   steps: [],
   chapters: [],
   nextChapter: null,
