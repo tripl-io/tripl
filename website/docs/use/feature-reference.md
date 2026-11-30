@@ -1598,8 +1598,9 @@ from progress. Creating a scan also takes an organization owner or admin, so
 until the project has its first scan the scan step is **Owner only** for such a
 creator too; once an owner has created one, running it is the creator's next
 step. The first owner-only step still waiting offers **Send instructions to the
-owner**, the same text the Scans page gives to copy and send. Dismissing it offers **Undo**, and the command
-palette's **Show getting started** row brings a dismissed checklist back.
+owner**, the text the Scans page gives. Dismissing the checklist offers
+**Undo**, and the command palette's **Show getting started** row brings it
+back.
 
 An editor or a viewer in a project someone else set up sees a welcome card
 instead: **You are a viewer in** the project's name (or an editor), the

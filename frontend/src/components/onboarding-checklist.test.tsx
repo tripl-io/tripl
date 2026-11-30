@@ -398,6 +398,29 @@ describe('OnboardingChecklist', () => {
     expect(screen.queryByRole('button', { name: 'Send instructions to the owner' })).not.toBeInTheDocument()
   })
 
+  it('keeps the card, with the hand-off, when an editor finished their steps before any scan', () => {
+    // Events added by hand and alerting set up: both counted steps are done,
+    // yet the project has no scan. The card must not hide.
+    renderChecklist({
+      role: 'member',
+      summary: makeSummary({ ...REVIEWED, alert_destination_count: 1, alert_rule_count: 1 }),
+      sourceCount: 1,
+    })
+
+    expect(screen.getByText('Get started')).toBeInTheDocument()
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    expect(screen.getByText('Owner only')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send instructions to the owner' })).toBeInTheDocument()
+  })
+
+  it('does not fold into the compact bar while the first scan waits on an owner', () => {
+    renderChecklist({ role: 'member', summary: makeSummary(REVIEWED), sourceCount: 1 })
+
+    expect(screen.queryByText(/Almost set up/)).not.toBeInTheDocument()
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send instructions to the owner' })).toBeInTheDocument()
+  })
+
   it('leaves the first scan to an owner as an ordinary step', () => {
     renderChecklist({ role: 'owner', summary: makeSummary(REVIEWED), sourceCount: 1 })
 

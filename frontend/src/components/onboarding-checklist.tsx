@@ -144,7 +144,11 @@ export function OnboardingChecklist({
   const onlyOptionalRemains =
     remainingSteps.length > 0 && remainingSteps.every((s) => OPTIONAL_STEP_IDS.has(s.id))
   const isEstablished = onlyOptionalRemains && coverageRatio(summary) >= MATURE_COVERAGE_RATIO
-  if (completed >= total || isEstablished) return null
+  // A project with no scan yet is not set up, however far an editor got by
+  // hand: while the first scan waits on an owner, keep the full card, which
+  // says so and carries the hand-off, instead of hiding or folding it away.
+  const scanWaitsOnOwner = !isOwner && steps.some((s) => s.id === 'scan' && s.ownerOnly && !s.done)
+  if (!scanWaitsOnOwner && (completed >= total || isEstablished)) return null
 
   function handleDismiss(): void {
     setOnboardingDismissed(slug, projectId, true)
@@ -160,7 +164,7 @@ export function OnboardingChecklist({
   // near-complete checklist hog the top of the Overview. Early-stage projects
   // (more than one step left) keep the full card. Dismiss + localStorage
   // persistence are unchanged (fix #13).
-  const isMostlyDone = completed >= total - 1
+  const isMostlyDone = !scanWaitsOnOwner && completed >= total - 1
   // Here exactly one step is outstanding (mostly-done but not complete). Name
   // it inline so the bar says *which* step is left, not just the count,
   // while keeping the "1 step left" detail.
