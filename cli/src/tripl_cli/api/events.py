@@ -94,6 +94,11 @@ def list_events(
     # Events whose property list carries this property (F23): its id, or its
     # name so a link survives a branch switch. The server resolves either.
     property: str | None = None,
+    # "me" (the server resolves the caller) or a user id.
+    owner: str | None = None,
+    # Tri-state like `reviewed`: True keeps events the caller watches
+    # (an unmuted subscription), False the rest, OMITTING means either.
+    watched: bool | None = None,
     offset: int | None = None,
     limit: int | None = None,
     # One of ORDER_BY, or None to take the route's own default (ORDER_BY_DEFAULT
@@ -117,6 +122,8 @@ def list_events(
             "reviewed": reviewed,
             "has_open_questions": has_open_questions,
             "property": property,
+            "owner": owner,
+            "watched": watched,
             "offset": offset,
             "limit": limit,
             "order_by": order_by,

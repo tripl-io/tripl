@@ -470,3 +470,33 @@ async def test_signal_throttle_sends_one_per_window(people: People) -> None:
             await session.commit()
 
     assert [n["kind"] for n in await _inbox(people.bob)] == ["signal"]
+
+
+@pytest.mark.asyncio
+async def test_list_my_subscriptions_in_a_project(people: People) -> None:
+    """One read of what the caller watches here: muted rows and other people's
+    watches left out, narrowed by kind on request."""
+    slug = "notif-list-mine"
+    event_id = await _project_with_event(people, slug)
+    type_id = await _event_type_id(people.ann, slug, event_id)
+    base = f"/api/v1/projects/{slug}/subscriptions"
+    assert (await people.bob.put(f"{base}/event_type/{type_id}")).status_code == 200
+    assert (await people.bob.put(_subscription(slug, event_id))).status_code == 200
+
+    mine = await people.bob.get(base)
+    assert mine.status_code == 200, mine.text
+    assert {(row["entity_type"], row["entity_id"]) for row in mine.json()} == {
+        ("event_type", type_id),
+        ("event", event_id),
+    }
+
+    types_only = (await people.bob.get(base, params={"entity_type": "event_type"})).json()
+    assert [row["entity_id"] for row in types_only] == [type_id]
+
+    muted = await people.bob.patch(_subscription(slug, event_id), json={"muted": True})
+    assert muted.status_code == 200, muted.text
+    after_mute = (await people.bob.get(base)).json()
+    assert [row["entity_type"] for row in after_mute] == ["event_type"]
+
+    # Cid is not a member: the project gate answers before the list does.
+    assert (await people.cid.get(base)).status_code in {403, 404}

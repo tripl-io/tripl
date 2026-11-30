@@ -136,7 +136,7 @@ Then a good order to look around:
 
 - **Events** — browse the tracking plan. Open an event to see its fields,
   values, tags, status, and recent change history.
-- **Home** — the health of the whole project at a glance.
+- **Home** — where the tracking plan and your warehouse disagree (undocumented, missing and changed sharply), what you own or watch, and the health of the whole project.
 - **Alerts → Rules** — see which alert rules are firing and
   where they route. Then open an event that is showing a signal and study its
   monitoring detail: the volume chart, the forecast, the heatmap, and the

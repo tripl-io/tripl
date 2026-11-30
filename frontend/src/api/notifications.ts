@@ -45,6 +45,12 @@ const subscriptionPath = (slug: string, entityType: SubscriptionEntityType, enti
 
 /** Watch / unwatch / mute one entity for the reader (#259). */
 export const subscriptionsApi = {
+  /** Everything the reader watches in the project, muted ones left out. */
+  listWatching: (slug: string, entityType?: SubscriptionEntityType, signal?: AbortSignal) =>
+    api.get<SubscriptionState[]>(
+      `/projects/${slug}/subscriptions${entityType ? `?entity_type=${entityType}` : ''}`,
+      signal,
+    ),
   get: (slug: string, entityType: SubscriptionEntityType, entityId: string, signal?: AbortSignal) =>
     api.get<SubscriptionState>(subscriptionPath(slug, entityType, entityId), signal),
   watch: (slug: string, entityType: SubscriptionEntityType, entityId: string) =>

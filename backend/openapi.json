@@ -52328,6 +52328,42 @@
             }
           },
           {
+            "description": "`me` or a user id: only events with this owner.",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`me` or a user id: only events with this owner.",
+              "title": "Owner"
+            }
+          },
+          {
+            "description": "True: only events you watch. False: only those you do not.",
+            "in": "query",
+            "name": "watched",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "True: only events you watch. False: only those you do not.",
+              "title": "Watched"
+            }
+          },
+          {
             "description": "How many items to skip, for paging.",
             "in": "query",
             "name": "offset",
@@ -67964,6 +68000,100 @@
         "summary": "List Source Freshness",
         "tags": [
           "scans"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/subscriptions": {
+      "get": {
+        "description": "What the caller watches in this project (muted ones left out).",
+        "operationId": "list_my_subscriptions_api_v1_projects__slug__subscriptions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entity_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "event",
+                    "event_type",
+                    "metric",
+                    "branch"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SubscriptionState"
+                  },
+                  "title": "Response List My Subscriptions Api V1 Projects  Slug  Subscriptions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "List My Subscriptions",
+        "tags": [
+          "notifications"
         ]
       }
     },

@@ -220,6 +220,24 @@ export function useEventsQuery({
   // could not be asked until threads could be resolved.
   // Same URL shape as `reviewed`: absent means any, so the
   // default request is unchanged.
+  // "Events I own": `?owner=me`, the server's own spelling, so the URL reads
+  // the same as the request it makes. Absent means any owner.
+  const filterOwnedByMe = searchParams.get('owner') === 'me'
+  const setFilterOwnedByMe = useCallback(
+    (v: boolean) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (v) next.set('owner', 'me')
+          else next.delete('owner')
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+
   const filterOpenQuestionsRaw = searchParams.get('questions')
   const filterOpenQuestions =
     filterOpenQuestionsRaw === 'true' ? true : filterOpenQuestionsRaw === 'false' ? false : undefined
@@ -363,6 +381,7 @@ export function useEventsQuery({
       silent_since_days: filterSilentDays,
       reviewed: filterReviewed,
       has_open_questions: filterOpenQuestions,
+      owner: filterOwnedByMe ? 'me' : undefined,
       property: filterProperty || undefined,
       order_by: sort === 'catalog' ? undefined : sort,
     }),
@@ -374,6 +393,7 @@ export function useEventsQuery({
       filterSilentDays,
       filterReviewed,
       filterOpenQuestions,
+      filterOwnedByMe,
       filterProperty,
       sort,
     ],
@@ -403,6 +423,7 @@ export function useEventsQuery({
       filterOpenQuestions,
       sort,
       filterProperty,
+      filterOwnedByMe,
     }),
     queryFn: ({ pageParam }) =>
       eventsApi.list(slug!, {
@@ -489,6 +510,8 @@ export function useEventsQuery({
     setFilterReviewed,
     filterOpenQuestions,
     setFilterOpenQuestions,
+    filterOwnedByMe,
+    setFilterOwnedByMe,
     filterProperty,
     setFilterProperty,
     sort,

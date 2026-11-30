@@ -1,10 +1,17 @@
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, get_editor_user
+from tripl.api.deps import (
+    BranchIdDep,
+    CurrentUserDep,
+    EditorUserDep,
+    SessionDep,
+    get_editor_user,
+)
 from tripl.models.event import Event, EventStatus
+from tripl.models.user import User
 from tripl.schemas.event import (
     MAX_IDENTITY_LOOKUP_NAMES,
     EventBulkDelete,
@@ -131,6 +138,7 @@ def bulk_event_audit_payload(
 @router.get("", response_model=EventListResponse)
 async def list_events(
     session: SessionDep,
+    user: CurrentUserDep,
     slug: str,
     branch_id: BranchIdDep,
     event_type_id: uuid.UUID | None = None,
@@ -164,6 +172,18 @@ async def list_events(
         FreeTextFilter | None,
         Query(description="Property id or name: only events whose property list carries it."),
     ] = None,
+    # "Events I own": ``me`` is the caller, resolved here, so a client needs
+    # no user id to ask; a user id names anyone else. Omit for "any owner".
+    owner: Annotated[
+        FreeTextFilter | None,
+        Query(description="`me` or a user id: only events with this owner."),
+    ] = None,
+    # Events the caller watches (an unmuted subscription); False keeps the
+    # rest. Omit for "any".
+    watched: Annotated[
+        bool | None,
+        Query(description="True: only events you watch. False: only those you do not."),
+    ] = None,
     offset: Offset = 0,
     # Ceiling is 10000 because frontend/src/pages/events/useEventsQuery.ts pages
     # the whole match set at EVENTS_ID_FETCH_PAGE_SIZE = 10000 for bulk "select
@@ -179,6 +199,7 @@ async def list_events(
     # any other value.
     order_by: Literal["catalog", "volume", "health"] = Query("catalog"),
 ) -> EventListResponse:
+    owner_id = _owner_filter(owner, user)
     items, total = await event_service.list_events(
         session,
         slug,
@@ -196,8 +217,24 @@ async def list_events(
         branch_id=branch_id,
         order_by=order_by,
         property_ref=property,
+        owner_id=owner_id,
+        watched_by=user.id if watched is not None else None,
+        watched=watched,
     )
     return EventListResponse(items=items, total=total)
+
+
+def _owner_filter(owner: str | None, user: User) -> uuid.UUID | None:
+    """``me`` is the caller; anything else must be a user id (422 if not)."""
+    if owner is None:
+        return None
+    value = owner.strip()
+    if value.lower() == "me":
+        return user.id
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="owner must be `me` or a user id") from None
 
 
 @router.get("/tags", response_model=list[str])

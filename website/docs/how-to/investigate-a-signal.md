@@ -20,7 +20,7 @@ this event*, not merely *lower than yesterday*.
 ## 1. Find the open signals
 
 Signals show up in several places: a red dot beside an event in the catalog, the
-**Active signals** panel on **Home**, an alert in Slack, and all of them
+**Changed sharply** bucket on **Home**, an alert in Slack, and all of them
 together on **More › Checks › Anomalies**.
 
 ![More › Checks › Anomalies: open signals with their trend, change and expected value](/img/screenshots/anomalies.light.webp#gh-light-mode-only)

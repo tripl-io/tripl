@@ -2530,3 +2530,79 @@ async def test_deleting_the_successor_clears_the_pointer_rather_than_the_event(
     survivor = await client.get(f"/api/v1/projects/ev-superseded-del/events/{old_id}")
     assert survivor.status_code == 200
     assert survivor.json()["superseded_by_event_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_list_events_filters_by_owner_me(client: AsyncClient):
+    """``owner=me`` is the caller, resolved server side; a user id names anyone."""
+    slug = "ev-owner-filter"
+    et_id, field_id, _ = await _setup_events(client, slug=slug)
+    me = (await client.get("/api/v1/auth/me")).json()["id"]
+
+    ids = {}
+    for name in ("Checkout", "Signup", "Login"):
+        created = await client.post(
+            f"/api/v1/projects/{slug}/events",
+            json={
+                "event_type_id": et_id,
+                "name": name,
+                "field_values": [{"field_definition_id": field_id, "value": "x"}],
+            },
+        )
+        assert created.status_code == 201
+        ids[name] = created.json()["id"]
+    patched = await client.patch(
+        f"/api/v1/projects/{slug}/events/{ids['Checkout']}", json={"owner_id": me}
+    )
+    assert patched.status_code == 200
+
+    mine = (await client.get(f"/api/v1/projects/{slug}/events?owner=me")).json()
+    assert mine["total"] == 1
+    assert [item["id"] for item in mine["items"]] == [ids["Checkout"]]
+
+    by_id = (await client.get(f"/api/v1/projects/{slug}/events?owner={me}")).json()
+    assert [item["id"] for item in by_id["items"]] == [ids["Checkout"]]
+
+    nobody = (await client.get(f"/api/v1/projects/{slug}/events?owner={uuid.uuid4()}")).json()
+    assert nobody["total"] == 0
+
+    bad = await client.get(f"/api/v1/projects/{slug}/events?owner=someone")
+    assert bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_events_filters_by_watched(client: AsyncClient):
+    """``watched`` keeps the events the caller watches and has not muted."""
+    slug = "ev-watched-filter"
+    et_id, field_id, _ = await _setup_events(client, slug=slug)
+
+    ids = {}
+    for name in ("Checkout", "Signup", "Login"):
+        created = await client.post(
+            f"/api/v1/projects/{slug}/events",
+            json={
+                "event_type_id": et_id,
+                "name": name,
+                "field_values": [{"field_definition_id": field_id, "value": "x"}],
+            },
+        )
+        assert created.status_code == 201
+        ids[name] = created.json()["id"]
+    # Start from nothing watched, whatever creating an event subscribed.
+    for event_id in ids.values():
+        await client.delete(f"/api/v1/projects/{slug}/subscriptions/event/{event_id}")
+    watch = await client.put(f"/api/v1/projects/{slug}/subscriptions/event/{ids['Signup']}")
+    assert watch.status_code == 200
+    watch = await client.put(f"/api/v1/projects/{slug}/subscriptions/event/{ids['Login']}")
+    assert watch.status_code == 200
+    muted = await client.patch(
+        f"/api/v1/projects/{slug}/subscriptions/event/{ids['Login']}", json={"muted": True}
+    )
+    assert muted.status_code == 200
+
+    watched = (await client.get(f"/api/v1/projects/{slug}/events?watched=true")).json()
+    assert watched["total"] == 1
+    assert [item["id"] for item in watched["items"]] == [ids["Signup"]]
+
+    rest = (await client.get(f"/api/v1/projects/{slug}/events?watched=false")).json()
+    assert sorted(item["id"] for item in rest["items"]) == sorted([ids["Checkout"], ids["Login"]])

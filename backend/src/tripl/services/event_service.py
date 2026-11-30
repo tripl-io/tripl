@@ -37,6 +37,7 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.scan_config import ScanConfig
+from tripl.models.subscription import Subscription, SubscriptionEntityType
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.schemas.event import (
@@ -746,6 +747,9 @@ async def list_events(
     branch_id: uuid.UUID | None = None,
     order_by: str = "catalog",
     property_ref: str | None = None,
+    owner_id: uuid.UUID | None = None,
+    watched_by: uuid.UUID | None = None,
+    watched: bool | None = None,
 ) -> tuple[list[Event], int]:
     project_id = await resolve_project_id(session, slug)
     requested_branch_id = branch_id
@@ -858,6 +862,37 @@ async def list_events(
         property_filter = property_event_ids(project_id, branch_id, property_ref.strip())
         query = query.where(Event.id.in_(property_filter))
         count_query = count_query.where(Event.id.in_(property_filter))
+    if owner_id is not None:
+        # The event's own owner, the person the event page names: "events I
+        # own" for a caller who asked for ``owner=me``.
+        query = query.where(Event.owner_id == owner_id)
+        count_query = count_query.where(Event.owner_id == owner_id)
+    if watched is not None and watched_by is not None:
+        # Events this person watches and has not muted. A subscription is
+        # kept under the event's main row, so a branch copy matches through
+        # the main row it was made from.
+        watched_ids = (
+            select(Subscription.entity_id)
+            .where(
+                Subscription.project_id == project_id,
+                Subscription.user_id == watched_by,
+                Subscription.entity_type == SubscriptionEntityType.event.value,
+                Subscription.muted.is_(False),
+            )
+            .correlate(None)
+        )
+        # Spelled out for False: a plain NOT over ``origin_id IN (...)`` is
+        # NULL for an event that has no origin, which would drop it.
+        watched_clause = (
+            or_(Event.id.in_(watched_ids), Event.origin_id.in_(watched_ids))
+            if watched
+            else and_(
+                Event.id.not_in(watched_ids),
+                or_(Event.origin_id.is_(None), Event.origin_id.not_in(watched_ids)),
+            )
+        )
+        query = query.where(watched_clause)
+        count_query = count_query.where(watched_clause)
     if reviewed is not None:
         # Independent of `status`: this narrows by the review FLAG, so
         # ?status=in_review&reviewed=false answers "what is still unreviewed in

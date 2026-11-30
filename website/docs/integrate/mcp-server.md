@@ -211,7 +211,7 @@ and not by the tool schema.
 | Tool | Arguments | Backed by |
 |------|-----------|-----------|
 | `search_plan` | `slug, q, types?, limit?, branch_id?` | `GET /projects/{slug}/search` — `types` is [enumerated](#enumerated-arguments) |
-| `list_events` | `slug, search?, status?, tag?, field_value?, meta_value?, event_type_id?, silent_since_days?, reviewed?, has_open_questions?, property?, offset?, limit?, order_by?, branch_id?` | `GET /projects/{slug}/events` — `status` and `order_by` are [enumerated](#enumerated-arguments); rows keep `title`, `open_question_count` and `last_seen_at` |
+| `list_events` | `slug, search?, status?, tag?, field_value?, meta_value?, event_type_id?, silent_since_days?, reviewed?, has_open_questions?, property?, owner?, watched?, offset?, limit?, order_by?, branch_id?` | `GET /projects/{slug}/events` — `status` and `order_by` are [enumerated](#enumerated-arguments); `owner` is `me` or a user id; rows keep `title`, `open_question_count` and `last_seen_at` |
 | `get_event` | `slug, event_id, branch_id?` | `GET /projects/{slug}/events/{event_id}` |
 | `get_event_properties` | `slug, event_id, branch_id?` | `GET /projects/{slug}/events/{event_id}/properties` |
 | `get_event_warehouse_sql` | `slug, event_id, branch_id?` | `GET /projects/{slug}/events/{event_id}/warehouse-sql` — a query selecting the event's rows, derived from its scan and never run; the starting point for a dashboard query ([below](#building-a-dashboard-query)) |

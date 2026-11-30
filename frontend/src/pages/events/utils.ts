@@ -554,17 +554,20 @@ export function unappliedChartFilters({
   filterOpenQuestions,
   hasColumnFilters,
   filterProperty,
+  filterOwnedByMe,
 }: {
   filterSilentDays: number | undefined
   filterReviewed: boolean | undefined
   filterOpenQuestions: boolean | undefined
   hasColumnFilters: boolean
   filterProperty?: string
+  filterOwnedByMe?: boolean
 }): string[] {
   const out: string[] = []
   if (filterSilentDays !== undefined) out.push('activity')
   if (filterReviewed !== undefined) out.push('reviewed')
   if (filterOpenQuestions !== undefined) out.push('questions')
+  if (filterOwnedByMe) out.push('owner')
   if (hasColumnFilters) out.push('column filters')
   if (filterProperty) out.push('property')
   return out

@@ -6,10 +6,13 @@ import { ThemeProvider } from '@/components/theme-provider'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { ActivityPanel } from '@/components/activity-panel'
 import { ActiveProjectContext } from '@/components/active-project-context'
+import { BranchContext } from '@/components/branch-context-internal'
 import { setOnboardingDismissed } from '@/lib/onboardingDismissal'
 import OverviewPage from './OverviewPage'
 import { formatNumber } from '@/lib/format'
 import type { Project } from '@/types'
+
+type LatestScanJob = NonNullable<Project['summary']>['latest_scan_job']
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -37,7 +40,7 @@ const PROJECT = {
     // Superset, event-scope-inclusive count. The Overview must NOT use this for
     // "Open signals" — it has to follow the (empty) signals array instead (H1).
     monitoring_signal_count: 5,
-    latest_scan_job: null,
+    latest_scan_job: null as LatestScanJob,
     latest_signal: null,
   },
 }
@@ -71,6 +74,16 @@ interface MockOpts {
   holdVolume?: boolean
   /** Fields merged over PROJECT on `GET /projects/demo` (a demo's fill state). */
   project?: Record<string, unknown>
+  shadow?: { items: unknown[]; total: number; new_count: number }
+  dead?: { items: unknown[]; total: number; days: number }
+  /** The dead-events request answers 500. */
+  deadFails?: boolean
+  drifts?: { items: unknown[]; total: number }
+  ownedEvents?: Array<{ id: string; name: string }>
+  watchedEvents?: Array<{ id: string; name: string }>
+  watchedTypes?: unknown[]
+  typeOwners?: unknown[]
+  eventTypes?: Array<{ id: string; name: string }>
 }
 
 function mockFetch(opts?: MockOpts) {
@@ -103,6 +116,24 @@ function mockFetch(opts?: MockOpts) {
     // lookup: every signal carries its own `scope_name`, so those three requests
     // are gone and any survivor lands on the throw below.
     if (url.includes('/anomalies/signals')) return jsonResponse(opts?.signals ?? [])
+    // Home's three buckets and its "Mine" block.
+    if (url.includes('/reconciliation/shadow-events')) {
+      return jsonResponse(opts?.shadow ?? { items: [], total: 0, new_count: 0 })
+    }
+    if (url.includes('/reconciliation/dead-events')) {
+      if (opts?.deadFails) return new Response('{"detail":"boom"}', { status: 500 })
+      return jsonResponse(opts?.dead ?? { items: [], total: 0, days: 30 })
+    }
+    if (url.includes('/property-drifts')) {
+      return jsonResponse(opts?.drifts ?? { items: [], total: 0 })
+    }
+    if (url.includes('/projects/demo/events?')) {
+      const mine = url.includes('owner=me') ? opts?.ownedEvents : opts?.watchedEvents
+      return jsonResponse({ items: mine ?? [], total: mine?.length ?? 0 })
+    }
+    if (url.includes('/projects/demo/subscriptions')) return jsonResponse(opts?.watchedTypes ?? [])
+    if (url.includes('/projects/demo/event-type-owners')) return jsonResponse(opts?.typeOwners ?? [])
+    if (url.includes('/projects/demo/event-types')) return jsonResponse(opts?.eventTypes ?? [])
     if (url.includes('/activity/projects/')) return jsonResponse(opts?.activity ?? [])
     if (url.includes('/data-sources')) return jsonResponse(opts?.sources ?? [])
     if (url.includes('/source-freshness')) return jsonResponse(opts?.freshness ?? [])
@@ -138,7 +169,8 @@ function mockFetch(opts?: MockOpts) {
         computed_at: '2026-01-01T00:00:00Z',
       })
     }
-    if (url.endsWith('/projects/demo')) {
+    // A working branch asks for the project with its branch in the query.
+    if (url.endsWith('/projects/demo') || url.includes('/projects/demo?')) {
       return jsonResponse({
         ...PROJECT,
         ...opts?.project,
@@ -308,7 +340,7 @@ describe('OverviewPage', () => {
   it('bounds the volume request to a 7-day window', async () => {
     // The call passed no params at all, so the endpoint summed the scan's whole
     // metric history — and the panel was still fetching 2.2s after the KPI strip,
-    // Top events, Active signals and Recent activity had all rendered.
+    // Top events, the Changed sharply bucket and Recent activity had all rendered.
     const fetchSpy = mockFetch()
     renderOverview()
 
@@ -330,11 +362,11 @@ describe('OverviewPage', () => {
     // On all three production projects the whole rest of the page was rendered
     // while this card read a bare "Loading…" in an empty box — pending, but
     // reading as broken, and growing a subtitle line when the series landed.
-    mockFetch({ holdVolume: true })
+    mockFetch({ holdVolume: true, summary: { latest_scan_job: SCANNED_JOB } })
     renderOverview()
 
     // The rest of the page has settled...
-    expect(await screen.findByText('No active monitoring signals.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing changed sharply.')).toBeInTheDocument()
     expect(await screen.findByText('No recent activity.')).toBeInTheDocument()
 
     // ...while the volume card holds its shape instead of a bare string.
@@ -463,17 +495,18 @@ describe('OverviewPage', () => {
 
   it('keeps the open-signals headline in agreement with the signals panel', async () => {
     // monitoring_signal_count is 5, but the canonical signals array is empty.
-    mockFetch()
+    mockFetch({ summary: { latest_scan_job: SCANNED_JOB } })
     renderOverview()
 
     expect(await screen.findByText('Open signals')).toBeInTheDocument()
     // The panel renders no rows...
-    expect(await screen.findByText('No active monitoring signals.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing changed sharply.')).toBeInTheDocument()
     // ...so the headline must read 0 — never the superset monitoring_signal_count (5).
     // Widgets now wait for the project query to confirm the slug exists (the .9
     // 404 short-circuit), so the signals stat resolves a tick after the panel —
     // await it rather than reading synchronously.
-    expect(await screen.findByText('0')).toBeInTheDocument()
+    const tile = await screen.findByRole('link', { name: /Open signals/ })
+    await waitFor(() => expect(tile).toHaveTextContent(/Open signals\s*0/))
     expect(screen.queryByText('5')).not.toBeInTheDocument()
   })
 
@@ -647,6 +680,9 @@ describe('OverviewPage', () => {
     const nameCalls = fetchSpy.mock.calls
       .map(([input]) => String(input))
       .filter((url) => /\/events(\/|\?|$)|\/event-types|\/metrics(\?|$)/.test(url))
+      // The "Mine" block's two short lists of what the reader owns and
+      // watches are not a name lookup for the signals.
+      .filter((url) => !/[?&](owner=me|watched=true)(&|$)/.test(url))
     expect(nameCalls).toEqual([])
   })
 
@@ -1013,7 +1049,8 @@ describe('OverviewPage — design review follow-ups', () => {
     expect(screen.queryByRole('link', { name: 'Connect a data source' })).not.toBeInTheDocument()
     expect(screen.queryByText('Top events · 48h')).not.toBeInTheDocument()
     expect(screen.queryByText('Source health')).not.toBeInTheDocument()
-    expect(screen.queryByText('Active signals')).not.toBeInTheDocument()
+    expect(screen.queryByText('What disagrees')).not.toBeInTheDocument()
+    expect(screen.queryByText('Mine')).not.toBeInTheDocument()
   })
 
   it('gives a viewer the newcomer card instead of the setup checklist', async () => {
@@ -1169,5 +1206,291 @@ describe('OverviewPage — source freshness in Source health (F16, #269)', () =>
     expect(await within(row).findByText('Data late · 7h')).toHaveAttribute('data-tone', 'warning')
     const late = screen.getByRole('list', { name: 'Late or overdue scans' })
     expect(within(late).getByRole('link', { name: 'App events' })).toHaveAttribute('href', '/p/demo/scans/scan-1')
+  })
+})
+
+function makeShadow(index: number) {
+  return {
+    id: `shadow-${index}`,
+    scan_config_id: 'scan-1',
+    scan_config_name: 'App events',
+    event_type_id: null,
+    event_type_name: null,
+    event_name: `undocumented_${index}`,
+    observed_count: 10,
+    first_seen_at: '2026-07-01T00:00:00Z',
+    last_seen_at: '2026-07-02T00:00:00Z',
+    status: 'new',
+    accepted_event_id: null,
+  }
+}
+
+function makeDead(index: number) {
+  return {
+    event_id: `dead-${index}`,
+    name: `missing_${index}`,
+    event_type_id: 'type-1',
+    event_type_name: 'Screen',
+    last_seen_at: null,
+    created_at: '2026-01-01T00:00:00Z',
+  }
+}
+
+function makeDrift(overrides: Record<string, unknown>) {
+  return {
+    id: 'drift-1',
+    variable_id: 'var-1',
+    variable_name: 'plan_id',
+    event_id: 'event-1',
+    event_name: 'checkout_started',
+    scan_config_id: 'scan-1',
+    kind: 'missing_required',
+    detail: {},
+    status: 'open',
+    resolution_note: null,
+    snoozed_until: null,
+    resolved_at: null,
+    resolved_by: null,
+    detected_at: '2026-07-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+const SCANNED_JOB: LatestScanJob = {
+  id: 'job-1',
+  scan_config_id: 'scan-1',
+  scan_name: 'Warehouse scan',
+  status: 'completed',
+  started_at: '2026-07-01T00:00:00Z',
+  completed_at: '2026-07-01T00:05:00Z',
+  created_at: '2026-07-01T00:00:00Z',
+  error_message: null,
+  result_summary: null,
+}
+
+describe('OverviewPage — what disagrees', () => {
+  it('counts each bucket by its full list and shows at most five rows of it', async () => {
+    const fetchSpy = mockFetch({
+      // The server's first page of five, out of twelve new ones.
+      shadow: { items: Array.from({ length: 5 }, (_, i) => makeShadow(i)), total: 12, new_count: 12 },
+      // The dead-events endpoint returns its whole list; Home shows five.
+      dead: { items: Array.from({ length: 7 }, (_, i) => makeDead(i)), total: 7, days: 30 },
+      signals: Array.from({ length: 6 }, (_, index) => ({
+        ...makeEventSignal(`event-${index}`),
+        scope_name: `event_${index}`,
+      })),
+    })
+    renderOverview()
+
+    const undocumented = await screen.findByRole('region', { name: 'Undocumented' })
+    expect(
+      await within(undocumented).findByRole('link', { name: 'View all (12)' }),
+    ).toHaveAttribute('href', '/p/demo/reconciliation')
+    expect(within(undocumented).getAllByRole('link', { name: /^undocumented_/ })).toHaveLength(5)
+
+    const missing = screen.getByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByRole('link', { name: 'View all (7)' })).toHaveAttribute(
+      'href',
+      '/p/demo/reconciliation',
+    )
+    expect(within(missing).getAllByRole('link', { name: /^missing_/ })).toHaveLength(5)
+
+    // The Anomalies page's own number: the significant open signals.
+    const changed = screen.getByRole('region', { name: 'Changed sharply' })
+    expect(await within(changed).findByRole('link', { name: 'View all (6)' })).toHaveAttribute(
+      'href',
+      '/p/demo/anomalies',
+    )
+    expect(within(changed).getAllByText(/^Spike on Event · event_/)).toHaveLength(5)
+
+    expect(
+      await screen.findByText('12 undocumented events · 7 missing events · 6 changed sharply'),
+    ).toBeInTheDocument()
+    // One short page of undocumented events, asked for with the list's filter.
+    const shadowCalls = fetchSpy.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.includes('/reconciliation/shadow-events'))
+    expect(shadowCalls).toEqual(['/api/v1/projects/demo/reconciliation/shadow-events?status=new&limit=5'])
+  })
+
+  it('says a broken property as "event X lost property Y", ahead of the signals', async () => {
+    mockFetch({
+      drifts: {
+        items: [
+          makeDrift({ id: 'drift-new', kind: 'new_property', variable_name: 'coupon' }),
+          makeDrift({}),
+        ],
+        total: 2,
+      },
+      signals: [makeEventSignal('event-9')],
+    })
+    renderOverview()
+
+    const changed = await screen.findByRole('region', { name: 'Changed sharply' })
+    const lost = await within(changed).findByRole('link', {
+      name: /checkout_started lost property plan_id/,
+    })
+    expect(lost).toHaveAttribute('href', '/p/demo/variables')
+    expect(within(changed).getByText('checkout_started sends a new property coupon')).toBeInTheDocument()
+    expect(within(changed).getByRole('link', { name: '2 property changes' })).toHaveAttribute(
+      'href',
+      '/p/demo/variables',
+    )
+    // The bucket's own count stays the Anomalies page's.
+    expect(within(changed).getByRole('link', { name: 'View all (1)' })).toBeInTheDocument()
+    const rows = within(changed).getAllByRole('link').map((link) => link.textContent ?? '')
+    expect(rows.findIndex((text) => text.includes('lost property'))).toBeLessThan(
+      rows.findIndex((text) => text.includes('Spike on')),
+    )
+  })
+
+  it('leaves a list that failed out of the summary line', async () => {
+    mockFetch({
+      shadow: { items: [makeShadow(0)], total: 1, new_count: 1 },
+      deadFails: true,
+    })
+    renderOverview()
+
+    expect(await screen.findByText('1 undocumented event · 0 changed sharply')).toBeInTheDocument()
+    const missing = screen.getByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByText('Could not load this list.')).toBeInTheDocument()
+  })
+
+  it('says when nothing disagrees', async () => {
+    mockFetch({ summary: { latest_scan_job: SCANNED_JOB } })
+    renderOverview()
+
+    expect(
+      await screen.findByText('Nothing undocumented, missing or changed sharply.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('No undocumented events.')).toBeInTheDocument()
+    expect(screen.getByText('No missing events.')).toBeInTheDocument()
+  })
+
+  it('gives no all-clear before any scan has run', async () => {
+    // A tracking plan, no scan yet: every list is empty because nothing was read.
+    mockFetch()
+    renderOverview()
+
+    expect(
+      await screen.findByText('No scan has run yet, so nothing has been compared.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Nothing undocumented, missing or changed sharply.'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Undocumented' })).not.toBeInTheDocument()
+  })
+
+  it('puts no zero over property changes when nothing else changed sharply', async () => {
+    mockFetch({ drifts: { items: [makeDrift({})], total: 1 } })
+    renderOverview()
+
+    const changed = await screen.findByRole('region', { name: 'Changed sharply' })
+    expect(
+      await within(changed).findByRole('link', { name: /checkout_started lost property plan_id/ }),
+    ).toBeInTheDocument()
+    expect(within(changed).getByRole('link', { name: '1 property change' })).toBeInTheDocument()
+    expect(within(changed).queryByRole('link', { name: /^View all/ })).not.toBeInTheDocument()
+    expect(within(changed).getByRole('heading')).toHaveTextContent(/^Changed sharply$/)
+  })
+
+  it('leaves property changes out on a branch, where Properties does not list them', async () => {
+    const fetchSpy = mockFetch({
+      drifts: { items: [makeDrift({})], total: 1 },
+      summary: { latest_scan_job: SCANNED_JOB },
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={AUTH_VALUE}>
+          <ThemeProvider>
+            <BranchContext.Provider value={{ branchId: 'branch-1', setBranchId: () => {}, slug: 'demo' }}>
+              <MemoryRouter initialEntries={['/p/demo/overview']}>
+                <Routes>
+                  <Route path="/p/:slug/overview" element={<OverviewPage />} />
+                </Routes>
+              </MemoryRouter>
+            </BranchContext.Provider>
+          </ThemeProvider>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(within(missing).getByText(/, on the main branch\.$/)).toBeInTheDocument()
+    const changed = screen.getByRole('region', { name: 'Changed sharply' })
+    expect(await within(changed).findByText('Nothing changed sharply.')).toBeInTheDocument()
+    expect(within(changed).queryByText(/lost property/)).not.toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/property-drifts'))).toBe(
+      false,
+    )
+  })
+})
+
+describe('OverviewPage — mine', () => {
+  it('lists what I own or watch with its open signals, in a fixed number of requests', async () => {
+    const fetchSpy = mockFetch({
+      ownedEvents: [{ id: 'event-1', name: 'checkout_started' }],
+      watchedEvents: [
+        { id: 'event-1', name: 'checkout_started' },
+        { id: 'event-2', name: 'search_opened' },
+      ],
+      watchedTypes: [
+        { entity_type: 'event_type', entity_id: 'type-2', watching: true, muted: false, reasons: ['manual'] },
+      ],
+      typeOwners: [
+        { id: 'o1', event_type_id: 'type-1', user_id: 'user-1', user_email: 'a@example.com', user_name: 'A', granted_by: null, created_at: '2026-01-01T00:00:00Z' },
+        { id: 'o2', event_type_id: 'type-3', user_id: 'someone-else', user_email: 'b@example.com', user_name: 'B', granted_by: null, created_at: '2026-01-01T00:00:00Z' },
+      ],
+      eventTypes: [
+        { id: 'type-1', name: 'Screen' },
+        { id: 'type-2', name: 'Purchase' },
+        { id: 'type-3', name: 'Not mine' },
+      ],
+      signals: [
+        makeEventSignal('event-1'),
+        { ...makeEventSignal('event-1'), bucket: '2026-07-01T01:00:00Z' },
+      ],
+    })
+    renderOverview()
+
+    const list = await screen.findByRole('list', { name: 'Mine' })
+    const links = within(list).getAllByRole('link')
+    // The event with open signals leads; the owner entry counts once.
+    expect(links[0]).toHaveTextContent('checkout_started')
+    expect(links[0]).toHaveTextContent('Event · owner')
+    expect(links[0]).toHaveTextContent('2 open signals')
+    expect(links[0]).toHaveAttribute('href', '/p/demo/events/all/event-1')
+    expect(within(list).getByRole('link', { name: /search_opened/ })).toHaveTextContent('No open signals')
+    expect(within(list).getByRole('link', { name: /^Screen/ })).toHaveAttribute('href', '/p/demo/event-types/type-1')
+    expect(within(list).getByRole('link', { name: /^Purchase/ })).toHaveTextContent('Event type · watching')
+    expect(within(list).queryByText('Not mine')).not.toBeInTheDocument()
+    expect(links).toHaveLength(4)
+    expect(screen.getByRole('link', { name: 'Events I own (1)' })).toHaveAttribute(
+      'href',
+      '/p/demo/events?owner=me',
+    )
+
+    const mineCalls = fetchSpy.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => /\/events\?|\/subscriptions|\/event-type-owners|\/event-types$/.test(url))
+    expect(mineCalls.sort()).toEqual([
+      '/api/v1/projects/demo/event-type-owners',
+      '/api/v1/projects/demo/event-types',
+      // The list endpoint's own default page, so catalog order cannot hide an
+      // owned event with open signals behind twenty quiet ones.
+      '/api/v1/projects/demo/events?owner=me&limit=200',
+      '/api/v1/projects/demo/events?watched=true&limit=200',
+      '/api/v1/projects/demo/subscriptions?entity_type=event_type',
+    ])
+  })
+
+  it('says how to fill it when I own and watch nothing', async () => {
+    mockFetch()
+    renderOverview()
+
+    expect(
+      await screen.findByText(/Watch an event or an event type, or become its owner/),
+    ).toBeInTheDocument()
   })
 })

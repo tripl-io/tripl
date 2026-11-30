@@ -41,6 +41,7 @@ export function useEventsViewState({
   filterReviewed,
   filterOpenQuestions,
   filterProperty = '',
+  filterOwnedByMe = false,
   filterTag,
   hiddenColumns,
   metaFields,
@@ -59,6 +60,8 @@ export function useEventsViewState({
   filterOpenQuestions: boolean | undefined
   /** `?property=` (F23): a filter like the rest, cleared with them. */
   filterProperty?: string
+  /** `?owner=me`: cleared with the rest. */
+  filterOwnedByMe?: boolean
   filterTag: string
   hiddenColumns: Set<string>
   metaFields: MetaFieldDefinition[]
@@ -141,6 +144,7 @@ export function useEventsViewState({
   const hasActiveFilters = filterStatuses.length > 0 || filterTag !== '' || filterSilentDays !== undefined ||
     filterReviewed !== undefined ||
     filterOpenQuestions !== undefined ||
+    filterOwnedByMe ||
     filterProperty !== '' ||
     Object.values(fieldFilters).some(v => v !== '') ||
     Object.values(metaFilters).some(v => v !== '')
@@ -158,6 +162,7 @@ export function useEventsViewState({
       next.delete('silent_days')
       next.delete('reviewed')
       next.delete('questions')
+      next.delete('owner')
       next.delete('property')
       Array.from(next.keys()).filter(k => k.startsWith('f.') || k.startsWith('m.')).forEach(k => next.delete(k))
       return next

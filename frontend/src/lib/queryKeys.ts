@@ -533,6 +533,8 @@ export const eventsListKey = (
     sort: string
     /** F23; last and only when set, so every other key keeps its shape. */
     filterProperty?: string
+    /** `?owner=me`; after it and only when set, for the same reason. */
+    filterOwnedByMe?: boolean
   },
 ) =>
   [
@@ -546,6 +548,7 @@ export const eventsListKey = (
     filters.filterOpenQuestions,
     filters.sort,
     ...(filters.filterProperty ? [filters.filterProperty] : []),
+    ...(filters.filterOwnedByMe ? ['owner:me'] : []),
   ] as const
 
 /**
@@ -953,6 +956,12 @@ export const overviewVolumeKey = (slug: string | undefined, windowDays: number) 
   [...overviewVolumeRootKey(slug), windowDays] as const
 export const overviewTopEventsKey = (slug: string | undefined) =>
   [...overviewRootKey(), 'top-events', slug] as const
+/** Home's "Mine" block: what the reader owns or watches, one key per list. */
+export const overviewMineKey = (
+  slug: string | undefined,
+  userId: string | undefined,
+  part: 'owned-events' | 'watched-events' | 'watched-event-types',
+) => [...overviewRootKey(), 'mine', slug, userId, part] as const
 export const overviewKpiSeriesKey = (slug: string | undefined) =>
   [...overviewRootKey(), 'kpi-series', slug] as const
 
@@ -977,6 +986,12 @@ export const shadowEventsPagesKey = (
   branchId: string | null | undefined,
   status: string,
 ) => [...shadowEventsKey(slug, branchId, status), 'pages'] as const
+/** Home's preview of the newest undocumented events: one short page. */
+export const shadowEventsPreviewKey = (
+  slug: string | undefined,
+  branchId: string | null | undefined,
+  limit: number,
+) => [...shadowEventsKey(slug, branchId, 'new'), 'preview', limit] as const
 
 /** Dependency graph (F04, #257). One family, so a plan write can refresh every
  * "Used by" list, confirm-dialog impact and branch Impact panel at once. */
