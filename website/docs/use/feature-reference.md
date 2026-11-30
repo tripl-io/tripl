@@ -740,6 +740,11 @@ for). The list column reads **Owner approval** for a gated type and **Open**
 for one without owners; the detail chip reads **Owner approval** or **Open to
 merge**.
 
+**Import CSV** in the list's header imports a tracking plan from a CSV file or
+a spreadsheet saved as CSV: a preview lists what would be created, updated or
+skipped and every row error with its line, and the import is all or nothing.
+Editors and above only. See [Importing a tracking plan from CSV](./import-plan-csv.md).
+
 Validation offers what the field's type can use: **Regex** only for `string`
 and `url` fields, **Min** / **Max** only for `number`. An `enum` field lists its
 options and notes that values outside them are invalid. The share of invalid

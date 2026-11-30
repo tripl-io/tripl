@@ -316,6 +316,14 @@ it is what populates monitoring later.
    **relations** that declare a join between event types (a field on one holds
    the same value as a field on another).
 
+### Option C — import a spreadsheet
+
+If the plan already lives in a spreadsheet, save it as CSV and press
+**Import CSV** on **More › Plan › Event types** (editors and above). A preview
+lists what will be created, updated or skipped and every row error with its
+line number before anything is written, and the import applies all rows or
+none. See [Importing a tracking plan from CSV](./import-plan-csv.md).
+
 ### Reuse values with properties
 
 Create a property under **More › Plan › Properties**, document the values the team

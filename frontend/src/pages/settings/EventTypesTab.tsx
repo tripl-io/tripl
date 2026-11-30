@@ -13,6 +13,7 @@ import {
   Save,
   Shapes,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import { eventTypeOwnersApi } from '@/api/eventTypeOwners'
@@ -59,6 +60,7 @@ import {
 import { TEXT_INPUT_CLASS } from '@/pages/events/eventFormLayout'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
+import { PlanCsvImportDialog } from './PlanCsvImportDialog'
 import { projectCandidates, type ProjectCandidate } from '@/lib/projectCandidates'
 import { useOrgDefaultProjectRole } from '@/hooks/useOrgDefaultProjectRole'
 import { ReadOnlyNotice } from '@/components/states'
@@ -129,6 +131,7 @@ export function EventTypesTab({ slug }: { slug: string }) {
   const branchId = useActiveBranchId()
   const canWrite = useCanWriteProject()
   const [creating, setCreating] = useState(false)
+  const [importing, setImporting] = useState(false)
 
   const typesQuery = useQuery({
     queryKey: eventTypesKey(slug, branchId),
@@ -201,14 +204,28 @@ export function EventTypesTab({ slug }: { slug: string }) {
         description="Categories that group your events and define their shared fields, ownership and naming. Settings here apply to every event of that type."
         actions={
           canWrite && (
-            <Button size="sm" onClick={() => setCreating(true)}>
-              <Plus className="size-3.5" />
-              New type
-            </Button>
+            <>
+              <Button size="sm" variant="outline" onClick={() => setImporting(true)}>
+                <Upload className="size-3.5" />
+                Import CSV
+              </Button>
+              <Button size="sm" onClick={() => setCreating(true)}>
+                <Plus className="size-3.5" />
+                New type
+              </Button>
+            </>
           )
         }
       />
       {!canWrite && <ReadOnlyNotice />}
+      {canWrite && (
+        <PlanCsvImportDialog
+          slug={slug}
+          branchId={branchId}
+          open={importing}
+          onOpenChange={setImporting}
+        />
+      )}
 
       <Panel
         title="All types"

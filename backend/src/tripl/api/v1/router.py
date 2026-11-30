@@ -48,6 +48,7 @@ from tripl.api.v1.org_settings import router as org_settings_router
 from tripl.api.v1.orgs import router as orgs_router
 from tripl.api.v1.plan_branches import router as plan_branches_router
 from tripl.api.v1.plan_export import router as plan_export_router
+from tripl.api.v1.plan_import import router as plan_import_router
 from tripl.api.v1.plan_revisions import router as plan_revisions_router
 from tripl.api.v1.plan_validation import router as plan_validation_router
 from tripl.api.v1.planned_events import router as planned_events_router
@@ -170,6 +171,7 @@ _include_protected(event_implementation_tickets_router)
 _include_protected(plan_revisions_router)
 _include_protected(plan_validation_router)
 _include_protected(plan_export_router)
+_include_protected(plan_import_router)
 _include_protected(reconciliation_router)
 _include_protected(duplicates_router)
 _include_protected(project_audit_router)

@@ -44,6 +44,7 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "event.delete",
             "event.bulk_delete",
             "event.duplicate_dismiss",
+            "plan.csv_import",
             "event_comment.create",
             "event_comment.delete",
             "event_comment.action",

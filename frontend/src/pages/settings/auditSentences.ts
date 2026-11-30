@@ -147,6 +147,7 @@ const ACTION_SENTENCE: Record<string, string> = {
   'event.bulk_update': 'Updated events in bulk',
   'event.bulk_delete': 'Deleted events in bulk',
   'event.duplicate_dismiss': 'Dismissed a duplicate suggestion for event',
+  'plan.csv_import': 'Imported the tracking plan from a CSV file',
   'event_comment.create': 'Commented on an event',
   'event_comment.delete': 'Deleted a comment on an event',
   // Resolve, snooze or reopen: the payload names which.

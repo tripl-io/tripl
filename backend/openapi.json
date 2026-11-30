@@ -23255,6 +23255,150 @@
         "title": "PlanBranchResponse",
         "type": "object"
       },
+      "PlanCsvChange": {
+        "description": "One thing the import would create, update or leave as it is.",
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "skip"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "event_type",
+              "event",
+              "property",
+              "event_property"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "description": "The file line that first names this thing (the header is 1).",
+            "title": "Line",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "kind",
+          "action",
+          "name"
+        ],
+        "title": "PlanCsvChange",
+        "type": "object"
+      },
+      "PlanCsvCounts": {
+        "properties": {
+          "create": {
+            "default": 0,
+            "title": "Create",
+            "type": "integer"
+          },
+          "skip": {
+            "default": 0,
+            "title": "Skip",
+            "type": "integer"
+          },
+          "update": {
+            "default": 0,
+            "title": "Update",
+            "type": "integer"
+          }
+        },
+        "title": "PlanCsvCounts",
+        "type": "object"
+      },
+      "PlanCsvImportRequest": {
+        "description": "The file's text. The size and row limits are checked by the service, so the\nrefusal can say which limit was crossed instead of a generic validation error.",
+        "properties": {
+          "csv": {
+            "title": "Csv",
+            "type": "string"
+          }
+        },
+        "required": [
+          "csv"
+        ],
+        "title": "PlanCsvImportRequest",
+        "type": "object"
+      },
+      "PlanCsvPreview": {
+        "properties": {
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "can_apply": {
+            "description": "True when the file has no errors and would change something.",
+            "title": "Can Apply",
+            "type": "boolean"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PlanCsvChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/PlanCsvCounts"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/PlanCsvRowError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "rows": {
+            "description": "Data rows read, blank lines left out.",
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "changes",
+          "errors",
+          "counts",
+          "can_apply"
+        ],
+        "title": "PlanCsvPreview",
+        "type": "object"
+      },
+      "PlanCsvRowError": {
+        "properties": {
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "message"
+        ],
+        "title": "PlanCsvRowError",
+        "type": "object"
+      },
       "PlanDiff": {
         "properties": {
           "compare_to": {
@@ -60442,6 +60586,216 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/plan/import-csv": {
+      "post": {
+        "operationId": "apply_plan_csv_api_v1_projects__slug__plan_import_csv_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Plan branch id (UUID) to read and write instead of the main branch.",
+            "in": "query",
+            "name": "branch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Plan branch id (UUID) to read and write instead of the main branch.",
+              "title": "Branch"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCsvImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCsvPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Apply Plan Csv",
+        "tags": [
+          "plan-import"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/plan/import-csv/preview": {
+      "post": {
+        "operationId": "preview_plan_csv_api_v1_projects__slug__plan_import_csv_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Plan branch id (UUID) to read and write instead of the main branch.",
+            "in": "query",
+            "name": "branch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Plan branch id (UUID) to read and write instead of the main branch.",
+              "title": "Branch"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCsvImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCsvPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Preview Plan Csv",
+        "tags": [
+          "plan-import"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/plan/validate": {
       "post": {
         "description": "One verdict per tracking call: known event, allowed values, contracts.\n\nUp to 5000 items per request. A ``null`` field value means \"set at runtime\"\nand is never an error. Changes nothing. ``plan`` in the answer names the\nrevision that judged the calls, or is empty for the live plan.",
@@ -71044,6 +71398,10 @@
     {
       "description": "Ownership assignments for event types.",
       "name": "event-type-owners"
+    },
+    {
+      "description": "Importing a tracking plan from a CSV file.",
+      "name": "plan-import"
     },
     {
       "description": "Field definitions attached to event types.",
