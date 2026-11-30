@@ -4,6 +4,7 @@ import { ArrowRight, Check, ChevronDown, ChevronUp, Lock, X } from 'lucide-react
 import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
 import { Panel } from '@/components/settings/kit'
+import { OwnerInstructionsButton } from '@/components/OwnerInstructionsButton'
 import {
   buildOnboardingSteps,
   onboardingProgress,
@@ -14,6 +15,10 @@ import type { ProjectSummary } from '@/types'
 import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
 import { setOnboardingDismissed, useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
+import {
+  ownerConnectSourceInstructions,
+  ownerFirstScanInstructions,
+} from '@/pages/settings/scans/ownerSetupInstructions'
 
 /**
  * Guided first-run checklist. A newcomer lands on the Overview with no
@@ -39,12 +44,15 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
  * nearly-onboarded project isn't dominated by a tall card (fix #13).
  *
  * The checklist is role-aware. Some steps are actionable only by
- * an owner — connecting a data source is owner-only — and a self-registered /
+ * an owner — connecting a data source, and creating the first scan while the
+ * project has none, are owner-only — and a self-registered /
  * invited user is an editor, not an owner. For a non-owner an owner-only step
  * would otherwise be a silent dead-end (they see the list with no "Add
  * connection" button and can never tick it off), so it is shown but marked
  * "Owner only" with an ask-an-owner hint AND excluded from progress: it never
- * blocks completion, letting an editor's checklist actually reach done.
+ * blocks completion, letting an editor's checklist actually reach done. The
+ * first such step still waiting also offers the Scans page's hand-off: the
+ * steps written out for the owner.
  */
 
 // Steps a mature owner can legitimately leave undone forever. Alerting is opt-in:
@@ -136,7 +144,11 @@ export function OnboardingChecklist({
   const onlyOptionalRemains =
     remainingSteps.length > 0 && remainingSteps.every((s) => OPTIONAL_STEP_IDS.has(s.id))
   const isEstablished = onlyOptionalRemains && coverageRatio(summary) >= MATURE_COVERAGE_RATIO
-  if (completed >= total || isEstablished) return null
+  // A project with no scan yet is not set up, however far an editor got by
+  // hand: while the first scan waits on an owner, keep the full card, which
+  // says so and carries the hand-off, instead of hiding or folding it away.
+  const scanWaitsOnOwner = !isOwner && steps.some((s) => s.id === 'scan' && s.ownerOnly && !s.done)
+  if (!scanWaitsOnOwner && (completed >= total || isEstablished)) return null
 
   function handleDismiss(): void {
     setOnboardingDismissed(slug, projectId, true)
@@ -152,7 +164,7 @@ export function OnboardingChecklist({
   // near-complete checklist hog the top of the Overview. Early-stage projects
   // (more than one step left) keep the full card. Dismiss + localStorage
   // persistence are unchanged (fix #13).
-  const isMostlyDone = completed >= total - 1
+  const isMostlyDone = !scanWaitsOnOwner && completed >= total - 1
   // Here exactly one step is outstanding (mostly-done but not complete). Name
   // it inline so the bar says *which* step is left, not just the count,
   // while keeping the "1 step left" detail.
@@ -195,6 +207,11 @@ export function OnboardingChecklist({
   // owner-only step is skipped over for a non-owner so "Next" never lands on a
   // step they can't complete.
   const activeIndex = steps.findIndex((s) => !s.done && counts(s))
+  // The first owner-only step still waiting carries the hand-off the Scans
+  // page offers: the steps written out for the owner. One is enough — with no
+  // data source the connect-source text already ends with the first scan.
+  const waitingOnOwner = isOwner ? undefined : steps.find((s) => s.ownerOnly && !s.done)
+  const ownerInstructions = waitingOnOwner && ownerHandoff(waitingOnOwner.id, slug)
 
   return (
     <Panel
@@ -243,11 +260,24 @@ export function OnboardingChecklist({
             step={step}
             number={index + 1}
             state={stepState(step, index, activeIndex, isOwner)}
+            ownerInstructions={step.id === waitingOnOwner?.id ? ownerInstructions : undefined}
           />
         ))}
       </ol>
     </Panel>
   )
+}
+
+/**
+ * The text a non-owner sends the owner for a step that waits on them, or
+ * undefined for a step with no hand-off. Both point at the project's Scans
+ * page, where the owner connects a source and creates the first scan.
+ */
+function ownerHandoff(stepId: OnboardingStepId, slug: string): string | undefined {
+  const scansUrl = `${window.location.origin}${projectPath(currentOrgSlug(), slug, '/scans')}`
+  if (stepId === 'source') return ownerConnectSourceInstructions(scansUrl)
+  if (stepId === 'scan') return ownerFirstScanInstructions(scansUrl)
+  return undefined
 }
 
 /** Visual state for a step, accounting for the current user's role. */
@@ -262,7 +292,18 @@ function stepState(
   return index === activeIndex ? 'active' : 'upcoming'
 }
 
-function StepRow({ step, number, state }: { step: OnboardingStep; number: number; state: StepState }) {
+function StepRow({
+  step,
+  number,
+  state,
+  ownerInstructions,
+}: {
+  step: OnboardingStep
+  number: number
+  state: StepState
+  /** The hand-off for the owner, on the step a non-owner is waiting on. */
+  ownerInstructions?: string
+}) {
   // On an owner-only step a non-owner sees the ask-an-owner hint, not the
   // do-it-yourself one — the action isn't theirs to take.
   const hint = state === 'owner-only' ? step.ownerHint ?? step.hint : step.hint
@@ -314,6 +355,12 @@ function StepRow({ step, number, state }: { step: OnboardingStep; number: number
             {step.alternative.label}
           </Link>
         </p>
+      )}
+      {/* Outside the row link too: a button may not sit inside an anchor. */}
+      {ownerInstructions && state === 'owner-only' && (
+        <div className="-mt-1 pb-2.5 pl-[50px] pr-4">
+          <OwnerInstructionsButton instructions={ownerInstructions} />
+        </div>
       )}
     </li>
   )

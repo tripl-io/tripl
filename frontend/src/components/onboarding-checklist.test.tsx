@@ -336,7 +336,8 @@ describe('OnboardingChecklist', () => {
   })
 
   it('shows the owner-only data-source step but excludes it from a member’s progress', () => {
-    renderChecklist({ role: 'member', summary: makeSummary(REVIEWED) })
+    // An owner already created a scan, so only the source step is the owner's.
+    renderChecklist({ role: 'member', summary: makeSummary({ ...REVIEWED, scan_count: 1 }) })
 
     // review is done → 1 of 4: the source step is not one of the counted four.
     expect(screen.getByText('1 of 3')).toBeInTheDocument()
@@ -352,6 +353,82 @@ describe('OnboardingChecklist', () => {
     expect(screen.getByRole('link', { name: /Run a catalog/ })).toHaveAttribute('aria-current', 'step')
   })
 
+  // Creating a scan is for an organization owner or admin too; running one is an
+  // editor's. An editor who created the project could not take the step, yet
+  // it read as their "Next" until a scan existed.
+
+  it('makes the first scan an owner’s step for an editor while the project has none', () => {
+    renderChecklist({ role: 'member', summary: makeSummary(), sourceCount: 1 })
+
+    // Source (connected) and scan are both the owner's: review and alerting are counted.
+    expect(screen.getByText('0 of 2')).toBeInTheDocument()
+    const scanRow = screen.getByRole('link', { name: /Run a catalog/ })
+    expect(scanRow).not.toHaveAttribute('aria-current')
+    expect(within(scanRow).getByText('Owner only')).toBeInTheDocument()
+    expect(within(scanRow).getByText(/ask an owner to create the first scan/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Review imported events/ })).toHaveAttribute(
+      'aria-current',
+      'step',
+    )
+
+    // The same hand-off the Scans page offers, addressed to the owner.
+    fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
+    const text = (screen.getByRole('textbox') as HTMLTextAreaElement).value
+    expect(text).toContain('Could you create the first scan in tripl?')
+    expect(text).toContain('/p/demo/scans')
+  })
+
+  it('offers one hand-off, to connect a source, when an editor’s project has neither', () => {
+    renderChecklist({ role: 'member', summary: makeSummary(), sourceCount: 0 })
+
+    expect(screen.getAllByText('Owner only')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Send instructions to the owner' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain(
+      'Could you connect our warehouse to tripl?',
+    )
+  })
+
+  it('gives the first scan back to the editor once a scan exists', () => {
+    renderChecklist({ role: 'member', summary: makeSummary({ ...REVIEWED, scan_count: 1 }), sourceCount: 1 })
+
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Run a catalog/ })).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByText('Owner only')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send instructions to the owner' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the card, with the hand-off, when an editor finished their steps before any scan', () => {
+    // Events added by hand and alerting set up: both counted steps are done,
+    // yet the project has no scan. The card must not hide.
+    renderChecklist({
+      role: 'member',
+      summary: makeSummary({ ...REVIEWED, alert_destination_count: 1, alert_rule_count: 1 }),
+      sourceCount: 1,
+    })
+
+    expect(screen.getByText('Get started')).toBeInTheDocument()
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    expect(screen.getByText('Owner only')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send instructions to the owner' })).toBeInTheDocument()
+  })
+
+  it('does not fold into the compact bar while the first scan waits on an owner', () => {
+    renderChecklist({ role: 'member', summary: makeSummary(REVIEWED), sourceCount: 1 })
+
+    expect(screen.queryByText(/Almost set up/)).not.toBeInTheDocument()
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send instructions to the owner' })).toBeInTheDocument()
+  })
+
+  it('leaves the first scan to an owner as an ordinary step', () => {
+    renderChecklist({ role: 'owner', summary: makeSummary(REVIEWED), sourceCount: 1 })
+
+    expect(screen.getByText('2 of 4')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Run a catalog/ })).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByText('Owner only')).not.toBeInTheDocument()
+  })
+
   it('is not shown to a viewer of the project, who can take none of its steps', () => {
     // Scans, review and alerting are editor-gated and sources owner-only; the
     // card could never reach done for this role and just sat there.
@@ -362,7 +439,7 @@ describe('OnboardingChecklist', () => {
   })
 
   it('treats an anonymous (no-user) context as a non-owner', () => {
-    renderChecklist({ role: null, summary: makeSummary(REVIEWED) })
+    renderChecklist({ role: null, summary: makeSummary({ ...REVIEWED, scan_count: 1 }) })
 
     expect(screen.getByText('1 of 3')).toBeInTheDocument()
     expect(screen.getByText('Owner only')).toBeInTheDocument()
@@ -375,6 +452,7 @@ describe('OnboardingChecklist', () => {
       role: 'member',
       summary: makeSummary({
         ...REVIEWED,
+        scan_count: 1,
         latest_scan_job: executedJob(),
         alert_destination_count: 1,
         alert_rule_count: 1,
@@ -390,7 +468,7 @@ describe('OnboardingChecklist', () => {
   it('names the real remaining step (not the owner-only source) in a member’s compact bar', () => {
     renderChecklist({
       role: 'member',
-      summary: makeSummary({ ...REVIEWED, latest_scan_job: executedJob() }),
+      summary: makeSummary({ ...REVIEWED, scan_count: 1, latest_scan_job: executedJob() }),
       sourceCount: 0,
     })
 
@@ -403,7 +481,11 @@ describe('OnboardingChecklist', () => {
   it('shows an already-connected source as done for a member, still out of 4', () => {
     // An owner has connected a source (sourceCount > 0): the step is genuinely
     // done. It renders as Done but stays outside the editor's 4-step tally.
-    renderChecklist({ role: 'member', summary: makeSummary(REVIEWED), sourceCount: 1 })
+    renderChecklist({
+      role: 'member',
+      summary: makeSummary({ ...REVIEWED, scan_count: 1 }),
+      sourceCount: 1,
+    })
 
     expect(screen.getByText('1 of 3')).toBeInTheDocument()
     expect(screen.queryByText('Owner only')).not.toBeInTheDocument()

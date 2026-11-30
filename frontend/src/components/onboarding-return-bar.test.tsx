@@ -97,8 +97,14 @@ describe('onboarding steps', () => {
 
     expect(onboardingProgress(steps, true)).toMatchObject({ completed: 0, total: 4 })
     expect(onboardingProgress(steps, true).next?.id).toBe('source')
-    // An editor cannot connect a source, so it is neither counted nor "next".
-    expect(onboardingProgress(steps, false)).toMatchObject({ completed: 0, total: 3 })
-    expect(onboardingProgress(steps, false).next?.id).toBe('scan')
+    // An editor can neither connect a source nor create the first scan, so
+    // neither is counted nor "next" while the project has no scan.
+    expect(onboardingProgress(steps, false)).toMatchObject({ completed: 0, total: 2 })
+    expect(onboardingProgress(steps, false).next?.id).toBe('review')
+
+    // Once an owner has created a scan, running it is the editor's next step.
+    const withScan = buildOnboardingSteps('shop', makeSummary({ scan_count: 1 }), 1)
+    expect(onboardingProgress(withScan, false)).toMatchObject({ completed: 0, total: 3 })
+    expect(onboardingProgress(withScan, false).next?.id).toBe('scan')
   })
 })
