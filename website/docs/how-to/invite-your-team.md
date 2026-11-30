@@ -41,8 +41,8 @@ members, the invitation still brings them into the organization, without the
 project. The list of pending invitations shows the project and role each one
 carries.
 
-![Settings → Invitations: email address and organization role](/img/screenshots/invitations.light.webp#gh-light-mode-only)
-![Settings → Invitations: email address and organization role](/img/screenshots/invitations.dark.webp#gh-dark-mode-only)
+![Settings → Invitations: email address, organization role, the project they start in, their role there and a note](/img/screenshots/invitations.light.webp#gh-light-mode-only)
+![Settings → Invitations: email address, organization role, the project they start in, their role there and a note](/img/screenshots/invitations.dark.webp#gh-dark-mode-only)
 
 **Copy the link** it shows you. It appears only once, so send it straight away
 over chat or email. Under the link is a **message to send with it**: two
