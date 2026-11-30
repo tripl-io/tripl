@@ -21,8 +21,8 @@ are in **preview**: their connectors have not yet passed the value suite against
 a live warehouse (see
 [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
 
-![A tripl project's Home: open signals, plan coverage, a week of volume and the busiest events](/img/screenshots/overview.light.webp#gh-light-mode-only)
-![A tripl project's Home: open signals, plan coverage, a week of volume and the busiest events](/img/screenshots/overview.dark.webp#gh-dark-mode-only)
+![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.light.webp#gh-light-mode-only)
+![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.dark.webp#gh-dark-mode-only)
 
 ## Start with whichever of these you are
 
