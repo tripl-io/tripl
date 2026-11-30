@@ -1,7 +1,7 @@
 // What capture.mjs photographs. Each shot is a page (`url`), optionally an
 // action on it (`prepare`), and optionally an element to crop to (`clip`).
 // `ctx` is the freshly generated demo project: `ctx.projectUrl('events')`,
-// `ctx.events['Home Screen View'].id`, `ctx.branch`.
+// `ctx.events['Recipe Saved'].id`, `ctx.branch`, `ctx.project.id`.
 //
 // A page that uses a shot names it as
 //   ![What it shows](/img/screenshots/<id>.light.webp#gh-light-mode-only)
@@ -23,7 +23,10 @@ export const SHOTS = [
   },
   {
     id: 'event-monitoring',
-    url: ctx => ctx.projectUrl(`monitoring/event/${ctx.events['Home Screen View'].id}`),
+    url: ctx => ctx.projectUrl(`monitoring/event/${ctx.events['Recipe Saved'].id}`),
+    // The hero, the volume chart, the open signal and Why it changed, cut
+    // below the last of them.
+    viewport: { height: 850 },
   },
   {
     id: 'anomalies',
@@ -40,6 +43,14 @@ export const SHOTS = [
   {
     id: 'branches',
     url: ctx => ctx.projectUrl(`branches/${ctx.branch.id}`),
+    prepare: async (page, h) => {
+      // The Impact panel's wait has no spinner, so settle does not see it.
+      await page.waitForFunction(
+        () => !document.body.textContent?.includes("Working out what this branch's changes touch"),
+        { timeout: 120_000 },
+      )
+      await h.settle()
+    },
   },
   {
     id: 'docs-note',
@@ -61,6 +72,12 @@ export const SHOTS = [
     prepare: async (page, h) => {
       await h.key('Control+k')
       await page.keyboard.type('purchase')
+      // The search round trip can outlast the settle on a slow machine; the
+      // dialog shows a "Searching…" group until the results arrive.
+      await page.waitForFunction(
+        () => !document.querySelector('[role="dialog"]')?.textContent?.includes('Searching…'),
+        { timeout: 120_000 },
+      )
       await h.settle()
     },
   },
@@ -86,6 +103,24 @@ export const SHOTS = [
     id: 'alert-destinations',
     url: ctx => ctx.projectUrl('alerting'),
     prepare: (page, h) => h.click('Destinations'),
+  },
+  {
+    // A Slack destination's dialog, scrolled to its weekly digest switch.
+    id: 'destination-edit',
+    url: ctx => ctx.projectUrl('alerting'),
+    prepare: async (page, h) => {
+      await h.click('Destinations')
+      await h.click('Edit destination Slack', { exact: false })
+      await page.evaluate(() => {
+        const label = [...document.querySelectorAll('[role="dialog"] label')].find(el =>
+          el.textContent.includes('weekly digest'),
+        )
+        label?.scrollIntoView({ block: 'center' })
+        // The dialog focuses its Name field; a focused, scrolled input reads as cut off.
+        document.activeElement?.blur()
+      })
+      await h.settle()
+    },
   },
   {
     id: 'branch-new',
@@ -119,7 +154,14 @@ export const SHOTS = [
   {
     id: 'invitations',
     url: ctx => ctx.url('/settings/invitations'),
-    prepare: (page, h) => h.type('input[type="email"]', 'alex@acme.example'),
+    prepare: async (page, h, ctx) => {
+      await h.type('input[type="email"]', 'alex@acme.example')
+      // Invite straight into the demo project, as an editor, with a note.
+      await page.select('#invite-project', ctx.project.id)
+      await h.settle()
+      await page.select('#invite-project-role', 'editor')
+      await h.type('#invite-note', 'We use this for the checkout events; start with Home.')
+    },
   },
   {
     id: 'project-access',

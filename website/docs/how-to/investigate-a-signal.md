@@ -36,11 +36,12 @@ Open the signal. The event's page shows the volume chart with the flagged point,
 the signal itself, and **Why it changed**: which slice of the data the move came
 from.
 
-![An event's page: the spike on the chart, the signal awaiting a verdict, and Why it changed broken down by platform](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event's page: the spike on the chart, the signal awaiting a verdict, and Why it changed broken down by platform](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event's page: the drop on the chart, the signal awaiting a verdict, and Why it changed broken down by platform](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event's page: the drop on the chart, the signal awaiting a verdict, and Why it changed broken down by platform](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
-In this example, 85% of the spike comes from iOS. That is the question to take
-to the iOS team: a release, a campaign, or a client firing the event twice?
+In this example, iOS carries the largest share of the drop, 45%, with Android
+close behind. That is the question to take to the mobile teams: a release, a
+campaign, or a client that stopped sending the event?
 
 Further down the page, tabs show the same series in more ways: **Volume** with
 its forecast, a **Heatmap** by hour and weekday, **Breakdowns** by any column the

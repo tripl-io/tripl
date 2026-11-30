@@ -89,6 +89,9 @@ def connection_message(adapter: BaseAdapter) -> str:
     """A ``demo`` source's connection-status line: which engine serves it, and why."""
     if engine_of(adapter) == "postgres":
         return "Connected to the demo warehouse (PostgreSQL)"
+    if settings.demo_warehouse_mode == "memory":
+        # The operator chose the in-memory engine: no reason to report.
+        return "Demo warehouse in memory"
     reason = status.warehouse_status().reason
     suffix = f": {reason}" if reason else ""
     return f"Demo warehouse in memory (the PostgreSQL warehouse is not in use{suffix})"

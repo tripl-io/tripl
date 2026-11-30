@@ -86,8 +86,8 @@ instead of the team's projects: a member sees a project once an owner or admin
 adds them (**Settings › Project › Access**), unless the organization's
 **Default access** gives every member the projects.
 
-![All projects on a first sign-in: the welcome screen with Generate demo project and New project](/img/screenshots/workspace.light.webp#gh-light-mode-only)
-![All projects on a first sign-in: the welcome screen with Generate demo project and New project](/img/screenshots/workspace.dark.webp#gh-dark-mode-only)
+![All projects with the Demo Project in the project portfolio](/img/screenshots/workspace.light.webp#gh-light-mode-only)
+![All projects with the Demo Project in the project portfolio](/img/screenshots/workspace.dark.webp#gh-dark-mode-only)
 
 ## Step 3 — Explore the demo project
 
@@ -363,8 +363,8 @@ message like *"run a scan to start collecting volume metrics"* means exactly
 that, not that something is broken.
 :::
 
-![An event with a spike: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event with a spike: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event with a drop: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event with a drop: the chart, the signal and which platform the change came from](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
 If detection is too twitchy or too quiet, tune the thresholds in the project's
 **Detection settings** — [How anomaly detection works](./use/anomaly-detection.md)

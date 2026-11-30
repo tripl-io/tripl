@@ -103,8 +103,8 @@ incident, and *why it changed*, broken down by platform. The warehouse runs one
 incident a day at 13:00 UTC, and a release every two weeks that breaks one
 event, so there is always something recent to look at.
 
-![An event's monitoring page: volume chart with a spike, the signal and the breakdown of what moved](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event's monitoring page: volume chart with a spike, the signal and the breakdown of what moved](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event's monitoring page: volume chart with a drop, the signal and the breakdown of what moved](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event's monitoring page: volume chart with a drop, the signal and the breakdown of what moved](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
 ## When you are done
 

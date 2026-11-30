@@ -12,6 +12,7 @@
 //   CHROME_PATH     a Chrome or Chromium binary (puppeteer-core brings none)
 //   THEMES          light,dark (default: both)
 //   ONLY            comma-separated shot ids, to retake a few
+//   KEEP_DEMO       1 reuses the demo project already there instead of generating one
 //
 // See README.md for the whole routine.
 
@@ -28,6 +29,11 @@ const BASE = (process.env.TRIPL_URL ?? 'http://localhost:5173').replace(/\/$/, '
 const EMAIL = process.env.TRIPL_EMAIL ?? 'maria@acme.example'
 const PASSWORD = process.env.TRIPL_PASSWORD ?? 'DocsShots-2026!x'
 const NAME = 'Maria Chen'
+const KEEP_DEMO = process.env.KEEP_DEMO === '1'
+// A demo opens before its history is replayed; the pages are only worth
+// photographing once the whole history is in. On a slow machine that is long.
+const DEMO_TIMEOUT_MS = 90 * 60_000
+const NAV_TIMEOUT_MS = 180_000
 const THEMES = (process.env.THEMES ?? 'light,dark').split(',').map(t => t.trim()).filter(Boolean)
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',').map(s => s.trim())) : null
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
@@ -39,6 +45,7 @@ const CLEAN_CSS = `
   [data-demo-banner], section[aria-labelledby="demo-welcome-heading"],
   [role="note"][aria-label="Demo hint"] { display: none !important; }
   [data-coach-target] { box-shadow: none !important; outline: none !important; }
+  .coach-ring, .coach-tag { display: none !important; }
 `
 const STILL_CSS = `
   [data-sonner-toaster] { display: none !important; }
@@ -103,12 +110,16 @@ async function signIn(page) {
  * Waits until nothing on the page says it is loading, then a beat more. Throws
  * if the page never goes quiet, so a loading skeleton is never saved as a shot.
  */
-async function settle(page, { timeout = 20_000 } = {}) {
+async function settle(page, { timeout = 60_000 } = {}) {
   const started = Date.now()
   let quietSince = 0
   while (Date.now() - started < timeout) {
     const busy = await page.evaluate(
-      () => document.querySelectorAll('.animate-pulse, [aria-busy="true"], .animate-spin').length,
+      // The last one is the app's full-screen "Checking session…" / "Loading…".
+      () =>
+        document.querySelectorAll(
+          '.animate-pulse, [aria-busy="true"], .animate-spin, div.min-h-screen[role="status"]',
+        ).length,
     )
     if (busy === 0) {
       if (!quietSince) quietSince = Date.now()
@@ -216,13 +227,42 @@ const NOTES = {
   ].join('\n'),
 }
 
-async function seed(page) {
-  // One demo at a time, so the new one is plainly "Demo Project" and not
-  // "Demo Project 2". Only demo projects are touched.
-  for (const old of await must(page, 'GET', '/projects')) {
-    if (old.is_demo) await must(page, 'DELETE', `/projects/demo/${old.slug}`)
+const finished = p => p.generation_status === 'ready' && p.demo_history_status === 'complete'
+
+// The worker seeds a demo after POST /projects/demo answers, then replays its
+// history: wait for both, or every page shows an empty project.
+async function waitForDemo(page, slug) {
+  const deadline = Date.now() + DEMO_TIMEOUT_MS
+  let last = ''
+  for (;;) {
+    const p = await must(page, 'GET', `/projects/${slug}`)
+    if (p.generation_status === 'failed' || p.demo_history_status === 'failed') {
+      throw new Error(`demo ${slug} failed to build`)
+    }
+    if (finished(p)) return p
+    const now = `${p.generation_status} ${p.generation_stage ?? ''} ${p.demo_history_status ?? ''} ${
+      p.demo_history_progress ?? p.generation_progress ?? ''
+    }`
+    if (now !== last) console.log(`waiting for demo ${slug}: ${now}`)
+    last = now
+    if (Date.now() > deadline) throw new Error(`demo ${slug} not ready: ${now}`)
+    await new Promise(r => setTimeout(r, 10_000))
   }
-  const project = await must(page, 'POST', '/projects/demo', {})
+}
+
+async function seed(page) {
+  const demos = (await must(page, 'GET', '/projects')).filter(p => p.is_demo)
+  const kept = KEEP_DEMO
+    ? demos.find(p => p.generation_status !== 'failed' && p.demo_history_status !== 'failed')
+    : undefined
+  let project = kept && (await waitForDemo(page, kept.slug))
+  if (!project) {
+    // One demo at a time, so the new one is plainly "Demo Project" and not
+    // "Demo Project 2". Only demo projects are touched.
+    for (const old of demos) await must(page, 'DELETE', `/projects/demo/${old.slug}`)
+    const created = await must(page, 'POST', '/projects/demo', {})
+    project = await waitForDemo(page, created.slug)
+  }
   const slug = project.slug
   const events = await must(page, 'GET', `/projects/${slug}/events?limit=100`)
   const byName = Object.fromEntries((events.items ?? events).map(e => [e.name, e]))
@@ -235,6 +275,7 @@ async function seed(page) {
   }
   return {
     slug,
+    project,
     events: byName,
     branch: (branches.items ?? branches)[0],
     scan: (scans.items ?? scans)[0],
@@ -250,9 +291,15 @@ async function main() {
     headless: true,
     args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars'],
     defaultViewport: VIEWPORT,
+    // A loaded machine can take longer than the 180 s default to answer a
+    // single DevTools call (signing in, an API call through the page).
+    protocolTimeout: NAV_TIMEOUT_MS * 3,
   })
   try {
     const setup = await browser.newPage()
+    // The Vite dev server compiles on first request; on a slow machine the
+    // first page takes far longer than puppeteer's 30 s default.
+    setup.setDefaultNavigationTimeout(NAV_TIMEOUT_MS)
     await signIn(setup)
     const ctx = await seed(setup)
     console.log(`demo project ${ctx.slug}`)
@@ -261,10 +308,20 @@ async function main() {
     for (const theme of THEMES) {
       for (const shot of shots) {
         const page = await browser.newPage()
+        page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS)
         await page.setViewport({ ...VIEWPORT, ...(shot.viewport ?? {}) })
         await page.evaluateOnNewDocument(
-          (t, css) => {
+          (t, css, muteKey) => {
             localStorage.setItem('tripl-ui-theme', t)
+            // A running demo chapter points at its next page in the sidebar,
+            // unfolding More and scrolling the menu to it. Outside the demo's
+            // own shot the guide is muted, as "Hide hints" does.
+            if (muteKey) sessionStorage.setItem(muteKey, '1')
+            // Every shot starts from the menu a newcomer meets: More folded,
+            // the event-type list under Events closed. One browser takes all
+            // the shots, so a page that unfolded them would carry it over.
+            localStorage.setItem('tripl-sidebar-more-open', '0')
+            localStorage.setItem('tripl-sidebar-event-types-expanded', '0')
             const add = () => {
               const s = document.createElement('style')
               s.textContent = css
@@ -275,6 +332,7 @@ async function main() {
           },
           theme,
           (shot.showDemo ? '' : CLEAN_CSS) + STILL_CSS,
+          shot.showDemo ? null : `tripl-demo-hints-muted:${ctx.slug}`,
         )
         try {
           await page.goto(shot.url(ctx), { waitUntil: 'domcontentloaded' })

@@ -457,8 +457,8 @@ branch instead — the same idea as a pull request for code.
    selected branch lives in the page URL, so a review can be shared as a link.
    The reviewer leaves named comments and either requests changes or approves.
 
-   ![A branch with one modified event, its review steps and Submit for review](/img/screenshots/branches.light.webp#gh-light-mode-only)
-   ![A branch with one modified event, its review steps and Submit for review](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
+   ![A branch with one modified event, its review steps, Approve and Request changes](/img/screenshots/branches.light.webp#gh-light-mode-only)
+   ![A branch with one modified event, its review steps, Approve and Request changes](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
 
 5. **Merge.** tripl matches events by name, so nothing is duplicated and the
    metrics, history, and alerts already attached to an event stay attached.
@@ -793,8 +793,8 @@ shape. That detection is automatic and needs no setup.
 Open an event's **monitoring detail** (from the event or one of its signals) to
 see, across tabs:
 
-![An event with a spike: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
-![An event with a spike: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
+![An event with a drop: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.light.webp#gh-light-mode-only)
+![An event with a drop: the chart, the signal awaiting a verdict and Why it changed](/img/screenshots/event-monitoring.dark.webp#gh-dark-mode-only)
 
 - **Volume** (**Value** for a catalog metric) — every drilldown opens on the
   last 7 days, at hourly granularity or the metric's collection interval if

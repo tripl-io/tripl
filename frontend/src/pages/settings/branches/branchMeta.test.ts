@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { eventAttributeLabel } from '@/lib/eventAttributes'
-import { ACTION_LABEL, branchNameProblem, stateKeyLabel, suggestBranchName } from './branchMeta'
+import {
+  ACTION_LABEL,
+  branchNameProblem,
+  nextStepText,
+  stateKeyLabel,
+  suggestBranchName,
+} from './branchMeta'
 
 describe('stateKeyLabel', () => {
   it('names an event key the way the "as merged" sheet and the event page do', () => {
@@ -69,5 +75,31 @@ describe('suggestBranchName', () => {
   it('offers nothing when the name is already usable or nothing is left', () => {
     expect(suggestBranchName('checkout-v2')).toBeNull()
     expect(suggestBranchName('!!!')).toBeNull()
+  })
+})
+
+describe('nextStepText', () => {
+  const inReview = {
+    status: 'ready_for_review' as const,
+    required: 1,
+    blockSelf: false,
+    reviewers: 1,
+    empty: false,
+  }
+
+  it('does not say a branch waits for an approval it already has', () => {
+    expect(nextStepText({ ...inReview, approvals: 1 })).toBe(
+      'It has the approvals it needs: Approve marks it ready to merge.',
+    )
+  })
+
+  it('counts the approvals still missing', () => {
+    expect(nextStepText({ ...inReview, approvals: 0 })).toBe('Waiting for 1 approval.')
+  })
+
+  it('waits for a reviewer when the policy needs no approval and none came yet', () => {
+    expect(nextStepText({ ...inReview, required: 0, approvals: 0 })).toBe(
+      'Waiting for a reviewer to approve.',
+    )
   })
 })

@@ -9,10 +9,12 @@ light and the dark theme. The pictures land in
 
 ## Retake them
 
-1. Run tripl locally: the dev stack (`docker compose -f compose.dev.yaml up`) or
-   the backend, worker and Vite dev server from `CONTRIBUTING.md`. Use a
-   throwaway database: the script creates an account and deletes and recreates
-   the demo project.
+1. Run tripl locally: the dev stack
+   (`DEMO_WAREHOUSE_MODE=memory docker compose -f compose.dev.yaml up`) or the
+   backend, worker and Vite dev server from `CONTRIBUTING.md`. Use a throwaway
+   database: the script creates an account and deletes and recreates the demo
+   project. `DEMO_WAREHOUSE_MODE=memory` keeps the dev stack's warehouse setup
+   out of the demo connection's status line in the data source pictures.
 2. Install this folder's one dependency (it has its own lockfile, apart from the
    docs site):
 
@@ -34,6 +36,13 @@ light and the dark theme. The pictures land in
    | `CHROME_PATH` | Chromium or Chrome in the usual places | The browser; `puppeteer-core` brings none. |
    | `THEMES` | `light,dark` | Which themes to take. |
    | `ONLY` | every shot | Comma-separated shot ids, to retake a few. |
+   | `KEEP_DEMO` | unset | `1` reuses the demo project already there instead of generating a new one. |
+
+   A new demo opens before the worker has replayed its history, so the script
+   waits until the project reports its history complete before it takes a
+   picture. That takes minutes on a laptop and can take an hour on a small
+   machine; once one run has built the demo, `KEEP_DEMO=1` retakes shots
+   against it without waiting again.
 
 4. Look at the pictures before you commit them, and commit them with the change
    that made them necessary.

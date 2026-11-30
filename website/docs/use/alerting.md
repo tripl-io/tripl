@@ -683,9 +683,12 @@ because a demo project is zero-egress — the worker leaves it out for the same
 reason the API refuses it a real destination.
 
 Each Slack or email destination has its own **Also send the weekly digest
-here** switch in its dialog, on by default. Turn it off for a channel that
+here** checkbox in its dialog, on by default. Turn it off for a channel that
 should get alerts only, such as an on-call channel: its alerts keep arriving,
 and only the weekly digest stops.
+
+![A Slack destination's dialog with its Destination enabled and Also send the weekly digest here checkboxes](/img/screenshots/destination-edit.light.webp#gh-light-mode-only)
+![A Slack destination's dialog with its Destination enabled and Also send the weekly digest here checkboxes](/img/screenshots/destination-edit.dark.webp#gh-dark-mode-only)
 
 The weekly digest counts metric anomalies by their **observation bucket** in
 the reporting week, the same window definition used by rule replay. A backfill
