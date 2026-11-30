@@ -6,6 +6,7 @@
 import type { ChipTone } from '@/components/primitives/chip'
 import { displayUser } from '@/hooks/useUsersById'
 import { formatRelativeTime } from '@/lib/datetime'
+import { countOf } from '@/lib/plural'
 import { eventAttributeLabel } from '@/lib/eventAttributes'
 import type {
   PlanBranchStatus,
@@ -230,4 +231,53 @@ export function isEmptyStateValue(value: unknown): boolean {
   if (Array.isArray(value)) return value.length === 0
   if (typeof value === 'object') return Object.keys(value as object).length === 0
   return false
+}
+
+/** The sentence under the lifecycle: what happens next, from the status and
+ * the merge policy. */
+export function nextStepText({
+  status,
+  required,
+  approvals,
+  blockSelf,
+  reviewers,
+  empty,
+}: {
+  status: PlanBranchStatus
+  required: number
+  approvals: number
+  blockSelf: boolean
+  reviewers: number
+  empty: boolean
+}): string {
+  const quota =
+    required > 0
+      ? ` Merging needs ${countOf(required, 'approval', 'approvals')}${blockSelf ? ' from someone other than the author' : ''}.`
+      : ''
+  switch (status) {
+    case 'draft':
+      return empty
+        ? `Make changes on this branch, then submit it for review.${quota}`
+        : `Submit for review when your changes are ready.${quota}`
+    case 'changes_requested':
+      return 'A reviewer asked for changes. Edit on this branch, then submit it for review again.'
+    case 'ready_for_review': {
+      const missing = Math.max(0, required - approvals)
+      if (missing === 0)
+        return approvals > 0
+          ? 'It has the approvals it needs: Approve marks it ready to merge.'
+          : 'Waiting for a reviewer to approve.'
+      return `Waiting for ${countOf(missing, 'approval', 'approvals')}.${reviewers === 0 ? ' No reviewer assigned yet: add one below.' : ''}`
+    }
+    case 'approved': {
+      const missing = Math.max(0, required - approvals)
+      return missing === 0
+        ? 'Approved: ready to merge to main.'
+        : `Approved, but ${countOf(missing, 'more approval is', 'more approvals are')} needed before the merge.`
+    }
+    case 'merged':
+      return 'Merged: these changes are part of the live plan.'
+    case 'closed':
+      return 'Closed without merging. Reopen it to continue the work.'
+  }
 }

@@ -80,6 +80,7 @@ import {
   STATUS_TONE,
   branchAuthor,
   isLandedBranch,
+  nextStepText,
 } from './branchMeta'
 import {
   invalidateBranchCounts,
@@ -1054,52 +1055,6 @@ const CURRENT_STEP: Partial<Record<PlanBranchStatus, string>> = {
   changes_requested: 'Draft',
   ready_for_review: 'In review',
   approved: 'Approved',
-}
-
-/** The sentence under the lifecycle: what happens next, from the status and
- * the merge policy. Exported through the component only. */
-function nextStepText({
-  status,
-  required,
-  approvals,
-  blockSelf,
-  reviewers,
-  empty,
-}: {
-  status: PlanBranchStatus
-  required: number
-  approvals: number
-  blockSelf: boolean
-  reviewers: number
-  empty: boolean
-}): string {
-  const quota =
-    required > 0
-      ? ` Merging needs ${countOf(required, 'approval', 'approvals')}${blockSelf ? ' from someone other than the author' : ''}.`
-      : ''
-  switch (status) {
-    case 'draft':
-      return empty
-        ? `Make changes on this branch, then submit it for review.${quota}`
-        : `Submit for review when your changes are ready.${quota}`
-    case 'changes_requested':
-      return 'A reviewer asked for changes. Edit on this branch, then submit it for review again.'
-    case 'ready_for_review': {
-      const missing = Math.max(0, required - approvals)
-      if (missing === 0) return 'Waiting for a reviewer to approve.'
-      return `Waiting for ${countOf(missing, 'approval', 'approvals')}.${reviewers === 0 ? ' No reviewer assigned yet: add one below.' : ''}`
-    }
-    case 'approved': {
-      const missing = Math.max(0, required - approvals)
-      return missing === 0
-        ? 'Approved: ready to merge to main.'
-        : `Approved, but ${countOf(missing, 'more approval is', 'more approvals are')} needed before the merge.`
-    }
-    case 'merged':
-      return 'Merged: these changes are part of the live plan.'
-    case 'closed':
-      return 'Closed without merging. Reopen it to continue the work.'
-  }
 }
 
 /** Draft · In review · Approved · Merged, with the current step emphasised,

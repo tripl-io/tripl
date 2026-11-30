@@ -86,8 +86,8 @@ instead of the team's projects: a member sees a project once an owner or admin
 adds them (**Settings › Project › Access**), unless the organization's
 **Default access** gives every member the projects.
 
-![All projects on a first sign-in: the welcome screen with Generate demo project and New project](/img/screenshots/workspace.light.webp#gh-light-mode-only)
-![All projects on a first sign-in: the welcome screen with Generate demo project and New project](/img/screenshots/workspace.dark.webp#gh-dark-mode-only)
+![All projects with the Demo Project in the project portfolio](/img/screenshots/workspace.light.webp#gh-light-mode-only)
+![All projects with the Demo Project in the project portfolio](/img/screenshots/workspace.dark.webp#gh-dark-mode-only)
 
 ## Step 3 — Explore the demo project
 

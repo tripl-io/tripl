@@ -89,8 +89,8 @@ carries. Two minutes instead of two days and a duplicate event.
 it for review. Nothing touches the live plan until it's approved and merged —
 so the debate happens on a proposal, not on production.
 
-![A plan branch with one change, in review and waiting for a reviewer to approve](/img/screenshots/branches.light.webp#gh-light-mode-only)
-![A plan branch with one change, in review and waiting for a reviewer to approve](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
+![A plan branch with one change, in review, with the approval it needs](/img/screenshots/branches.light.webp#gh-light-mode-only)
+![A plan branch with one change, in review, with the approval it needs](/img/screenshots/branches.dark.webp#gh-dark-mode-only)
 
 **Next Monday.** The weekly digest lands, marked as one to read rather than act
 on: live coverage of the plan, events in the plan that have stopped arriving,

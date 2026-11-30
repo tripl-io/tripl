@@ -683,7 +683,7 @@ because a demo project is zero-egress — the worker leaves it out for the same
 reason the API refuses it a real destination.
 
 Each Slack or email destination has its own **Also send the weekly digest
-here** switch in its dialog, on by default. Turn it off for a channel that
+here** checkbox in its dialog, on by default. Turn it off for a channel that
 should get alerts only, such as an on-call channel: its alerts keep arriving,
 and only the weekly digest stops.
 
