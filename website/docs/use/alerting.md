@@ -1316,7 +1316,7 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   tripl should write `/o/${org_slug}/p/${project_slug}/...`. The links tripl
   puts in the message itself (`${details_url}`, `${monitoring_url}` and their
   `*_line` variants) already have that form.
-- **Per matched item:** `${scope_name}`, `${scope_type}`, `${scope_label}`,
+- **Per matched item:** `${summary_sentence}`, `${scope_name}`, `${scope_type}`, `${scope_label}`,
   `${direction}`, `${direction_label}`, `${actual_count}`, `${expected_count}`,
   `${expected_basis}`,
   `${absolute_delta}`, `${percent_delta}`, `${percent_delta_label}`,
@@ -1339,6 +1339,27 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   in a one-line digest template, and the default digest templates use them. A
   template you saved before they existed renders exactly as it did: nothing is
   added to it.
+  `${summary_sentence}` says the item in one plain-English sentence, for the
+  reader who did not set the rule up: what happened, when, and whose event it
+  is, e.g. `checkout_open arrived 40% less often than usual between 14:00 and
+  15:00 (owner: Ann).` It has a wording for each kind of finding: a drop or a
+  rise, an event that stopped arriving, a scope with no baseline yet, a metric
+  (in points when its unit is a percentage), a release regression, a late
+  source, a lifecycle finding and each drift. The owner is the one set on the
+  event itself; without one, the people an owner notification would email. The
+  sentence names two and counts the rest.
+  The default immediate item templates lead with it, on its own line above the
+  numbers line:
+
+  ```text
+  - checkout_open arrived 40% less often than usual between 14:00 and 15:00 (owner: Ann).
+    Event checkout_open: down, actual=600, expected=1000, delta=-400 (-40.0%)
+  ```
+
+  The digest defaults do not use it, and a template you saved yourself renders
+  exactly as before; owners are looked up only when the template in use
+  contains `${summary_sentence}`. The rule simulator's preview fills it without
+  owners and with the bucket's start time (`at 14:00`).
   `${attribution}` is the bare [attribution](#attribution-line) sentence;
   `${attribution_line}` is the same text on its own line, prefixed `why: `.
   Both are empty when the item has no attribution.
@@ -1572,8 +1593,9 @@ volume over the rollout-overlap window — so the message writes it as
 `expected=715.7 (adoption-adjusted)` and spells the arithmetic out underneath:
 
 ```
-- Release regression home:open:map:: down, actual=345, expected=715.7 (adoption-adjusted), delta=370.7 (51.8%)
-  release: dropped in 15.7.5 vs 15.7.4 over the 51h rollout overlap; 715.7 is 15.7.4's share of this event at 15.7.5's own volume, so 51.8% is share-for-share
+- home:open:map: arrived 52% less often in 15.7.5 than in 15.7.4.
+  Release regression home:open:map:: down, actual=345, expected=715.7 (adoption-adjusted), delta=-370.7 (-51.8%)
+  release: dropped in 15.7.5 vs 15.7.4 over the 51h rollout overlap; 715.7 is 15.7.4's share of this event at 15.7.5's own volume, so -51.8% is share-for-share
   details: https://your-tripl/o/acme/p/shop-ios/alerting/<delivery-id>?item=release_regression:<scope-ref>
 ```
 

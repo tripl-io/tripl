@@ -4,6 +4,7 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
     AlertTemplateContext,
     DriftLineFacts,
+    SummaryFacts,
     alert_direction_arrow,
     alert_direction_label,
     alert_scope_label,
@@ -17,6 +18,7 @@ from tripl.alert_templates import (
     normalize_message_template,
     render_alert_template,
     render_footer_line,
+    summary_sentence,
 )
 from tripl.alert_timeline import BucketClock, spans_several_days
 from tripl.alerting_matching import SCOPE_METRIC
@@ -114,10 +116,25 @@ def render_firing_item(
     scope_label = alert_scope_label(firing.scope_type)
     item_clock = clock or BucketClock(zone=resolve_timezone(None), with_date=False)
     drift_line = build_drift_line(_drift_facts(firing))
+    # The send's sentence, word for word, short of two facts the preview does
+    # not look up: the bucket's interval (so "at 14:00" where the send says
+    # "between 14:00 and 15:00") and the owners, which would cost the preview
+    # a resolution of its own.
+    sentence = summary_sentence(
+        SummaryFacts(
+            drift=_drift_facts(firing),
+            scope_name=firing.scope_name,
+            direction=firing.direction,
+            actual_count=firing.actual_count,
+            metric_unit=metric_unit,
+            when=item_clock.span_label(firing.bucket, None),
+        )
+    )
 
     variables = {
         "scope_name": escape_alert_value(firing.scope_name, message_format),
         "scope_type": escape_alert_value(firing.scope_type, message_format),
+        "summary_sentence": escape_alert_value(sentence, message_format),
         "scope_label": escape_alert_value(scope_label, message_format),
         "direction": escape_alert_value(firing.direction, message_format),
         "direction_label": escape_alert_value(

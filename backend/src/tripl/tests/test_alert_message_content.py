@@ -378,9 +378,14 @@ def test_a_drift_s_default_item_has_no_direction_and_no_counts(
 
     assert previewed == delivered
     if message_format == ALERT_MESSAGE_FORMAT_PLAIN:
-        first_line, rest = delivered.split("\n", 1)
+        sentence, scope_line, rest = delivered.split("\n", 2)
         label = alert_scope_label(str(facts["scope_type"]))
-        assert first_line == f"- {label} {facts['scope_name']}"
+        # The plain-English sentence leads, and it has no direction or count
+        # in it either.
+        assert sentence.startswith("- ") and sentence.endswith(".")
+        for word in ("up", "down", "spike", "drop", "more often", "less often", "1200"):
+            assert f" {word} " not in f" {sentence[2:-1]} ", (word, sentence)
+        assert scope_line == f"  {label} {facts['scope_name']}"
         # What changed is the drift line under it.
         assert rest.startswith("  ")
 

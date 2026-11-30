@@ -25,6 +25,7 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
     AlertTemplateContext,
     DriftLineFacts,
+    SummaryFacts,
     alert_direction_arrow,
     alert_direction_label,
     alert_scope_label,
@@ -50,6 +51,7 @@ from tripl.alert_templates import (
     render_footer_line,
     scope_has_direction,
     source_freshness_line,
+    summary_sentence,
 )
 from tripl.alert_timeline import (
     BucketClock,
@@ -87,7 +89,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.distribution_drift import DistributionDrift
-from tripl.models.domain_enums import DistributionDriftBand
+from tripl.models.domain_enums import DistributionDriftBand, MetricScopeType
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
@@ -96,8 +98,15 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
+from tripl.models.user import User
 from tripl.services import app_settings_service, llm_service
+from tripl.services.alert_owner_routing import (
+    display_name,
+    owned_scope_of,
+    resolve_owners_sync,
+)
 from tripl.services.attribution_text import attribution_line_for_scope
+from tripl.services.project_access import project_member_clause
 from tripl.services.project_links import project_org_slugs_sync, project_url
 from tripl.worker.tasks.alerts_ai_grounding import grounding_lines, history_clause
 from tripl.worker.tasks.alerts_health_digest import _health_digest_lines
@@ -340,6 +349,99 @@ def _unpack_item_context(cached: tuple[str, ...]) -> tuple[str, str, str]:
     return padded[0], padded[1], padded[2]
 
 
+# Where an item's owner names sit in its ``item_context_cache`` entry, after
+# (sparkline, top_movers, attribution): resolved once per delivery, so a
+# re-render without a session (the MarkdownV2 -> plain fallback) names them too.
+_CACHED_OWNERS_AT = 3
+# Joins owner names inside a cache entry, which holds strings only.
+_OWNER_SEPARATOR = "\x1f"
+
+
+def _cached_owners(cached: tuple[str, ...]) -> tuple[str, ...]:
+    if len(cached) <= _CACHED_OWNERS_AT or not cached[_CACHED_OWNERS_AT]:
+        return ()
+    return tuple(cached[_CACHED_OWNERS_AT].split(_OWNER_SEPARATOR))
+
+
+def _resolve_item_owners(
+    session: Session | None,
+    project_id: uuid.UUID | None,
+    items: list[AlertDeliveryItem],
+    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None,
+) -> dict[uuid.UUID, tuple[str, ...]]:
+    """Owner names per item id for ``${summary_sentence}``, in a few bulk queries.
+
+    The owner set on the event itself (the Owner column of the Events page)
+    when it has one; otherwise the owners an owner notification would email
+    (``alert_owner_routing``): the event's type's owners, an event type's own,
+    a catalog metric's owner. Current project members only. One resolution for
+    the whole delivery, never a query per item. Items already in the cache keep
+    what it holds. Best-effort like the sparkline: a failed read costs the
+    names, not the alert.
+    """
+    if session is None or project_id is None:
+        return {}
+    pending = [
+        item for item in items if item_context_cache is None or item.id not in item_context_cache
+    ]
+    if not pending:
+        return {}
+    try:
+        with session.no_autoflush:
+            owners = resolve_owners_sync(
+                session, project_id, [owned_scope_of(item) for item in pending]
+            )
+            event_owner = _event_owner_names(session, project_id, pending)
+    except Exception:  # noqa: BLE001
+        logger.warning("Failed to resolve the alert item owners", exc_info=True)
+        return {}
+    return {
+        item.id: (
+            (event_owner[event_id],)
+            if (event_id := _item_event_id(item)) in event_owner
+            else tuple(contact.name for contact in contacts)
+        )
+        for item, contacts in zip(pending, owners, strict=True)
+    }
+
+
+def _item_event_id(item: AlertDeliveryItem) -> uuid.UUID | None:
+    """The event an item's sentence is about, when it is one event.
+
+    None for a lifecycle item: a silent-successor sentence names the successor,
+    not the deprecated event the item hangs on.
+    """
+    if item.scope_type == MetricScopeType.lifecycle.value:
+        return None
+    if item.event_id is not None:
+        return item.event_id
+    if item.scope_type != MetricScopeType.event.value:
+        return None
+    try:
+        return uuid.UUID(str(item.scope_ref))
+    except ValueError:
+        return None
+
+
+def _event_owner_names(
+    session: Session, project_id: uuid.UUID, items: list[AlertDeliveryItem]
+) -> dict[uuid.UUID, str]:
+    """The owner set on each event, by event id, in one query; members only."""
+    event_ids = {event_id for item in items if (event_id := _item_event_id(item)) is not None}
+    if not event_ids:
+        return {}
+    rows = session.execute(
+        select(Event.id, User.name, User.email)
+        .join(User, User.id == Event.owner_id)
+        .where(
+            Event.project_id == project_id,
+            Event.id.in_(event_ids),
+            project_member_clause(User.id, project_id),
+        )
+    ).all()
+    return {event_id: display_name(name, email or "") for event_id, name, email in rows}
+
+
 def _load_item_attribution(
     session: Session,
     scan_config_id: uuid.UUID,
@@ -378,8 +480,14 @@ def _build_item_template_context(
     metric_unit: str | None = None,
     clock: BucketClock | None = None,
     scope_timeline: str = "",
+    bucket_interval: str | None = None,
+    owners: tuple[str, ...] = (),
 ) -> AlertTemplateContext:
     """The per-item variables.
+
+    ``bucket_interval`` lets ``${summary_sentence}`` say "between 14:00 and
+    15:00" rather than "at 14:00"; ``owners`` are the names it ends on (see
+    :func:`_resolve_item_owners`), read from the cache when the item is in it.
 
     ``clock`` writes ``${bucket_label}``; None writes it in UTC. ``scope_timeline``
     is already-escaped markup (see :func:`_scope_timeline`), empty outside a
@@ -420,6 +528,7 @@ def _build_item_template_context(
     cached = item_context_cache.get(item.id) if item_context_cache is not None else None
     if cached is not None:
         sparkline, top_movers, attribution = _unpack_item_context(cached)
+        owners = _cached_owners(cached)
     elif session is not None and scan_config_id is not None:
         try:
             sparkline, top_movers = build_alert_item_context(
@@ -433,14 +542,32 @@ def _build_item_template_context(
             logger.warning("Failed to build alert item context", exc_info=True)
         attribution = _load_item_attribution(session, scan_config_id, item)
         if item_context_cache is not None:
-            item_context_cache[item.id] = (sparkline, top_movers, attribution)
+            item_context_cache[item.id] = (
+                sparkline,
+                top_movers,
+                attribution,
+                _OWNER_SEPARATOR.join(owners),
+            )
     sparkline_line = f"\n  trend: {sparkline}" if sparkline else ""
     top_movers_line = f"\n  movers: {top_movers}" if top_movers else ""
     attribution_line = f"\n  why: {attribution}" if attribution else ""
 
+    sentence = summary_sentence(
+        SummaryFacts(
+            drift=_drift_facts(item),
+            scope_name=item.scope_name,
+            direction=item.direction,
+            actual_count=item.actual_count,
+            metric_unit=metric_unit,
+            when=item_clock.span_label(item.bucket, bucket_interval),
+            owners=owners,
+        )
+    )
+
     variables = {
         "scope_name": escape_alert_value(item.scope_name, message_format),
         "scope_type": escape_alert_value(item.scope_type, message_format),
+        "summary_sentence": escape_alert_value(sentence, message_format),
         "scope_label": escape_alert_value(scope_label, message_format),
         "direction": escape_alert_value(item.direction, message_format),
         "direction_label": escape_alert_value(
@@ -775,6 +902,8 @@ def _build_items_text(
     clock: BucketClock | None = None,
     timeline_items: list[AlertDeliveryItem] | None = None,
     group_notes: bool = False,
+    project_id: uuid.UUID | None = None,
+    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
 ) -> str:
     """Render every item it is given, whole.
 
@@ -795,8 +924,21 @@ def _build_items_text(
     ``group_notes`` adds ``_digest_group_note`` beside a digest's headings. Only
     the default templates ask for it: a template the user saved renders exactly
     as it did before the notes existed.
+
+    ``project_id`` lets ``${summary_sentence}`` name owners. They are looked
+    up only when the template in use asks for the sentence: the immediate
+    defaults do, the digest's do not, and a saved template only if it says so.
     """
     metric_units = _resolve_metric_units(session, items, metric_units_cache)
+    wants_sentence = (
+        "summary_sentence" in items_template if items_template is not None else not digest
+    )
+    owners_by_item = (
+        _resolve_item_owners(session, project_id, items, item_context_cache)
+        if wants_sentence
+        else {}
+    )
+    intervals = bucket_intervals or {}
     item_clock = clock or bucket_clock(items, None)
     timelines = (
         reversing_scopes(items if timeline_items is None else timeline_items) if digest else {}
@@ -823,6 +965,8 @@ def _build_items_text(
                 ),
                 clock=item_clock,
                 scope_timeline=_scope_timeline(item, timelines, item_clock, message_format),
+                bucket_interval=intervals.get(item.id),
+                owners=owners_by_item.get(item.id, ()),
             ),
         ).rstrip()
 
@@ -945,6 +1089,8 @@ def _build_template_context(
             group_notes=(
                 items_template is None and normalize_message_template(rule.message_template) is None
             ),
+            project_id=delivery.project_id,
+            bucket_intervals=bucket_intervals,
         ),
         # A deterministic summary line, computed here and never by the model.
         # It is what lands in the phone's notification preview, so it has to be

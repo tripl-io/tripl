@@ -124,7 +124,8 @@ def test_the_default_alert_names_the_project_first_and_the_rule_last() -> None:
 
     assert lines[0] == "[tripl · Shop] 1 alerts"
     assert lines[1] == ""
-    assert lines[2].startswith("- Event checkout_completed: down")
+    assert lines[2].startswith("- checkout_completed arrived 98% less often than usual")
+    assert lines[3].startswith("  Event checkout_completed: down")
     assert "Rule: Checkout drops · Scan: Production events · Sent to slack: #alerts" in lines
     assert lines[-2:] == ["", ALERT_FOOTER_TEXT]
     assert not any(line.startswith("Project delivery via") for line in lines)

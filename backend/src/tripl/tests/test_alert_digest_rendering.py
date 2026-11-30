@@ -351,7 +351,8 @@ def test_without_the_digest_flag_nothing_changes() -> None:
         items, message_format=fmt, items_template=get_default_items_template(fmt)
     )
 
-    assert immediate.startswith("- Event community:post_seen: up, actual=276")
+    assert immediate.startswith("- community:post_seen arrived twice as often as usual")
+    assert "\n  Event community:post_seen: up, actual=276" in immediate
     assert "▲" not in immediate
     # No group headings at all on the immediate path.
     assert "1 up" not in immediate
