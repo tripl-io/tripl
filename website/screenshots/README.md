@@ -9,10 +9,12 @@ light and the dark theme. The pictures land in
 
 ## Retake them
 
-1. Run tripl locally: the dev stack (`docker compose -f compose.dev.yaml up`) or
-   the backend, worker and Vite dev server from `CONTRIBUTING.md`. Use a
-   throwaway database: the script creates an account and deletes and recreates
-   the demo project.
+1. Run tripl locally: the dev stack
+   (`DEMO_WAREHOUSE_MODE=memory docker compose -f compose.dev.yaml up`) or the
+   backend, worker and Vite dev server from `CONTRIBUTING.md`. Use a throwaway
+   database: the script creates an account and deletes and recreates the demo
+   project. `DEMO_WAREHOUSE_MODE=memory` keeps the dev stack's warehouse setup
+   out of the demo connection's status line in the data source pictures.
 2. Install this folder's one dependency (it has its own lockfile, apart from the
    docs site):
 

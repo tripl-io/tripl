@@ -108,6 +108,8 @@ export const SHOTS = [
           el.textContent.includes('weekly digest'),
         )
         label?.scrollIntoView({ block: 'center' })
+        // The dialog focuses its Name field; a focused, scrolled input reads as cut off.
+        document.activeElement?.blur()
       })
       await h.settle()
     },
