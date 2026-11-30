@@ -24,11 +24,9 @@ export const SHOTS = [
   {
     id: 'event-monitoring',
     url: ctx => ctx.projectUrl(`monitoring/event/${ctx.events['Recipe Saved'].id}`),
-    // The hero's Charts button scrolls to the volume chart and Why it changed.
-    prepare: async (page, h) => {
-      await h.click('Charts')
-      await h.settle()
-    },
+    // The hero, the volume chart, the open signal and Why it changed, cut
+    // below the last of them.
+    viewport: { height: 850 },
   },
   {
     id: 'anomalies',
@@ -66,6 +64,12 @@ export const SHOTS = [
     prepare: async (page, h) => {
       await h.key('Control+k')
       await page.keyboard.type('purchase')
+      // The search round trip can outlast the settle on a slow machine; the
+      // dialog shows a "Searching…" group until the results arrive.
+      await page.waitForFunction(
+        () => !document.querySelector('[role="dialog"]')?.textContent?.includes('Searching…'),
+        { timeout: 120_000 },
+      )
       await h.settle()
     },
   },
