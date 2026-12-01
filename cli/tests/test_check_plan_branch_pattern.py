@@ -352,3 +352,25 @@ def test_the_lines_the_docs_show_are_the_lines_a_run_prints(page: str) -> None:
     for line in shown:
         assert line is not None
         assert f"\n{line}\n" in text
+
+
+def _exit_2_clause(lead: str) -> str:
+    """The clause of ``run/cli.md``'s exit-code 2 row that ``lead`` opens."""
+    text = (Path(__file__).resolve().parents[2] / "website/docs/run/cli.md").read_text(
+        encoding="utf-8"
+    )
+    row = next(line for line in text.splitlines() if line.startswith("| **2** |"))
+    start = row.index(lead)
+    end = row.index("adds:", start + len(lead))
+    return row[start:end]
+
+
+def test_the_exit_2_row_lists_the_flag_check_list_refuses() -> None:
+    assert "`--plan-branch-pattern`" in _exit_2_clause("`check --list` adds:")
+
+
+def test_the_exit_2_row_lists_the_refusals_codegen_gained() -> None:
+    clause = _exit_2_clause("`codegen` adds:")
+    assert "`--model` with `--branch` or `--plan-branch-pattern`" in clause
+    assert "`TRIPL_PLAN_BRANCH_PATTERN` or `plan_branch_pattern`) that is not a regular" in clause
+    assert "`--plan-branch-pattern` beside `--branch`" in clause
