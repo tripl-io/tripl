@@ -382,7 +382,14 @@ other than a string, an `async` function, a generator, a getter, and a
 function held by a `let` or `var`, which can be set to another function before
 the call. Two functions of one name with different results (two classes'
 `label()` methods) leave a call of that name dynamic: the scan does not know
-which one is called.
+which one is called. The receiver is not looked at, so this holds for any two
+TypeScript functions or methods of one name, even when only one of them is
+read: a `function screenName(): string` and a class's `screenName()` that
+returns a variable make `screenName()` dynamic. Overload signatures,
+`declare function` and abstract methods have no body and do not count. A
+TypeScript method named like one every value has (`toString`, `valueOf`,
+`toLocaleString`, `toJSON`) is never read, since a call of that name is most
+often the built-in one, which the scan does not see.
 
 Every scanned source file is read for enums, constants and functions too, so
 `enums` is needed only for files outside `sources`. A file listed under `enums`

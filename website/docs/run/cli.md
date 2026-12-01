@@ -2744,14 +2744,19 @@ CircleCI and TeamCity, are in
 
 **After an upgrade.** A newer `tripl` may read calls an older one left
 dynamic (a format, constants joined with `+`, an `if`, `when`, `switch`,
-`?:` or `??` over constants, a local set to a constant, a
-`Bundle().apply { … }` argument, a TypeScript method or arrow function), and
-so report findings on code nobody changed. The gate scans both sides of a
+`?:` or `??` over constants, a conditional joined with `+` or passed to a
+format, a local set to a constant, a `Bundle().apply { … }` argument, a
+TypeScript method, arrow function or function with no return type), and
+so report findings on code nobody changed. It may also leave dynamic a call
+an older one read, when a newly found function of the same name returns
+something else (a TypeScript method named like a `function`), and so stop
+reporting its findings. The gate scans both sides of a
 change with the same version, so it fails only on what the change adds. A
 committed baseline written by the older version does not hold the new
-findings, and its entries for those calls are reported as not seen: write it
-again, or prune it. See the guide's
-[Formats and concatenations](../integrate/tripl-check.md#formats).
+findings, and its entries for calls read differently now are reported as not
+seen: write it again, or prune it. See the guide's
+[Formats and concatenations](../integrate/tripl-check.md#formats) and
+[Enum sources](../integrate/tripl-check.md#enum-sources).
 
 **Cost:** one request per 5,000 calls or payloads, plus one to resolve
 `--branch` or `--branch-if-exists` when you pass it. Under a gate with a plan
