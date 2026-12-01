@@ -398,7 +398,7 @@ def inventory(config: CheckConfig, *, discovery: bool = False) -> Inventory:
         named = {name: _Named() for name in here}
         for call, hit in found.calls:
             if call.selector is None and call.end not in declarations:
-                name = _called_name(call.callee, found.source.language)
+                name = _called_name(call, found.source.language)
                 _count_call(tallies, name, call, hit is not None, found)
                 if name in named:
                     named[name].add(bisect_left(offsets, call.offset), call, hit is not None)
@@ -987,16 +987,18 @@ def _initialized(scope: FunctionScope, language: str) -> str | None:
     return scope.owner if (language, scope.name) in _INITIALIZERS else None
 
 
-def _called_name(callee: str, language: str) -> str:
+def _called_name(call: Call, language: str) -> str:
     """The name a call is counted under: its last callee segment.
 
     A Swift ``ScreenView.init(…)`` is a call of ``ScreenView``, the name an
     initializer's forwarder is listed under, as a ``ScreenView`` call spec
-    matches it (``config.initialized_type``); ``self.init`` and
-    ``super.init`` stay ``init``.
+    matches it (``config.initialized_type``), and so is an implicit
+    ``.init(…)`` whose declaration names ``ScreenView`` (``Call.implied_type``);
+    ``self.init``, ``super.init`` and an ``.init(…)`` of no known type stay
+    ``init``.
     """
-    built = initialized_type(callee, language)
-    return (built if built is not None else callee).rpartition(".")[2]
+    built = initialized_type(call.callee, language) or call.implied_type
+    return (built if built is not None else call.callee).rpartition(".")[2]
 
 
 @dataclass
