@@ -99,6 +99,14 @@ spec:
         config or args name a branch.
       options: [none, git_branch]
       default: none
+    plan_branch_pattern:
+      description: >-
+        With plan_branch git_branch: a regular expression that finds the plan
+        branch name inside the git branch name; its first match, or its group 1,
+        is the plan branch (for feature/ABC-123_new-paywall, [A-Z]+-[0-9]+ finds
+        ABC-123). No match checks against the main plan. Empty uses the whole
+        git branch name, matched exactly.
+      default: ""
     strict:
       description: Fail on warnings too (--strict).
       type: boolean
@@ -135,6 +143,9 @@ spec:
     TRIPL_CHECK_PAYLOADS: $[[ inputs.payloads ]]
     TRIPL_CHECK_PAYLOADS_BASELINE: $[[ inputs.payloads_baseline ]]
     TRIPL_CHECK_ARGS: $[[ inputs.args ]]
+    TRIPL_CHECK_PLAN_BRANCH_PATTERN:
+      value: $[[ inputs.plan_branch_pattern ]]
+      expand: false # a regex holds $ as an anchor, not as a variable
     TRIPL_CHECK_MODE: "pipelines=$[[ inputs.pipelines ]] gate=$[[ inputs.gate ]] strict=$[[ inputs.strict ]] plan_branch=$[[ inputs.plan_branch ]]"
   rules:
     - if: $TRIPL_API_KEY == null || $TRIPL_API_KEY == ""
@@ -160,6 +171,8 @@ spec:
           # The default branch is checked against the main plan.
           if [ -n "$git_branch" ] && [ "$git_branch" != "$CI_DEFAULT_BRANCH" ]; then
             export TRIPL_PLAN_BRANCH="$git_branch"
+            # The CLI reads TRIPL_PLAN_BRANCH_PATTERN as --plan-branch-pattern.
+            [ -z "$TRIPL_CHECK_PLAN_BRANCH_PATTERN" ] || export TRIPL_PLAN_BRANCH_PATTERN="$TRIPL_CHECK_PLAN_BRANCH_PATTERN"
           fi
           ;;
       esac
