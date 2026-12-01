@@ -2743,8 +2743,9 @@ CircleCI and TeamCity, are in
 [Check tracking code in CI](../how-to/check-tracking-in-ci.md).
 
 **After an upgrade.** A newer `tripl` may read calls an older one left
-dynamic (a format, constants joined with `+`, an `if` or `when` over
-constants, a local set to a constant, a `Bundle().apply { … }` argument), and
+dynamic (a format, constants joined with `+`, an `if`, `when`, `switch`,
+`?:` or `??` over constants, a local set to a constant, a
+`Bundle().apply { … }` argument, a TypeScript method or arrow function), and
 so report findings on code nobody changed. The gate scans both sides of a
 change with the same version, so it fails only on what the change adds. A
 committed baseline written by the older version does not hold the new
