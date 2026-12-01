@@ -230,7 +230,10 @@ def branch_note(report: CheckReport) -> str | None:
     if report.branch_requested is None:
         return None
     return plan_branch_note(
-        report.branch_requested, report.branch_status, used_main=report.branch_id is None
+        report.branch_requested,
+        report.branch_status,
+        used_main=report.branch_id is None,
+        pattern=report.branch_pattern,
     )
 
 

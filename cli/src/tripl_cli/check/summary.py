@@ -287,7 +287,10 @@ def markdown_document(report: CheckReport) -> str:
     lines = [TITLE, "", f"{project}{branch}.", ""]
     if report.branch_requested is not None:
         note = plan_branch_note(
-            report.branch_requested, report.branch_status, used_main=report.branch_id is None
+            report.branch_requested,
+            report.branch_status,
+            used_main=report.branch_id is None,
+            pattern=report.branch_pattern,
         )
         if note is not None:
             lines += [note, ""]

@@ -22,8 +22,12 @@ request layer already owns.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from tripl_cli.api import event_types as event_types_api
+
+if TYPE_CHECKING:
+    from tripl_cli.plan_branch_pattern import PatternMatch
 from tripl_cli.model import (
     Check,
     DriftsSnapshot,
@@ -731,7 +735,12 @@ def render_whoami(whoami: Whoami) -> str:
 
 
 def plan_branch_note(
-    requested: str, status: str | None, *, used_main: bool, fallback_flag: bool = True
+    requested: str,
+    status: str | None,
+    *,
+    used_main: bool,
+    fallback_flag: bool = True,
+    pattern: PatternMatch | None = None,
 ) -> str | None:
     """What a run says about the plan branch it asked for; None when there is nothing to say.
 
@@ -743,7 +752,13 @@ def plan_branch_note(
 
     ``fallback_flag`` false is for a command without ``--branch-if-exists``
     (``tripl export``): its warning names the check config key instead.
+
+    With ``pattern`` (a plan branch pattern made ``requested`` out of a longer
+    name) there is always a line: what the pattern found in which name, and
+    which plan the run read.
     """
+    if pattern is not None:
+        return _pattern_note(requested, status, used_main=used_main, pattern=pattern)
     if used_main:
         if status is None:
             return f"Plan branch {requested} not found: used the main plan."
@@ -757,3 +772,20 @@ def plan_branch_note(
             f"not the main plan. Name no branch to read main, or {instead}."
         )
     return None
+
+
+def _pattern_note(
+    requested: str, status: str | None, *, used_main: bool, pattern: PatternMatch
+) -> str:
+    """``plan_branch_note`` for a name a plan branch pattern made."""
+    if pattern.match is None:
+        return (
+            f"Plan branch pattern {pattern.pattern} matched nothing in {pattern.name}: "
+            "used the main plan."
+        )
+    found = f"Plan branch pattern {pattern.pattern} found {pattern.match} in {pattern.name}"
+    if not used_main:
+        return f"{found}: used plan branch {requested}."
+    if status is None:
+        return f"{found}: plan branch {requested} not found, used the main plan."
+    return f"{found}: plan branch {requested} is {status}, used the main plan."

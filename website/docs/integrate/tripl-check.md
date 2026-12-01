@@ -167,6 +167,7 @@ event_types:
 | `project` | The project slug. **Required** unless you pass `--project`. |
 | `branch` | Optional. A plan branch, by name or id, matched exactly the way [`tripl plan --branch`](../run/cli.md#the---branch-flag) matches it. Omit it to check against the live main plan. `--branch` on the command line overrides it. A branch nobody made fails the run (exit 2). |
 | `branch_if_exists` | Optional. A plan branch to check against while it exists and is open; the run checks against the live main plan when no branch has that name or id, or the branch is merged or closed, and says so. See [Plan branches in CI](#plan-branch-ci). `--branch`, `--branch-if-exists` and the `TRIPL_PLAN_BRANCH` environment variable override it. Not together with `branch` or `revision`. |
+| `plan_branch_pattern` | Optional. A regular expression that finds the plan branch name inside the name `branch_if_exists`, `--branch-if-exists` or `TRIPL_PLAN_BRANCH` gives: its first match, or its group 1 (`'[A-Z]+-[0-9]+'` finds `ABC-123` in `feature/ABC-123_new-paywall`). Without it the name is matched exactly. No match checks against the live main plan and says so; never applied to `branch` or `--branch`. See [Plan branches named after the tracker task](#plan-branch-pattern). `--plan-branch-pattern` and the `TRIPL_PLAN_BRANCH_PATTERN` environment variable override it. |
 | `revision` | Optional. The id of a stored plan revision to check against instead of the live plan. See [Pin the plan](#pin). `--revision` overrides it. Not together with `branch`. |
 | `root` | Optional. The directory that `sources`, `exclude` and `enums` globs start from, relative to the base directory. The base directory is the one that holds `.tripl/` (for a config file outside a `.tripl/` directory, the file's own directory). Default: the base directory. |
 | `sources` | Glob patterns for the files to scan, relative to `root`. `**` matches any number of directories, and `{a,b}` matches either alternative. Default: `**/*`, every file in a supported language. |
@@ -1869,6 +1870,49 @@ pipeline did not set. When the variable replaces another branch named by
 [`--upload`](#send-results-to-tripl) run ignore it with a line on stderr. A
 check config that holds both `branch` and `revision` is still exit 2, whatever
 the variable says.
+
+#### Plan branches named after the tracker task {#plan-branch-pattern}
+
+The match above is exact. Teams that name a plan branch after the tracker
+task (`ABC-123`) and the git branch with a prefix and a slug
+(`feature/ABC-123_new-paywall`) never get one, and every merge request is
+checked against main. A plan branch pattern finds the plan branch name inside
+the name asked for:
+
+```yaml
+# .tripl/check.yml
+plan_branch_pattern: '[A-Z]+-[0-9]+'
+```
+
+It is a regular expression (Python's syntax) applied to the name from
+`--branch-if-exists`, `TRIPL_PLAN_BRANCH` or `branch_if_exists`, never to
+`--branch` or `branch`, which stay exact. Its first match is the plan branch
+name; when it has a group, group 1 is (`^[a-z]+/([A-Z]+-[0-9]+)` takes the key
+only right after the prefix). The same pattern comes from three places,
+highest first: `--plan-branch-pattern REGEX`, the `TRIPL_PLAN_BRANCH_PATTERN`
+environment variable (empty sets none), and `plan_branch_pattern` in the check
+config; the [CI templates](../how-to/check-tracking-in-ci.md#plan-branch-pattern)
+pass their `plan_branch_pattern` input as the variable. With a pattern the run
+always says what it found and what it read, after the summary:
+
+```unknown
+Plan branch pattern [A-Z]+-[0-9]+ found ABC-123 in feature/ABC-123_new-paywall: used plan branch ABC-123.
+Plan branch pattern [A-Z]+-[0-9]+ found ABC-123 in feature/ABC-123_new-paywall: plan branch ABC-123 not found, used the main plan.
+Plan branch pattern [A-Z]+-[0-9]+ matched nothing in feature/login: used the main plan.
+```
+
+A name the pattern finds nothing in is checked against main, like a plan
+branch nobody made: never an error. Case: a regular expression can match
+regardless of case (`(?i)`) but cannot change it, so a name the pattern found
+is looked up exactly first and then, when no plan branch has exactly that
+name, regardless of case when one plan branch matches that way:
+`(?i)[A-Z]+-[0-9]+` takes `abc-123` from `fix/abc-123-crash` and reads plan
+branch `ABC-123`. Without a pattern the lookup stays exact. In the
+[JSON report](../run/cli.md#check-document), `plan_branch` then also holds `pattern`: the
+`pattern`, the `name` it was applied to and its `match` (null when it found
+nothing). An invalid expression is exit 2. Names longer than 255 characters
+are not matched; keep the pattern simple, since the branch name is chosen by
+whoever pushes it.
 
 **Plan merge and code merge: which first.** Take a plan branch `checkout-v2`
 that adds the event `checkout:pay:tap`, and a merge request from the git branch

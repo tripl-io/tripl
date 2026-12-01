@@ -2019,7 +2019,12 @@ Notes:
   main plan.` (or `is merged`, `is closed`); `--json` carries the same in
   `plan_branch`. `--branch` on a merged or closed branch still reads the copy
   the branch held when it ended, and prints a `Warning:` line saying so. See
-  [Plan branches in CI](tripl-check.md#plan-branch-ci). The plan branch merging
+  [Plan branches in CI](tripl-check.md#plan-branch-ci). When plan branches are
+  named after the tracker task (`ABC-123`) and git branches are not
+  (`feature/ABC-123_new-paywall`), add `--plan-branch-pattern '[A-Z]+-[0-9]+'`
+  (or export `TRIPL_PLAN_BRANCH_PATTERN`, or set `plan_branch_pattern` in the
+  file): see [Plan branches named after the tracker
+  task](tripl-check.md#plan-branch-pattern). The plan branch merging
   does not fail `--check` by itself: the [header](#header)'s branch name is not
   compared. It fails when main holds other content than the branch did, for
   example another plan change merged in between; regenerate and commit then.

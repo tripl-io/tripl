@@ -11,6 +11,7 @@ from tripl_cli.model import JsonDict, Run
 if TYPE_CHECKING:
     from tripl_cli.check.coverage import Coverage
     from tripl_cli.check.summary import ChangeSummary
+    from tripl_cli.plan_branch_pattern import PatternMatch
 
 MODE_STATIC = "static"
 MODE_PAYLOADS = "payloads"
@@ -449,6 +450,8 @@ class CheckReport:
     # ``branch_id`` None with ``branch_requested`` set: the run fell back to main.
     branch_requested: str | None = None
     branch_status: str | None = None
+    # Set when a plan branch pattern made ``branch_requested`` out of a longer name.
+    branch_pattern: PatternMatch | None = None
     config_path: str | None = None
     files_scanned: int = 0
     meta: Mapping[str, Any] = field(default_factory=dict)

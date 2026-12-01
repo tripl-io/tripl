@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from tripl_cli.install.health import HealthOutcome
     from tripl_cli.install.plan import FileWrite, InstallPlan, UpgradePlan
     from tripl_cli.install.shell import Command
+    from tripl_cli.plan_branch_pattern import PatternMatch
     from tripl_cli.watch.model import WatchEvent
 
 SCHEMA_VERSION = 1
@@ -153,6 +154,23 @@ def _finding_document(finding: Finding) -> JsonDict:
         "message": finding.message,
         "evidence": dict(finding.evidence),
     }
+
+
+def plan_branch_document(
+    requested: str, status: str | None, *, used_main: bool, pattern: PatternMatch | None
+) -> JsonDict:
+    """``plan_branch``, as ``check`` and ``codegen`` write it.
+
+    ``pattern`` is a key only when a plan branch pattern made ``requested``.
+    """
+    document: JsonDict = {
+        "requested": requested,
+        "status": status,
+        "used": "main" if used_main else "branch",
+    }
+    if pattern is not None:
+        document["pattern"] = pattern.document
+    return document
 
 
 def _check_document(check: Check) -> JsonDict:
@@ -608,6 +626,10 @@ def check_document(report: CheckReport) -> JsonDict:
     no branch has the name) and ``used`` (``branch``, or ``main`` when
     ``--branch-if-exists`` read main instead). Null when no branch was asked
     for, or the one asked for is main itself. ``branch`` stays what was read.
+    With a plan branch pattern, and only then, it also holds ``pattern``:
+    ``pattern`` (the regex), ``name`` (what it was applied to) and ``match``
+    (what it found, null for nothing, when ``requested`` is ``name`` and
+    ``used`` is ``main``).
     """
     from tripl_cli.check.baseline import baseline_document
     from tripl_cli.check.coverage import coverage_document
@@ -625,11 +647,12 @@ def check_document(report: CheckReport) -> JsonDict:
     document["plan_branch"] = (
         None
         if report.branch_requested is None
-        else {
-            "requested": report.branch_requested,
-            "status": report.branch_status,
-            "used": "main" if report.branch_id is None else "branch",
-        }
+        else plan_branch_document(
+            report.branch_requested,
+            report.branch_status,
+            used_main=report.branch_id is None,
+            pattern=report.branch_pattern,
+        )
     )
     document["mode"] = report.mode
     document["strict"] = report.strict

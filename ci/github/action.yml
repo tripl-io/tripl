@@ -64,6 +64,13 @@ inputs:
       check config; a --branch in args still wins. none always checks against the main
       plan, unless the check config or args name a branch.
     default: none
+  plan-branch-pattern:
+    description: >-
+      With plan-branch git_branch: a regular expression that finds the plan branch name
+      inside the git branch name; its first match, or its group 1, is the plan branch
+      (for feature/ABC-123_new-paywall, [A-Z]+-[0-9]+ finds ABC-123). No match checks
+      against the main plan. Empty uses the whole git branch name, matched exactly.
+    default: ""
   strict:
     description: Fail on warnings too (--strict).
     default: "false"
@@ -113,6 +120,7 @@ runs:
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_PLAN_BRANCH: ${{ inputs.plan-branch }}
+        INPUT_PLAN_BRANCH_PATTERN: ${{ inputs.plan-branch-pattern }}
         INPUT_PASS_ON_OUTAGE: ${{ inputs.pass-on-outage }}
         INPUT_SARIF: ${{ inputs.sarif }}
         INPUT_CATEGORY: ${{ inputs.category }}
@@ -145,6 +153,8 @@ runs:
             fi
             if [[ -n "$git_branch" && "$git_branch" != "$DEFAULT_BRANCH" ]]; then
               export TRIPL_PLAN_BRANCH="$git_branch"
+              # The CLI reads TRIPL_PLAN_BRANCH_PATTERN as --plan-branch-pattern.
+              [[ -z "$INPUT_PLAN_BRANCH_PATTERN" ]] || export TRIPL_PLAN_BRANCH_PATTERN="$INPUT_PLAN_BRANCH_PATTERN"
             fi
             ;;
           *)

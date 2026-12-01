@@ -140,6 +140,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
         args,
         config_branch=None if check_config is None else check_config.branch,
         config_branch_if_exists=None if check_config is None else check_config.branch_if_exists,
+        config_pattern=None if check_config is None else check_config.plan_branch_pattern,
         environment=False,
     )
     fmt: str = args.export_format

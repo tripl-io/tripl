@@ -220,6 +220,7 @@ def _stub(tmp_path: Path, name: str) -> Path:
         'pwd > "$STUB_OUT.cwd"\n'
         'printf "%s\\n%s\\n" "${TRIPL_BASE_URL:-}" "${TRIPL_API_KEY:-}" > "$STUB_OUT.env"\n'
         'printf "%s\\n" "${TRIPL_PLAN_BRANCH-unset}" > "$STUB_OUT.plan_branch"\n'
+        'printf "%s\\n" "${TRIPL_PLAN_BRANCH_PATTERN-unset}" > "$STUB_OUT.pattern"\n'
         'for a in "$@"; do case "$a" in sarif=*) : > "${a#sarif=}" ;; esac; done\n'
         'exit "${STUB_EXIT:-0}"\n',
         encoding="utf-8",
@@ -240,6 +241,8 @@ class Ran:
         self.plan_branch = (
             out.with_suffix(".plan_branch").read_text().rstrip("\n") if self.called else None
         )
+        # What the CLI would read as --plan-branch-pattern; "unset" when not exported.
+        self.pattern = out.with_suffix(".pattern").read_text().rstrip("\n") if self.called else None
 
     def after(self, flag: str) -> str:
         return self.argv[self.argv.index(flag) + 1]
@@ -272,6 +275,7 @@ def _gitlab(clone: Path, tmp_path: Path, shell: str = "sh", **env: str) -> Ran:
         "TRIPL_CHECK_PAYLOADS": "",
         "TRIPL_CHECK_PAYLOADS_BASELINE": PAYLOADS_BASELINE,
         "TRIPL_CHECK_ARGS": "",
+        "TRIPL_CHECK_PLAN_BRANCH_PATTERN": "",
         "TRIPL_CHECK_MODE": "pipelines=branches gate=true strict=false",
         **env,
     }
@@ -530,6 +534,7 @@ def _action(clone: Path, tmp_path: Path, **env: str) -> tuple[Ran, dict[str, str
         "INPUT_GATE": "true",
         "INPUT_STRICT": "false",
         "INPUT_PLAN_BRANCH": "none",
+        "INPUT_PLAN_BRANCH_PATTERN": "",
         "HEAD_REF": "",
         "REF_NAME": "main",
         "REF_TYPE": "branch",
@@ -833,3 +838,131 @@ def test_action_refuses_a_plan_branch_value_it_does_not_know(origin: Path, tmp_p
     assert ran.code == 2
     assert "plan-branch: 'merge_request' is not none or git_branch." in ran.log
     assert not ran.called
+
+
+# --- the plan branch found inside the git branch name ------------------------------------
+# A branch name is chosen by whoever pushes it, and a regex is full of characters
+# a shell reads as code: both must reach the CLI as they are.
+HOSTILE_BRANCH = 'feature/ABC-123_$(touch pwned)`id`;"*'
+HOSTILE_PATTERN = r"(?i)^[a-z]+/([A-Z]+-[0-9]+)_.*$|$(touch pwned)"
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("mode", "env", "pattern"),
+    [
+        ("plan_branch=git_branch", {"CI_COMMIT_BRANCH": HOSTILE_BRANCH}, HOSTILE_PATTERN),
+        (
+            "plan_branch=git_branch",
+            {"CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": HOSTILE_BRANCH},
+            HOSTILE_PATTERN,
+        ),
+        # Only beside a git branch name: the pattern means nothing without one.
+        ("plan_branch=none", {"CI_COMMIT_BRANCH": "feature"}, "unset"),
+        ("plan_branch=git_branch", {"CI_COMMIT_BRANCH": "main"}, "unset"),
+    ],
+)
+def test_gitlab_plan_branch_pattern_reaches_the_cli_as_data(
+    origin: Path, tmp_path: Path, mode: str, env: dict[str, str], pattern: str
+) -> None:
+    clone = _clone(origin, "main", tmp_path / "clone")
+    ran = _gitlab(
+        clone,
+        tmp_path,
+        TRIPL_CHECK_MODE=f"pipelines=branches gate=false strict=false {mode}",
+        TRIPL_CHECK_PLAN_BRANCH_PATTERN=HOSTILE_PATTERN,
+        **env,
+    )
+    assert ran.code == 0, ran.log
+    assert ran.pattern == pattern
+    assert "--plan-branch-pattern" not in ran.argv
+    assert not (clone / "pwned").exists()
+
+
+@needs_git
+def test_gitlab_empty_plan_branch_pattern_exports_nothing(origin: Path, tmp_path: Path) -> None:
+    clone = _clone(origin, "main", tmp_path / "clone")
+    ran = _gitlab(
+        clone,
+        tmp_path,
+        TRIPL_CHECK_MODE="pipelines=branches gate=false strict=false plan_branch=git_branch",
+        CI_COMMIT_BRANCH="feature",
+    )
+    assert ran.code == 0, ran.log
+    assert (ran.plan_branch, ran.pattern) == ("feature", "unset")
+
+
+def test_gitlab_plan_branch_pattern_is_not_expanded_as_variables() -> None:
+    # GitLab expands $NAME in a variable's value; a regex's $ is an anchor.
+    job = GITLAB.read_text(encoding="utf-8").split("\n---\n")[1]
+    variables = job.split("\n  variables:\n")[1].split("\n  rules:\n")[0]
+    block = variables.split("TRIPL_CHECK_PLAN_BRANCH_PATTERN:\n")[1].split("\n    TRIPL_")[0]
+    assert "value: $[[ inputs.plan_branch_pattern ]]" in block
+    assert "expand: false" in block
+    assert "TRIPL_PLAN_BRANCH_PATTERN" not in variables.replace("TRIPL_CHECK_PLAN_BRANCH", "")
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("env", "pattern"),
+    [
+        (
+            {
+                "INPUT_PLAN_BRANCH": "git_branch",
+                "EVENT_NAME": "pull_request",
+                "HEAD_REF": HOSTILE_BRANCH,
+            },
+            HOSTILE_PATTERN,
+        ),
+        ({"INPUT_PLAN_BRANCH": "git_branch", "REF_NAME": HOSTILE_BRANCH}, HOSTILE_PATTERN),
+        ({"INPUT_PLAN_BRANCH": "none", "REF_NAME": "feature"}, "unset"),
+        ({"INPUT_PLAN_BRANCH": "git_branch", "REF_NAME": "main"}, "unset"),
+    ],
+)
+def test_action_plan_branch_pattern_reaches_the_cli_as_data(
+    origin: Path, tmp_path: Path, env: dict[str, str], pattern: str
+) -> None:
+    clone = _clone(origin, "main", tmp_path / "clone")
+    ran, _ = _action(
+        clone,
+        tmp_path,
+        **{"INPUT_GATE": "false", "INPUT_PLAN_BRANCH_PATTERN": HOSTILE_PATTERN, **env},
+    )
+    assert ran.code == 0, ran.log
+    assert ran.pattern == pattern
+    assert "--plan-branch-pattern" not in ran.argv
+    assert not (clone / "pwned").exists()
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("branch", "plan_branch"),
+    [("feature/ABC-123_new-paywall", "ABC-123"), ("feature/login", None)],
+)
+def test_the_template_pattern_input_finds_the_plan_branch_the_cli_looks_up(
+    origin: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    branch: str,
+    plan_branch: str | None,
+) -> None:
+    # The CLI's own reading of the two variables the template exports.
+    from argparse import Namespace
+
+    from tripl_cli.commands._plan import branch_request
+
+    clone = _clone(origin, "main", tmp_path / "clone")
+    ran = _gitlab(
+        clone,
+        tmp_path,
+        TRIPL_CHECK_MODE="pipelines=branches gate=false strict=false plan_branch=git_branch",
+        TRIPL_CHECK_PLAN_BRANCH_PATTERN="[A-Z]+-[0-9]+",
+        CI_COMMIT_BRANCH=branch,
+    )
+    assert ran.code == 0, ran.log
+    monkeypatch.setenv("TRIPL_PLAN_BRANCH", ran.plan_branch or "")
+    monkeypatch.setenv("TRIPL_PLAN_BRANCH_PATTERN", ran.pattern or "")
+    asked = branch_request(Namespace(branch=None, branch_if_exists=None))
+    assert asked is not None
+    assert asked.pattern is not None
+    assert asked.pattern.match == plan_branch
