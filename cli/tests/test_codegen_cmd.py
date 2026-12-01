@@ -552,3 +552,23 @@ def test_a_saved_codegen_model_export_feeds_codegen(
     capsys.readouterr()
     assert main(["codegen", "--model", "saved/codegen_model.json"]) == 0
     assert (repo / "generated/kotlin/SdTracking.kt").exists()
+
+
+def test_codegen_reads_the_plan_branch_pattern_from_the_environment(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tripl_api.branches("demo", [make_branch()])
+    route = _exporter(tripl_api)
+    monkeypatch.setenv("TRIPL_PLAN_BRANCH", "feature/checkout-redesign_v2")
+    monkeypatch.setenv("TRIPL_PLAN_BRANCH_PATTERN", "^feature/([a-z-]+)_")
+    assert main(["codegen", "--json"]) == 0
+    assert route.calls.last.request.url.params["branch"] == "b-9f21"
+    assert json.loads(capsys.readouterr().out)["plan_branch"]["pattern"] == {
+        "pattern": "^feature/([a-z-]+)_",
+        "name": "feature/checkout-redesign_v2",
+        "match": "checkout-redesign",
+    }
