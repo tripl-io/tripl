@@ -18,6 +18,7 @@ follow the call (``Structured(…).label("x").value(3)``) are collected as
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
@@ -163,19 +164,17 @@ def closers(tokens: list[Token]) -> list[int]:
     return table
 
 
-def _matching_back(tokens: list[Token], close_index: int) -> int:
-    depth = 0
-    for index in range(close_index, -1, -1):
-        token = tokens[index]
-        if token.kind != PUNCT:
-            continue
-        if token.text in _CLOSERS:
-            depth += 1
-        elif token.text in _OPENERS:
-            depth -= 1
-            if depth == 0:
-                return index
-    return -1
+def _openers(tokens: list[Token], closes: Sequence[int]) -> list[int]:
+    """Per token index: where the bracket that closes there opens, else -1.
+
+    ``closes`` is ``closers(tokens)``, read backwards: the bracket a closer is
+    paired with there is the one counting brackets back from it would reach.
+    """
+    table = [-1] * len(tokens)
+    for index, close in enumerate(closes):
+        if close < len(tokens):
+            table[close] = index
+    return table
 
 
 def split_top_level(
@@ -199,21 +198,50 @@ def split_top_level(
     return parts
 
 
-def _args(tokens: list[Token], open_index: int, close_index: int, language: str) -> tuple[Arg, ...]:
+def _parts(
+    tokens: list[Token], start: int, stop: int, closes: Sequence[int]
+) -> list[tuple[int, int]]:
+    """Where the parts of ``split_top_level(tokens[start:stop])`` start and stop.
+
+    For a range no bracket in it closes before it opens, such as what a group's
+    brackets hold. Each bracketed group is stepped over through ``closes``
+    (``closers(tokens)``) rather than read, so a call nested in an argument is
+    not read again for each call around it.
+    """
+    if start >= stop:
+        return []
+    bounds: list[tuple[int, int]] = []
+    first = position = start
+    while position < stop:
+        token = tokens[position]
+        if token.kind == PUNCT:
+            if token.text in _OPENERS:
+                position = closes[position] + 1
+                continue
+            if token.text == ",":
+                bounds.append((first, position))
+                first = position + 1
+        position += 1
+    bounds.append((first, stop))
+    return bounds
+
+
+def _args(
+    tokens: list[Token], open_index: int, close_index: int, language: str, closes: Sequence[int]
+) -> tuple[Arg, ...]:
     args: list[Arg] = []
-    for index, span in enumerate(split_top_level(tokens[open_index + 1 : close_index])):
+    for index, (start, stop) in enumerate(_parts(tokens, open_index + 1, close_index, closes)):
         label: str | None = None
-        value = span
         if (
-            len(span) >= 2
-            and span[0].kind == IDENT
+            stop - start >= 2
+            and tokens[start].kind == IDENT
             and (
-                (language == "swift" and span[1].is_punct(":"))
-                or (language == "kotlin" and span[1].is_punct("="))
+                (language == "swift" and tokens[start + 1].is_punct(":"))
+                or (language == "kotlin" and tokens[start + 1].is_punct("="))
             )
         ):
-            label, value = span[0].text, span[2:]
-        args.append(Arg(label, index, tuple(value)))
+            label, start = tokens[start].text, start + 2
+        args.append(Arg(label, index, tuple(tokens[start:stop])))
     return tuple(args)
 
 
@@ -243,7 +271,7 @@ def _in_ternary(tokens: list[Token], first: int) -> bool:
 
 
 def _callee(
-    tokens: list[Token], name_index: int, source: str, language: str = ""
+    tokens: list[Token], opens: Sequence[int], name_index: int, source: str, language: str
 ) -> tuple[str, int] | None:
     """The dotted chain ending at ``tokens[name_index]``, normalised, and its first index.
 
@@ -251,6 +279,7 @@ def _callee(
     chaining (``?.``, ``?``, ``!``) is dropped, and a call or subscript inside
     the chain reads as ``()`` / ``[]`` whatever it held, so
     ``Analytics.shared()?.log`` normalises to ``Analytics.shared().log``.
+    ``opens`` is ``_openers(tokens, closers(tokens))``.
     """
     pieces = [tokens[name_index].text]
     index = name_index
@@ -270,7 +299,7 @@ def _callee(
             index = before
             continue
         if token.is_punct(")", "]"):
-            open_index = _matching_back(tokens, before)
+            open_index = opens[before]
             if open_index <= 0 or tokens[open_index - 1].kind != IDENT:
                 break
             pieces.append(".")
@@ -299,7 +328,9 @@ def _callee(
     return "".join(reversed(pieces)), index
 
 
-def _chain(tokens: list[Token], after: int, language: str) -> tuple[tuple[ChainCall, ...], int]:
+def _chain(
+    tokens: list[Token], after: int, language: str, closes: Sequence[int]
+) -> tuple[tuple[ChainCall, ...], int]:
     chain: list[ChainCall] = []
     index = after
     while len(chain) < _MAX_CHAIN:
@@ -313,8 +344,8 @@ def _chain(tokens: list[Token], after: int, language: str) -> tuple[tuple[ChainC
             and tokens[probe + 2].is_punct("(")
         ):
             break
-        close = matching(tokens, probe + 2)
-        args = _args(tokens, probe + 2, close, language)
+        close = closes[probe + 2]
+        args = _args(tokens, probe + 2, close, language, closes)
         end = tokens[min(close, len(tokens) - 1)].end
         chain.append(ChainCall(tokens[probe + 1].text, args, end))
         index = close + 1
@@ -327,13 +358,20 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     ``source`` is the text ``tokens`` came from; it is consulted for line breaks
     only, which is how a declaration (``void log(…)``, ``func log(…)``) is told
     from a call on the next line after a statement with no semicolon.
+
+    Where each bracket closes is found once (``closers``) and looked up from
+    there, and an argument list is split at its top level only, so calls
+    nested in each other's arguments cost about the file's size, not the
+    square of how deeply they nest.
     """
     calls: list[Call] = []
+    closes = closers(tokens)
+    opens = _openers(tokens, closes)
     for index in range(len(tokens) - 1):
         token = tokens[index]
         if token.kind != IDENT or not tokens[index + 1].is_punct("("):
             continue
-        found = _callee(tokens, index, source, language)
+        found = _callee(tokens, opens, index, source, language)
         if found is None:
             continue
         callee, first = found
@@ -341,7 +379,7 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
             index > 0 and tokens[index - 1].is_punct(".")
         ):
             continue
-        close = matching(tokens, index + 1)
+        close = closes[index + 1]
         if language in ("ts", "java", "objc") and close + 1 < len(tokens):
             # `name(params) {` / `name(params): Type {` is a method DEFINITION in
             # these languages; Swift and Kotlin use that shape for a trailing closure.
@@ -352,55 +390,56 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
                 language == "ts" and following.is_punct(":") and not in_ternary
             ):
                 continue
-        args = _args(tokens, index + 1, close, language)
-        chain, _ = _chain(tokens, close + 1, language)
+        args = _args(tokens, index + 1, close, language, closes)
+        chain, _ = _chain(tokens, close + 1, language, closes)
         end = tokens[min(close, len(tokens) - 1)].end
         calls.append(Call(callee, args, tokens[first].offset, end, chain=chain))
     if language == "objc":
-        calls.extend(_messages(tokens))
+        calls.extend(_messages(tokens, closes))
     calls.sort(key=lambda call: call.offset)
     return calls
 
 
-def _messages(tokens: list[Token]) -> list[Call]:
-    """``[receiver part1:arg1 part2:arg2]`` sends; unary sends and subscripts are skipped."""
+def _messages(tokens: list[Token], closes: Sequence[int]) -> list[Call]:
+    """``[receiver part1:arg1 part2:arg2]`` sends; unary sends and subscripts are skipped.
+
+    Only the top level of each send's brackets is read, the groups in it
+    stepped over through ``closes`` (``closers(tokens)``).
+    """
     found: list[Call] = []
+    texts = [token.text for token in tokens]
     for index, token in enumerate(tokens):
         if not token.is_punct("["):
             continue
         if index > 0 and tokens[index - 1].is_punct("@"):
             continue  # @[ … ] is an array literal
-        close = matching(tokens, index)
-        inner = tokens[index + 1 : close]
+        close = closes[index]
+        first = index + 1
         parts: list[tuple[str, int]] = []
-        depth = 0
-        for position, item in enumerate(inner):
-            if item.kind == PUNCT:
-                if item.text in _OPENERS:
-                    depth += 1
-                elif item.text in _CLOSERS:
-                    depth -= 1
+        position = first
+        while position < close:
+            item = tokens[position]
+            if item.kind == PUNCT and item.text in _OPENERS:
+                position = closes[position] + 1
+                continue
             if (
-                depth == 0
-                and position > 0
+                position > first
                 and item.kind == IDENT
-                and position + 1 < len(inner)
-                and inner[position + 1].is_punct(":")
-                and not inner[position - 1].is_punct(".", "->")
+                and position + 1 < close
+                and tokens[position + 1].is_punct(":")
+                and not tokens[position - 1].is_punct(".", "->")
             ):
                 parts.append((item.text, position))
+            position += 1
         if not parts:
             continue
-        receiver = (
-            " ".join(t.text for t in inner[: parts[0][1]]).replace("[ ", "[").replace(" ]", "]")
-        )
+        receiver = " ".join(texts[first : parts[0][1]]).replace("[ ", "[").replace(" ]", "]")
         args: list[Arg] = []
         for number, (name, position) in enumerate(parts):
-            stop = parts[number + 1][1] if number + 1 < len(parts) else len(inner)
-            value = inner[position + 2 : stop]
+            stop = parts[number + 1][1] if number + 1 < len(parts) else close
             # Variadic tails (`arrayWithObjects:a, b, nil`) keep only the first value.
-            head = split_top_level(value)
-            args.append(Arg(name, number, tuple(head[0] if head else ())))
+            head = _parts(tokens, position + 2, stop, closes)
+            args.append(Arg(name, number, tuple(tokens[head[0][0] : head[0][1]]) if head else ()))
         selector = "".join(f"{name}:" for name, _ in parts)
         end = tokens[min(close, len(tokens) - 1)].end
         found.append(Call(receiver, tuple(args), token.offset, end, selector=selector))
