@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import textwrap
+import time
 
 import pytest
 
@@ -57,6 +58,30 @@ def _read(source: str, argument: str) -> Value:
         ('const eventName = () => {\n  return "opened";\n};\n', "eventName()", ("opened",)),
         ('const eventName = function () {\n  return "opened";\n};\n', "eventName()", ("opened",)),
         ('const eventName = function named() { return "opened" }\n', "eventName()", ("opened",)),
+        # Type parameters, nested ones too.
+        ('class A {\n  f<T>(x: T): string { return "a" }\n}\n', "b.f(1)", ("a",)),
+        ('function h<T extends Array<string>>(): string { return "h" }\n', "h()", ("h",)),
+        # Overload signatures and a `declare` leave the call to the body.
+        (
+            "function f(x: string): string;\nfunction f(x: number): string;\n"
+            'function f(x: any): string { return "a" }\n',
+            "f(1)",
+            ("a",),
+        ),
+        ('declare function g(): string;\nfunction g(): string { return "g" }\n', "g()", ("g",)),
+        (
+            "abstract class A {\n  abstract label(): string;\n}\nclass B extends A {\n"
+            '  label(): string { return "b" }\n}\n',
+            "b.label()",
+            ("b",),
+        ),
+        # A function expression's own name is seen only inside it.
+        (
+            'function label(): string { return "a" }\n'
+            "const other = function label() { return x };\n",
+            "label()",
+            ("a",),
+        ),
     ],
 )
 def test_a_typescript_function_returning_a_constant_is_read(
@@ -109,6 +134,9 @@ def test_a_typescript_function_returning_a_constant_is_read(
             'function name(): string { return "a" }\nclass B {\n  name(): number { return 1 }\n}\n',
             "name()",
         ),
+        # A method every value has: the call is most likely the built-in one.
+        ('class A {\n  toString() { return "A" }\n}\n', "err.toString()"),
+        ('class A {\n  valueOf(): string { return "A" }\n}\n', "x.valueOf()"),
     ],
 )
 def test_a_typescript_function_that_may_return_something_else_stays_dynamic(
@@ -132,3 +160,24 @@ def test_statements_that_take_a_block_are_no_methods() -> None:
     symbols.index_tokens(tokenize(textwrap.dedent(source), "ts"), "ts")
     assert set(symbols.functions) == {("ts", "run")}
     assert _read(source, "run(x)").choices == ("a", "c", "b")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "  for (let i = 0; i < n; i++) { a(i) }\n",
+        "  if (q) { x = 1; i < n; }\n",
+    ],
+)
+def test_a_comparison_after_a_statement_costs_no_scan_of_the_file(line: str) -> None:
+    """``i < n`` looks like a name with type parameters; telling them apart stays local.
+
+    Before, each one scanned on to the next ``>``, or to the end of the file,
+    so a file of loops took time growing with the square of its length.
+    """
+    tokens = tokenize("function g() {\n" + line * 3000 + '  return "g";\n}\n', "ts")
+    symbols = SymbolIndex()
+    started = time.perf_counter()
+    symbols.index_tokens(tokens, "ts")
+    assert time.perf_counter() - started < 3.0
+    assert set(symbols.functions) == {("ts", "g")}

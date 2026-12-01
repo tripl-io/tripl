@@ -39,6 +39,19 @@ _MODIFIERS = frozenset(
     | {"export", "default"}
 )
 _STRING_TYPES = frozenset({"string", "String"})
+# Methods every JavaScript value has: a call of one on anything (`err.toString()`)
+# is most often the built-in, which the scan never sees, so a project method of
+# that name is not read in its place.
+_BUILT_IN_METHODS = frozenset({"toString", "toLocaleString", "valueOf", "toJSON"})
+# Tokens a type parameter list `<…>` may hold; anything else (`;`, `(`, `{`,
+# an operator) means the `<` was a comparison, and the scan stops there. Only
+# so many tokens are looked at, so a `<` never costs more than a few steps.
+_TYPE_PARAMETER_PUNCT = frozenset({"<", ">", ">>", ",", ".", "[", "]", "|", "&", "=", "?"})
+_TYPE_PARAMETERS_MAX = 64
+# What stands before `function` when it starts an expression, whose name is
+# seen only inside the function itself: `x = function name() {…}`.
+_EXPRESSION_BEFORE = frozenset({"=", "(", ",", ":", "?", "[", "!", "||", "&&", "??", "=>", "+"})
+_EXPRESSION_WORDS = frozenset({"return", "yield", "await", "new", "typeof", "void"})
 # What may follow an arrow function's expression body when that body is a
 # single string literal: the end of the statement, or of what holds it.
 _EXPRESSION_ENDS = (";", "}", ",", ")")
@@ -73,7 +86,12 @@ def functions(tokens: list[Token]) -> Iterator[Function]:
         if following is None:
             break
         if token.text == "function" and following.kind == IDENT:
-            yield _declared(tokens, following.text, position + 2, _async_before(tokens, position))
+            if not _in_expression(tokens, position):
+                declared = _declared(
+                    tokens, following.text, position + 2, _async_before(tokens, position)
+                )
+                if declared is not None:
+                    yield declared
         elif (
             token.text == "const"
             and following.kind == IDENT
@@ -88,7 +106,11 @@ def functions(tokens: list[Token]) -> Iterator[Function]:
             and _method_start(tokens, position)
             and _has_body(tokens, position + 1)
         ):
-            yield _declared(tokens, token.text, position + 1, _async_before(tokens, position))
+            declared = _declared(tokens, token.text, position + 1, _async_before(tokens, position))
+            if declared is not None and token.text in _BUILT_IN_METHODS:
+                declared = Function(token.text, -1)
+            if declared is not None:
+                yield declared
 
 
 def complete(tokens: list[Token], open_index: int) -> bool:
@@ -127,6 +149,42 @@ def _async_before(tokens: list[Token], position: int) -> bool:
     return position > 0 and tokens[position - 1].is_ident("async")
 
 
+def _in_expression(tokens: list[Token], position: int) -> bool:
+    """The ``function`` at ``position`` starts an expression, not a declaration."""
+    before = position - 1
+    if before >= 0 and tokens[before].is_ident("async"):
+        before -= 1
+    if before < 0:
+        return False
+    previous = tokens[before]
+    if previous.kind == IDENT:
+        return previous.text in _EXPRESSION_WORDS
+    return previous.is_punct(*_EXPRESSION_BEFORE)
+
+
+def _past_type_parameters(tokens: list[Token], position: int) -> int:
+    """The index past a ``<…>`` type parameter list at ``position``; -1 if it is none.
+
+    ``position`` holds no ``<``: it is returned unchanged.
+    """
+    if position >= len(tokens) or not tokens[position].is_punct("<"):
+        return position
+    depth = 0
+    for index in range(position, min(len(tokens), position + _TYPE_PARAMETERS_MAX)):
+        token = tokens[index]
+        if token.kind == IDENT or token.kind == STRING:
+            continue
+        if not token.is_punct(*_TYPE_PARAMETER_PUNCT):
+            return -1
+        if token.text == "<":
+            depth += 1
+        elif token.text in (">", ">>"):
+            depth -= len(token.text)
+            if depth <= 0:
+                return index + 1 if depth == 0 else -1
+    return -1
+
+
 def _method_start(tokens: list[Token], name: int) -> bool:
     """``tokens[name]`` names a method: no keyword, first in a class or object body."""
     if tokens[name].text in _NOT_METHODS:
@@ -146,11 +204,8 @@ def _has_body(tokens: list[Token], position: int) -> bool:
     in between is skipped: names, ``<…>``, ``|``, ``.``, ``[]``, ``?``,
     string literals, or one object type ``{ … }``.
     """
-    if position < len(tokens) and tokens[position].is_punct("<"):
-        while position < len(tokens) and not tokens[position].is_punct(">"):
-            position += 1
-        position += 1
-    if position >= len(tokens) or not tokens[position].is_punct("("):
+    position = _past_type_parameters(tokens, position)
+    if position < 0 or position >= len(tokens) or not tokens[position].is_punct("("):
         return False
     position = matching(tokens, position) + 1
     if position < len(tokens) and tokens[position].is_punct(":"):
@@ -165,15 +220,20 @@ def _has_body(tokens: list[Token], position: int) -> bool:
     return position < len(tokens) and tokens[position].is_punct("{")
 
 
-def _declared(tokens: list[Token], name: str, position: int, is_async: bool) -> Function:
-    """A ``name(…) [: type] { … }`` function whose parameters open at ``position``."""
-    if position < len(tokens) and tokens[position].is_punct("<"):
-        while position < len(tokens) and not tokens[position].is_punct(">"):
-            position += 1
-        position += 1
-    if is_async or position >= len(tokens) or not tokens[position].is_punct("("):
+def _declared(tokens: list[Token], name: str, position: int, is_async: bool) -> Function | None:
+    """A ``name(…) [: type] { … }`` function whose parameters open at ``position``.
+
+    None for a signature with no body: an overload, a ``declare function``
+    or an abstract method, which leave the call to the body that has one.
+    """
+    position = _past_type_parameters(tokens, position)
+    if position < 0 or position >= len(tokens) or not tokens[position].is_punct("("):
         return Function(name, -1)
     after = matching(tokens, position) + 1
+    if not _has_body(tokens, position):
+        return None
+    if is_async:
+        return Function(name, -1)
     annotated, after = _return_type(tokens, after)
     if annotated is None or after >= len(tokens) or not tokens[after].is_punct("{"):
         return Function(name, -1)
