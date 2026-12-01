@@ -19,9 +19,11 @@ the command decided.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
-from typing import TextIO
+from collections.abc import Iterable, Iterator
+from typing import Any, TextIO, cast
 
 
 def silence(stream: TextIO) -> None:
@@ -101,3 +103,81 @@ def finish_stdout() -> str | None:
     except ValueError:
         return None  # closed by the command itself: the interpreter skips it at exit too
     return None
+
+
+class StdoutWriteError(OSError):
+    """stdout could not be written, for a reason other than the reader leaving.
+
+    An ``OSError`` still, so code that already handles a failed write (``tripl
+    check``'s own output) keeps doing so; anywhere else it reaches ``main``,
+    which turns it into one line on stderr and exit 1.
+    """
+
+
+class _GuardedStdout:
+    """stdout as a command writes to it: a reader that left, or a full disk, never a traceback.
+
+    A command prints with plain ``print`` and ``json.dump``, and once its output
+    outgrows the buffer (or it flushes) a write can fail in the middle of the
+    run. A reader that closed the pipe (``| head -1``) ends the output, not the
+    run: the stream is silenced and the command carries on to its own exit
+    code, so the work it was asked to do still happens. Any other failure is a
+    ``StdoutWriteError``.
+
+    ``reader_left_ends_run`` is for ``tripl watch``, which runs until told to
+    stop: there the broken pipe is passed on, after silencing, as the signal
+    that nobody is reading any more.
+
+    Everything but writing and flushing goes to the wrapped stream.
+    """
+
+    def __init__(self, stream: TextIO, *, reader_left_ends_run: bool) -> None:
+        self._stream = stream
+        self._reader_left_ends_run = reader_left_ends_run
+
+    def write(self, text: str) -> int:
+        with self._guard():
+            return self._stream.write(text)
+        return len(text)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        with self._guard():
+            self._stream.writelines(lines)
+
+    def flush(self) -> None:
+        with self._guard():
+            self._stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    @contextlib.contextmanager
+    def _guard(self) -> Iterator[None]:
+        try:
+            yield
+        except BrokenPipeError:
+            silence(self._stream)
+            if self._reader_left_ends_run:
+                raise
+        except OSError as exc:
+            if isinstance(exc, StdoutWriteError):
+                raise
+            # Silenced so what is still buffered cannot fail again at exit.
+            silence(self._stream)
+            raise StdoutWriteError(exc.errno, exc.strerror) from exc
+
+
+@contextlib.contextmanager
+def guarded_stdout(*, reader_left_ends_run: bool = False) -> Iterator[None]:
+    """Run the block with ``sys.stdout`` guarded as ``_GuardedStdout`` describes."""
+    stream = sys.stdout
+    if stream is None:
+        yield  # `>&-`: print() writes nothing, so there is nothing to guard
+        return
+    guarded = cast(TextIO, _GuardedStdout(stream, reader_left_ends_run=reader_left_ends_run))
+    sys.stdout = guarded
+    try:
+        yield
+    finally:
+        if sys.stdout is guarded:
+            sys.stdout = stream

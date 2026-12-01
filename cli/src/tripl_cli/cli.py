@@ -11,7 +11,14 @@ from tripl_cli import __version__
 from tripl_cli.commands import Abandon, Handler, Offline, register_all
 from tripl_cli.config import ENV_API_KEY, ENV_BASE_URL, Config, resolve, unresolved
 from tripl_cli.errors import EXIT_FAILURE, EXIT_OK, EXIT_USAGE, TriplError
-from tripl_cli.streams import finish_stderr, finish_stdout, say
+from tripl_cli.streams import (
+    StdoutWriteError,
+    finish_stderr,
+    finish_stdout,
+    guarded_stdout,
+    say,
+    write_failure,
+)
 
 # 128 + SIGINT, the shell convention for "killed by Ctrl-C".
 EXIT_INTERRUPTED = 130
@@ -138,6 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     and turns a 0 into 1; a command that already failed keeps its own code. A
     reader that closed the pipe is not a failure.
 
+    The same holds when the write fails while the command runs, once its
+    output outgrows the buffer: a reader that left is silenced and the command
+    finishes with its own code, and any other failure stops it with that one
+    line and exit 1.
+
     The parser's own exits (``--help``, ``--version``, a usage error) still
     leave as ``SystemExit``, with the same rule applied on the way out.
 
@@ -184,7 +196,15 @@ def _dispatch(argv: Sequence[str] | None) -> int:
             # let it look successful.
             parser.print_help(sys.stderr)
             return EXIT_USAGE
-        return handler(args, _settings(args))
+        # A reader that leaves mid-output ends the output, not the run; see
+        # guarded_stdout. `tripl watch` runs until stopped, so for it the
+        # broken pipe is what ends the run.
+        with guarded_stdout(reader_left_ends_run=getattr(args, "reader_left_ends_run", False)):
+            return handler(args, _settings(args))
+    except StdoutWriteError as exc:
+        # A full disk in the middle of the output: what was asked for did not get out.
+        say(f"tripl: {write_failure(exc)}")
+        return EXIT_FAILURE
     except TriplError as exc:
         # Every expected failure is a message, never a traceback. A future
         # --debug that re-raises for the traceback goes here.
