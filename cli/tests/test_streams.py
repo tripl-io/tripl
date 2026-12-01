@@ -24,7 +24,7 @@ from tripl_cli import cli as cli_module
 from tripl_cli.cli import EXIT_INTERRUPTED, main
 from tripl_cli.config import Config
 from tripl_cli.errors import EXIT_CHECKS_FAILED, EXIT_FAILURE, EXIT_OK, TriplError
-from tripl_cli.streams import finish_stdout
+from tripl_cli.streams import finish_stdout, reader_gone
 
 from .conftest import FakeClock, FakeInstance, make_event
 
@@ -423,6 +423,86 @@ def test_a_process_on_a_full_disk_stops_with_one_line_and_exit_1(tmp_path: Path)
         done = _run_chatty(EXIT_OK, full.fileno(), tmp_path)
     assert done.returncode == EXIT_FAILURE
     assert done.stderr == FULL
+
+
+# --- a child process the command starts with its streams inherited ------------------------
+# `tripl install` and `tripl upgrade` hand docker compose the terminal. A child
+# handed a pipe whose reader already left dies on its first write, and its
+# failure would stop the deployment.
+_CHILD = (
+    "import sys\n"
+    f"for number in range({_LINES}):\n"
+    "    print('x' * 60)\n"
+    "    print('y' * 60, file=sys.stderr)\n"
+)
+
+_DEPLOYING_PROCESS = f"""
+import sys
+from tripl_cli import cli
+from tripl_cli.install.shell import Command, subprocess_runner
+
+def handler(args, settings):
+    print("+ the command about to run")
+    result = subprocess_runner(Command((sys.executable, "-c", {_CHILD!r})), False)
+    return 0 if result.ok else 3
+
+def register_all(subparsers, parent):
+    subparsers.add_parser("dummy", parents=[parent]).set_defaults(handler=handler)
+
+cli.register_all = register_all
+sys.exit(cli.main(["dummy"]))
+"""
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("stderr_too", [False, True], ids=["stdout", "stdout-and-stderr"])
+def test_a_child_started_after_the_reader_left_still_succeeds(
+    stderr_too: bool, tmp_path: Path
+) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _DEPLOYING_PROCESS],
+            stdout=writer,
+            stderr=writer if stderr_too else subprocess.DEVNULL,
+            cwd=tmp_path,
+            check=False,
+        )
+    finally:
+        os.close(writer)
+    assert done.returncode == EXIT_OK
+
+
+def test_a_child_whose_reader_is_still_there_writes_to_it_after_the_echoed_line(
+    tmp_path: Path,
+) -> None:
+    """The negative case: a live reader still gets the child's output, in order."""
+    done = subprocess.run(
+        [sys.executable, "-c", _DEPLOYING_PROCESS],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+    assert done.returncode == EXIT_OK
+    lines = done.stdout.splitlines()
+    assert lines[0] == "+ the command about to run"
+    assert lines[1:] == ["x" * 60] * _LINES
+    assert done.stderr.count("y" * 60) == _LINES
+
+
+@needs_posix_pipe
+def test_reader_gone_is_true_only_for_a_pipe_whose_reader_closed(tmp_path: Path) -> None:
+    reader, writer = os.pipe()
+    try:
+        assert not reader_gone(writer)
+        os.close(reader)
+        assert reader_gone(writer)
+    finally:
+        os.close(writer)
+    with open(tmp_path / "log", "w") as log:
+        assert not reader_gone(log.fileno())
 
 
 # --- real commands, reading a catalog far bigger than the stdout buffer -----------------

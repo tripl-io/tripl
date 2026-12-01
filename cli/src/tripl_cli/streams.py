@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import select
 import sys
 from collections.abc import Iterable, Iterator
 from typing import Any, TextIO, cast
@@ -37,6 +38,25 @@ def silence(stream: TextIO) -> None:
         os.dup2(devnull, descriptor)
     finally:
         os.close(devnull)
+
+
+def reader_gone(descriptor: int) -> bool:
+    """True when ``descriptor`` is a pipe whose reader has already closed it.
+
+    A child process that inherits such a descriptor dies of SIGPIPE on its
+    first write, so whoever starts one hands it the null device instead. False
+    for anything that is not a widowed pipe, and wherever ``poll`` is missing.
+    """
+    poll = getattr(select, "poll", None)
+    if poll is None:
+        return False
+    poller = poll()
+    try:
+        poller.register(descriptor, select.POLLOUT)
+        ready = poller.poll(0)
+    except (OSError, ValueError):
+        return False
+    return any(events & select.POLLERR for _, events in ready)
 
 
 def write_failure(exc: OSError) -> str:

@@ -3459,6 +3459,12 @@ output **cannot** appear in the `--json` document, which carries the `argv`, the
 `cwd`, the env overlay and the `returncode` of each command instead. If you need
 the text, it is in your terminal or in the `docker compose logs` the failure
 message points you at.
+
+When your stdout or stderr is a pipe whose reader has already gone (`tripl
+install | head -1`), compose gets the null device for that stream instead, so
+it does not die on its first write and stop the deployment. A reader that goes
+away while compose is running is not covered: compose then fails on its next
+write, and the run stops as for any other failed command.
 :::
 
 ### Waiting for `/health`

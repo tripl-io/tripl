@@ -28,12 +28,16 @@ The cost of that second rule is that compose's output cannot appear in the
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from tripl_cli.streams import finish_stderr, reader_gone
 
 
 @dataclass(frozen=True)
@@ -111,14 +115,20 @@ def describe(command: Command) -> str:
 def subprocess_runner(command: Command, capture: bool) -> CommandResult:
     """The real runner. The only ``subprocess`` call in the package."""
     environment = {**os.environ, **command.env} if command.env else None
+    if capture:
+        stdout: int | None = subprocess.PIPE
+        stderr: int | None = subprocess.PIPE
+    else:
+        stdout, stderr = _inherited_streams()
     try:
         completed = subprocess.run(  # noqa: S603 - argv is a fixed tuple, never a shell string
             list(command.argv),
             cwd=str(command.cwd) if command.cwd is not None else None,
             env=environment,
-            # capture_output would be `stdout=PIPE, stderr=PIPE`; None INHERITS the
-            # parent's streams, which is what keeps compose's progress live.
-            capture_output=capture,
+            # PIPE captures; None INHERITS the parent's streams, which is what
+            # keeps compose's progress live.
+            stdout=stdout,
+            stderr=stderr,
             # With an encoding the bytes are decoded below instead, so text
             # mode's newline translation never turns a CRLF line into LF.
             text=command.encoding is None,
@@ -133,6 +143,31 @@ def subprocess_runner(command: Command, capture: bool) -> CommandResult:
         returncode=completed.returncode,
         stdout=_decoded(completed.stdout, command.encoding) if capture else "",
         stderr=_decoded(completed.stderr, command.encoding) if capture else "",
+    )
+
+
+def _inherited_streams() -> tuple[int | None, int | None]:
+    """What an inherited child writes to: the parent's streams, unless nobody reads them.
+
+    What the parent printed goes out first, so the echoed command line comes
+    before the child's own output in a log file. A reader that has already
+    left (``tripl install | head -1``) gets the child the null device instead
+    of a widowed pipe: on its first write the child would die of SIGPIPE, and
+    a failed ``docker compose up`` stops the deployment. A reader that leaves
+    while the child runs is not covered: catching that would mean passing the
+    child's output through this process, at the cost of compose's live
+    progress on a terminal.
+    """
+    if sys.stdout is not None:
+        # Inside a command run this is the guarded stdout: a reader that left
+        # silences descriptor 1 here, a full disk raises as it would on the
+        # command's next print. ValueError: closed by the command itself.
+        with contextlib.suppress(ValueError):
+            sys.stdout.flush()
+    finish_stderr()
+    return (
+        subprocess.DEVNULL if reader_gone(1) else None,
+        subprocess.DEVNULL if reader_gone(2) else None,
     )
 
 
