@@ -150,7 +150,7 @@ _MANY = "\n".join(f'    {number} -> "e{number}"' for number in range(51))
         # More values than a call is checked for.
         ("kotlin", f"track(when (x) {{\n{_MANY}\n}})"),
         ("swift", 'track(if flag { "x" })'),
-        ("swift", 'track(switch x { case .a: "a" default: "b" })'),
+        ("swift", 'track(switch x { case .a: "a" default: name })'),
         ("ts", 'track(flag ? "x" : name)'),
         ("java", 'track(flag ? "x" : "y" + id);'),
         ("objc", '[tracker track:flag ?: @"z"];'),

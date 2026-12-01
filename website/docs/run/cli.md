@@ -2743,14 +2743,20 @@ CircleCI and TeamCity, are in
 [Check tracking code in CI](../how-to/check-tracking-in-ci.md).
 
 **After an upgrade.** A newer `tripl` may read calls an older one left
-dynamic (a format, constants joined with `+`, an `if` or `when` over
-constants, a local set to a constant, a `Bundle().apply { … }` argument), and
-so report findings on code nobody changed. The gate scans both sides of a
+dynamic (a format, constants joined with `+`, an `if`, `when`, `switch`,
+`?:` or `??` over constants, a conditional joined with `+` or passed to a
+format, a local set to a constant, a `Bundle().apply { … }` argument, a
+TypeScript method, arrow function or function with no return type), and
+so report findings on code nobody changed. It may also leave dynamic a call
+an older one read, when a newly found function of the same name returns
+something else (a TypeScript method named like a `function`), and so stop
+reporting its findings. The gate scans both sides of a
 change with the same version, so it fails only on what the change adds. A
 committed baseline written by the older version does not hold the new
-findings, and its entries for those calls are reported as not seen: write it
-again, or prune it. See the guide's
-[Formats and concatenations](../integrate/tripl-check.md#formats).
+findings, and its entries for calls read differently now are reported as not
+seen: write it again, or prune it. See the guide's
+[Formats and concatenations](../integrate/tripl-check.md#formats) and
+[Enum sources](../integrate/tripl-check.md#enum-sources).
 
 **Cost:** one request per 5,000 calls or payloads, plus one to resolve
 `--branch` or `--branch-if-exists` when you pass it. Under a gate with a plan
@@ -5008,10 +5014,10 @@ target, not a value:
 | `variable` | A variable the scan does not follow (a property, a lambda parameter, a captured variable), not a constant. |
 | `unknown_constant` | A constant or enum case the scan could not resolve: its file is not under `sources` or `enums`, or the case has no string raw value. A name that starts with an upper-case letter, or with `k` and one (`kFIREventSelectContent`), reads as a constant. A bare one that names a parameter of the function the call sits in is `parameter` instead, and a path through such a parameter (`kEvent.name`) is `parameter_property`; a Swift shorthand such as `.home` never is. A local of that name set to a constant is read; any other local of that name does not make it `local`, because the local may be in a block that closed before the call. |
 | `ambiguous_constant` | Such a constant that resolves in several objects to different values (`.home` in two enums, `HOME` at file scope in two files), which the field the value goes to does not tell apart. Plain `tripl check` sends it as dynamic, with no finding of its own. |
-| `format` | A printf-style format the scan does not fill in: a template it cannot read, a conversion other than a plain `%s`, `%d` or `%@` (a flag, a width or a precision included), arguments the conversions do not use up exactly, an argument that is several values, a dictionary or `null`, a spread, or a format inside another format. The guide's [Formats and concatenations](../integrate/tripl-check.md#formats) lists the formats it fills in. `expression` is `format of <template>` when the template was read. A call binds tighter than an operator, so `prefix + y.format(z)` is a `concatenation`, not a format, and a comparison, a range or a word operator makes an `expression` (`a < y.format(z)`, `a..y.format(z)`, `a to y.format(z)`). A word operator is any name between two operands in Kotlin, where it is an infix call, and `instanceof`, TypeScript's `in` or Swift's `is` elsewhere. `[NSString stringWithFormat:…]` is one in Objective-C only: in Swift and TypeScript `[…]` is an array or dictionary literal. |
-| `function` | A call of a function the scan does not read. It reads one whose every `return` is a string literal, declared like `fun f(): String` or `fun f() = "…"` (Kotlin), `func f() -> String` (Swift), `String f()` (Java) or `function f(): string` (TypeScript), in a file under `sources` or `enums`. The guide's [Enum sources](../integrate/tripl-check.md#enum-sources) lists those it does not read, such as a TypeScript method or arrow function. |
-| `conditional` | A choice between values the scan does not read: an `if`, `when` or ternary with a branch that is not a constant, a `switch`, or a `?:` or `??` fallback. The guide's [Conditionals and locals](../integrate/tripl-check.md#conditionals) lists the ones it reads. |
-| `concatenation` | A concatenation the scan does not join: one with no string literal among its parts and a part that is not a constant (`Events.PREFIX + id`, or a number), or one with a part that is several values or a dictionary. |
+| `format` | A printf-style format the scan does not fill in: a template it cannot read, a conversion other than a plain `%s`, `%d` or `%@` (a flag, a width or a precision included), arguments the conversions do not use up exactly, an argument that is a dictionary or `null`, more than 50 combinations of arguments that are several values, a spread, or a format inside another format. The guide's [Formats and concatenations](../integrate/tripl-check.md#formats) lists the formats it fills in. `expression` is `format of <template>` when the template was read. A call binds tighter than an operator, so `prefix + y.format(z)` is a `concatenation`, not a format, and a comparison, a range or a word operator makes an `expression` (`a < y.format(z)`, `a..y.format(z)`, `a to y.format(z)`). A word operator is any name between two operands in Kotlin, where it is an infix call, and `instanceof`, TypeScript's `in` or Swift's `is` elsewhere. `[NSString stringWithFormat:…]` is one in Objective-C only: in Swift and TypeScript `[…]` is an array or dictionary literal. |
+| `function` | A call of a function the scan does not read. It reads one whose every `return` is a string literal, declared like `fun f(): String` or `fun f() = "…"` (Kotlin), `func f() -> String` (Swift), `String f()` (Java), or `function f()`, a method or a `const f = () => "…"` (TypeScript and JavaScript, with no return type or `: string`), in a file under `sources` or `enums`. The guide's [Enum sources](../integrate/tripl-check.md#enum-sources) lists those it does not read, such as an `async` function, one held by a `let`, or two functions of one name with different results. |
+| `conditional` | A choice between values the scan does not read: an `if`, `when`, ternary, Java or Swift `switch`, or `?:` or `??` fallback with a branch that is not a constant, or another `switch` (Java's colon form, a TypeScript or Objective-C one). The guide's [Conditionals and locals](../integrate/tripl-check.md#conditionals) lists the ones it reads. |
+| `concatenation` | A concatenation the scan does not join: one with no string literal among its parts and a part that is not a constant (`Events.PREFIX + id`, or a number), or one with a part that is a dictionary, or more than 50 combinations of parts that are several values. |
 | `expression` | Any other expression: a chained call, an operator, a subscript, a lambda, or a map literal the scan could not read. |
 | `parameter` | A parameter of the function the call sits in: the value comes from its callers. |
 | `parameter_property` | A property of such a parameter: the value is set where that object is built. |

@@ -1823,15 +1823,17 @@ def test_list_names_the_function_declarations_the_scan_reads(
             function typedName(): string { return "typed_name"; }
             function untypedName() { return "untyped_name"; }
             const arrowName = (): string => "arrow_name";
+            let letName = () => "let_name";
             analytics.track(typedName());
             analytics.track(untypedName());
             analytics.track(arrowName());
+            analytics.track(letName());
         """,
     }
     root = _checkout(tmp_path / "repo", files, monkeypatch)
     assert main(["check", "--list"]) == 0
-    # Each declaration the reason names is read, and a TypeScript function
-    # with no return type, or an arrow, is not.
+    # Each declaration the reason names is read, a TypeScript function with
+    # no return type and a `const` arrow too; an arrow held by a `let` is not.
     assert capsys.readouterr().out == (
         f"tripl check --list - {root / '.tripl' / 'check.yml'}, root {root} (nothing is sent)\n"
         "\n"
@@ -1839,19 +1841,19 @@ def test_list_names_the_function_declarations_the_scan_reads(
         "app/Names.kt:5:5  event  analytics.track  name=body_name\n"
         "ios/Names.swift:2:15  event  analytics.track  name=swift_name\n"
         "src/Names.java:3:19  event  analytics.track  name=java_name\n"
-        "web/names.ts:4:1  event  analytics.track  name=typed_name\n"
-        "web/names.ts:5:1  event  analytics.track  name=?\n"
-        "    name: function untypedName()\n"
-        "web/names.ts:6:1  event  analytics.track  name=?\n"
-        "    name: function arrowName()\n"
+        "web/names.ts:5:1  event  analytics.track  name=typed_name\n"
+        "web/names.ts:6:1  event  analytics.track  name=untyped_name\n"
+        "web/names.ts:7:1  event  analytics.track  name=arrow_name\n"
+        "web/names.ts:8:1  event  analytics.track  name=?\n"
+        "    name: function letName()\n"
         "\n"
-        "7 call sites in 4 files: 5 fully read; 2 not sent (no name or field read); "
+        "8 call sites in 4 files: 7 fully read; 1 not sent (no name or field read); "
         "0 sent with a value not read.\n"
-        "Values not read: name 2.\n"
-        "Read per event type: event: name 7.\n"
+        "Values not read: name 1.\n"
+        "Read per event type: event: name 8.\n"
         "\n"
         "Why (call sites, per target):\n"
-        "  name  function  2  a function call; the scan reads one whose every return is a "
+        "  name  function  1  a function call; the scan reads one whose every return is a "
         'string literal, declared like fun f(): String, fun f() = "...", func f() -> String, '
         "String f() or function f(): string, in a file under sources: or enums:\n"
         "\n"
