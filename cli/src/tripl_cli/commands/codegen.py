@@ -204,7 +204,11 @@ def run(args: argparse.Namespace, config: Config) -> int:
     if args.model is not None:
         # Only the flags are refused: the check config and the environment
         # name a branch for every run, and a saved export needs none.
-        named = (("--branch", args.branch), ("--branch-if-exists", args.branch_if_exists))
+        named = (
+            ("--branch", args.branch),
+            ("--branch-if-exists", args.branch_if_exists),
+            ("--plan-branch-pattern", args.plan_branch_pattern),
+        )
         for flag, given in named:
             if given is not None:
                 raise TriplConfigError(
@@ -217,6 +221,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
             args,
             config_branch=check_config.branch,
             config_branch_if_exists=check_config.branch_if_exists,
+            config_pattern=check_config.plan_branch_pattern,
         )
         if asked is not None and asked.replaced is not None:
             print(asked.replaced, file=sys.stderr)

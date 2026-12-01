@@ -588,6 +588,11 @@ def _list_refusal(args: argparse.Namespace) -> str | None:
             "--branch-if-exists names the plan branch to check against, and --list sends "
             "nothing; drop --branch-if-exists."
         )
+    if args.plan_branch_pattern is not None:
+        return (
+            "--plan-branch-pattern finds the plan branch to check against, and --list sends "
+            "nothing; drop --plan-branch-pattern."
+        )
     if args.strict:
         return (
             "--strict changes what fails a check, and --list checks nothing (it already "
@@ -868,6 +873,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
     )
     config_branch = None if check_config is None else check_config.branch
     config_branch_if_exists = None if check_config is None else check_config.branch_if_exists
+    config_pattern = None if check_config is None else check_config.plan_branch_pattern
     # The pin is weighed against the flags and the check config alone, so a
     # config that names both a branch and a revision is refused whatever the
     # environment holds.
@@ -875,11 +881,15 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         args,
         config_branch=config_branch,
         config_branch_if_exists=config_branch_if_exists,
+        config_pattern=config_pattern,
         environment=False,
     )
     pin = _pinned_revision(args, check_config, configured)
     asked = branch_request(
-        args, config_branch=config_branch, config_branch_if_exists=config_branch_if_exists
+        args,
+        config_branch=config_branch,
+        config_branch_if_exists=config_branch_if_exists,
+        config_pattern=config_pattern,
     )
     if args.upload and asked is not None and asked.source == ENV_PLAN_BRANCH:
         # As beside a pin: a variable exported for the whole pipeline must not
@@ -1010,6 +1020,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         branch_name=branch.name,
         branch_requested=branch.requested,
         branch_status=branch.status,
+        branch_pattern=branch.pattern,
         config_path=(
             str(check_config.path) if check_config is not None and check_config.path else None
         ),

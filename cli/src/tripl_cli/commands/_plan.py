@@ -21,10 +21,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -44,8 +45,15 @@ from tripl_cli.model import (
     page_items,
     text_of,
 )
+from tripl_cli.plan_branch_pattern import (
+    ENV_PLAN_BRANCH_PATTERN,
+    FLAG_PLAN_BRANCH_PATTERN,
+    PatternMatch,
+    apply_pattern,
+    compile_pattern,
+)
 from tripl_cli.render import plan_branch_note, render_header
-from tripl_cli.report import plan_read_document
+from tripl_cli.report import plan_branch_document, plan_read_document
 
 
 @dataclass(frozen=True)
@@ -64,6 +72,8 @@ class Branch:
     # ``id`` None with ``requested`` set means the read fell back to main.
     requested: str | None = None
     status: str | None = None
+    # Set when ``plan_branch_pattern`` made ``requested`` out of a longer name.
+    pattern: PatternMatch | None = None
 
     @property
     def note(self) -> str | None:
@@ -75,7 +85,11 @@ class Branch:
         if self.requested is None:
             return None
         return plan_branch_note(
-            self.requested, self.status, used_main=self.id is None, fallback_flag=fallback_flag
+            self.requested,
+            self.status,
+            used_main=self.id is None,
+            fallback_flag=fallback_flag,
+            pattern=self.pattern,
         )
 
     @property
@@ -83,11 +97,9 @@ class Branch:
         """``plan_branch`` in a JSON document: what was asked for and what was read."""
         if self.requested is None:
             return None
-        return {
-            "requested": self.requested,
-            "status": self.status,
-            "used": "main" if self.id is None else "branch",
-        }
+        return plan_branch_document(
+            self.requested, self.status, used_main=self.id is None, pattern=self.pattern
+        )
 
 
 # The live plan, spelled the way the API spells it: by naming no branch at all.
@@ -145,6 +157,9 @@ class BranchRequest:
     # Set when the environment variable took the place of another branch named
     # in the check config: the line that says so, for stderr.
     replaced: str | None = None
+    # Set when a plan branch pattern was applied to the name asked for:
+    # ``selector`` is then what it found (the name itself when it found nothing).
+    pattern: PatternMatch | None = None
 
 
 def add_branch_if_exists(parser: argparse.ArgumentParser) -> None:
@@ -163,6 +178,16 @@ def add_branch_if_exists(parser: argparse.ArgumentParser) -> None:
             "plan; name or id, matched exactly (for CI: pass the git branch name)"
         ),
     )
+    parser.add_argument(
+        FLAG_PLAN_BRANCH_PATTERN,
+        dest="plan_branch_pattern",
+        metavar="REGEX",
+        help=(
+            "look up the plan branch this regex finds in the --branch-if-exists name "
+            "(group 1 if it has one), e.g. '[A-Z]+-[0-9]+' for feature/ABC-123_slug; "
+            "no match reads the main plan"
+        ),
+    )
 
 
 def branch_request(
@@ -170,6 +195,7 @@ def branch_request(
     *,
     config_branch: str | None = None,
     config_branch_if_exists: str | None = None,
+    config_pattern: re.Pattern[str] | None = None,
     environment: bool = True,
 ) -> BranchRequest | None:
     """Which plan branch this run asks for, or None for main.
@@ -181,7 +207,52 @@ def branch_request(
 
     An empty ``--branch-if-exists`` or variable names no branch: it is what a
     pipeline passes when the variable it reads the git branch from is not set.
+
+    A plan branch pattern (``--plan-branch-pattern``, then
+    ``TRIPL_PLAN_BRANCH_PATTERN``, then ``plan_branch_pattern`` in the check
+    config) applies to a ``--branch-if-exists`` request wherever it came from,
+    never to ``--branch`` or ``branch``.
     """
+    request = _branch_request(
+        args,
+        config_branch=config_branch,
+        config_branch_if_exists=config_branch_if_exists,
+        environment=environment,
+    )
+    pattern = _pattern(args, config_pattern, environment=environment)
+    if request is None or pattern is None or not request.fallback:
+        return request
+    found = apply_pattern(pattern, request.selector)
+    return replace(request, selector=found.match or request.selector, pattern=found)
+
+
+def _pattern(
+    args: argparse.Namespace, configured: re.Pattern[str] | None, *, environment: bool
+) -> re.Pattern[str] | None:
+    """The plan branch pattern in force: the flag, the variable, the check config.
+
+    An empty flag or variable sets none, as an empty ``TRIPL_PLAN_BRANCH`` names
+    no branch. An invalid one is a configuration error even when no branch is
+    asked for, so a typo shows up on the first run rather than on the first
+    merge request.
+    """
+    flag: str | None = getattr(args, "plan_branch_pattern", None)
+    if flag is not None and flag.strip():
+        return compile_pattern(flag.strip(), FLAG_PLAN_BRANCH_PATTERN)
+    exported = os.environ.get(ENV_PLAN_BRANCH_PATTERN, "").strip() if environment else ""
+    if exported:
+        return compile_pattern(exported, ENV_PLAN_BRANCH_PATTERN)
+    return configured
+
+
+def _branch_request(
+    args: argparse.Namespace,
+    *,
+    config_branch: str | None,
+    config_branch_if_exists: str | None,
+    environment: bool,
+) -> BranchRequest | None:
+    """``branch_request`` before a plan branch pattern is applied."""
     flag: str | None = getattr(args, "branch", None)
     flag_if_exists: str | None = getattr(args, "branch_if_exists", None)
     if flag is not None and flag_if_exists is not None:
@@ -189,6 +260,12 @@ def branch_request(
             f"{FLAG_BRANCH} and {FLAG_BRANCH_IF_EXISTS} both name the plan branch; pick one "
             f"({FLAG_BRANCH} fails when the branch does not exist, {FLAG_BRANCH_IF_EXISTS} "
             "reads main then)."
+        )
+    pattern_flag: str | None = getattr(args, "plan_branch_pattern", None)
+    if flag is not None and pattern_flag is not None and pattern_flag.strip():
+        raise TriplConfigError(
+            f"{FLAG_PLAN_BRANCH_PATTERN} applies to the {FLAG_BRANCH_IF_EXISTS} name, and "
+            f"{FLAG_BRANCH} is matched exactly; drop one."
         )
     if flag is not None:
         return BranchRequest(flag, fallback=False, source=FLAG_BRANCH)
@@ -218,7 +295,12 @@ def branch_request(
 
 
 async def resolve_branch(
-    reader: Reader, slug: str, selector: str | None, *, fallback: bool = False
+    reader: Reader,
+    slug: str,
+    selector: str | None,
+    *,
+    fallback: bool = False,
+    pattern: PatternMatch | None = None,
 ) -> Branch:
     """``--branch`` -> the id the API wants, or main. One extra request, only when asked.
 
@@ -233,13 +315,25 @@ async def resolve_branch(
     or one that is merged or closed, resolves to main, with what was asked for
     kept on the result. A selector that matches the main branch itself is main,
     with nothing to report. Two matches are still a refusal.
+
+    With ``pattern`` (the selector is what a plan branch pattern found), a
+    pattern that found nothing is main without a request, and a selector no
+    branch has exactly is looked up case-insensitively when exactly one branch
+    matches that way. The pattern then rides on the result, main included, so
+    the run says what it made of the name.
     """
     if selector is None:
         return MAIN
+    if pattern is not None and pattern.match is None:
+        return Branch(requested=selector, pattern=pattern)
     listing = page_items(as_dict(await reader.send(branches_api.list_branches(slug))))
     named = names_by_id(listing)
+    if pattern is not None and selector not in named and selector not in named.values():
+        folded = [name for name in named.values() if name.casefold() == selector.casefold()]
+        if len(folded) == 1:
+            selector = folded[0]
     if fallback and selector not in named and selector not in named.values():
-        return Branch(requested=selector)
+        return Branch(requested=selector, pattern=pattern)
     branch_id, name = resolve_one(named, selector, what="branch")
     row = next(item for item in listing if text_of(item, "id") == branch_id)
     # Main-ness first: the main branch is stored with status "merged", which
@@ -248,15 +342,17 @@ async def resolve_branch(
         return MAIN if fallback else Branch(id=branch_id, name=name)
     status = text_of(row, "status") or None
     if fallback and status in ENDED_STATUSES:
-        return Branch(requested=name, status=status)
-    return Branch(id=branch_id, name=name, requested=name, status=status)
+        return Branch(requested=name, status=status, pattern=pattern)
+    return Branch(id=branch_id, name=name, requested=name, status=status, pattern=pattern)
 
 
 async def resolve_request(reader: Reader, slug: str, request: BranchRequest | None) -> Branch:
     """``resolve_branch`` for a request from ``branch_request``."""
     if request is None:
         return MAIN
-    return await resolve_branch(reader, slug, request.selector, fallback=request.fallback)
+    return await resolve_branch(
+        reader, slug, request.selector, fallback=request.fallback, pattern=request.pattern
+    )
 
 
 @dataclass(frozen=True)
