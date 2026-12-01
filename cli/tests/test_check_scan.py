@@ -4407,6 +4407,8 @@ def test_a_pattern_spec_matches_a_swift_type_s_init_called_by_name(tmp_path: Pat
             '    tracker.track(ScreenView(name: "home"))\n'
             '    tracker.track(ScreenView.init(name: "settings"))\n'
             '    tracker.track(SPScreenView.self.init(name: "about"))\n'
+            '    let typed: ScreenView = .init(name: "typed")\n'
+            '    tracker.track(.init(name: "untyped"))\n'
             "}\n",
             # Only Swift calls an initializer `init`.
             "app/S.kt": 'fun f() {\n    tracker.track(ScreenView.init(name = "kotlin"))\n}\n',
@@ -4425,6 +4427,7 @@ def test_a_pattern_spec_matches_a_swift_type_s_init_called_by_name(tmp_path: Pat
         ("App/S.swift", "home"),
         ("App/S.swift", "settings"),
         ("App/S.swift", "about"),
+        ("App/S.swift", "typed"),
     ]
 
 
