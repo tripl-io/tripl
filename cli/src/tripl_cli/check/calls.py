@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tripl_cli.check.implicit_init import implied_init_type
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
 
 # Reserved words that read as `name(` but open a statement or an expression:
@@ -114,6 +115,9 @@ class Call:
     For a message ``selector`` is set and ``callee`` is the receiver; for a
     function call ``selector`` is None. ``end`` is where the call's own
     argument list ends; each link of its ``chain`` says where its own does.
+    ``implied_type`` is the type a Swift implicit ``.init(…)`` builds when the
+    declaration it initialises names it (``let v: ScreenView = .init(…)``),
+    else None; ``callee`` stays ``init``, as written.
     """
 
     callee: str
@@ -122,6 +126,7 @@ class Call:
     end: int
     selector: str | None = None
     chain: tuple[ChainCall, ...] = ()
+    implied_type: str | None = None
 
 
 def matching(tokens: list[Token], open_index: int) -> int:
@@ -355,7 +360,10 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
         args = _args(tokens, index + 1, close, language)
         chain, _ = _chain(tokens, close + 1, language)
         end = tokens[min(close, len(tokens) - 1)].end
-        calls.append(Call(callee, args, tokens[first].offset, end, chain=chain))
+        implied = implied_init_type(tokens, index) if language == "swift" else None
+        calls.append(
+            Call(callee, args, tokens[first].offset, end, chain=chain, implied_type=implied)
+        )
     if language == "objc":
         calls.extend(_messages(tokens))
     calls.sort(key=lambda call: call.offset)

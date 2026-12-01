@@ -4115,12 +4115,13 @@ def test_a_swift_type_s_init_called_by_name_is_a_call_of_the_type(tmp_path: Path
         """,
     )
     [forwarder] = inventory(config).forwarders
-    # `ScreenView(…)`, `ScreenView.init(…)` and `UI.ScreenView.init(…)` are
-    # its callers. The implicit `.init(…)` names no type, a call's result or a
-    # variable is no type name, and `self.init`, `Self.init` are its own.
+    # `ScreenView(…)`, `ScreenView.init(…)`, `UI.ScreenView.init(…)` and the
+    # implicit `.init(…)` of a constant declared a `ScreenView` are its
+    # callers. A call's result or a variable is no type name, and
+    # `self.init`, `Self.init` are its own.
     assert forwarder.function == "ScreenView"
     callers = forwarder.callers
-    assert (callers.same_file, callers.other_files, callers.other_files_same_language) == (0, 3, 3)
+    assert (callers.same_file, callers.other_files, callers.other_files_same_language) == (0, 4, 4)
     assert callers.first_unmatched == Location("App/Home.swift", 3, 13)
 
 
@@ -4137,17 +4138,18 @@ def test_a_spec_for_a_swift_type_matches_its_init_called_by_name(tmp_path: Path)
               - {function: "ScreenView", args: {screen: name}}
         """,
     )
-    # The scan reads all three spellings of the call, and only those.
+    # The scan reads all four spellings of the call, and only those.
     assert [(item.origin.path, item.name) for item in scan(config).items] == [
         ("App/Home.swift", "home"),
         ("App/Home.swift", "settings"),
         ("App/Home.swift", "profile"),
+        ("App/Home.swift", "about"),
         ("App/ScreenView.swift", None),
     ]
     # So the forwarder's callers are all matched.
     [forwarder] = inventory(config).forwarders
     callers = forwarder.callers
-    assert (callers.other_files, callers.other_files_matched) == (3, 3)
+    assert (callers.other_files, callers.other_files_matched) == (4, 4)
     assert callers.first_unmatched is None
 
 
@@ -4171,6 +4173,127 @@ def test_a_spec_for_a_swift_type_s_init_matches_nothing_in_another_language(
     )
     # Only Swift calls an initializer `init`.
     assert [item.origin.path for item in scan(config).items] == ["App/Main.swift"]
+
+
+IMPLICIT_INIT_SOURCES = {
+    "App/Screens.swift": """
+        final class Screens {
+            let declared: ScreenView = .init(screen: "declared")
+            var optional: ScreenView? = .init(screen: "optional")
+            var computed: ScreenView { .init(screen: "computed") }
+            let qualified: UI.ScreenView = .init(screen: "qualified")
+            func show(view: ScreenView = .init(screen: "default")) {
+                let a = 1, listed: ScreenView = .init(screen: "listed")
+            }
+            func make() -> ScreenView { .init(screen: "returned") }
+            func labelled(at place: ScreenView = .init(screen: "labelled")) {}
+        }
+    """,
+    "App/Other.swift": """
+        final class Other {
+            var view: ScreenView
+            func show(kind: Kind) {
+                let untyped = .init(screen: "untyped")
+                view = .init(screen: "assigned")
+                tracker.track(.init(screen: "argument"))
+                let page: PageView = .init(screen: "page")
+                let lower: screenView = .init(screen: "lower")
+                let boxed: Box<ScreenView> = .init(screen: "boxed")
+                switch kind {
+                case .a: view = .init(screen: "case")
+                default: break
+                }
+            }
+            func made() -> ScreenView {
+                return .init(screen: "return")
+            }
+            static func create() -> Self { .init(screen: "self") }
+        }
+    """,
+    "App/ScreenView.swift": """
+        struct ScreenView {
+            init(screen: String) {
+                analytics.track(screen)
+            }
+        }
+    """,
+}
+
+
+def test_a_spec_for_a_swift_type_matches_an_implicit_init_its_declaration_names(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, IMPLICIT_INIT_SOURCES)
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          event:
+            calls:
+              - {function: "analytics.track", name_arg: 0}
+              - {function: "ScreenView", args: {screen: name}}
+        """,
+    )
+    # A constant, an optional or computed property, a parameter's default and
+    # a function's body name the type the `.init(…)` builds. With no type
+    # written next to it (untyped, assigned, an argument, `return`), another
+    # type, a lowercase name, a generic or `Self`, it stays unmatched.
+    assert [(item.origin.path, item.name) for item in scan(config).items] == [
+        ("App/ScreenView.swift", None),
+        ("App/Screens.swift", "declared"),
+        ("App/Screens.swift", "optional"),
+        ("App/Screens.swift", "computed"),
+        ("App/Screens.swift", "qualified"),
+        ("App/Screens.swift", "default"),
+        ("App/Screens.swift", "listed"),
+        ("App/Screens.swift", "returned"),
+        ("App/Screens.swift", "labelled"),
+    ]
+
+
+def test_an_implicit_init_its_declaration_names_is_a_caller_of_the_type(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, IMPLICIT_INIT_SOURCES)
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          event: {calls: [{function: "analytics.track", name_arg: 0}]}
+        """,
+    )
+    [forwarder] = inventory(config).forwarders
+    assert forwarder.function == "ScreenView"
+    callers = forwarder.callers
+    # The eight in Screens.swift; none of the ones in Other.swift.
+    assert (callers.other_files, callers.other_files_same_language) == (8, 8)
+    assert callers.first_unmatched == Location("App/Screens.swift", 2, 33)
+
+
+def test_an_implicit_init_of_another_type_is_no_caller_of_the_spec_type(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "App/Main.swift": "func main() {\n"
+            '    let page: PageView = .init(screen: "page")\n'
+            '    let screen: ScreenView = .init(screen: "screen")\n'
+            "}\n",
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          event: {calls: [{function: "PageView", args: {screen: name}}]}
+        """,
+    )
+    # Only the `.init` its declaration types a `PageView` is read.
+    assert [item.name for item in scan(config).items] == ["page"]
 
 
 def test_callers_elsewhere_are_also_counted_in_the_forwarder_s_own_language(

@@ -291,8 +291,9 @@ class CallSpec:
             return False
         callee = _plain_callee(call.callee)
         # `ScreenView.init(screen:)` is the call `ScreenView(screen:)` spelled out,
-        # so a spec that matches `ScreenView` matches it too.
-        built = initialized_type(callee, language)
+        # so a spec that matches `ScreenView` matches it too, and so does
+        # `let v: ScreenView = .init(screen:)` (`Call.implied_type`).
+        built = initialized_type(callee, language) or call.implied_type
         if self.pattern is not None:
             if self.pattern.fullmatch(callee) is not None:
                 return True
