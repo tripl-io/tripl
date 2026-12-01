@@ -67,17 +67,26 @@ def _generic_list(tokens: list[Token], opener: int) -> list[str]:
     """The names a generic parameter list opened at ``tokens[opener]`` declares."""
     names: list[str] = []
     depth = 1
+    parens = 0  # a tuple in a constraint: `S: Sequence<(Int, Int)>`
     expect_name = True
     for index in range(opener + 1, len(tokens)):
         token = tokens[index]
-        if token.is_punct("<"):
+        if token.is_punct("("):
+            parens += 1
+        elif token.is_punct(")"):
+            if parens == 0:
+                break  # not a generic parameter list after all
+            parens -= 1
+        elif token.is_punct("{", "}"):
+            break
+        elif parens:
+            pass
+        elif token.is_punct("<"):
             depth += 1
         elif token.is_punct(">"):
             depth -= 1
             if depth == 0:
                 break
-        elif token.is_punct("{", "}", "(", ")"):
-            break  # not a generic parameter list after all
         elif depth == 1 and token.is_punct(","):
             expect_name = True
             continue
@@ -112,7 +121,7 @@ def implied_init_type(
     if found is None:
         return None
     name, before = found
-    if before < 0 or name in generics:
+    if before < 0 or _unknown(name, generics):
         return None
     introducer = tokens[before]
     if introducer.is_punct("->"):
@@ -121,6 +130,16 @@ def implied_init_type(
     if not introducer.is_punct(":") or before < 1 or tokens[before - 1].kind != IDENT:
         return None
     return name if _declares(tokens, before - 1, body) else None
+
+
+def _unknown(name: str, generics: frozenset[str]) -> bool:
+    """Whether a placeholder makes the dotted type ``name`` one the caller chooses.
+
+    ``Self.ScreenView`` and ``T.Element`` are as unknown as ``Self`` and
+    ``T``, and so is a qualified associated type the file declares.
+    """
+    segments = name.split(".")
+    return segments[0] == "Self" or any(segment in generics for segment in segments)
 
 
 def _type_name(tokens: list[Token], last: int) -> tuple[str, int] | None:

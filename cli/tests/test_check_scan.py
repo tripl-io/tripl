@@ -4309,7 +4309,11 @@ def test_an_implicit_init_of_a_generic_placeholder_stays_of_no_known_type(
             "}\n"
             "extension Trackable {\n"
             '    func send(p: Payload = .init(name: "associated")) {}\n'
-            "}\n",
+            '    func make() -> Self.Payload { .init(name: "qualified") }\n'
+            "}\n"
+            "func pair<S: Sequence<(Int, Int)>, Event: Trackable>(\n"
+            '    s: S, e: Event = .init(name: "after a tuple")\n'
+            ") {}\n",
             "App/Main.swift": 'let e: Event = .init(name: "concrete")\n',
         },
     )
