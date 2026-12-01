@@ -2604,32 +2604,37 @@ def test_brackets_nested_deep_are_not_read_again_at_each_level(
     assert _nest_read(language, nest, inside, close, 1000) < 3 * shallow
 
 
-class _Stepped(list[Token]):
-    """A token list that counts its reads of one token; a slice counts as one read.
+class _Watched(Token):
+    """A token that counts each look at what it holds (its kind, its text, ...).
 
-    A call hands out its arguments' tokens, copied in one step whatever their
-    number: what is counted is the reading done to find them.
+    Copying a token into an argument does not look at it; reading it to find
+    where a call closes or where an argument ends does.
     """
 
-    read = 0
+    __slots__ = ()
+    looks = 0
 
-    @overload
-    def __getitem__(self, key: SupportsIndex) -> Token: ...
-
-    @overload
-    def __getitem__(self, key: slice) -> list[Token]: ...
-
-    def __getitem__(self, key: SupportsIndex | slice) -> Token | list[Token]:
-        self.read += 1
-        return super().__getitem__(key)
+    def __getattribute__(self, name: str) -> Any:
+        if not name.startswith("__"):
+            _Watched.looks += 1
+        return super().__getattribute__(name)
 
 
 def _calls_read(language: str, nest: str, inside: str, close: str, depth: int) -> int:
-    """How many tokens ``find_calls`` reads on ``nest`` written ``depth`` times inside itself."""
+    """How many times ``find_calls`` looks at a token in ``nest`` written ``depth`` deep.
+
+    The arguments it hands out are copies of their tokens, so a nest hands out
+    the square of its depth in tokens whatever the reading; those copies do not
+    look at the tokens and are not counted.
+    """
     text = nest * depth + inside + close * depth
-    tokens = _Stepped(tokenize(text, language))
+    tokens: list[Token] = [
+        _Watched(token.kind, token.text, token.offset, token.end, token.parts, token.at)
+        for token in tokenize(text, language)
+    ]
+    _Watched.looks = 0
     assert len(find_calls(tokens, language, text)) >= depth
-    return tokens.read
+    return _Watched.looks
 
 
 @pytest.mark.parametrize(

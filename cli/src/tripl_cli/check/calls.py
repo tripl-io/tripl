@@ -360,9 +360,11 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     from a call on the next line after a statement with no semicolon.
 
     Where each bracket closes is found once (``closers``) and looked up from
-    there, and an argument list is split at its top level only, so calls
-    nested in each other's arguments cost about the file's size, not the
-    square of how deeply they nest.
+    there, and an argument list is split at its top level only, so finding
+    calls nested in each other's arguments reads about the file's size, not
+    the square of how deeply they nest. What is handed out still grows with the
+    nesting: each argument holds a copy of its tokens, the calls inside it
+    included.
     """
     calls: list[Call] = []
     closes = closers(tokens)
