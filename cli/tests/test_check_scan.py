@@ -4296,6 +4296,43 @@ def test_an_implicit_init_of_another_type_is_no_caller_of_the_spec_type(
     assert [item.name for item in scan(config).items] == ["page"]
 
 
+def test_an_implicit_init_of_a_generic_placeholder_stays_of_no_known_type(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "App/Log.swift": "protocol Trackable { associatedtype Payload }\n"
+            'func log<Event: Trackable>(e: Event = .init(name: "generic")) {}\n'
+            "struct Box<Item, Other: Sequence<Int>> {\n"
+            '    let item: Item = .init(name: "member")\n'
+            "}\n"
+            "extension Trackable {\n"
+            '    func send(p: Payload = .init(name: "associated")) {}\n'
+            "}\n",
+            "App/Main.swift": 'let e: Event = .init(name: "concrete")\n',
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          event:
+            calls:
+              - {function: "Event", args: {name: name}}
+              - {function: "Item", args: {name: name}}
+              - {function: "Payload", args: {name: name}}
+              - {pattern: "\\\\w*Event", args: {name: name}}
+        """,
+    )
+    # `Event`, `Item` and `Payload` in Log.swift are placeholders the caller
+    # chooses; in Main.swift, which declares none, `Event` is a type.
+    assert [(item.origin.path, item.name) for item in scan(config).items] == [
+        ("App/Main.swift", "concrete"),
+    ]
+
+
 def test_callers_elsewhere_are_also_counted_in_the_forwarder_s_own_language(
     tmp_path: Path,
 ) -> None:
@@ -4429,6 +4466,31 @@ def test_a_pattern_spec_matches_a_swift_type_s_init_called_by_name(tmp_path: Pat
         ("App/S.swift", "about"),
         ("App/S.swift", "typed"),
     ]
+
+
+def test_the_other_snowplow_presets_read_a_typed_implicit_init(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "App/S.swift": "func f() {\n"
+            '    let a: Structured = .init(category: "shop", action: "buy")\n'
+            '    let b: SelfDescribing = .init(schema: "iglu:com.acme/open/jsonschema/1-0-0",'
+            " payload: [:])\n"
+            '    tracker.track(.init(category: "shop", action: "untyped"))\n'
+            "}\n",
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          se: {preset: snowplow_structured}
+          custom: {preset: snowplow_self_describing}
+        """,
+    )
+    # The typed ones on lines 2 and 3; the untyped argument stays unmatched.
+    assert [item.origin.line for item in scan(config).items] == [2, 3]
 
 
 def test_the_first_unmatched_caller_in_the_language_skips_other_languages(

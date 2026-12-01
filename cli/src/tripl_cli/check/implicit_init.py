@@ -17,7 +17,9 @@ convention), optionally optional (``ScreenView?``). Anything else stays an
 ``.init`` of no known type: an argument (``track(.init(…))``, the parameter's
 type is in another declaration), ``return .init(…)``, a generic or a tuple
 type, an assignment to an existing variable (``view = .init(…)``) and
-``Self``.
+``Self``. A generic placeholder declared anywhere in the file
+(``func log<Event: Trackable>(e: Event = .init(…))``) or a protocol's
+associated type stays unknown too: its real type is chosen by the caller.
 """
 
 from __future__ import annotations
@@ -26,10 +28,73 @@ from tripl_cli.check.lexer import IDENT, Token
 
 # What may stand before a parameter's or a declared constant's name.
 _DECLARING = frozenset({"let", "var"})
+# What declares the name before a generic parameter list: `func f<T>`, `struct Box<T>`.
+_GENERIC_OWNERS = frozenset({"func", "struct", "class", "enum", "actor", "protocol", "typealias"})
+# What declares a generic parameter list right after itself: `init<T>(…)`, `subscript<T>(…)`.
+_GENERIC_KEYWORDS = frozenset({"init", "subscript"})
 
 
-def implied_init_type(tokens: list[Token], name_index: int) -> str | None:
-    """The type the implicit ``.init`` call named at ``tokens[name_index]`` builds; else None."""
+def generic_parameters(tokens: list[Token]) -> frozenset[str]:
+    """Every generic placeholder and associated type the file declares, by name.
+
+    ``func log<Event: Trackable>`` declares ``Event``, ``struct Box<T, U>``
+    declares ``T`` and ``U``, ``associatedtype Event`` declares ``Event``.
+    """
+    names: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token.kind == IDENT and token.text == "associatedtype":
+            if index + 1 < len(tokens) and tokens[index + 1].kind == IDENT:
+                names.add(tokens[index + 1].text)
+        elif token.is_punct("<") and _opens_generic_list(tokens, index):
+            names.update(_generic_list(tokens, index))
+    return frozenset(names)
+
+
+def _opens_generic_list(tokens: list[Token], index: int) -> bool:
+    """Whether the ``<`` at ``tokens[index]`` opens a declaration's generic parameters."""
+    owner = index - 1
+    if owner >= 1 and tokens[owner].is_punct("?", "!"):
+        owner -= 1  # `init?<T>(…)`
+    if owner < 0 or tokens[owner].kind != IDENT:
+        return False
+    if tokens[owner].text in _GENERIC_KEYWORDS:
+        return True
+    keyword = tokens[owner - 1] if owner >= 1 else None
+    return keyword is not None and keyword.kind == IDENT and keyword.text in _GENERIC_OWNERS
+
+
+def _generic_list(tokens: list[Token], opener: int) -> list[str]:
+    """The names a generic parameter list opened at ``tokens[opener]`` declares."""
+    names: list[str] = []
+    depth = 1
+    expect_name = True
+    for index in range(opener + 1, len(tokens)):
+        token = tokens[index]
+        if token.is_punct("<"):
+            depth += 1
+        elif token.is_punct(">"):
+            depth -= 1
+            if depth == 0:
+                break
+        elif token.is_punct("{", "}", "(", ")"):
+            break  # not a generic parameter list after all
+        elif depth == 1 and token.is_punct(","):
+            expect_name = True
+            continue
+        elif depth == 1 and expect_name and token.kind == IDENT:
+            names.append(token.text)
+        expect_name = False
+    return names
+
+
+def implied_init_type(
+    tokens: list[Token], name_index: int, generics: frozenset[str] = frozenset()
+) -> str | None:
+    """The type the implicit ``.init`` call named at ``tokens[name_index]`` builds; else None.
+
+    ``generics`` are the file's generic placeholders (``generic_parameters``):
+    a type named by one of them is no type the scan knows.
+    """
     dot = name_index - 1
     if dot < 1 or tokens[name_index].text != "init" or not tokens[dot].is_punct("."):
         return None
@@ -47,7 +112,7 @@ def implied_init_type(tokens: list[Token], name_index: int) -> str | None:
     if found is None:
         return None
     name, before = found
-    if before < 0:
+    if before < 0 or name in generics:
         return None
     introducer = tokens[before]
     if introducer.is_punct("->"):

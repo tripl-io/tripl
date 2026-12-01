@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from tripl_cli.check.implicit_init import implied_init_type
+from tripl_cli.check.implicit_init import generic_parameters, implied_init_type
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
 
 # Reserved words that read as `name(` but open a statement or an expression:
@@ -334,6 +334,7 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     from a call on the next line after a statement with no semicolon.
     """
     calls: list[Call] = []
+    generics = generic_parameters(tokens) if language == "swift" else frozenset()
     for index in range(len(tokens) - 1):
         token = tokens[index]
         if token.kind != IDENT or not tokens[index + 1].is_punct("("):
@@ -360,7 +361,7 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
         args = _args(tokens, index + 1, close, language)
         chain, _ = _chain(tokens, close + 1, language)
         end = tokens[min(close, len(tokens) - 1)].end
-        implied = implied_init_type(tokens, index) if language == "swift" else None
+        implied = implied_init_type(tokens, index, generics) if language == "swift" else None
         calls.append(
             Call(callee, args, tokens[first].offset, end, chain=chain, implied_type=implied)
         )
