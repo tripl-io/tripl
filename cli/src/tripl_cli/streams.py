@@ -160,8 +160,6 @@ class _GuardedStdout:
             if self._reader_left_ends_run:
                 raise
         except OSError as exc:
-            if isinstance(exc, StdoutWriteError):
-                raise
             # Silenced so what is still buffered cannot fail again at exit.
             silence(self._stream)
             raise StdoutWriteError(exc.errno, exc.strerror) from exc
