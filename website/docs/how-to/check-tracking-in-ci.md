@@ -139,6 +139,7 @@ input is optional:
 | `gate` | `true` | Fail only on findings the change brings in (`--new-from-rev`): a branch's since its merge base with the default branch, a merge request's since its base. Not applied with `payloads`. |
 | `pipelines` | `branches` | Where the job runs: `branches`, in branch pipelines on every branch; `merge_requests`, in merge request pipelines and on the default branch. See below. |
 | `plan_branch` | `none` | `git_branch` checks against the plan branch named like the git branch (the merge request's source branch, or the branch of a branch pipeline) while it exists and is open, and against main otherwise. See [below](#plan-branch). |
+| `plan_branch_pattern` | `""` | With `plan_branch: git_branch`, a regular expression that finds the plan branch name inside the git branch name: its first match, or its group 1 (`[A-Z]+-[0-9]+` finds `ABC-123` in `feature/ABC-123_new-paywall`). No match checks against main. Empty matches the whole git branch name exactly. See [below](#plan-branch-pattern). |
 | `strict` | `false` | Fail on warnings too. |
 | `args` | `""` | More `tripl check` arguments, separated by spaces. |
 | `allow_failure_exit_codes` | `[4]` | Exit codes that pass with a warning: `4` is an outage of tripl; add `1` to report findings without failing. |
@@ -297,7 +298,7 @@ fetches the commits the gate needs into the shallow checkout; with
 out with `fetch-depth: 0` there. Its inputs
 match the GitLab template's: `version`, `base-url`, `api-key`, `project`,
 `check-config`, `directory`, `baseline`, `payloads`, `payloads-baseline`,
-`gate`, `plan-branch`, `strict` and `args` (see
+`gate`, `plan-branch`, `plan-branch-pattern`, `strict` and `args` (see
 [Check the events your UI tests send](./record-events-in-ui-tests.md#github-actions)
 for `payloads`), plus
 `pass-on-outage` (default `true`), `sarif` (default `true`; `false` skips
@@ -387,6 +388,47 @@ Merge the plan branch before the code: the
 order does to the merge request and to the default branch. In another CI,
 export `TRIPL_PLAN_BRANCH` yourself, or pass `--branch-if-exists` with the
 branch name.
+
+#### Plan branches named after the tracker task {#plan-branch-pattern}
+
+By default the match is exact: plan branch `ABC-123` is never found for git
+branch `feature/ABC-123_new-paywall`, and that merge request is checked
+against main. When your plan branches carry the task key and your git branches
+a prefix and a slug, give the pattern that finds the key:
+
+```yaml
+# GitLab
+    inputs:
+      plan_branch: git_branch
+      plan_branch_pattern: '[A-Z]+-[0-9]+'
+```
+
+```yaml
+# GitHub
+        with:
+          plan-branch: git_branch
+          plan-branch-pattern: '[A-Z]+-[0-9]+'
+```
+
+Or keep it in the check config, where it also applies to a name from
+`--branch-if-exists` or `branch_if_exists`:
+
+```yaml
+# .tripl/check.yml
+plan_branch_pattern: '[A-Z]+-[0-9]+'
+```
+
+The job exports the input as `TRIPL_PLAN_BRANCH_PATTERN`, which wins over the
+check config. The first match is the plan branch name; with a group, group 1 is
+(`^[a-z]+/([A-Z]+-[0-9]+)` takes the key only right after the prefix). A git
+branch the pattern finds nothing in (`feature/login`) is checked against main,
+and the job log says so. A name the pattern found is looked up exactly, and
+then, when no plan branch has exactly that name, regardless of case if one
+plan branch matches that way: `(?i)[A-Z]+-[0-9]+` takes `abc-123` from
+`fix/abc-123-crash` and finds plan branch `ABC-123`. The default branch is
+never mapped: it is checked against main. An invalid expression fails the job
+with exit 2. [`tripl check`](../integrate/tripl-check.md#plan-branch-ci) shows
+the lines the log prints.
 
 ### Any other CI {#other-ci}
 
