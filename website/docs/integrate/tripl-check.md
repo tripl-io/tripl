@@ -59,8 +59,8 @@ It supports these languages, chosen by file extension:
 
 A value is **literal** when the scanner can read it from the source: a string
 literal, a number, an enum case or a string constant whose value it can find,
-a call to a function declared to return a string whose every `return` is a
-string literal (see [Enum sources](#enum-sources)), constants joined with
+a call to a function that returns a string literal from every `return` (see
+[Enum sources](#enum-sources)), constants joined with
 `+` (see [Formats and concatenations](#formats)), an `if`, `when` or ternary
 over constants, or a local set once to a constant (see
 [Conditionals and locals](#conditionals)). Anything else is **dynamic**: a
@@ -364,11 +364,25 @@ of them: Swift `func f() -> String`, Kotlin `fun f(): String` or an `= "…"`
 expression body, Java `String f()`, and TypeScript `function f(): string`. A
 Swift function may be `async`, `throws` (`throws(E)` too) or `rethrows` and
 have a `where` clause, and a Java method a `throws` clause. One `return` of
-anything else makes the function dynamic. These are not read, so a call to one
-is dynamic: a Kotlin extension function (`fun Screen.f()`) or one with type
-parameters (`fun <T> f()`), Objective-C functions, plain JavaScript functions,
-and TypeScript functions without a `: string` (or `: String`) return type,
-class methods, arrow functions and function expressions.
+anything else makes the function dynamic.
+
+In TypeScript and JavaScript, class and object-literal methods are read too,
+and a `const` set to a function: `const f = () => "x"`, `const f = (): string
+=> "x"` and `const f = function () { return "x" }`. A function or method with
+no return type is read when its body ends in `return` of a string literal,
+every other `return` is one too, and it holds no nested function (an arrow
+or a `function`, whose `return` is not its own); an arrow's expression body
+when it is one string literal. A function that may also return nothing
+(`if (a) { return "x" }` and no `return` after it) stays dynamic.
+
+These are not read, so a call to one is dynamic: a Kotlin extension function
+(`fun Screen.f()`) or one with type parameters (`fun <T> f()`), Objective-C
+functions, a TypeScript or JavaScript function declared to return something
+other than a string, an `async` function, a generator, a getter, and a
+function held by a `let` or `var`, which can be set to another function before
+the call. Two functions of one name with different results (two classes'
+`label()` methods) leave a call of that name dynamic: the scan does not know
+which one is called.
 
 Every scanned source file is read for enums, constants and functions too, so
 `enums` is needed only for files outside `sources`. A file listed under `enums`

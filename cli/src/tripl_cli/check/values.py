@@ -65,7 +65,8 @@ where it gives up:
 ``function``
     A call of a function the index cannot read: it reads one whose every
     ``return`` is a string literal and that is declared to return a string
-    (``String``, ``string``, ``NSString``), or a Kotlin ``fun f() = "…"``. A
+    (``String``, ``string``, ``NSString``), or a Kotlin ``fun f() = "…"``, or
+    a TypeScript one with no return type (``symbols._index_ts_functions``). A
     map builder the dictionary reader rejected (Kotlin ``mapOf(a to b, )``) is
     an ``expression`` instead.
 ``conditional``
