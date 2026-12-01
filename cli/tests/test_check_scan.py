@@ -29,7 +29,7 @@ import pytest
 
 from tripl_cli.check import inventory as inventory_module
 from tripl_cli.check import yamlish
-from tripl_cli.check.calls import closers, find_calls, matching
+from tripl_cli.check.calls import Arg, closers, find_calls, matching
 from tripl_cli.check.config import CheckConfig, parse
 from tripl_cli.check.inventory import (
     ForwardedParameter,
@@ -2602,6 +2602,102 @@ def test_brackets_nested_deep_are_not_read_again_at_each_level(
     # it again: twice the depth, four times the reading.
     shallow = _nest_read(language, nest, inside, close, 500)
     assert _nest_read(language, nest, inside, close, 1000) < 3 * shallow
+
+
+class _Watched(Token):
+    """A token that counts each look at what it holds (its kind, its text, ...).
+
+    Copying a token into an argument does not look at it; reading it to find
+    where a call closes or where an argument ends does.
+    """
+
+    __slots__ = ()
+    looks = 0
+
+    def __getattribute__(self, name: str) -> Any:
+        if not name.startswith("__"):
+            _Watched.looks += 1
+        return super().__getattribute__(name)
+
+
+def _calls_read(language: str, nest: str, inside: str, close: str, depth: int) -> int:
+    """How many times ``find_calls`` looks at a token in ``nest`` written ``depth`` deep.
+
+    The arguments it hands out are copies of their tokens, so a nest hands out
+    the square of its depth in tokens whatever the reading; those copies do not
+    look at the tokens and are not counted.
+    """
+    text = nest * depth + inside + close * depth
+    tokens: list[Token] = [
+        _Watched(token.kind, token.text, token.offset, token.end, token.parts, token.at)
+        for token in tokenize(text, language)
+    ]
+    _Watched.looks = 0
+    assert len(find_calls(tokens, language, text)) >= depth
+    return _Watched.looks
+
+
+@pytest.mark.parametrize(
+    ("language", "nest", "inside", "close"),
+    [
+        ("kotlin", "f(", "x", ")"),
+        ("kotlin", "f(a = ", "1", ")"),
+        ("swift", "f(a: ", "1", ")"),
+        ("java", "f(1, ", "x", ")"),
+        ("ts", "f([", "x", "])"),
+        # A builder chain after each call, and a chain that leads to one.
+        ("ts", "f(g(x).h(", "1", "))"),
+        ("ts", "f(", "x", ").g(1)"),
+        # Message sends, the value of a part and the receiver.
+        ("objc", "[x a:", "1", "]"),
+        ("objc", "[x a:1, ", "1", "]"),
+        ("objc", "[", "[x a:1]", " b:1]"),
+    ],
+)
+def test_calls_nested_deep_are_not_read_again_at_each_level(
+    language: str, nest: str, inside: str, close: str
+) -> None:
+    # Looking for each call's closing bracket from its opening one, or
+    # splitting each argument list token by token, reads all the calls inside
+    # it again: twice the depth, four times the reading.
+    shallow = _calls_read(language, nest, inside, close, 500)
+    assert _calls_read(language, nest, inside, close, 1000) < 3 * shallow
+
+
+@pytest.mark.parametrize(
+    ("language", "source", "read"),
+    [
+        (
+            "kotlin",
+            "f(g(a, h(b, c)), d = k(e))",
+            [("f", "g(a,h(b,c)) | d:k(e)"), ("g", "a | h(b,c)"), ("h", "b | c"), ("k", "e")],
+        ),
+        # Never closed: each call's arguments run to the end.
+        ("ts", "f(a, g(b, [c", [("f", "a | g(b,[c"), ("g", "b | [c")]),
+        # A trailing comma leaves an empty last argument, as before.
+        ("swift", "f(a: 1, g(b),)", [("f", "a:1 | g(b) | "), ("g", "b")]),
+        (
+            "objc",
+            "[[Log shared] send:[x name:@[a, b], 2] extra:f(c, d), e]",
+            [
+                ("[Log shared]", "send:[xname:@[a,b],2] | extra:f(c,d)"),
+                ("f", "c | d"),
+                ("x", "name:@[a,b]"),
+            ],
+        ),
+    ],
+)
+def test_nested_calls_keep_their_whole_arguments(
+    language: str, source: str, read: list[tuple[str, str]]
+) -> None:
+    def written(arg: Arg) -> str:
+        value = "".join(token.text for token in arg.tokens)
+        return f"{arg.label}:{value}" if arg.label else value
+
+    calls = find_calls(tokenize(source, language), language, source)
+    assert sorted(
+        (call.callee, " | ".join(written(arg) for arg in call.args)) for call in calls
+    ) == sorted(read)
 
 
 def test_a_typescript_parameter_list_tells_a_declaration_from_a_call() -> None:
