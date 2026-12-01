@@ -48,6 +48,8 @@ _BUILT_IN_METHODS = frozenset({"toString", "toLocaleString", "valueOf", "toJSON"
 # so many tokens are looked at, so a `<` never costs more than a few steps.
 _TYPE_PARAMETER_PUNCT = frozenset({"<", ">", ">>", ",", ".", "[", "]", "|", "&", "=", "?"})
 _TYPE_PARAMETERS_MAX = 64
+# Words before `(` that open a block of the same function, not a method of its own.
+_CONTROL = frozenset({"if", "for", "while", "switch", "catch", "with", "return"})
 # What stands before `function` when it starts an expression, whose name is
 # seen only inside the function itself: `x = function name() {…}`.
 _EXPRESSION_BEFORE = frozenset({"=", "(", ",", ":", "?", "[", "!", "||", "&&", "??", "=>", "+"})
@@ -93,6 +95,23 @@ def functions(tokens: list[Token]) -> Iterator[Function]:
                 if declared is not None:
                     yield declared
         elif (
+            token.text == "function"
+            and following.is_punct("*")
+            and position + 2 < len(tokens)
+            and tokens[position + 2].kind == IDENT
+        ):
+            yield Function(tokens[position + 2].text, -1)  # a generator returns an iterator
+        elif (
+            token.text in ("let", "var")
+            and following.kind == IDENT
+            and position + 2 < len(tokens)
+            and tokens[position + 2].is_punct("=")
+        ):
+            # A binding that may be reassigned: a call of it is never read.
+            found = _assigned(tokens, following.text, position + 3)
+            if found is not None:
+                yield Function(following.text, -1)
+        elif (
             token.text == "const"
             and following.kind == IDENT
             and position + 2 < len(tokens)
@@ -119,6 +138,8 @@ def complete(tokens: list[Token], open_index: int) -> bool:
     body = tokens[open_index + 1 : close]
     if any(token.is_ident("function", "yield") or token.is_punct("=>") for token in body):
         return False
+    if _nests_method(body):
+        return False
     last: int | None = None
     depth = 0
     for index, token in enumerate(body):
@@ -130,7 +151,25 @@ def complete(tokens: list[Token], open_index: int) -> bool:
             last = index
     if last is None or last + 1 >= len(body) or body[last + 1].kind != STRING:
         return False
+    # Every `return` gives a whole literal: not `"ab"[key]` or `"a" && b`.
+    returns = [index for index, token in enumerate(body) if token.is_ident("return")]
+    if not all(lone_string(body, index + 1) for index in returns):
+        return False
     return all(token.is_punct(";") for token in body[last + 2 :])
+
+
+def _nests_method(body: list[Token]) -> bool:
+    """``body`` declares a method of its own (``inner() { … }``), whose ``return`` is not ours."""
+    for index, token in enumerate(body):
+        if not token.is_punct("(") or index == 0:
+            continue
+        name = body[index - 1]
+        if name.kind != IDENT or name.text in _CONTROL:
+            continue
+        close = matching(body, index)
+        if close + 1 < len(body) and body[close + 1].is_punct("{", ":"):
+            return True
+    return False
 
 
 def lone_string(tokens: list[Token], position: int) -> bool:
@@ -249,6 +288,13 @@ def _assigned(tokens: list[Token], name: str, position: int) -> Function | None:
         following = tokens[position + 1] if position + 1 < len(tokens) else None
         if following is not None and (following.is_ident("function") or following.is_punct("(")):
             return Function(name, -1)
+        if (
+            following is not None
+            and following.kind == IDENT
+            and position + 2 < len(tokens)
+            and tokens[position + 2].is_punct("=>")
+        ):
+            return Function(name, -1)  # `async x => …` returns a promise
         return None
     if first.is_ident("function"):
         start = position + 1

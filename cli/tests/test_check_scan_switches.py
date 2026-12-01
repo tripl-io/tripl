@@ -138,6 +138,8 @@ _SIX = " + ".join(f'(c{n} ? "a{n}" : "b{n}")' for n in range(6))
             + "));",
             "format",
         ),
+        # One choice used twice is one value, not every pair: left unread.
+        ("java", 'track(String.format("%1$s_%1$s", a ? "x" : "y"));', "format"),
     ],
 )
 def test_more_combinations_than_a_call_is_checked_for_stay_dynamic(

@@ -497,7 +497,8 @@ as `16`, `8` and `1.5`, so they leave the format dynamic. It stays dynamic (reas
 precision (`%f`, `%x`, `%05d`, `%-10s`), with more or fewer arguments than the
 conversions use, with `%1$s` and `%s` in one template, with an argument that is
 a dictionary or `null`, with more than 50 combinations of arguments that are
-several values, and with a spread (`*args`, Swift's
+several values, with an argument that is several values and fills two
+conversions (`%1$s_%1$s`), and with a spread (`*args`, Swift's
 `arguments:`). A format inside another one is not filled in: as an argument it
 is one `${…}` token of the outer format, and as its template it leaves the
 outer format dynamic. TypeScript has no printf, and Swift's `.format` is not

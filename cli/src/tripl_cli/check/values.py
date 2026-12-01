@@ -1126,6 +1126,11 @@ def _filled(
     than ``symbols.MAX_CHOICES`` of them leave the format unread.
     """
     source = template.text or ""
+    taken = [position for _, _, position, kind in conversions if kind != "%"]
+    for position in set(taken):
+        options = _text_options(values[position])
+        if taken.count(position) > 1 and options is not None and len(options) > 1:
+            return None  # `%1$s_%1$s`: one choice twice, not every pair
     pieces: list[tuple[str, ...]] = []
     interpolated = template.interpolated
     last = 0

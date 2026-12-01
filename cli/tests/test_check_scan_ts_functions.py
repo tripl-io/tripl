@@ -181,3 +181,38 @@ def test_a_comparison_after_a_statement_costs_no_scan_of_the_file(line: str) -> 
     symbols.index_tokens(tokens, "ts")
     assert time.perf_counter() - started < 3.0
     assert set(symbols.functions) == {("ts", "g")}
+
+
+@pytest.mark.parametrize(
+    ("source", "argument"),
+    [
+        # A `return` that goes on past its literal.
+        (
+            'function name(flag, key) {\n  if (flag) return "ab"[key];\n  return "home";\n}\n',
+            "name(a, b)",
+        ),
+        (
+            'function name(flag) {\n  if (flag) return "a" && other;\n  return "home";\n}\n',
+            "name(a)",
+        ),
+        # A method declared inside the body returns for itself.
+        (
+            'function label() {\n  const helper = { inner() { return "internal"; } };\n'
+            '  return "home";\n}\n',
+            "label()",
+        ),
+        # A generator, a reassignable binding and an async one-parameter arrow
+        # make a namesake's call dynamic rather than read as the namesake's value.
+        ('const label = () => "home";\nfunction* label() { yield "a" }\n', "label()"),
+        ('const label = () => "home";\nlet label = () => computeName();\n', "label()"),
+        ('const label = () => "home";\nvar label = () => "other";\n', "label()"),
+        (
+            'function label(): string { return "home" }\nconst label = async x => "other";\n',
+            "label()",
+        ),
+    ],
+)
+def test_functions_whose_returns_are_not_all_literals_stay_dynamic(
+    source: str, argument: str
+) -> None:
+    assert _read(source, argument).kind == "dynamic"
