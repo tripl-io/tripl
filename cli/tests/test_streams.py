@@ -371,6 +371,60 @@ def test_stdout_is_given_back_after_the_run(command: Install) -> None:
     assert sys.stdout is before
 
 
+# The same, end to end: a real process whose descriptor 1 is the broken pipe or
+# the full device, so the interpreter's own last flush at exit is in the path.
+_CHATTY_PROCESS = f"""
+import sys
+from tripl_cli import cli
+
+def handler(args, settings):
+    for number in range({_LINES}):
+        print(f"line {{number}}: {{'x' * 60}}")
+    print("work after the output", file=sys.stderr)
+    return int(sys.argv[1])
+
+def register_all(subparsers, parent):
+    subparsers.add_parser("dummy", parents=[parent]).set_defaults(handler=handler)
+
+cli.register_all = register_all
+sys.exit(cli.main(["dummy"]))
+"""
+
+
+def _run_chatty(code: int, stdout: int, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", _CHATTY_PROCESS, str(code)],
+        stdout=stdout,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("code", [EXIT_OK, EXIT_CHECKS_FAILED])
+def test_a_process_whose_reader_left_finishes_with_its_own_exit_code(
+    code: int, tmp_path: Path
+) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = _run_chatty(code, writer, tmp_path)
+    finally:
+        os.close(writer)
+    assert done.returncode == code
+    assert done.stderr == "work after the output\n"
+
+
+@needs_dev_full
+def test_a_process_on_a_full_disk_stops_with_one_line_and_exit_1(tmp_path: Path) -> None:
+    with open("/dev/full", "w") as full:
+        done = _run_chatty(EXIT_OK, full.fileno(), tmp_path)
+    assert done.returncode == EXIT_FAILURE
+    assert done.stderr == FULL
+
+
 # --- real commands, reading a catalog far bigger than the stdout buffer -----------------
 _CATALOG = [make_event(f"evt-{number}", name=f"app.item_{number}.viewed") for number in range(2000)]
 
