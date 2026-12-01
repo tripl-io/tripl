@@ -125,7 +125,9 @@ def register(
         help="print JSON Lines on stdout, one object per event, and every human line on stderr",
     )
     add_timeout(parser)
-    parser.set_defaults(handler=run)
+    # The broken pipe of `tripl watch | head -20` is what ends the run: it is
+    # passed on to EventSink rather than silenced into an endless run.
+    parser.set_defaults(handler=run, reader_left_ends_run=True)
 
 
 def run(args: argparse.Namespace, config: Config) -> int:
