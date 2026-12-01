@@ -47,7 +47,8 @@ equivalents) whose every ``return`` is a string literal resolve, at a call
 (``name()``), to that set of strings. One non-literal return makes the whole
 function dynamic. Swift's ``async``, ``throws`` (typed too), ``rethrows`` and a
 ``where`` clause, and a Java ``throws`` list, may sit between the parameters
-and the body.
+and the body. TypeScript and JavaScript methods and ``const`` arrows are read
+too, with or without a return type (``ts_functions`` finds them).
 
 ``type_bodies`` gives a file's type bodies, each with the path its members are
 keyed under, for a reference to a member of the type it sits in that does not
@@ -60,6 +61,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from tripl_cli.check import ts_functions
 from tripl_cli.check.calls import matching, split_top_level
 from tripl_cli.check.lexer import IDENT, NUMBER, PUNCT, STRING, Interp, Token
 
@@ -875,6 +877,9 @@ def _index_objc(index: SymbolIndex, tokens: list[Token]) -> None:
 
 # --- string-returning functions ---------------------------------------------------
 def _index_functions(index: SymbolIndex, tokens: list[Token], language: str) -> None:
+    if language == "ts":
+        _index_ts_functions(index, tokens)
+        return
     for position, token in enumerate(tokens):
         if token.kind != IDENT:
             continue
@@ -923,6 +928,27 @@ def _function(index: SymbolIndex, tokens: list[Token], name_index: int, language
         return
     if declared in _STRING_TYPES and tokens[after].is_punct("{"):
         index.add_function(name, _body_values(tokens, after), language=language)
+
+
+def _index_ts_functions(index: SymbolIndex, tokens: list[Token]) -> None:
+    """TypeScript and JavaScript functions, methods and ``const`` arrows (``ts_functions``).
+
+    One declared ``: string`` reads as Kotlin's do. One with no return type
+    is read only when its body ends in ``return <literal>`` and nests no
+    function, since it may also return nothing; an arrow's expression body
+    only when it is one string literal. Any other is added as unreadable,
+    so a call of its name stays dynamic rather than read as a namesake's.
+    """
+    for found in ts_functions.functions(tokens):
+        values: tuple[str, ...] | None = None
+        if not found.readable:
+            pass
+        elif not found.block:
+            if ts_functions.lone_string(tokens, found.body):
+                values = (template_text(tokens[found.body].parts),)
+        elif found.annotated or ts_functions.complete(tokens, found.body):
+            values = _body_values(tokens, found.body)
+        index.add_function(found.name, values, language="ts")
 
 
 def _effects(tokens: list[Token], position: int, language: str) -> int:

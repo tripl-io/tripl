@@ -24,7 +24,9 @@ from tripl_cli import cli as cli_module
 from tripl_cli.cli import EXIT_INTERRUPTED, main
 from tripl_cli.config import Config
 from tripl_cli.errors import EXIT_CHECKS_FAILED, EXIT_FAILURE, EXIT_OK, TriplError
-from tripl_cli.streams import finish_stdout
+from tripl_cli.streams import finish_stdout, reader_gone
+
+from .conftest import FakeClock, FakeInstance, make_event
 
 FULL = "tripl: cannot write to stdout: No space left on device\n"
 
@@ -271,6 +273,289 @@ def test_the_process_exit_code_survives_a_full_stdout_and_stderr(
             check=False,
         )
     assert done.returncode == expected
+
+
+# --- a write that fails while the command runs ----------------------------------------
+# Past the buffer (or on a flush), a write fails inside the handler, not at the
+# end. A reader that left ends the output and the run goes on to its own exit
+# code; a full disk stops it with one line. Never a traceback.
+Chatty = Callable[[int], list[str]]
+
+# Far past any stdout buffer, so the writes fail in the middle of the run.
+_LINES = 5000
+
+
+@pytest.fixture
+def chatty(monkeypatch: pytest.MonkeyPatch) -> Chatty:
+    """Register ``tripl dummy``: many lines, then work, then the given exit code.
+
+    Returns the log of what the handler got to, so a test can see whether the
+    work after the output still happened.
+    """
+
+    def install(code: int) -> list[str]:
+        reached: list[str] = []
+
+        def handler(_: argparse.Namespace, __: Config) -> int:
+            for number in range(_LINES):
+                print(f"line {number}: {'x' * 60}")
+            reached.append("work after the output")
+            return code
+
+        def register_all(
+            subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+            parent: argparse.ArgumentParser,
+        ) -> None:
+            subparsers.add_parser("dummy", parents=[parent]).set_defaults(handler=handler)
+
+        monkeypatch.setattr(cli_module, "register_all", register_all)
+        return reached
+
+    return install
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("code", [EXIT_OK, EXIT_CHECKS_FAILED])
+def test_a_reader_that_leaves_mid_output_ends_the_output_not_the_run(
+    code: int, chatty: Chatty, left_stdout: Redirect, capsys: pytest.CaptureFixture[str]
+) -> None:
+    left_stdout()
+    reached = chatty(code)
+    assert main(["dummy"]) == code
+    assert reached == ["work after the output"]
+    assert capsys.readouterr().err == ""
+
+
+@needs_dev_full
+def test_a_full_disk_mid_output_stops_the_run_with_one_line_and_exit_1(
+    chatty: Chatty, full_stdout: Redirect, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full_stdout()
+    reached = chatty(EXIT_OK)
+    assert main(["dummy"]) == EXIT_FAILURE
+    assert reached == []  # what was asked for did not get out, so the run stopped there
+    assert capsys.readouterr().err == FULL
+
+
+@needs_dev_full
+def test_a_full_disk_mid_output_keeps_a_flushing_commands_exit_1(
+    command: Install, full_stdout: Redirect, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``print(..., flush=True)`` fails on the line itself, not at the buffer's edge."""
+    full_stdout()
+
+    def finish() -> int:
+        print("flushed", flush=True)
+        return EXIT_OK
+
+    command(finish)
+    assert main(["dummy"]) == EXIT_FAILURE
+    assert capsys.readouterr().err == FULL
+
+
+def test_an_error_that_is_not_about_stdout_is_left_alone(command: Install) -> None:
+    """Only stdout's own failures are turned into a line: anything else is still a bug to see."""
+
+    def finish() -> int:
+        raise PermissionError(errno.EACCES, "Permission denied", "/somewhere")
+
+    command(finish)
+    with pytest.raises(PermissionError):
+        main(["dummy"])
+
+
+def test_stdout_is_given_back_after_the_run(command: Install) -> None:
+    before = sys.stdout
+    command(lambda: EXIT_OK)
+    assert main(["dummy"]) == EXIT_OK
+    assert sys.stdout is before
+
+
+# The same, end to end: a real process whose descriptor 1 is the broken pipe or
+# the full device, so the interpreter's own last flush at exit is in the path.
+_CHATTY_PROCESS = f"""
+import sys
+from tripl_cli import cli
+
+def handler(args, settings):
+    for number in range({_LINES}):
+        print(f"line {{number}}: {{'x' * 60}}")
+    print("work after the output", file=sys.stderr)
+    return int(sys.argv[1])
+
+def register_all(subparsers, parent):
+    subparsers.add_parser("dummy", parents=[parent]).set_defaults(handler=handler)
+
+cli.register_all = register_all
+sys.exit(cli.main(["dummy"]))
+"""
+
+
+def _run_chatty(code: int, stdout: int, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", _CHATTY_PROCESS, str(code)],
+        stdout=stdout,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("code", [EXIT_OK, EXIT_CHECKS_FAILED])
+def test_a_process_whose_reader_left_finishes_with_its_own_exit_code(
+    code: int, tmp_path: Path
+) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = _run_chatty(code, writer, tmp_path)
+    finally:
+        os.close(writer)
+    assert done.returncode == code
+    assert done.stderr == "work after the output\n"
+
+
+@needs_dev_full
+def test_a_process_on_a_full_disk_stops_with_one_line_and_exit_1(tmp_path: Path) -> None:
+    with open("/dev/full", "w") as full:
+        done = _run_chatty(EXIT_OK, full.fileno(), tmp_path)
+    assert done.returncode == EXIT_FAILURE
+    assert done.stderr == FULL
+
+
+# --- a child process the command starts with its streams inherited ------------------------
+# `tripl install` and `tripl upgrade` hand docker compose the terminal. A child
+# handed a pipe whose reader already left dies on its first write, and its
+# failure would stop the deployment.
+_CHILD = (
+    "import sys\n"
+    f"for number in range({_LINES}):\n"
+    "    print('x' * 60)\n"
+    "    print('y' * 60, file=sys.stderr)\n"
+)
+
+_DEPLOYING_PROCESS = f"""
+import sys
+from tripl_cli import cli
+from tripl_cli.install.shell import Command, subprocess_runner
+
+def handler(args, settings):
+    print("+ the command about to run")
+    result = subprocess_runner(Command((sys.executable, "-c", {_CHILD!r})), False)
+    return 0 if result.ok else 3
+
+def register_all(subparsers, parent):
+    subparsers.add_parser("dummy", parents=[parent]).set_defaults(handler=handler)
+
+cli.register_all = register_all
+sys.exit(cli.main(["dummy"]))
+"""
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("stderr_too", [False, True], ids=["stdout", "stdout-and-stderr"])
+def test_a_child_started_after_the_reader_left_still_succeeds(
+    stderr_too: bool, tmp_path: Path
+) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _DEPLOYING_PROCESS],
+            stdout=writer,
+            stderr=writer if stderr_too else subprocess.DEVNULL,
+            cwd=tmp_path,
+            check=False,
+        )
+    finally:
+        os.close(writer)
+    assert done.returncode == EXIT_OK
+
+
+def test_a_child_whose_reader_is_still_there_writes_to_it_after_the_echoed_line(
+    tmp_path: Path,
+) -> None:
+    """The negative case: a live reader still gets the child's output, in order."""
+    done = subprocess.run(
+        [sys.executable, "-c", _DEPLOYING_PROCESS],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+    assert done.returncode == EXIT_OK
+    lines = done.stdout.splitlines()
+    assert lines[0] == "+ the command about to run"
+    assert lines[1:] == ["x" * 60] * _LINES
+    assert done.stderr.count("y" * 60) == _LINES
+
+
+@needs_posix_pipe
+def test_reader_gone_is_true_only_for_a_pipe_whose_reader_closed(tmp_path: Path) -> None:
+    reader, writer = os.pipe()
+    try:
+        assert not reader_gone(writer)
+        os.close(reader)
+        assert reader_gone(writer)
+    finally:
+        os.close(writer)
+    with open(tmp_path / "log", "w") as log:
+        assert not reader_gone(log.fileno())
+
+
+# --- real commands, reading a catalog far bigger than the stdout buffer -----------------
+_CATALOG = [make_event(f"evt-{number}", name=f"app.item_{number}.viewed") for number in range(2000)]
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("json_flag", [[], ["--json"]])
+def test_events_list_to_a_reader_that_left_exits_0(
+    json_flag: list[str],
+    tripl_api: FakeInstance,
+    configured_env: None,
+    left_stdout: Redirect,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tripl_api.events("prod", _CATALOG)
+    left_stdout()
+    assert main(["events", "list", "--project", "prod", *json_flag]) == EXIT_OK
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@needs_dev_full
+@pytest.mark.parametrize("json_flag", [[], ["--json"]])
+def test_events_list_on_a_full_disk_is_one_line_and_exit_1(
+    json_flag: list[str],
+    tripl_api: FakeInstance,
+    configured_env: None,
+    full_stdout: Redirect,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tripl_api.events("prod", _CATALOG)
+    full_stdout()
+    assert main(["events", "list", "--project", "prod", *json_flag]) == EXIT_FAILURE
+    assert capsys.readouterr().err.endswith(FULL)
+
+
+@needs_posix_pipe
+@pytest.mark.parametrize("json_flag", [[], ["--json"]])
+def test_watch_still_ends_when_its_reader_leaves(
+    json_flag: list[str],
+    tripl_api: FakeInstance,
+    configured_env: None,
+    fake_clock: FakeClock,
+    left_stdout: Redirect,
+) -> None:
+    """``tripl watch | head -20``: the broken pipe is what ends an open-ended run.
+
+    Silenced like any other command's, the run would go on writing to nobody;
+    the interrupt at the end of the script is there only to stop such a run.
+    """
+    fake_clock.script = [*[None] * 50, KeyboardInterrupt()]
+    left_stdout()
+    assert main(["watch", *json_flag]) == EXIT_OK
 
 
 # --- finish_stdout itself --------------------------------------------------------------

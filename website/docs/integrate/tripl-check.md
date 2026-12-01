@@ -59,10 +59,10 @@ It supports these languages, chosen by file extension:
 
 A value is **literal** when the scanner can read it from the source: a string
 literal, a number, an enum case or a string constant whose value it can find,
-a call to a function declared to return a string whose every `return` is a
-string literal (see [Enum sources](#enum-sources)), constants joined with
-`+` (see [Formats and concatenations](#formats)), an `if`, `when` or ternary
-over constants, or a local set once to a constant (see
+a call to a function that returns a string literal from every `return` (see
+[Enum sources](#enum-sources)), constants joined with
+`+` (see [Formats and concatenations](#formats)), an `if`, `when`, `switch`,
+ternary, `?:` or `??` over constants, or a local set once to a constant (see
 [Conditionals and locals](#conditionals)). Anything else is **dynamic**: a
 parameter, any other local variable or function call, or a value computed at
 run time. A dynamic
@@ -364,11 +364,32 @@ of them: Swift `func f() -> String`, Kotlin `fun f(): String` or an `= "…"`
 expression body, Java `String f()`, and TypeScript `function f(): string`. A
 Swift function may be `async`, `throws` (`throws(E)` too) or `rethrows` and
 have a `where` clause, and a Java method a `throws` clause. One `return` of
-anything else makes the function dynamic. These are not read, so a call to one
-is dynamic: a Kotlin extension function (`fun Screen.f()`) or one with type
-parameters (`fun <T> f()`), Objective-C functions, plain JavaScript functions,
-and TypeScript functions without a `: string` (or `: String`) return type,
-class methods, arrow functions and function expressions.
+anything else makes the function dynamic.
+
+In TypeScript and JavaScript, class and object-literal methods are read too,
+and a `const` set to a function: `const f = () => "x"`, `const f = (): string
+=> "x"` and `const f = function () { return "x" }`. A function or method with
+no return type is read when its body ends in `return` of a string literal,
+every other `return` is one too, and it holds no nested function (an arrow
+or a `function`, whose `return` is not its own); an arrow's expression body
+when it is one string literal. A function that may also return nothing
+(`if (a) { return "x" }` and no `return` after it) stays dynamic.
+
+These are not read, so a call to one is dynamic: a Kotlin extension function
+(`fun Screen.f()`) or one with type parameters (`fun <T> f()`), Objective-C
+functions, a TypeScript or JavaScript function declared to return something
+other than a string, an `async` function, a generator, a getter, and a
+function held by a `let` or `var`, which can be set to another function before
+the call. Two functions of one name with different results (two classes'
+`label()` methods) leave a call of that name dynamic: the scan does not know
+which one is called. The receiver is not looked at, so this holds for any two
+TypeScript functions or methods of one name, even when only one of them is
+read: a `function screenName(): string` and a class's `screenName()` that
+returns a variable make `screenName()` dynamic. Overload signatures,
+`declare function` and abstract methods have no body and do not count. A
+TypeScript method named like one every value has (`toString`, `valueOf`,
+`toLocaleString`, `toJSON`) is never read, since a call of that name is most
+often the built-in one, which the scan does not see.
 
 Every scanned source file is read for enums, constants and functions too, so
 `enums` is needed only for files outside `sources`. A file listed under `enums`
@@ -393,15 +414,35 @@ analytics.logEvent(
 
 The forms read are Kotlin `if (…) a else b` (with `else if` chains and
 `{ … }` branches) and `when` (with or without a subject), Swift's
-`if … { a } else { b }` expression, and `c ? a : b` in Swift, Java,
-TypeScript and Objective-C. Every branch must be a constant: a literal, a
-constant the scan resolves, or another such choice. One branch that is
-anything else (a variable, a template with a `${…}` token, `null`), an `if`
-without `else`, a `switch`, or more than 50 values leave the whole value
-dynamic (reason `conditional` in [`--list`](#list-reasons)), and so does a
-lambda whose body is a ternary (`x => x ? "a" : "b"`): the argument is a
-function, not one of its results. Kotlin's `?:` and Swift's `??` fallbacks are
-not read: their left side is a variable.
+`if … { a } else { b }` expression, `c ? a : b` in Swift, Java, TypeScript
+and Objective-C, Java's arrow-form `switch` expression
+(`case A, B -> "x";`, or a `{ yield "x"; }` block) and Swift's `switch`
+expression (`@unknown default:` too), and Kotlin's `a ?: b` and Swift's
+`a ?? b`, chained or not, each side read as one of the values. A `switch`
+branch that only throws yields no value and is left out. Every branch must be
+a constant: a literal, a constant the scan resolves, or another such choice.
+One branch that is anything else (a variable, a template with a `${…}` token,
+`null`, a call such as `fatalError()`), an `if` without `else`, Java's colon
+form of `switch` (its cases fall through), a TypeScript or Objective-C
+`switch` (a statement, not a value), or more than 50 values leave the whole
+value dynamic (reason `conditional` in [`--list`](#list-reasons)), and so
+does a lambda whose body is a ternary or a fallback (`x => x ? "a" : "b"`):
+the argument is a function, not one of its results. A fallback whose left
+side is a variable (`name ?: "home"`) is dynamic for the same reason.
+
+A choice used as a part of a [concatenation or a format](#formats) is read
+too, as one value per combination of the choices:
+
+```java
+analytics.logEvent("open_" + (fromPush ? "push" : "link"));     // open_push, open_link
+analytics.logEvent(String.format("%s_%s", a ? "x" : "y", Events.SHOWN));
+```
+
+More than 50 combinations leave the value dynamic, with the reason the
+concatenation or the format would have (`concatenation` or `format`). The
+rules for one value hold for each choice: a number before the first string
+literal of a concatenation may be a sum, and a `%d` takes only whole numbers,
+so either leaves the value dynamic.
 
 A **local** set to a constant is read where it is used, in plain `tripl check`
 as in `--list`:
@@ -455,7 +496,9 @@ as `16`, `8` and `1.5`, so they leave the format dynamic. It stays dynamic (reas
 [`--list`](#list-reasons)) with any other conversion, a flag, a width or a
 precision (`%f`, `%x`, `%05d`, `%-10s`), with more or fewer arguments than the
 conversions use, with `%1$s` and `%s` in one template, with an argument that is
-several values, a dictionary or `null`, and with a spread (`*args`, Swift's
+a dictionary or `null`, with more than 50 combinations of arguments that are
+several values, with an argument that is several values and fills two
+conversions (`%1$s_%1$s`), and with a spread (`*args`, Swift's
 `arguments:`). A format inside another one is not filled in: as an argument it
 is one `${…}` token of the outer format, and as its template it leaves the
 outer format dynamic. TypeScript has no printf, and Swift's `.format` is not

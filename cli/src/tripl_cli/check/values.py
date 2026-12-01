@@ -65,13 +65,16 @@ where it gives up:
 ``function``
     A call of a function the index cannot read: it reads one whose every
     ``return`` is a string literal and that is declared to return a string
-    (``String``, ``string``, ``NSString``), or a Kotlin ``fun f() = "…"``. A
+    (``String``, ``string``, ``NSString``), or a Kotlin ``fun f() = "…"``, or
+    a TypeScript one with no return type (``symbols._index_ts_functions``). A
     map builder the dictionary reader rejected (Kotlin ``mapOf(a to b, )``) is
     an ``expression`` instead.
 ``conditional``
     A choice between values the scan does not read: an ``if`` / ``when`` /
-    ternary with a branch that is no constant (``Evaluator._conditional``
-    reads the others), a ``switch``, Kotlin's ``?:``, Swift's ``??``.
+    ternary, a Java or Swift ``switch``, Kotlin's ``?:`` or Swift's ``??``
+    with a branch that is no constant (``Evaluator._conditional`` reads the
+    others, ``switches`` finds the branches of the last three), another
+    ``switch``.
 ``concatenation``
     A top-level ``+`` with no string literal among its operands and one the
     scan cannot read as text, or one whose operand is several values or a
@@ -88,6 +91,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from tripl_cli.check import switches
 from tripl_cli.check.calls import matching, split_top_level
 from tripl_cli.check.lexer import IDENT, NUMBER, PUNCT, STRING, Interp, Token, tokenize
 from tripl_cli.check.model import (
@@ -523,15 +527,16 @@ class Evaluator:
         """``if`` / ``when`` / a ternary whose every branch is a constant: those constants.
 
         Read: Kotlin ``if (…) a else b`` (``else if`` chains, ``{ … }``
-        branches) and ``when``, Swift's ``if … { a } else { b }``, and the
-        ternary ``c ? a : b`` in Swift, Java, TypeScript and Objective-C. Each
+        branches) and ``when``, Swift's ``if … { a } else { b }``, the
+        ternary ``c ? a : b`` in Swift, Java, TypeScript and Objective-C,
+        Java's and Swift's ``switch``, Kotlin's ``?:`` and Swift's ``??``. Each
         branch must read as text with no ``${name}`` hole, or as such choices;
         the result is their distinct values in order, one text when they
         agree, else choices each checked as a function's returns are. Any
-        other branch, an ``if`` with no ``else``, a ``switch``, or more than
-        ``symbols.MAX_CHOICES`` values make the whole value dynamic, with the
-        ``conditional`` reason. None for what is no such form, Kotlin's ``?:``
-        and Swift's ``??`` included: they read on as before.
+        other branch, an ``if`` with no ``else``, a ``switch`` of another
+        language or form, or more than ``symbols.MAX_CHOICES`` values make
+        the whole value dynamic, with the ``conditional`` reason. None for
+        what is no such form.
         """
         source = self.places.source if self.places is not None and self._anchor is None else None
         branches = _branches(span, self.language, source)
@@ -561,6 +566,10 @@ class Evaluator:
 
     def _concatenation(self, span: list[Token], field: str | None) -> Value | None:
         """``"a" + x + "b"``, C's adjacent literals ``@"a" @"b"``, and constants: ``A + B``.
+
+        An operand that is several values (a conditional over constants)
+        makes the result one value per combination; more than
+        ``symbols.MAX_CHOICES`` of them leave it dynamic.
 
         With a string literal among the operands, an operand the scan cannot
         read is a ``${name}`` token. Without one, ``+`` is a concatenation only
@@ -598,7 +607,7 @@ class Evaluator:
             self.language == "objc" or not all(_may_be_text(operand) for operand in operands)
         ):
             return None
-        pieces: list[str] = []
+        pieces: list[tuple[str, ...]] = []
         constants: list[Entry] = []
         interpolated = False
         numbers = 0  # operands read as a number, before the first string literal
@@ -606,25 +615,34 @@ class Evaluator:
         for operand in operands:
             seen_literal = seen_literal or (len(operand) == 1 and operand[0].kind == STRING)
             value = self.evaluate(operand, field=field)
-            if value.kind == "text" and value.text is not None:
-                if not seen_literal and not value.interpolated and _NUMBER.fullmatch(value.text):
+            options = _text_options(value)
+            if options is not None:
+                if not seen_literal and any(
+                    _NUMBER.fullmatch(option) for option in options if "${" not in option
+                ):
                     numbers += 1
                     if not literal or numbers > 1:
                         return None  # a sum, or may be one
-                pieces.append(value.text)
+                pieces.append(options)
                 constants.extend(value.constants)
                 interpolated = interpolated or value.interpolated
             elif not literal:
                 return None
             elif value.kind == "dynamic":
-                pieces.append(f"${{{value.hint}}}")
+                pieces.append((f"${{{value.hint}}}",))
                 interpolated = True
             else:
-                # An operand that is several values, a dictionary or nothing.
-                if not self.explain:
-                    return dynamic(_hint_of(span))
-                return self._unread(span, field, _hint_of(span), otherwise=REASON_CONCATENATION)
-        return text("".join(pieces), interpolated=interpolated, constants=tuple(constants))
+                pieces = []  # a dictionary or nothing
+                break
+        joined = _product(pieces)
+        if joined is None:
+            # An operand that is a dictionary or nothing, or more values than a call is checked for.
+            if not self.explain:
+                return dynamic(_hint_of(span))
+            return self._unread(span, field, _hint_of(span), otherwise=REASON_CONCATENATION)
+        if len(joined) > 1:
+            return Value("choices", choices=joined)
+        return text(joined[0], interpolated=interpolated, constants=tuple(constants))
 
     def _reference(self, span: list[Token], field: str | None) -> Value | None:
         """``.home``, ``A.B.home.rawValue``, ``Category.HOME.value``, ``name(for: x)``.
@@ -1101,39 +1119,80 @@ def _conversions(
 def _filled(
     template: Value, conversions: list[tuple[int, int, int, str]], values: list[Value]
 ) -> Value | None:
-    """``template`` with each conversion replaced by its argument's text or a ``${name}`` token."""
+    """``template`` with each conversion replaced by its argument's text or a ``${name}`` token.
+
+    An argument that is several values (a conditional over constants) makes
+    the result one value per combination, as a concatenation does; more
+    than ``symbols.MAX_CHOICES`` of them leave the format unread.
+    """
     source = template.text or ""
-    pieces: list[str] = []
+    taken = [position for _, _, position, kind in conversions if kind != "%"]
+    for position in set(taken):
+        options = _text_options(values[position])
+        if taken.count(position) > 1 and options is not None and len(options) > 1:
+            return None  # `%1$s_%1$s`: one choice twice, not every pair
+    pieces: list[tuple[str, ...]] = []
     interpolated = template.interpolated
     last = 0
     for start, end, position, kind in conversions:
-        pieces.append(source[last:start])
+        pieces.append((source[last:start],))
         last = end
         if kind == "%":
-            pieces.append("%")
+            pieces.append(("%",))
             continue
         value = values[position]
-        if value.kind == "text" and value.text is not None:
-            if kind in _INTEGER_CONVERSIONS and (
-                value.interpolated or not _INTEGER.fullmatch(value.text)
-            ):
-                return None  # printed as a number: text would fail at runtime
-            if (
-                not value.interpolated
-                and _NUMBER.fullmatch(value.text)
-                and not _PRINTED_INTEGER.fullmatch(value.text)
-            ):
-                # `0x10`, `010`, `1.50`: printed otherwise than written (16, 8, 1.5).
-                return None
-            pieces.append(value.text)
+        options = _text_options(value)
+        if options is not None:
+            for option in options:
+                written = "${" in option
+                if kind in _INTEGER_CONVERSIONS and (written or not _INTEGER.fullmatch(option)):
+                    return None  # printed as a number: text would fail at runtime
+                if (
+                    not written
+                    and _NUMBER.fullmatch(option)
+                    and not _PRINTED_INTEGER.fullmatch(option)
+                ):
+                    # `0x10`, `010`, `1.50`: printed otherwise than written (16, 8, 1.5).
+                    return None
+            pieces.append(options)
             interpolated = interpolated or value.interpolated
         elif value.kind == "dynamic":
-            pieces.append(f"${{{value.hint}}}")
+            pieces.append((f"${{{value.hint}}}",))
             interpolated = True
         else:
-            return None  # several values, a dictionary, or nothing
-    pieces.append(source[last:])
-    return text("".join(pieces), interpolated=interpolated)
+            return None  # a dictionary, or nothing
+    pieces.append((source[last:],))
+    joined = _product(pieces)
+    if joined is None:
+        return None
+    if len(joined) > 1:
+        return Value("choices", choices=joined)
+    return text(joined[0], interpolated=interpolated)
+
+
+def _text_options(value: Value) -> tuple[str, ...] | None:
+    """The strings a text or choices value may be; None for any other value."""
+    if value.kind == "text" and value.text is not None:
+        return (value.text,)
+    if value.kind == "choices":
+        return value.choices
+    return None
+
+
+def _product(pieces: list[tuple[str, ...]]) -> tuple[str, ...] | None:
+    """Every string made of one option of each piece, in order, each once.
+
+    None when there are no pieces, or more than ``symbols.MAX_CHOICES`` strings.
+    """
+    if not pieces:
+        return None
+    joined: tuple[str, ...] = ("",)
+    for options in pieces:
+        combined = dict.fromkeys(head + option for head in joined for option in options)
+        if len(combined) > MAX_CHOICES:
+            return None
+        joined = tuple(combined)
+    return joined
 
 
 def _constant_options(value: Value) -> tuple[str, ...] | None:
@@ -1157,12 +1216,15 @@ def _statements(branch: list[Token], language: str) -> bool:
 def _branches(span: list[Token], language: str, source: str | None) -> list[list[Token]] | None:
     """The branches of the conditional ``span``, each to be read as a value.
 
-    None when ``span`` is no ``if``, ``when``, ``switch`` or ternary (Kotlin's
-    ``?:`` and Swift's ``??`` are none); empty when it is one this does not
+    None when ``span`` is no ``if``, ``when``, ``switch``, ternary or
+    fallback (``?:``, ``??``); empty when it is one this does not
     read. ``source`` is the file's text, for where a ``when`` entry ends;
     without it (an interpolation's tokens) a ``when`` is not read.
     """
     first = span[0]
+    if first.is_ident("switch") and language in ("java", "swift"):
+        read = switches.java_switch if language == "java" else switches.swift_switch
+        return read(span) or []
     if first.is_ident("if") and language in _IF_EXPRESSIONS:
         return _if_branches(span, language) or []
     if first.is_ident("when") and language == "kotlin":
@@ -1170,8 +1232,9 @@ def _branches(span: list[Token], language: str, source: str | None) -> list[list
     if first.is_ident(*_CHOICE_KEYWORDS):
         return []
     if language == "kotlin":
-        return None  # no ternary: `?` `:` is the elvis operator
-    return _ternary(span, language)
+        return switches.fallbacks(span, language)  # no ternary: `?` `:` is the elvis operator
+    found = _ternary(span, language)
+    return switches.fallbacks(span, language) if found is None else found
 
 
 def _if_branches(span: list[Token], language: str) -> list[list[Token]] | None:
