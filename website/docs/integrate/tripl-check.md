@@ -881,7 +881,10 @@ the change left alone, for example an event the branch archives. Those calls
 are validated against main too, in one more batch: a finding main does not
 have, or has at a lower severity, was caused by the branch, and it is new
 (`cause: "plan_branch"` in JSON). A `policy_violation` of a rule main's
-policy did not report on the call counts as one main does not have.
+policy did not report on the call counts as one main does not have. The
+branch is [merged with current main](#plan-branch-merged) first, so what main
+changed after the branch opened is in both verdicts and is never counted as the
+branch's.
 
 **What it changes.** The exit code, the text listing (only what is new or
 fails, with a `Gate:` line counting the rest; a marker problem is listed only
@@ -1770,7 +1773,9 @@ red.
 
 `--branch` checks against a plan branch instead of main. Use it for a pull
 request that ships code for events that are still on a plan branch under
-review. The branch has to exist: a name no plan branch has is exit 2. A merged
+review. An open branch is checked as it will be once merged into main as main
+is now (see [A branch is checked merged with main](#plan-branch-merged)). The
+branch has to exist: a name no plan branch has is exit 2. A merged
 or closed branch is still read, from the copy it held when it ended, and the
 run warns about it, because that copy no longer follows main:
 
@@ -1871,6 +1876,75 @@ pipeline did not set. When the variable replaces another branch named by
 check config that holds both `branch` and `revision` is still exit 2, whatever
 the variable says.
 
+#### A branch is checked merged with main {#plan-branch-merged}
+
+A plan branch is a copy of main taken when it opened. Checked as that copy, it
+lacks everything main gained since: a call to an event main added last week, or
+a value main allowed since, would fail on the branch although it passes on
+main. So a run against an open plan branch (from `--branch`,
+`--branch-if-exists`, `TRIPL_PLAN_BRANCH`, a plan branch pattern or the check
+config) checks against the plan as it will be once the branch merges into main
+as main is now: what the branch changed comes from the branch, everything else
+from current main. The instance builds that plan with the engine behind "Update
+from main", and only reads: nothing on the branch or on main changes. When main
+did change since the branch opened, the run says it after the summary:
+
+```
+Plan branch checkout-v2: checked as it will be once merged into main (main changed since the branch opened).
+```
+
+**Fields both sides changed.** When the branch and main changed the same field
+differently (an event's allowed values, say), the check uses the branch's
+version, unless a choice is already stored on the branch in "Update from
+main", which then wins. Each such field is listed, so it is settled before the
+branch merges; the text lists the first 10 of those that can change a verdict,
+and the JSON report lists all of them:
+
+```
+Plan branch checkout-v2 and main both changed 2 fields since the branch opened, all read by this check, which used the branch's version unless a choice is stored on the branch; settle them in "Update from main" before the branch merges:
+  - variable item_kind: allowed_values
+  - event checkout:pay:tap: deleted on one side, changed on the other
+```
+
+A field that cannot change a verdict (a description, a colour) is counted on
+that line, not listed. An event's position in the plan is never a conflict:
+main's stands. An event's status follows the merge: the merge never archives
+main's event because the branch archived it, nor moves it back down its
+lifecycle, so the check sees what main will hold.
+
+**When the branch is checked as it stands.** The instance says why, and the
+run prints it: the branch has no record of the main it was opened from, it was
+opened before tripl kept a complete copy of it (a new branch with the same
+changes is merged with main), or main changed a row the branch holds twice
+under one name (resolve it in "Update from main"). A merged or closed branch is
+a frozen record and is read as it ended, with the warning above.
+
+**An older instance.** An instance released before this check ignores the
+request and answers from the branch as it stands, as it always did. The run
+then reads the branch's diff once to learn whether main moved since the branch
+opened, and when it did says so:
+
+```
+Plan branch checkout-v2 is behind main, and this instance cannot check a branch merged with main: what main gained since the branch opened can show up here as errors. "Update from main" on the branch fixes that, or upgrade the instance.
+```
+
+**What else to know.**
+
+- The merge can also bring in an error the branch's copy hid: main archived,
+  removed or narrowed something after the branch opened. Under a
+  [gate](#new-findings) that is not counted against the change, because main's
+  verdict has the same finding; a plain `--branch` run, or one with a
+  [baseline](#baseline), fails on it, as a run against main would.
+- Building the merge reads the whole plan, so each validate request that asks
+  for it waits at least 60 seconds instead of the `--timeout` default of 10; a
+  larger `--timeout` still wins.
+- [`--coverage`](#coverage) still lists the branch's events as they stand.
+- In the JSON report, an event main added after the branch opened carries
+  main's `event_id`; the branch's own events keep the branch's ids.
+- The [JSON report](../run/cli.md#check-document) says what was checked in
+  `plan_branch.merged_with_main`, and SARIF in the run's
+  `properties.mergedWithMain`.
+
 #### Plan branches named after the tracker task {#plan-branch-pattern}
 
 The match above is exact. Teams that name a plan branch after the tracker
@@ -1918,9 +1992,10 @@ whoever pushes it.
 that adds the event `checkout:pay:tap`, and a merge request from the git branch
 `checkout-v2` that sends it.
 
-1. *Both open.* The merge request is checked against the plan branch, where the
-   event exists: green. Under a [gate](#new-findings), a finding the plan
-   branch causes at a call the change left alone is new too.
+1. *Both open.* The merge request is checked against the plan branch merged
+   with current main, where the event exists: green. Under a
+   [gate](#new-findings), a finding the plan branch causes at a call the
+   change left alone is new too.
 2. *The plan branch merges first.* This is the order to use. The event is on
    main now. The next run of the merge request finds the plan branch merged,
    checks against main, prints `Plan branch checkout-v2 is merged: used the

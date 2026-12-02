@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import quote
 
 from tripl_cli import __version__
+from tripl_cli.check import merged as merged_mod
 from tripl_cli.check.baseline import baseline_document
 from tripl_cli.check.coverage import coverage_lines
 from tripl_cli.check.fingerprint import (
@@ -206,6 +207,7 @@ def render_text(report: CheckReport) -> str:
     note = branch_note(report)
     if note is not None:
         lines.append(note)
+    lines.extend(merged_mod.report_lines(report))
     if report.gate is not None:
         lines.extend(gate_lines(report, held))
     if report.baseline is not None:
@@ -477,6 +479,8 @@ def sarif_document(report: CheckReport, *, root: Path | None) -> JsonDict:
     baseline = baseline_document(report)
     if baseline is not None:
         run["properties"]["baseline"] = baseline
+    if report.merged_with_main is not None and report.branch_id is not None:
+        run["properties"]["mergedWithMain"] = merged_mod.document(report.merged_with_main)
     if root is not None and report.mode == MODE_STATIC:
         run["originalUriBaseIds"] = {SARIF_ROOT_BASE: {"uri": root.resolve().as_uri() + "/"}}
     return {"$schema": SARIF_SCHEMA, "version": SARIF_VERSION, "runs": [run]}

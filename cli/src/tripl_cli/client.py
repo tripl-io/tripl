@@ -141,16 +141,22 @@ class TriplClient:
         *,
         params: dict[str, Any],
         json_body: Any | None,
+        timeout: float | None = None,
     ) -> httpx.Response:
         follow = method.upper() in REDIRECT_SAFE_METHODS
         if self._http_client is not None:
             return await self._http_client.request(
-                method, path, params=params, json=json_body, follow_redirects=follow
+                method,
+                path,
+                params=params,
+                json=json_body,
+                follow_redirects=follow,
+                timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout,
             )
         async with create_http_client(
             base_url=self._root_url,
             api_key=self._api_key,
-            timeout=self._timeout,
+            timeout=self._timeout if timeout is None else timeout,
             # Drift trap: this is the SECOND place a transport gets built (the
             # first being the caller's own create_http_client). tripl-mcp's
             # streamable-http mode always lands here with http_client=None, so
@@ -169,10 +175,14 @@ class TriplClient:
         *,
         params: dict[str, Any] | None = None,
         json_body: Any | None = None,
+        timeout: float | None = None,
     ) -> Any:
+        """One call. ``timeout`` replaces the pool's per-request timeout for this call alone."""
         clean_params = {k: v for k, v in (params or {}).items() if v is not None}
         try:
-            response = await self._send(method, path, params=clean_params, json_body=json_body)
+            response = await self._send(
+                method, path, params=clean_params, json_body=json_body, timeout=timeout
+            )
         except httpx.HTTPError as exc:
             raise TriplConnectionError(self._base_url, exc) from exc
         self.last_status_code = response.status_code

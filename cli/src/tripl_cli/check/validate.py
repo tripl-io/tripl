@@ -85,12 +85,18 @@ async def validate(
     batch_size: int = plan_validation.MAX_ITEMS,
     revision: str | None = None,
     answered: list[JsonDict] | None = None,
+    merge_with_main: bool = False,
+    timeout: float | None = None,
 ) -> tuple[CheckResult, ...]:
     """One verdict per item. ``revision`` pins the plan; ``answered`` collects each ``plan``.
 
     A reply that does not name the revision asked for is refused: an instance
     older than the parameter ignores it and answers from the live plan, and a
     pinned run must never pass on verdicts it did not ask for.
+
+    ``merge_with_main`` asks for the plan branch merged into current main
+    (``check/merged.py`` reads what the instance did from ``answered``);
+    ``timeout``, when given, is each request's own.
     """
     items = [enforce_limits(item) for item in items]
     wire, positions = unique_items(items)
@@ -98,7 +104,13 @@ async def validate(
     for batch in plan_validation.batches(wire, batch_size):
         response = await reader.send(
             plan_validation.validate(
-                slug, batch, branch=branch_id, revision=revision, strict=strict
+                slug,
+                batch,
+                branch=branch_id,
+                revision=revision,
+                strict=strict,
+                merge_with_main=merge_with_main,
+                timeout=timeout,
             )
         )
         plan = plan_validation.answering_plan(response)

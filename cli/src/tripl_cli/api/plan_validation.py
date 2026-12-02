@@ -8,6 +8,13 @@ included, may call it. It is still a POST because a batch of up to
 omitted means the live main plan. ``?revision=`` names a stored plan revision
 to validate against instead (never with ``branch``); the answer's ``plan`` then
 says which revision judged the calls (``answering_plan``).
+
+``?merge_with_main=true`` with a branch judges the calls against the branch
+merged into main as main is now: what the branch changed from the branch,
+everything else from current main. The answer's ``plan.merged_with_main`` says
+whether that was done, why not, and which fields both sides changed
+(``merged_with_main``); an instance older than the parameter leaves the key
+out, and judged the calls against the branch as it stands.
 """
 
 from __future__ import annotations
@@ -44,11 +51,15 @@ def validate(
     branch: str | None = None,
     revision: str | None = None,
     strict: bool = False,
+    merge_with_main: bool = False,
+    timeout: float | None = None,
 ) -> ApiRequest:
     """One batch. ``items`` is sent as given, so it must already be at most ``MAX_ITEMS``.
 
     ``strict`` asks the route to note values set at runtime as ``info`` findings;
-    it is left off the wire when false, the route's default.
+    it is left off the wire when false, the route's default. So is
+    ``merge_with_main``, which only means something with ``branch``.
+    ``timeout`` replaces the per-request timeout for this one request.
     """
     if len(items) > MAX_ITEMS:
         raise ValueError(f"at most {MAX_ITEMS} items per validate request, got {len(items)}")
@@ -58,8 +69,13 @@ def validate(
     return ApiRequest(
         "POST",
         VALIDATE.format(slug=slug),
-        params={"branch": branch, "revision": revision},
+        params={
+            "branch": branch,
+            "revision": revision,
+            "merge_with_main": True if merge_with_main else None,
+        },
         json_body=body,
+        timeout=timeout,
     )
 
 
@@ -83,3 +99,13 @@ def answering_plan(payload: Any) -> JsonDict:
 def verdicts(payload: Any) -> JsonList:
     """The per-item verdicts of one response, in the order the route answered them."""
     return page_items(payload)
+
+
+def merged_with_main(plan: JsonDict) -> JsonDict | None:
+    """``plan.merged_with_main`` of an answer: what ``?merge_with_main=true`` did.
+
+    ``None`` when the key is missing or null: an instance older than the
+    parameter, which ignored it (or a request that did not ask).
+    """
+    merged = plan.get("merged_with_main")
+    return merged if isinstance(merged, dict) else None

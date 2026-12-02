@@ -413,6 +413,56 @@ class PlanPin:
     created_at: str | None = None
 
 
+# Why a plan-branch run was judged against the branch as it stands rather than
+# merged with main: the instance's own reasons (``main``, ``branch_ended``,
+# ``no_base``, ``incomplete_base``, ``update_blocked``), and the CLI's when the
+# instance is older than the merge.
+MERGE_SERVER_TOO_OLD = "server_too_old"
+MERGE_BRANCH_ENDED = "branch_ended"
+
+
+@dataclass(frozen=True)
+class MergeConflict:
+    """A field the plan branch and main both changed since the branch opened.
+
+    As the instance named it (``plan.merged_with_main.conflicts``): ``field`` is
+    the field, or ``@presence`` when one side deleted the entity and the other
+    changed it; ``kind`` is ``changed_on_both``, ``added_on_both``,
+    ``presence`` or ``identity_clash``; ``taken`` the side the merged plan holds
+    (``branch``, ``main`` for a choice stored on the branch, ``both`` for an
+    identity clash); ``affects_check`` whether the field can change a verdict.
+    """
+
+    entity_type: str
+    name: str
+    label: str
+    field: str
+    kind: str
+    taken: str
+    parent: str | None = None
+    stored_choice: bool = False
+    affects_check: bool = True
+
+
+@dataclass(frozen=True)
+class MergedWithMain:
+    """Whether a plan-branch run was judged against the branch merged into current main.
+
+    ``used`` false: against the branch as it stands, and ``unavailable`` says
+    why (``MERGE_*`` or the instance's reason; ``message`` is the instance's
+    wording, when it gave one). ``behind_main``: main changed since the branch
+    opened, ``None`` where unknown. ``main_changed`` is set when the batches of
+    one run were judged against different versions of main.
+    """
+
+    used: bool
+    unavailable: str | None = None
+    message: str | None = None
+    behind_main: bool | None = None
+    conflicts: tuple[MergeConflict, ...] = ()
+    main_changed: bool = False
+
+
 @dataclass(frozen=True)
 class UploadOutcome:
     """What ``--upload`` did with the run: ``check --json``'s ``upload`` key.
@@ -452,6 +502,9 @@ class CheckReport:
     branch_status: str | None = None
     # Set when a plan branch pattern made ``branch_requested`` out of a longer name.
     branch_pattern: PatternMatch | None = None
+    # Set when the run validated calls against a working plan branch: whether
+    # the instance merged it with current main first (``check/merged.py``).
+    merged_with_main: MergedWithMain | None = None
     config_path: str | None = None
     files_scanned: int = 0
     meta: Mapping[str, Any] = field(default_factory=dict)

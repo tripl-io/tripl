@@ -56,6 +56,13 @@ what this run no longer has, never when the run could not see everything. A
 baseline that cannot be read, or was written for another project, mode or
 key recipe, is exit 2 before any request.
 
+An open plan branch is validated merged with current main
+(``check/merged.py``): the instance merges it, read-only, and says what it
+did; an instance older than that judges the branch as it stands, and the run
+reads the branch's diff once to say whether main moved since it opened. The
+gate's second look still asks live main, so what main gained is in both
+verdicts and never counted as the branch's.
+
 ``--coverage`` adds the opposite report to a static run: the planned events
 no scanned call sends (``check/coverage.py``). It reads the event types and
 the events of the plan the check ran against, in the same ``run_gate``, and
@@ -99,6 +106,7 @@ from typing import Any, NoReturn, TextIO
 
 import httpx
 
+from tripl_cli.api import branches as branches_api
 from tripl_cli.api import check_runs as check_runs_api
 from tripl_cli.api import event_types as event_types_api
 from tripl_cli.api import events as events_api
@@ -106,6 +114,7 @@ from tripl_cli.check import baseline as baseline_mod
 from tripl_cli.check import changes as changes_mod
 from tripl_cli.check import coverage as coverage_mod
 from tripl_cli.check import gate as gate_mod
+from tripl_cli.check import merged as merged_mod
 from tripl_cli.check import payloads as payloads_mod
 from tripl_cli.check import scan as scan_mod
 from tripl_cli.check import summary as summary_mod
@@ -129,6 +138,7 @@ from tripl_cli.check.model import (
     CheckResult,
     GateInfo,
     Marker,
+    MergedWithMain,
     PlanBranchComparison,
     PlanPin,
     SkippedFile,
@@ -948,22 +958,36 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
     compared: summary_mod.ChangeSummary | None = None
 
     covered: coverage_mod.Coverage | None = None
+    merged: MergedWithMain | None = None
+    # The base tree's items this tree no longer sends, for the Markdown summary:
+    # asked about in the same request as this tree's, so a plan branch merged
+    # with main is merged once per batch rather than once more for them.
+    gone: tuple[CheckItem, ...] = ()
+    if summarised and gated is not None and base_items is not None:
+        gone = _gone(base_items, items)
 
     async def body(client: httpx.AsyncClient) -> tuple[Branch, tuple[CheckResult, ...], int]:
-        nonlocal gated, covered, compared
+        nonlocal gated, covered, compared, merged
         reader = context.reader(client)
         branch = await resolve_request(reader, project, asked)
+        merge = branch.working
         results: tuple[CheckResult, ...] = ()
-        if items:
-            results = await validate(
+        gone_results: tuple[CheckResult, ...] = ()
+        if items or gone:
+            every = await validate(
                 reader,
                 project,
-                items,
+                [*items, *gone],
                 branch_id=branch.id,
                 strict=args.strict,
                 revision=pin,
                 answered=answered,
+                merge_with_main=merge,
+                timeout=max(args.timeout, merged_mod.MERGE_TIMEOUT_SECONDS) if merge else None,
             )
+            results, gone_results = every[: len(items)], every[len(items) :]
+        if branch.id is not None and branch.requested is not None and answered:
+            merged = await _merged_with_main(reader, project, branch, answered)
         if gated is not None:
             info, changed = gated
             causes: dict[int, tuple[bool, ...]] = {}
@@ -993,8 +1017,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
             gated = info, changed
         if summarised and gated is not None and base_items is not None:
             compared = summary_mod.compare(
-                await _base_results(reader, project, branch, pin, base_items, items, results),
-                results,
+                _base_results(base_items, items, results, gone, gone_results), results
             )
         if args.coverage:
             assert check_config is not None  # --coverage is refused with --payloads
@@ -1021,6 +1044,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         branch_requested=branch.requested,
         branch_status=branch.status,
         branch_pattern=branch.pattern,
+        merged_with_main=merged,
         config_path=(
             str(check_config.path) if check_config is not None and check_config.path else None
         ),
@@ -1245,36 +1269,60 @@ def _plan_pin(pin: str | None, answered: Sequence[JsonDict]) -> PlanPin | None:
     )
 
 
-async def _base_results(
-    reader: Reader,
-    project: str,
-    branch: Branch,
-    pin: str | None,
+def _sent(item: CheckItem) -> str:
+    """What the validator is asked about an item, as one comparable string."""
+    return json.dumps(item.wire(), sort_keys=True, default=str)
+
+
+def _gone(base: Sequence[CheckItem], items: Sequence[CheckItem]) -> tuple[CheckItem, ...]:
+    """The base tree's items this tree does not send: what the change removed or edited."""
+    sent = {_sent(item) for item in items}
+    return tuple(item for item in base if _sent(item) not in sent)
+
+
+def _base_results(
     base: Sequence[CheckItem],
     items: Sequence[CheckItem],
     results: Sequence[CheckResult],
+    gone: Sequence[CheckItem],
+    gone_results: Sequence[CheckResult],
 ) -> tuple[CheckResult, ...]:
-    """The base tree's items with their verdicts, asking only about what this tree lacks.
+    """The base tree's items with their verdicts.
 
-    An item this tree still sends has its verdict already; the others (what the
-    change removed or edited) are validated against the same plan, in the same
-    ``run_gate``, so the summary can name a removed event by its identity.
+    An item this tree still sends has its verdict already; the others (``gone``,
+    what the change removed or edited) were validated against the same plan in
+    the same request as this tree's, so the summary can name a removed event by
+    its identity.
     """
+    known = {_sent(item): result for item, result in zip(items, results, strict=True)}
+    asked = {_sent(item): result for item, result in zip(gone, gone_results, strict=True)}
+    return tuple(replace(known.get(_sent(item)) or asked[_sent(item)], item=item) for item in base)
 
-    def sent(item: CheckItem) -> str:
-        return json.dumps(item.wire(), sort_keys=True, default=str)
 
-    known = {sent(result.item): result for result in results}
-    gone = [item for item in base if sent(item) not in known]
-    asked = iter(
-        await validate(reader, project, gone, branch_id=branch.id, strict=False, revision=pin)
-        if gone
-        else ()
-    )
-    return tuple(
-        replace(known[sent(item)], item=item) if sent(item) in known else next(asked)
-        for item in base
-    )
+async def _merged_with_main(
+    reader: Reader, project: str, branch: Branch, answered: Sequence[JsonDict]
+) -> MergedWithMain:
+    """Whether the instance judged the run against the branch merged with current main.
+
+    An instance older than the merge says nothing about it. Then, and only
+    then, one more read (the branch's diff) says whether main moved since the
+    branch opened: the run's note tells "Update from main" fixes what that
+    costs. A diff that cannot be read leaves it unknown rather than failing the
+    run, whose verdicts stand; so does a branch with no recorded base, whose
+    diff cannot see main move.
+    """
+    if not branch.working:
+        return merged_mod.branch_ended()
+    said = merged_mod.read(answered)
+    if said is not None:
+        return said
+    assert branch.id is not None  # branch.working
+    fetched = await reader.try_read(branches_api.get_diff(project, branch.id))
+    value = fetched.value if fetched.ok and isinstance(fetched.value, dict) else {}
+    behind = value.get("behind_base")
+    if not isinstance(behind, bool) or (not behind and branch.base_revision_id is None):
+        return merged_mod.server_too_old(None)
+    return merged_mod.server_too_old(behind)
 
 
 def _coverage_refusal(args: argparse.Namespace) -> str | None:

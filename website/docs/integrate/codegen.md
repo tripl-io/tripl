@@ -2017,7 +2017,10 @@ Notes:
   `branch_if_exists` in the file). The run reads that plan branch while it exists
   and is open, and main otherwise, printing `Plan branch NAME not found: used the
   main plan.` (or `is merged`, `is closed`); `--json` carries the same in
-  `plan_branch`. `--branch` on a merged or closed branch still reads the copy
+  `plan_branch`. Unlike `tripl check`, which checks a plan branch
+  [merged with current main](tripl-check.md#plan-branch-merged), codegen
+  generates from the branch as it stands, so run "Update from main" on a branch
+  that is behind. `--branch` on a merged or closed branch still reads the copy
   the branch held when it ended, and prints a `Warning:` line saying so. See
   [Plan branches in CI](tripl-check.md#plan-branch-ci). When plan branches are
   named after the tracker task (`ABC-123`) and git branches are not

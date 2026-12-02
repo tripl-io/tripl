@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from tripl_cli.check import merged as merged_mod
 from tripl_cli.check.model import (
     GATE_REV,
     MARKER_NO_CODES,
@@ -294,6 +295,13 @@ def markdown_document(report: CheckReport) -> str:
         )
         if note is not None:
             lines += [note, ""]
+    for line in merged_mod.report_lines(report, code=_inline):
+        # A note after a list would read as part of its last item.
+        if not line.startswith("  - ") and lines[-1] != "":
+            lines.append("")
+        lines.append(line)
+    if lines[-1] != "":
+        lines.append("")
     lines += [*_change_lines(report), ""]
     lines += _finding_lines(report)
     return "\n".join(lines) + "\n"

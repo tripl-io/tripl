@@ -71,12 +71,17 @@ def test_the_summary_lists_the_events_a_change_adds_changes_and_removes(
 def test_a_removed_event_is_asked_about_once_and_nothing_else_twice(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The base's verdicts come from this run's where the call is still there."""
+    """The base's verdicts come from this run's where the call is still there.
+
+    And the call the change removed is asked about in the same request as
+    today's: on a plan branch merged with main, one merge rather than two.
+    """
     patch = _patch(repo, {"Sources/Legacy.swift": None})
     assert main(["check", "--new-from-patch", patch, "--format", "markdown"]) == 0
     assert "| Removed | `se` | `map:open:x` | **no** |" in capsys.readouterr().out
-    head, base = (len(json.loads(call.request.content)["items"]) for call in validator.calls)
-    assert (head, base) == (2, 1)  # two distinct calls today; the one the change removed
+    [call] = validator.calls
+    # two distinct calls today, and the one the change removed
+    assert len(json.loads(call.request.content)["items"]) == 3
 
 
 def test_a_change_that_touches_no_tracking_call_says_so(
