@@ -2191,6 +2191,84 @@ The response's `plan` key says which plan answered: `revision`, `plan_hash`
 (the hash of that revision's content) and `created_at`. All three are `null`
 for the live plan.
 
+### A branch merged with main {#plan-validation-merged}
+
+A plan branch is a copy of main taken when the branch opened. Validated as it
+stands, it lacks everything main gained since: an event, field or enum value
+added to main later is reported as unknown or not allowed on the branch, even
+though it is fine on main and will be fine after the merge.
+
+`?merge_with_main=true` with `branch` validates against the plan as it will be
+once the branch merges into main **as main is now**:
+
+- what the branch changed (an entity, or one field of it) comes from the
+  branch;
+- everything else comes from current main;
+- where the branch and main both changed the same field, the branch's value is
+  used, unless a choice is stored on the branch (the choice "Update from main"
+  and the merge read). Every such overlap is listed in the answer, so it can be
+  settled before the branch merges;
+- an event's status is the one the merge leaves on main: a merge never archives
+  main's event because the branch archived it, and never moves a status back
+  down the lifecycle.
+
+The merge is computed on the fly from the branch's base, main and the branch,
+with the engine behind "Update from main". Nothing is written: not to the
+branch, not to main, not to the stored choices. The same keys that may validate
+may ask for it: a `read` key, a `check_upload` key, a viewer. Without `branch`,
+or with main's id, the parameter changes nothing. With `revision` it is a
+`400`. It costs more than a plain branch check: each request reads the base,
+main and the branch in full, about what opening the "Update from main" preview
+costs.
+
+The answer's `plan.merged_with_main` says what happened. It is `null` when the
+parameter was not sent, so a missing key also tells you the server is older
+than this parameter:
+
+```json
+{
+  "plan": {
+    "revision": null,
+    "plan_hash": null,
+    "created_at": null,
+    "merged_with_main": {
+      "used": true,
+      "unavailable": null,
+      "message": null,
+      "behind_main": true,
+      "main_hash": "5f0c…",
+      "conflicts": [
+        {
+          "entity_type": "variable",
+          "name": "item_kind",
+          "label": "item_kind",
+          "parent": null,
+          "field": "allowed_values",
+          "kind": "changed_on_both",
+          "taken": "branch",
+          "stored_choice": false,
+          "affects_check": true
+        }
+      ]
+    }
+  }
+}
+```
+
+| Key | Meaning |
+|-----|---------|
+| `used` | `true`: the calls were judged against the branch merged with main. `false`: against the branch as it stands, for the reason in `unavailable`. |
+| `unavailable` | `main` (the plan checked is main), `branch_ended` (the branch is merged or closed and is read as it ended), `no_base` or `incomplete_base` (the branch has no base, or one from before complete merge baselines, so main's changes since it opened cannot be told apart), `update_blocked` (main changed a row the branch holds more than once under one name, on a branch opened before origin ids). `null` when `used`. |
+| `message` | The reason in words, or `null`. |
+| `behind_main` | `true` when main changed since the branch opened or was last updated from main. `null` when that is unknown (`main`, `branch_ended`, `no_base`). |
+| `main_hash` | A hash of main's plan the merge read. Two batches of one run that name different hashes were judged against different versions of main. |
+| `conflicts` | Every field both sides changed. `kind`: `changed_on_both`, `added_on_both` (both added an entity with this name), `presence` (`field` is `@presence`: one side deleted the entity, the other changed it), or `identity_clash` (a row of main's and one of the branch's would share a name or `source_name`; `field` names which, both rows are kept, and "Update from main" refuses until the branch's row is renamed). `taken` is `branch`, `main` (a stored choice picked main's) or `both`. `affects_check` is `false` for a field that cannot change a verdict, such as a description or a colour. `order` never conflicts: main's position stands. |
+
+In the merged plan, an event main added after the branch opened carries main's
+id in `event_id`, and the branch's own events carry the branch's ids. Two
+events of one type that share a name are told apart by id on a branch read as
+it stands, but not in a merged plan (the same limit a revision has).
+
 ```json
 {
   "items": [

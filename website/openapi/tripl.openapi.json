@@ -32125,7 +32125,7 @@
           "plan-validation"
         ],
         "summary": "Validate Plan",
-        "description": "One verdict per tracking call: known event, allowed values, contracts.\n\nUp to 5000 items per request. A ``null`` field value means \"set at runtime\"\nand is never an error. Changes nothing. ``plan`` in the answer names the\nrevision that judged the calls, or is empty for the live plan.",
+        "description": "One verdict per tracking call: known event, allowed values, contracts.\n\nUp to 5000 items per request. A ``null`` field value means \"set at runtime\"\nand is never an error. Changes nothing. ``plan`` in the answer names the\nrevision that judged the calls, or is empty for the live plan; with\n``merge_with_main``, ``plan.merged_with_main`` says whether the branch was\nmerged with main, why not, and which fields both sides changed.",
         "operationId": "validate_plan_api_v1_projects__slug__plan_validate_post",
         "security": [
           {
@@ -32160,6 +32160,18 @@
               "title": "Revision"
             },
             "description": "Validate against this stored plan revision (`GET /revisions`) instead of the live plan. Not with `branch`."
+          },
+          {
+            "name": "merge_with_main",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main.",
+              "default": false,
+              "title": "Merge With Main"
+            },
+            "description": "With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main."
           },
           {
             "name": "branch",
@@ -61057,6 +61069,157 @@
         "title": "PlanFieldChange",
         "description": "A single field that changed between the base and branch state.\n\n``before``/``after`` carry the raw JSON values (not repr strings) so the UI\ncan render structured values \u2014 arrays, override maps \u2014 instead of a Python\n``repr``. Only present on ``changed`` entries."
       },
+      "PlanMergeConflict": {
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "event_type",
+              "field_definition",
+              "event",
+              "variable",
+              "meta_field",
+              "relation"
+            ],
+            "title": "Entity Type"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "changed_on_both",
+              "added_on_both",
+              "presence",
+              "identity_clash"
+            ],
+            "title": "Kind"
+          },
+          "taken": {
+            "type": "string",
+            "enum": [
+              "branch",
+              "main",
+              "both"
+            ],
+            "title": "Taken"
+          },
+          "stored_choice": {
+            "type": "boolean",
+            "title": "Stored Choice",
+            "default": false
+          },
+          "affects_check": {
+            "type": "boolean",
+            "title": "Affects Check",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "entity_type",
+          "name",
+          "label",
+          "field",
+          "kind",
+          "taken"
+        ],
+        "title": "PlanMergeConflict",
+        "description": "A field the branch and main both changed since the branch opened.\n\nThe merged plan holds one side's value (``taken``): the branch's, unless a\nchoice stored on the branch (``stored_choice``, the one \"Update from main\"\nand the merge read) picked main's. Settle it before the branch merges."
+      },
+      "PlanMergedWithMain": {
+        "properties": {
+          "used": {
+            "type": "boolean",
+            "title": "Used"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "branch_ended",
+                  "no_base",
+                  "incomplete_base",
+                  "update_blocked"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "behind_main": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behind Main"
+          },
+          "main_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Hash"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/PlanMergeConflict"
+            },
+            "type": "array",
+            "title": "Conflicts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "used"
+        ],
+        "title": "PlanMergedWithMain",
+        "description": "What ``?merge_with_main=true`` did; absent from an older server's answer.\n\n``used``: the calls were judged against the branch merged into current\nmain \u2014 what the branch changed from the branch, the rest from main. When\nfalse, against the branch as it stands, and ``unavailable`` says why:\n``main`` (the plan checked is main), ``branch_ended`` (merged or closed),\n``no_base`` / ``incomplete_base`` (no base to read main's changes from), or\n``update_blocked`` (main changed a row the branch holds more than once\nunder one name). ``behind_main``: main changed since the branch opened (or\nsince its last \"Update from main\"); ``None`` where unknown."
+      },
       "PlanRevisionCreate": {
         "properties": {
           "summary": {
@@ -61487,11 +61650,21 @@
               }
             ],
             "title": "Created At"
+          },
+          "merged_with_main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanMergedWithMain"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "title": "PlanValidationPlan",
-        "description": "Which plan answered: a stored revision (``?revision=``), or the live one.\n\nAll ``None`` for the live plan of main or of a branch: its verdicts follow\nevery edit. With a revision, ``plan_hash`` is the hash of that revision's\ncontent (the one plan branches compare for approval), so two runs that\nname the same hash were judged by the same plan."
+        "description": "Which plan answered: a stored revision (``?revision=``), or the live one.\n\n``revision``, ``plan_hash`` and ``created_at`` are ``None`` for the live\nplan of main or of a branch, merged with main or not: its verdicts follow\nevery edit. With a revision, ``plan_hash`` is the hash of that revision's\ncontent (the one plan branches compare for approval), so two runs that\nname the same hash were judged by the same plan.\n\n``merged_with_main`` is set whenever ``?merge_with_main=true`` was asked\n(``None`` otherwise), so a caller tells \"not merged, and why\" from an\nolder server that ignored the parameter."
       },
       "PlanValidationRequest": {
         "properties": {

@@ -88,18 +88,82 @@ class PlanValidationSummary(BaseModel):
     errors: int = 0
 
 
+PlanMergeUnavailable = Literal[
+    "main", "branch_ended", "no_base", "incomplete_base", "update_blocked"
+]
+
+
+class PlanMergeConflict(BaseModel):
+    """A field the branch and main both changed since the branch opened.
+
+    The merged plan holds one side's value (``taken``): the branch's, unless a
+    choice stored on the branch (``stored_choice``, the one "Update from main"
+    and the merge read) picked main's. Settle it before the branch merges.
+    """
+
+    entity_type: Literal[
+        "event_type", "field_definition", "event", "variable", "meta_field", "relation"
+    ]
+    # The dotted natural key the conflicts list and a stored choice use.
+    name: str
+    label: str
+    # The event type of a field definition or an event.
+    parent: str | None = None
+    # The field, or ``@presence``: deleted on one side and changed on the
+    # other. For an ``identity_clash``, the attribute two rows share
+    # (``name`` / ``source_name``).
+    field: str
+    kind: Literal["changed_on_both", "added_on_both", "presence", "identity_clash"]
+    # ``both``: an identity clash keeps both rows; "Update from main" refuses
+    # it until the branch's row is renamed.
+    taken: Literal["branch", "main", "both"]
+    stored_choice: bool = False
+    # Whether the field can change a check's verdict at all (a description or
+    # a colour cannot).
+    affects_check: bool = True
+
+
+class PlanMergedWithMain(BaseModel):
+    """What ``?merge_with_main=true`` did; absent from an older server's answer.
+
+    ``used``: the calls were judged against the branch merged into current
+    main — what the branch changed from the branch, the rest from main. When
+    false, against the branch as it stands, and ``unavailable`` says why:
+    ``main`` (the plan checked is main), ``branch_ended`` (merged or closed),
+    ``no_base`` / ``incomplete_base`` (no base to read main's changes from), or
+    ``update_blocked`` (main changed a row the branch holds more than once
+    under one name). ``behind_main``: main changed since the branch opened (or
+    since its last "Update from main"); ``None`` where unknown.
+    """
+
+    used: bool
+    unavailable: PlanMergeUnavailable | None = None
+    message: str | None = None
+    behind_main: bool | None = None
+    # Hash of main's plan the merge read (``plan_snapshot_hash``): batches of
+    # one run that name different hashes were judged against different mains.
+    main_hash: str | None = None
+    conflicts: list[PlanMergeConflict] = Field(default_factory=list)
+
+
 class PlanValidationPlan(BaseModel):
     """Which plan answered: a stored revision (``?revision=``), or the live one.
 
-    All ``None`` for the live plan of main or of a branch: its verdicts follow
+    ``revision``, ``plan_hash`` and ``created_at`` are ``None`` for the live
+    plan of main or of a branch, merged with main or not: its verdicts follow
     every edit. With a revision, ``plan_hash`` is the hash of that revision's
     content (the one plan branches compare for approval), so two runs that
     name the same hash were judged by the same plan.
+
+    ``merged_with_main`` is set whenever ``?merge_with_main=true`` was asked
+    (``None`` otherwise), so a caller tells "not merged, and why" from an
+    older server that ignored the parameter.
     """
 
     revision: uuid.UUID | None = None
     plan_hash: str | None = None
     created_at: datetime | None = None
+    merged_with_main: PlanMergedWithMain | None = None
 
 
 class PlanValidationResponse(BaseModel):

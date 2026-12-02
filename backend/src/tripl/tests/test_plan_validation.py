@@ -871,7 +871,12 @@ async def test_a_pinned_revision_gives_the_verdicts_the_live_plan_gave_when_it_w
         ],
     }
     live = (await client.post(s.url, json=body)).json()
-    assert live["plan"] == {"revision": None, "plan_hash": None, "created_at": None}
+    assert live["plan"] == {
+        "revision": None,
+        "plan_hash": None,
+        "created_at": None,
+        "merged_with_main": None,
+    }
 
     revision = await _take_revision(client, s.slug)
     pinned = await client.post(s.url, params={"revision": revision}, json=body)

@@ -622,6 +622,7 @@ def plan_three_way(
     *,
     origins_complete: bool,
     resolutions: Mapping[tuple[str, str, str], str] | None = None,
+    default_choice: Choice | None = None,
 ) -> ThreeWay:
     """Conflict rows and the branch writes an update from main makes.
 
@@ -629,6 +630,11 @@ def plan_three_way(
     main's) or ``"theirs"`` (keep the branch's). A row without one is listed in
     ``unresolved`` and contributes no write — the caller refuses to apply a
     plan with unresolved rows, so a partial plan is never written.
+
+    ``default_choice`` settles every row ``resolutions`` leaves open, so none
+    is unresolved: the merged plan a branch check reads
+    (``plan_branch_merged_plan_service``) keeps the branch's side of every
+    overlap nobody decided. ``rows`` lists every overlap either way.
     """
     chosen = resolutions or {}
 
@@ -636,7 +642,7 @@ def plan_three_way(
         value = chosen.get((row["entity_type"], row["name"], row["field"]))
         if value in ("ours", "theirs"):
             return value  # type: ignore[return-value]
-        return None
+        return default_choice
 
     blockers: list[dict[str, Any]] = []
     slots = {

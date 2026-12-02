@@ -1266,3 +1266,19 @@ async def get_branch_id_override(
 
 
 BranchIdDep = Annotated[uuid.UUID | None, Depends(get_branch_id_override)]
+
+# A read of a plan branch as it will be once merged into main as main is now
+# (``plan_branch_merged_plan_service``). Declared once so every read that offers
+# it documents it alike.
+MergeWithMainDep = Annotated[
+    bool,
+    Query(
+        description=(
+            "With `branch`: read the branch merged into main as main is now, not the "
+            "copy of main it was opened from. What the branch changed comes from the "
+            "branch, everything else from current main; where both changed one field "
+            "the branch's value is used unless a choice is stored on the branch. "
+            "Read-only. No effect on main."
+        )
+    ),
+]
