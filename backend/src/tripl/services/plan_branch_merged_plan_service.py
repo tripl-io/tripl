@@ -270,9 +270,15 @@ async def merged_plan(
     if branch.status not in _DIFF_COUNTED_STATUSES:
         return _unavailable(UNAVAILABLE_BRANCH_ENDED)
     main_branch_id = await ensure_main_branch_id(session, project_id)
-    origins_complete = bool(branch.origin_ids_complete)
 
     async with _consistent_reader(session) as reader:
+        # Read the branch row again inside the consistent read: an "Update from
+        # main" or a close committed since the check above would otherwise pair
+        # this row's old base and origin flags with newer branch rows.
+        branch = await reader.get(PlanBranch, branch_id, populate_existing=True)
+        if branch is None or branch.status not in _DIFF_COUNTED_STATUSES:
+            return _unavailable(UNAVAILABLE_BRANCH_ENDED)
+        origins_complete = bool(branch.origin_ids_complete)
         sides = await read_sides(reader, project_id, branch, main_branch_id)
         base = sides.base
         if base is None:

@@ -721,3 +721,35 @@ async def test_the_reader_does_not_hold_a_second_connection(
         merged = await plan_branch_merged_plan_service.merged_plan(session, project_id, branch_id)
         assert merged.payload is not None
         assert held == [False]
+
+
+@pytest.mark.asyncio
+async def test_a_branch_closed_before_the_consistent_read_is_checked_as_it_stands(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The branch row is read again inside the consistent read, not trusted from before it.
+
+    A close (or an "Update from main") committed between the request's first
+    look at the branch and the reader's snapshot would otherwise pair the old
+    row's status, base and origin flags with the newer branch rows.
+    """
+    from tripl.services import plan_branch_merged_plan_service, plan_branch_service
+
+    s = await seed_validation_plan(client, "pvm-race")
+    branch_id = await _branch(client, s.slug)
+    levels = {"sqlite": "SERIALIZABLE"}
+    monkeypatch.setattr(plan_branch_service, "_CONSISTENT_READ_ISOLATION", levels)
+    monkeypatch.setattr(plan_branch_merged_plan_service, "_CONSISTENT_READ_ISOLATION", levels)
+    real = plan_branch_merged_plan_service._begin_consistent_read
+
+    async def close_first(reader: Any) -> None:
+        async with TestSessionLocal() as other, other.begin():
+            branch = await other.get(PlanBranch, branch_id)
+            assert branch is not None
+            branch.status = "closed"
+        await real(reader)
+
+    monkeypatch.setattr(plan_branch_merged_plan_service, "_begin_consistent_read", close_first)
+    body = await _validate(client, s, [_se("shop", "open", "tap")], branch_id)
+    report = body["plan"]["merged_with_main"]
+    assert (report["used"], report["unavailable"]) == (False, "branch_ended")
