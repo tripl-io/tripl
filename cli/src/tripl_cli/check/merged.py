@@ -48,6 +48,8 @@ KIND_PRESENCE = "presence"
 KIND_IDENTITY_CLASH = "identity_clash"
 TAKEN_MAIN = "main"
 TAKEN_BOTH = "both"
+ENTITY_EVENT = "event"
+FIELD_STATUS = "status"
 
 UNAVAILABLE_MAIN = "main"
 UNAVAILABLE_NO_BASE = "no_base"
@@ -61,8 +63,11 @@ def read(answered: Sequence[JsonDict]) -> MergedWithMain | None:
     """What the instance did with ``merge_with_main``, from each batch's ``plan``.
 
     ``None`` when no answer says: an instance older than the parameter. Every
-    batch of one run asks for the same merge, so the first answer stands; one
-    that names another hash of main says main changed during the run.
+    batch of one run asks for the same merge, so the first answer stands. One
+    that names another hash of main, or that merged where the first did not
+    (or the other way round, or for another reason), says main changed during
+    the run: an "unavailable" answer names no hash, so the hashes alone would
+    miss a batch judged against the branch as it stands.
     """
     said = [
         report
@@ -73,6 +78,7 @@ def read(answered: Sequence[JsonDict]) -> MergedWithMain | None:
         return None
     first = said[0]
     hashes = {text_of(report, "main_hash") for report in said} - {None}
+    outcomes = {(report.get("used") is True, text_of(report, "unavailable")) for report in said}
     behind = first.get("behind_main")
     return MergedWithMain(
         used=first.get("used") is True,
@@ -82,7 +88,7 @@ def read(answered: Sequence[JsonDict]) -> MergedWithMain | None:
         conflicts=tuple(
             _conflict(raw) for raw in as_list(first.get("conflicts")) if isinstance(raw, dict)
         ),
-        main_changed=len(hashes) > 1,
+        main_changed=len(hashes) > 1 or len(outcomes) > 1,
     )
 
 
@@ -204,11 +210,19 @@ def _describe(conflict: MergeConflict, code: Callable[[str], str]) -> str:
     else:
         change = conflict.field
     taken = ""
-    if conflict.taken == TAKEN_MAIN:
+    if conflict.taken == TAKEN_MAIN and _is_event_status(conflict):
+        # The merge's own rule, whatever was chosen: it never lands an archive
+        # or a status ranked below main's.
+        taken = " (main's version: the merge keeps main's status)"
+    elif conflict.taken == TAKEN_MAIN:
         taken = " (main's version, as chosen on the branch)"
     elif conflict.taken == TAKEN_BOTH:
         taken = " (both kept)"
     return f"{what} {code(conflict.label)}{where}: {change}{taken}"
+
+
+def _is_event_status(conflict: MergeConflict) -> bool:
+    return conflict.entity_type == ENTITY_EVENT and conflict.field == FIELD_STATUS
 
 
 def _not_merged(branch: str, merged: MergedWithMain, code: Callable[[str], str]) -> str | None:

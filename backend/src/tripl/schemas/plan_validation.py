@@ -98,7 +98,9 @@ class PlanMergeConflict(BaseModel):
 
     The merged plan holds one side's value (``taken``): the branch's, unless a
     choice stored on the branch (``stored_choice``, the one "Update from main"
-    and the merge read) picked main's. Settle it before the branch merges.
+    and the merge read) picked main's, or the field is an event's status that
+    the merge keeps as main's (it never lands an archive or a status ranked
+    below main's). Settle it before the branch merges.
     """
 
     entity_type: Literal[
@@ -114,8 +116,9 @@ class PlanMergeConflict(BaseModel):
     # (``name`` / ``source_name``).
     field: str
     kind: Literal["changed_on_both", "added_on_both", "presence", "identity_clash"]
-    # ``both``: an identity clash keeps both rows; "Update from main" refuses
-    # it until the branch's row is renamed.
+    # ``main``: a choice stored on the branch picked main's, or an event's
+    # status the merge keeps as main's. ``both``: an identity clash keeps both
+    # rows; "Update from main" refuses it until the branch's row is renamed.
     taken: Literal["branch", "main", "both"]
     stored_choice: bool = False
     # Whether the field can change a check's verdict at all (a description or

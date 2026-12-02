@@ -90,6 +90,13 @@ class _Merged:
         self.relations: dict[str, dict[str, Any]] = {
             str(item["id"]): item for item in state.get("relations", [])
         }
+        # field definition id -> its event type's id, so finding one is a
+        # lookup rather than a scan of every type's fields per op.
+        self.field_owner: dict[str, str] = {
+            str(fd.get("id")): type_id
+            for type_id, item in self.types.items()
+            for fd in item.get("field_definitions") or []
+        }
         self.origins_complete = origins_complete
 
         # The branch's own references, by id where the name names one row.
@@ -118,6 +125,7 @@ class _Merged:
             (dotted(item), event_id) for event_id, item in self.main_events.items()
         )
         self._origin_index: dict[str, list[str]] | None = None
+        self._type_index: dict[str, list[dict[str, Any]]] | None = None
 
     # -- lookups -------------------------------------------------------------
 
@@ -125,11 +133,22 @@ class _Merged:
         return next((item for item in self.types.values() if item.get("name") == name), None)
 
     def field_row(self, field_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        for event_type in self.types.values():
-            for fd in event_type.get("field_definitions") or []:
-                if str(fd.get("id")) == field_id:
-                    return event_type, fd
+        event_type = self.types.get(self.field_owner.get(field_id, ""))
+        if event_type is None:
+            return None
+        for fd in event_type.get("field_definitions") or []:
+            if str(fd.get("id")) == field_id:
+                return event_type, fd
         return None
+
+    def events_of_type(self, type_id: str) -> list[dict[str, Any]]:
+        """The events of one event type, from an index rebuilt after events come or go."""
+        if self._type_index is None:
+            index: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for event in self.events.values():
+                index[str(event.get("event_type_id"))].append(event)
+            self._type_index = index
+        return self._type_index.get(type_id, [])
 
     def row(self, entity_type: str, item: Mapping[str, Any] | None) -> dict[str, Any] | None:
         """The branch row ``item`` stands for, or None once it is gone."""
@@ -157,6 +176,7 @@ class _Merged:
         for event_id in doomed:
             del self.events[event_id]
             self.successor.pop(event_id, None)
+        self._type_index = None
         for variable in self.variables.values():
             overrides = variable.get("event_value_overrides") or []
             variable["event_value_overrides"] = [
@@ -166,6 +186,40 @@ class _Merged:
         for event_id, successor in list(self.successor.items()):
             if successor in doomed:
                 self.successor[event_id] = None
+
+    def delete_fields(self, field_ids: Iterable[str]) -> None:
+        """Field definitions, with their relations and values, one pass per event type."""
+        doomed: dict[str, set[str]] = defaultdict(set)  # type id -> field names
+        ends: set[tuple[Any, Any]] = set()
+        gone: set[str] = set()
+        for field_id in field_ids:
+            found = self.field_row(field_id)
+            if found is None:
+                continue
+            event_type, fd = found
+            doomed[str(event_type["id"])].add(str(fd.get("name")))
+            ends.add((event_type.get("name"), fd.get("name")))
+            gone.add(field_id)
+            self.field_owner.pop(field_id, None)
+        if not doomed:
+            return
+        self._drop_relations(
+            lambda rel: (
+                (rel.get("source_event_type_name"), rel.get("source_field_name")) not in ends
+                and (rel.get("target_event_type_name"), rel.get("target_field_name")) not in ends
+            )
+        )
+        for type_id, names in doomed.items():
+            event_type = self.types[type_id]
+            for event in self.events_of_type(type_id):
+                event["field_values"] = [
+                    v for v in event.get("field_values") or [] if v.get("field_name") not in names
+                ]
+            event_type["field_definitions"] = [
+                fd
+                for fd in event_type.get("field_definitions") or []
+                if str(fd.get("id")) not in gone
+            ]
 
     def _drop_relations(self, keep: Any) -> None:
         self.relations = {rid: rel for rid, rel in self.relations.items() if keep(rel)}
@@ -184,31 +238,12 @@ class _Merged:
                     not in (rel.get("source_event_type_name"), rel.get("target_event_type_name"))
                 )
             )
-            self.delete_events(
-                [eid for eid, ev in self.events.items() if str(ev.get("event_type_id")) == row_id]
-            )
+            self.delete_events([str(event["id"]) for event in self.events_of_type(row_id)])
+            for fd in self.types[row_id].get("field_definitions") or []:
+                self.field_owner.pop(str(fd.get("id")), None)
             del self.types[row_id]
         elif entity_type == "field_definition":
-            found = self.field_row(row_id)
-            assert found is not None
-            event_type, fd = found
-            end = (event_type.get("name"), fd.get("name"))
-            self._drop_relations(
-                lambda rel: (
-                    (rel.get("source_event_type_name"), rel.get("source_field_name")) != end
-                    and (rel.get("target_event_type_name"), rel.get("target_field_name")) != end
-                )
-            )
-            for event in self.events.values():
-                if str(event.get("event_type_id")) == str(event_type["id"]):
-                    event["field_values"] = [
-                        v
-                        for v in event.get("field_values") or []
-                        if v.get("field_name") != fd.get("name")
-                    ]
-            event_type["field_definitions"] = [
-                item for item in event_type["field_definitions"] if str(item.get("id")) != row_id
-            ]
+            self.delete_fields([row_id])
         elif entity_type == "meta_field":
             for event in self.events.values():
                 event["meta_values"] = [
@@ -270,6 +305,7 @@ class _Merged:
             if event_type is None:
                 return None
             event_type.setdefault("field_definitions", []).append(item)
+            self.field_owner[item_id] = str(event_type["id"])
         elif entity_type == "event":
             event_type = self.type_named(str(item["event_type_name"]))
             if event_type is None:
@@ -282,6 +318,7 @@ class _Merged:
             self.successor[item_id] = None
             self.events[item_id] = item
             self._origin_index = None
+            self._type_index = None
         else:
             if not self.relation_ends_exist(item):
                 return None
@@ -471,8 +508,23 @@ def apply_ops(
     """
     state = _Merged(branch, main, origins_complete=origins_complete)
 
-    # 1. Deletions, children first.
+    # 1. Deletions, children first. Main's event and field deletions each go
+    # in one pass: one event sweeps every override and successor, one field
+    # every event of its type, so a call per op would cost (rows deleted) x
+    # (rows of the plan).
     for entity_type in ("relation", "event", "field_definition", "meta_field", "variable"):
+        if entity_type in ("event", "field_definition"):
+            doomed = [
+                state.row(entity_type, op.branch)
+                for op in ops
+                if op.kind == "delete" and op.entity_type == entity_type
+            ]
+            ids = [str(row["id"]) for row in doomed if row is not None]
+            if entity_type == "event":
+                state.delete_events(ids)
+            else:
+                state.delete_fields(ids)
+            continue
         for op in ops:
             if op.kind == "delete" and op.entity_type == entity_type:
                 state.delete(op)

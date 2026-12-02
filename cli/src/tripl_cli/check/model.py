@@ -429,8 +429,9 @@ class MergeConflict:
     the field, or ``@presence`` when one side deleted the entity and the other
     changed it; ``kind`` is ``changed_on_both``, ``added_on_both``,
     ``presence`` or ``identity_clash``; ``taken`` the side the merged plan holds
-    (``branch``, ``main`` for a choice stored on the branch, ``both`` for an
-    identity clash); ``affects_check`` whether the field can change a verdict.
+    (``branch``; ``main`` for a choice stored on the branch, or an event's
+    status the merge keeps as main's; ``both`` for an identity clash);
+    ``affects_check`` whether the field can change a verdict.
     """
 
     entity_type: str

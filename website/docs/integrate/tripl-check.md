@@ -881,10 +881,15 @@ the change left alone, for example an event the branch archives. Those calls
 are validated against main too, in one more batch: a finding main does not
 have, or has at a lower severity, was caused by the branch, and it is new
 (`cause: "plan_branch"` in JSON). A `policy_violation` of a rule main's
-policy did not report on the call counts as one main does not have. The
-branch is [merged with current main](#plan-branch-merged) first, so what main
-changed after the branch opened is in both verdicts and is never counted as the
-branch's.
+policy did not report on the call counts as one main does not have. When
+the instance [merges the branch with current main](#plan-branch-merged) (JSON
+`plan_branch.merged_with_main.used: true`), what main changed after the branch
+opened is in both verdicts and is never counted as the branch's. When it does
+not (an [older instance](#plan-branch-merged), or a branch checked as it
+stands), the branch's verdicts come from its copy of main, so an event or
+value main gained after the branch opened fails on the branch, passes on main,
+and is counted as the branch's; the run prints why the branch was not merged,
+and "Update from main" on the branch clears it.
 
 **What it changes.** The exit code, the text listing (only what is new or
 fails, with a `Gate:` line counting the rest; a marker problem is listed only
@@ -1910,14 +1915,19 @@ A field that cannot change a verdict (a description, a colour) is counted on
 that line, not listed. An event's position in the plan is never a conflict:
 main's stands. An event's status follows the merge: the merge never archives
 main's event because the branch archived it, nor moves it back down its
-lifecycle, so the check sees what main will hold.
+lifecycle, so the check sees what main will hold. A status both sides changed
+is listed with `(main's version: the merge keeps main's status)` when that
+rule kept main's, and the JSON report gives it `taken: "main"`.
 
 **When the branch is checked as it stands.** The instance says why, and the
 run prints it: the branch has no record of the main it was opened from, it was
 opened before tripl kept a complete copy of it (a new branch with the same
 changes is merged with main), or main changed a row the branch holds twice
 under one name (resolve it in "Update from main"). A merged or closed branch is
-a frozen record and is read as it ended, with the warning above.
+a frozen record and is read as it ended, with the warning above. Under a
+[gate](#new-findings), what main gained since the branch opened then fails on
+the branch and not on main, so it counts as the branch's
+(`cause: "plan_branch"`) even on a call the change left alone.
 
 **An older instance.** An instance released before this check ignores the
 request and answers from the branch as it stands, as it always did. The run
@@ -1927,6 +1937,11 @@ opened, and when it did says so:
 ```
 Plan branch checkout-v2 is behind main, and this instance cannot check a branch merged with main: what main gained since the branch opened can show up here as errors. "Update from main" on the branch fixes that, or upgrade the instance.
 ```
+
+Under a [gate](#new-findings) those errors are counted as the branch's
+(`cause: "plan_branch"`), because main's verdict does not have them, so a gated
+run can fail on a call the change never touched until the branch is updated
+from main or the instance is upgraded.
 
 **What else to know.**
 

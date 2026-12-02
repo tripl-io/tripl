@@ -225,11 +225,15 @@ def test_each_kind_of_conflict_reads_in_words(
         _conflict(
             entity_type="event", label="promo", field="name", kind="identity_clash", taken="both"
         ),
+        # The merge keeps main's status where the branch archived the event or
+        # set a lower one, whatever was chosen.
+        _conflict(entity_type="event", label="checkout", field="status", taken="main"),
     ]
     _validate(tripl_api, {**MERGED, "conflicts": conflicts})
     assert main(BRANCH) == 0
     out = capsys.readouterr().out
-    assert "both changed 3 fields since the branch opened, all read by this check" in out
+    assert "both changed 4 fields since the branch opened, all read by this check" in out
+    assert "  - event checkout: status (main's version: the merge keeps main's status)\n" in out
     assert (
         "  - field definition category in se: enum_options "
         "(main's version, as chosen on the branch)\n"
@@ -425,6 +429,35 @@ def test_batches_judged_against_different_mains_are_noted() -> None:
     ]
     same = merged_mod.read([first, first])
     assert same is not None and not same.main_changed
+
+
+def test_a_batch_merged_differently_from_the_first_is_noted() -> None:
+    """An "unavailable" answer names no hash of main; its outcome still differs."""
+    merged_batch = {"merged_with_main": {**MERGED, "main_hash": "aaa"}}
+    blocked = {
+        "merged_with_main": {
+            "used": False,
+            "unavailable": "update_blocked",
+            "message": "Main changed a row the branch holds twice.",
+            "behind_main": True,
+            "main_hash": None,
+            "conflicts": [],
+        }
+    }
+    for batches in ([merged_batch, blocked], [blocked, merged_batch]):
+        merged = merged_mod.read(batches)
+        assert merged is not None and merged.main_changed, batches
+        assert merged_mod.lines("b", merged)[-1] == (
+            "Main changed while this run was checking, so not every call was judged against the "
+            "same main; run it again for one verdict."
+        )
+    other_reason = {
+        "merged_with_main": {**blocked["merged_with_main"], "unavailable": "incomplete_base"}
+    }
+    changed = merged_mod.read([blocked, other_reason])
+    assert changed is not None and changed.main_changed
+    steady = merged_mod.read([blocked, blocked])
+    assert steady is not None and not steady.main_changed
 
 
 def test_an_answer_without_the_key_is_an_older_instance() -> None:

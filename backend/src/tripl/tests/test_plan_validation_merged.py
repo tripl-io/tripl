@@ -147,7 +147,7 @@ async def test_an_event_main_added_after_the_branch_opened_is_known(client: Asyn
     s = await seed_validation_plan(client, "pvm-added")
     branch_id = await _branch(client, s.slug)
     project_id, main_id = await _ids(s.slug)
-    await _add_event(project_id, main_id, "shop:cart:open")
+    added = await _add_event(project_id, main_id, "shop:cart:open")
     items = [_se("shop", "cart", "open"), _se("shop", "open", "tap")]
 
     snapshot = await _validate(client, s, items, branch_id, merged=False)
@@ -165,7 +165,9 @@ async def test_an_event_main_added_after_the_branch_opened_is_known(client: Asyn
     # Not a stored revision: nothing pins this plan.
     assert merged["plan"]["revision"] is None and merged["plan"]["plan_hash"] is None
     # The branch's own event keeps the branch's id; main's addition has main's.
+    assert merged["items"][0]["event_id"] == str(added)
     assert merged["items"][1]["event_id"] != str(s.events["shop:open:tap"])
+    assert merged["items"][1]["event_id"] == snapshot["items"][1]["event_id"]
 
 
 @pytest.mark.asyncio
@@ -183,8 +185,8 @@ async def test_what_the_branch_changed_wins_and_main_fills_the_rest(client: Asyn
     s = await seed_validation_plan(client, "pvm-values")
     branch_id = await _branch(client, s.slug)
     _project_id, main_id = await _ids(s.slug)
-    # Main widens the variable after the cut; the branch archives an event and
-    # deletes another, which main left alone.
+    # Main widens the variable after the cut; the branch deletes an event,
+    # which main left alone.
     await _edit(Variable, main_id, {"name": "item_kind"}, allowed_values=["hat", "cap"])
     await _delete(Event, branch_id, source_name="shop:open:swipe")
     items = [_se("shop", "item_cap", "view"), _se("shop", "open", "swipe")]
@@ -334,6 +336,36 @@ async def test_an_archive_on_the_branch_is_judged_as_the_merge_lands_it(
     # Archived on the branch, still live after the merge; and the merge never
     # moves main's status back down the lifecycle (deprecated -> live).
     assert _codes(merged) == [[], ["deprecated_event"]]
+
+
+@pytest.mark.asyncio
+async def test_a_status_both_sides_changed_names_the_side_the_merge_keeps(
+    client: AsyncClient,
+) -> None:
+    """The note says ``main`` where the merge's status rule kept main's, not the branch's."""
+    s = await seed_validation_plan(client, "pvm-status")
+    branch_id = await _branch(client, s.slug)
+    _project_id, main_id = await _ids(s.slug)
+    # Main deprecates; the branch moves the event down to implemented: main's stands.
+    await _edit(Event, main_id, {"source_name": "shop:open:tap"}, status="deprecated")
+    await _edit(Event, branch_id, {"source_name": "shop:open:tap"}, status="implemented")
+    # Main moves a deprecated event back to implemented; the branch makes it
+    # live, which ranks higher: the branch's stands.
+    await _edit(Event, main_id, {"source_name": "shop:open:swipe"}, status="implemented")
+    await _edit(Event, branch_id, {"source_name": "shop:open:swipe"}, status="live")
+    items = [_se("shop", "open", "tap"), _se("shop", "open", "swipe")]
+
+    body = await _validate(client, s, items, branch_id)
+    assert _codes(body) == [["deprecated_event"], []]
+    notes = {
+        c["label"]: c
+        for c in body["plan"]["merged_with_main"]["conflicts"]
+        if c["field"] == "status"
+    }
+    assert set(notes) == {"shop:open:tap", "shop:open:swipe"}, notes
+    assert notes["shop:open:tap"]["taken"] == "main"
+    assert notes["shop:open:tap"]["stored_choice"] is False
+    assert notes["shop:open:swipe"]["taken"] == "branch"
 
 
 @pytest.mark.asyncio
@@ -653,3 +685,39 @@ async def test_the_three_sides_are_read_in_a_session_of_their_own(
     assert body["plan"]["merged_with_main"]["used"] is True
     assert _codes(body) == [[]]
     assert len(opened) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_reader_does_not_hold_a_second_connection(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request's transaction ends before the reader's begins: one connection at a time.
+
+    A request holding its own connection while it waits for the reader's would,
+    with enough checks running at once, leave the pool held by requests that
+    all wait.
+    """
+    from tripl.services import plan_branch_merged_plan_service, plan_branch_service
+
+    s = await seed_validation_plan(client, "pvm-pool")
+    branch_id = await _branch(client, s.slug)
+    project_id, _main_id = await _ids(s.slug)
+    levels = {"sqlite": "SERIALIZABLE"}
+    monkeypatch.setattr(plan_branch_service, "_CONSISTENT_READ_ISOLATION", levels)
+    monkeypatch.setattr(plan_branch_merged_plan_service, "_CONSISTENT_READ_ISOLATION", levels)
+    real = plan_branch_merged_plan_service._begin_consistent_read
+    async with TestSessionLocal() as session:
+        # What the auth dependency does first: a read that begins the transaction.
+        assert await session.get(PlanBranch, branch_id) is not None
+        assert session.in_transaction()
+        held: list[bool] = []
+
+        async def spy(reader: Any) -> None:
+            assert reader is not session
+            held.append(session.in_transaction())
+            await real(reader)
+
+        monkeypatch.setattr(plan_branch_merged_plan_service, "_begin_consistent_read", spy)
+        merged = await plan_branch_merged_plan_service.merged_plan(session, project_id, branch_id)
+        assert merged.payload is not None
+        assert held == [False]

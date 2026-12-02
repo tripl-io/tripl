@@ -129,6 +129,26 @@ def affects_check(entity_type: str, field_name: str) -> bool:
     return field_name in _CHECKED_FIELDS.get(entity_type, frozenset())
 
 
+def _taken(row: Mapping[str, Any], choice: str | None) -> str:
+    """The side whose value the merged plan holds for one overlap.
+
+    The branch's unless main's is chosen on the branch, with one exception the
+    merge itself makes: an event's status. ``merge_statuses`` keeps main's
+    where the branch archived the event or set a status ranked below main's,
+    so the note names main's then, as the merged plan holds it.
+    """
+    if choice == "ours":
+        return "main"
+    if row["entity_type"] == "event" and row["field"] == "status":
+        main_status, branch_status = row.get("ours"), row.get("theirs")
+        if main_status is not None and branch_status is not None:
+            main_event = {"status": main_status}
+            status, _dropped = _status_after(main_event, main_event, {"status": branch_status})
+            if status != branch_status:
+                return "main"
+    return "branch"
+
+
 def conflict_notes(
     plan: ThreeWay, stored: Mapping[tuple[str, str, str], str]
 ) -> list[dict[str, Any]]:
@@ -151,7 +171,7 @@ def conflict_notes(
                 "parent": row.get("parent"),
                 "field": row["field"],
                 "kind": kind,
-                "taken": "main" if choice == "ours" else "branch",
+                "taken": _taken(row, choice),
                 "stored_choice": choice in ("ours", "theirs"),
                 "affects_check": affects_check(row["entity_type"], row["field"]),
             }
@@ -200,12 +220,23 @@ async def _consistent_reader(session: AsyncSession) -> AsyncIterator[AsyncSessio
     The request's session has already begun its transaction (auth read the
     user through it), and PostgreSQL fixes the isolation level at the first
     statement, so the consistent read needs a session of its own — the one
-    ``create_branch`` takes for the same reason. A database without such a
-    level (SQLite, the test suite) reads on the request's session.
+    ``create_branch`` takes for the same reason, also after committing the
+    request's, so one request never holds two pooled connections. A database
+    without such a level (SQLite, the test suite) reads on the request's
+    session.
     """
     if _CONSISTENT_READ_ISOLATION.get(session.get_bind().dialect.name) is None:
         yield session
         return
+    # End the request's transaction first, as ``create_branch`` does, so its
+    # connection goes back to the pool before the reader takes one: a request
+    # holding one connection while it waits for a second would, with enough
+    # checks running at once, leave the whole pool held by requests that all
+    # wait. That transaction holds only reads (the auth dependency commits its
+    # own write) plus, at most, a lazily created main branch; the request's
+    # objects stay loaded (``expire_on_commit=False``) and its next statement
+    # begins a new transaction once the reader has given its connection back.
+    await session.commit()
     async with AsyncSession(session.bind, expire_on_commit=False) as reader:
         await _begin_consistent_read(reader)
         try:

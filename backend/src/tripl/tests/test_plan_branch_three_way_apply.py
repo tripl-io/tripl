@@ -328,6 +328,99 @@ def test_apply_ops_does_not_touch_its_inputs() -> None:
     assert [v["name"] for v in merged["variables"]] == ["b"]
 
 
+def _deletion_plan() -> dict[str, Any]:
+    """One type with three fields and four events tied together by references."""
+
+    def event(event_id: str, name: str, successor: str | None = None) -> dict[str, Any]:
+        return {
+            "id": event_id,
+            "event_type_id": "t1",
+            "event_type_name": "track",
+            "name": name,
+            "status": "live",
+            "superseded_by": successor,
+            "field_values": [
+                {"field_name": field, "value": f"{name}-{field}"} for field in ("a", "b", "c")
+            ],
+            "meta_values": [],
+        }
+
+    def override(name: str) -> dict[str, Any]:
+        return {"event_type_name": "track", "event_name": name, "values": ["x"], "required": False}
+
+    return {
+        "snapshot_version": 2,
+        "event_types": [
+            {
+                "id": "t1",
+                "name": "track",
+                "field_definitions": [{"id": f"f{f}", "name": f} for f in ("a", "b", "c")],
+            }
+        ],
+        "events": [
+            event("e1", "one", successor="track.two"),
+            event("e2", "two"),
+            event("e3", "three", successor="track.four"),
+            event("e4", "four"),
+        ],
+        "variables": [
+            {
+                "id": "v1",
+                "name": "kind",
+                "event_value_overrides": [override(n) for n in ("one", "two", "three", "four")],
+            }
+        ],
+        "meta_fields": [],
+        "relations": [
+            {
+                "id": "r1",
+                "source_event_type_name": "track",
+                "source_field_name": "a",
+                "target_event_type_name": "track",
+                "target_field_name": "c",
+            },
+            {
+                "id": "r2",
+                "source_event_type_name": "track",
+                "source_field_name": "c",
+                "target_event_type_name": "track",
+                "target_field_name": "c",
+            },
+        ],
+    }
+
+
+def test_deletions_in_one_pass_match_one_at_a_time() -> None:
+    """Main's event and field deletions are applied together, as each alone would."""
+    branch = _deletion_plan()
+    main = {**branch, "events": [], "variables": [], "relations": []}
+    events = {item["id"]: item for item in branch["events"]}
+    fields = {fd["id"]: fd for fd in branch["event_types"][0]["field_definitions"]}
+    ops = [
+        Op("delete", "event", branch=events["e2"]),
+        Op("delete", "event", branch=events["e4"]),
+        Op("delete", "field_definition", branch=fields["fa"]),
+        Op("delete", "field_definition", branch=fields["fb"]),
+    ]
+
+    together = apply_ops(branch, main, ops)
+    one_at_a_time: dict[str, Any] = branch
+    for op in ops:
+        one_at_a_time = apply_ops(one_at_a_time, main, [op])
+    assert together == one_at_a_time
+
+    assert [e["name"] for e in together["events"]] == ["one", "three"]
+    # Successors into a deleted event clear; overrides on one go with it.
+    assert [e["superseded_by"] for e in together["events"]] == [None, None]
+    (variable,) = together["variables"]
+    assert [o["event_name"] for o in variable["event_value_overrides"]] == ["one", "three"]
+    # A deleted field takes its values and every relation it ends.
+    (event_type,) = together["event_types"]
+    assert [fd["name"] for fd in event_type["field_definitions"]] == ["c"]
+    assert {v["field_name"] for e in together["events"] for v in e["field_values"]} == {"c"}
+    assert [r["id"] for r in together["relations"]] == ["r2"]
+
+
 def test_plan_three_way_default_choice_settles_every_row() -> None:
     base = {
         "snapshot_version": 2,
