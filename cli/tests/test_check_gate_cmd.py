@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -1159,6 +1161,40 @@ def test_a_series_that_renames_a_file_away_and_adds_it_back_checks_the_new_file(
     assert "Sources/Legacy.swift:1:14  error  se  checkout:pay:x" in out
     # The moved file keeps its legacy error as it was: not new.
     assert "1 call site fails the run; 1 error is not new in this change" in out
+
+
+@needs_git
+def test_a_link_the_diff_adds_is_not_followed_into_a_fifo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A link to a FIFO hung the gate (one to `/dev/zero` ran it out of memory)."""
+    root = tmp_path / "links"
+    _real_repo(root, {".tripl/check.yml": CONFIG, "Sources/Main.swift": GOOD_CALL})
+    fifo = tmp_path / "outside"
+    os.mkfifo(fifo)
+    (root / "docs_link").symlink_to(fifo)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "link")
+    monkeypatch.chdir(root)
+    finished: list[int] = []
+    reading = threading.Thread(
+        target=lambda: finished.append(main(["check", "--new-from-rev", "HEAD~1"])),
+        daemon=True,
+    )
+    reading.start()
+    reading.join(timeout=20)
+    hung = reading.is_alive()
+    if hung:
+        # Let the blocked reader through before failing.
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        reading.join(timeout=5)
+    assert not hung
+    assert finished == [0]
 
 
 @needs_git

@@ -50,6 +50,7 @@ import json
 import os
 import posixpath
 import re
+import stat
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -69,7 +70,14 @@ from tripl_cli.check.model import (
     CheckResult,
     finding_fails,
 )
-from tripl_cli.check.scan import Snapshot, base_items, discover, enum_files, scanned
+from tripl_cli.check.scan import (
+    MAX_FILE_BYTES,
+    Snapshot,
+    base_items,
+    discover,
+    enum_files,
+    scanned,
+)
 from tripl_cli.model import JsonDict
 
 _RANK = {SEVERITY_ERROR: 2, SEVERITY_WARNING: 1}
@@ -458,6 +466,12 @@ def _today(root: Path, path: str, change: FileChange) -> _Net | None:
     if not os.path.lexists(target):
         return None
     try:
+        # Only a regular file under the scan's size cap is read: a link the
+        # diff adds may lead to `/dev/zero` or a FIFO, which never ends, and a
+        # file the scan skips as too large has no calls to compare.
+        found = target.stat()
+        if not stat.S_ISREG(found.st_mode) or found.st_size > MAX_FILE_BYTES:
+            return _Net(path, path, None, broken=True, lines=lines)
         text = target.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         return _Net(path, path, None, broken=True, lines=lines)
