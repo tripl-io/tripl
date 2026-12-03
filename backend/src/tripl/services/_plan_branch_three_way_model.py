@@ -136,6 +136,14 @@ class ThreeWay:
     # own would end up sharing a name or ``source_name``.
     blockers: list[dict[str, Any]] = field(default_factory=list)
 
+    def main_moved(self) -> bool:
+        """Whether main changed anything the plan compares since the base.
+
+        With ``is_behind`` the test for "this branch is behind main": the
+        update preview and the merged plan a branch check reads both ask it.
+        """
+        return any(any(counts.values()) for counts in self.main_changes.values())
+
 
 # --- naming -----------------------------------------------------------------
 

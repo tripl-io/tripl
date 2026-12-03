@@ -146,10 +146,13 @@ ANNOTATE_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 # `tripl check`: the batched validate POST (a read, despite the verb), plus the
-# branch listing when --branch or `branch:` names a plan branch to resolve.
+# branch listing when --branch or `branch:` names a plan branch to resolve, and
+# that branch's diff when an instance older than `merge_with_main` judged it as
+# it stands (whether main moved since it opened).
 CHECK_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
     "validate": (("post", plan_validation.VALIDATE),),
     "branches": (("get", branches.LIST),),
+    "diff": (("get", branches.DIFF),),
 }
 
 # `tripl codegen` and `tripl export`: the plan export GET (codegen_model for the

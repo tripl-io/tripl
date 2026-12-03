@@ -383,6 +383,17 @@ It costs one more request per run. The variable wins over `branch` and
 one), and loses to a `--branch` in `args`. The default, `none`, leaves the
 variable alone.
 
+A plan branch is a copy of main from when it opened, but the job does not
+check against that copy: it checks against the branch
+[merged with current main](../integrate/tripl-check.md#plan-branch-merged),
+so an event main gained after the branch opened is not an error, and nothing
+needs updating first. Where the branch and main both changed one field, the
+branch's version is used and the job log lists the field, to settle in "Update
+from main" before the branch merges. Against an instance older than this
+check, the branch is checked as it stands; when main moved since it opened,
+the log says so, and "Update from main" on the branch (or upgrading the
+instance) clears the errors that causes.
+
 Merge the plan branch before the code: the
 [worked sequence](../integrate/tripl-check.md#plan-branch-ci) shows what each
 order does to the merge request and to the default branch. In another CI,

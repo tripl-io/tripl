@@ -86,6 +86,14 @@ def test_the_key_in_the_git_branch_name_finds_the_plan_branch(
         "status": "draft",
         "used": "branch",
         "pattern": {"pattern": JIRA, "name": GIT_BRANCH, "match": "ABC-123"},
+        "merged_with_main": {
+            "used": True,
+            "unavailable": None,
+            "message": None,
+            "behind_main": False,
+            "main_changed": False,
+            "conflicts": [],
+        },
     }
     assert (
         f"Plan branch pattern {JIRA} found ABC-123 in {GIT_BRANCH}: used plan branch ABC-123."

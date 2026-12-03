@@ -117,9 +117,12 @@ class _McpTriplClient(TriplClient):
         *,
         params: dict[str, Any] | None = None,
         json_body: Any | None = None,
+        timeout: float | None = None,
     ) -> Any:
         try:
-            return await super().request(method, path, params=params, json_body=json_body)
+            return await super().request(
+                method, path, params=params, json_body=json_body, timeout=timeout
+            )
         except TriplError as exc:
             raise to_tool_error(exc) from exc
 

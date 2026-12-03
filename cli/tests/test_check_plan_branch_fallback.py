@@ -44,6 +44,14 @@ def test_an_open_branch_is_used(
         "requested": "checkout-redesign",
         "status": "draft",
         "used": "branch",
+        "merged_with_main": {
+            "used": True,
+            "unavailable": None,
+            "message": None,
+            "behind_main": False,
+            "main_changed": False,
+            "conflicts": [],
+        },
     }
     assert "Plan branch" not in captured.err
 
@@ -148,7 +156,17 @@ def test_the_warning_goes_to_stderr_beside_a_json_document(
         "requested": "checkout-redesign",
         "status": "merged",
         "used": "branch",
+        # A frozen record: nothing to merge, so nothing was asked.
+        "merged_with_main": {
+            "used": False,
+            "unavailable": "branch_ended",
+            "message": None,
+            "behind_main": None,
+            "main_changed": False,
+            "conflicts": [],
+        },
     }
+    assert "merge_with_main" not in validator.calls.last.request.url.params
 
 
 def test_branch_on_an_open_branch_or_on_main_says_nothing(

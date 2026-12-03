@@ -26,7 +26,7 @@ from tripl_cli.commands import check as check_cmd
 from tripl_cli.install.shell import Command, CommandResult
 
 from .conftest import FakeInstance, make_branch
-from .test_check_cmd import CONFIG, VALIDATE_URL, _respond, _verdict, _write
+from .test_check_cmd import CONFIG, MERGED, VALIDATE_URL, _respond, _verdict, _write
 
 LEGACY_CALL = 'Analytics.shared.log(category: "map", action: "open", label: "x")'
 
@@ -613,7 +613,10 @@ def _branchy(archived: set[str], *, main_status: int = 200) -> Any:
                     }
                 )
             verdicts.append(verdict)
-        return httpx.Response(200, json={"items": verdicts, "summary": {}})
+        answer: dict[str, Any] = {"items": verdicts, "summary": {}}
+        if request.url.params.get("merge_with_main") == "true":
+            answer["plan"] = {"merged_with_main": MERGED}
+        return httpx.Response(200, json=answer)
 
     return respond
 
@@ -633,6 +636,11 @@ def test_a_finding_the_plan_branch_brought_in_fails_an_unchanged_call(
     assert route.call_count == 2
     first, second = (json.loads(call.request.content)["items"] for call in route.calls)
     assert "branch" not in route.calls[1].request.url.params
+    # The branch merged with main, compared against main as it is: what main
+    # gained since the branch opened is in both, so it is never the branch's.
+    assert route.calls[0].request.url.params["merge_with_main"] == "true"
+    assert "merge_with_main" not in route.calls[1].request.url.params
+    assert document["plan_branch"]["merged_with_main"]["used"] is True
     assert sorted(item["name"] or "" for item in second) == ["", "trial_started"]
     assert len(first) == 4  # Uses.swift sends what Feed.swift's first call does
     assert document["gate"]["plan_branch"] == {"compared": 2, "caused": 1}

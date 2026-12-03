@@ -26,12 +26,17 @@ class ApiRequest:
     A ``None`` member of ``params`` is dropped by ``TriplClient.request``, which
     is how a builder expresses "leave this parameter off entirely" and let the
     server apply its own default.
+
+    ``timeout`` is for the one request that is known to take longer than the
+    rest (a plan branch validated merged with main): it replaces the per-request
+    timeout for that request alone. ``None`` keeps the caller's.
     """
 
     method: str  # "GET" | "POST" | "PATCH" | "PUT"
     path: str
     params: dict[str, Any] | None = None
     json_body: Any | None = None
+    timeout: float | None = None
 
 
 async def send(client: TriplClient, request: ApiRequest) -> Any:
@@ -42,9 +47,17 @@ async def send(client: TriplClient, request: ApiRequest) -> Any:
     failures into ``ToolError``, so routing through it is what keeps the MCP's
     error surface unchanged by this indirection.
     """
+    if request.timeout is None:
+        return await client.request(
+            request.method,
+            request.path,
+            params=request.params,
+            json_body=request.json_body,
+        )
     return await client.request(
         request.method,
         request.path,
         params=request.params,
         json_body=request.json_body,
+        timeout=request.timeout,
     )

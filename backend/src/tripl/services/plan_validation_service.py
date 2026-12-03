@@ -25,6 +25,12 @@ all come from the revision's payload, so the same calls get the same verdicts
 whatever the plan has become since. Two inputs are NOT in a revision and stay
 live: an event type's naming rule, which belongs to its scan config, and an
 installed extension's policy rules.
+
+``merge_with_main`` validates a branch against the branch merged into main as
+main is now (``plan_branch_merged_plan_service.merged_plan``), read through the
+same payload path as a revision. A branch is a copy of main from when it
+opened; checked as it stands it lacks what main gained since, and code using
+that reads as wrong on the branch while it is fine on main.
 """
 
 from __future__ import annotations
@@ -65,6 +71,8 @@ from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.schemas.plan_validation import (
+    PlanMergeConflict,
+    PlanMergedWithMain,
     PlanValidationFinding,
     PlanValidationItemResult,
     PlanValidationPlan,
@@ -73,6 +81,7 @@ from tripl.schemas.plan_validation import (
     PlanValidationSummary,
 )
 from tripl.services._id_chunks import chunked
+from tripl.services.plan_branch_merged_plan_service import MergedPlan, merged_plan
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.plan_revision_service import (
     load_revision,
@@ -92,19 +101,31 @@ async def validate_plan(
     branch_id: uuid.UUID | None,
     data: PlanValidationRequest,
     revision_id: uuid.UUID | None = None,
+    merge_with_main: bool = False,
 ) -> PlanValidationResponse:
     """One verdict per item, in order, against ``branch_id`` (``None`` = main).
 
     With ``revision_id``, against that stored revision of the plan instead;
-    ``branch_id`` must then be ``None`` (the route refuses the pair).
+    ``branch_id`` must then be ``None`` (the route refuses the pair). With
+    ``merge_with_main``, against the branch merged into current main where
+    the branch has one, else against the branch as it stands; either way
+    ``plan.merged_with_main`` says which.
     """
     resolved_branch = await resolve_branch_id(session, project_id, branch_id)
     payload: dict[str, Any] | None = None
+    merged_payload: dict[str, Any] | None = None
     plan = PlanValidationPlan()
     if revision_id is None:
-        snapshot = await load_plan_snapshot(
-            session, project_id=project_id, branch_id=resolved_branch
-        )
+        if merge_with_main:
+            merged = await merged_plan(session, project_id, resolved_branch)
+            plan = PlanValidationPlan(merged_with_main=_merged_report(merged))
+            payload = merged_payload = merged.payload
+        if payload is not None:
+            snapshot = await pinned_plan_snapshot(session, project_id=project_id, payload=payload)
+        else:
+            snapshot = await load_plan_snapshot(
+                session, project_id=project_id, branch_id=resolved_branch
+            )
     else:
         revision = await load_revision(session, project_id, revision_id)
         payload = with_snapshot_defaults(revision.payload or {})
@@ -142,6 +163,7 @@ async def validate_plan(
         branch_id=resolved_branch,
         resolutions=resolutions,
         verdicts=verdicts,
+        branch_snapshot=merged_payload,
     )
 
     results: list[PlanValidationItemResult] = []
@@ -175,6 +197,17 @@ async def validate_plan(
     return PlanValidationResponse(items=results, summary=summary, plan=plan)
 
 
+def _merged_report(merged: MergedPlan) -> PlanMergedWithMain:
+    return PlanMergedWithMain(
+        used=merged.payload is not None,
+        unavailable=merged.unavailable,
+        message=merged.message,
+        behind_main=merged.behind,
+        main_hash=merged.main_hash,
+        conflicts=[PlanMergeConflict.model_validate(note) for note in merged.conflicts],
+    )
+
+
 async def _add_policy_findings(
     session: AsyncSession,
     *,
@@ -182,12 +215,15 @@ async def _add_policy_findings(
     branch_id: uuid.UUID | None,
     resolutions: Sequence[Resolution],
     verdicts: Sequence[list[Finding]],
+    branch_snapshot: Mapping[str, Any] | None = None,
 ) -> None:
     """Append the installed extensions' policy violations to each call's findings.
 
     A violation lands on the call its ``item_ref`` names, as a
     ``policy_violation`` finding with the rule in ``rule``; one naming no call
     of this batch is dropped. Nothing is asked when no extension is installed.
+    ``branch_snapshot``: the merged plan the calls were judged against, whose
+    events may carry main's ids rather than the branch's.
     """
     if not extensions.extensions():
         return
@@ -219,6 +255,7 @@ async def _add_policy_findings(
             project_slug=project.slug,
             branch_id=branch_id,
             calls=calls,
+            branch_snapshot=branch_snapshot,
         ),
     )
     position_by_ref: dict[str, int] = {}

@@ -134,6 +134,8 @@ def _clashes(
                 "kind": "identity_clash",
                 "entity_type": entity_type,
                 "name": str(shown),
+                # The attribute the two rows share (``name`` / ``source_name``).
+                "field": identity[-1],
                 "message": (
                     f"After the update two {entity_type.replace('_', ' ')}s would share the "
                     f"{label} '{shown}': one from main and one this branch added or renamed. "

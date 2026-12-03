@@ -136,6 +136,18 @@ def _verdict(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# What a current instance says about ``?merge_with_main=true`` on a branch that
+# is not behind main: merged, and nothing to tell.
+MERGED: dict[str, Any] = {
+    "used": True,
+    "unavailable": None,
+    "message": None,
+    "behind_main": False,
+    "main_hash": "c0ffee",
+    "conflicts": [],
+}
+
+
 def _respond(request: httpx.Request) -> httpx.Response:
     body = json.loads(request.content)
     verdicts = [_verdict(item) for item in body["items"]]
@@ -144,7 +156,15 @@ def _respond(request: httpx.Request) -> httpx.Response:
         "warnings": sum(v["status"] == "warning" for v in verdicts),
         "errors": sum(v["status"] == "error" for v in verdicts),
     }
-    return httpx.Response(200, json={"items": verdicts, "summary": summary})
+    answer: dict[str, Any] = {"items": verdicts, "summary": summary}
+    if request.url.params.get("merge_with_main") == "true":
+        answer["plan"] = {
+            "revision": None,
+            "plan_hash": None,
+            "created_at": None,
+            "merged_with_main": MERGED,
+        }
+    return httpx.Response(200, json=answer)
 
 
 @pytest.fixture

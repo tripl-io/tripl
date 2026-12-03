@@ -4534,7 +4534,9 @@ export interface paths {
          *
          *     Up to 5000 items per request. A ``null`` field value means "set at runtime"
          *     and is never an error. Changes nothing. ``plan`` in the answer names the
-         *     revision that judged the calls, or is empty for the live plan.
+         *     revision that judged the calls, or is empty for the live plan; with
+         *     ``merge_with_main``, ``plan.merged_with_main`` says whether the branch was
+         *     merged with main, why not, and which fields both sides changed.
          */
         post: operations["validate_plan_api_v1_projects__slug__plan_validate_post"];
         delete?: never;
@@ -15452,6 +15454,78 @@ export interface components {
             /** Items */
             items?: components["schemas"]["PlanValueChange"][];
         };
+        /**
+         * PlanMergeConflict
+         * @description A field the branch and main both changed since the branch opened.
+         *
+         *     The merged plan holds one side's value (``taken``): the branch's, unless a
+         *     choice stored on the branch (``stored_choice``, the one "Update from main"
+         *     and the merge read) picked main's, or the field is an event's status that
+         *     the merge keeps as main's (it never lands an archive or a status ranked
+         *     below main's). Settle it before the branch merges.
+         */
+        PlanMergeConflict: {
+            /**
+             * Affects Check
+             * @default true
+             */
+            affects_check: boolean;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "event_type" | "field_definition" | "event" | "variable" | "meta_field" | "relation";
+            /** Field */
+            field: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "changed_on_both" | "added_on_both" | "presence" | "identity_clash";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Parent */
+            parent?: string | null;
+            /**
+             * Stored Choice
+             * @default false
+             */
+            stored_choice: boolean;
+            /**
+             * Taken
+             * @enum {string}
+             */
+            taken: "branch" | "main" | "both";
+        };
+        /**
+         * PlanMergedWithMain
+         * @description What ``?merge_with_main=true`` did; absent from an older server's answer.
+         *
+         *     ``used``: the calls were judged against the branch merged into current
+         *     main — what the branch changed from the branch, the rest from main. When
+         *     false, against the branch as it stands, and ``unavailable`` says why:
+         *     ``main`` (the plan checked is main), ``branch_ended`` (merged or closed),
+         *     ``no_base`` / ``incomplete_base`` (no base to read main's changes from), or
+         *     ``update_blocked`` (main changed a row the branch holds more than once
+         *     under one name). ``behind_main``: main changed since the branch opened (or
+         *     since its last "Update from main"); ``None`` where unknown.
+         */
+        PlanMergedWithMain: {
+            /** Behind Main */
+            behind_main?: boolean | null;
+            /** Conflicts */
+            conflicts?: components["schemas"]["PlanMergeConflict"][];
+            /** Main Hash */
+            main_hash?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Unavailable */
+            unavailable?: ("main" | "branch_ended" | "no_base" | "incomplete_base" | "update_blocked") | null;
+            /** Used */
+            used: boolean;
+        };
         /** PlanRevisionCreate */
         PlanRevisionCreate: {
             /**
@@ -15606,14 +15680,20 @@ export interface components {
          * PlanValidationPlan
          * @description Which plan answered: a stored revision (``?revision=``), or the live one.
          *
-         *     All ``None`` for the live plan of main or of a branch: its verdicts follow
+         *     ``revision``, ``plan_hash`` and ``created_at`` are ``None`` for the live
+         *     plan of main or of a branch, merged with main or not: its verdicts follow
          *     every edit. With a revision, ``plan_hash`` is the hash of that revision's
          *     content (the one plan branches compare for approval), so two runs that
          *     name the same hash were judged by the same plan.
+         *
+         *     ``merged_with_main`` is set whenever ``?merge_with_main=true`` was asked
+         *     (``None`` otherwise), so a caller tells "not merged, and why" from an
+         *     older server that ignored the parameter.
          */
         PlanValidationPlan: {
             /** Created At */
             created_at?: string | null;
+            merged_with_main?: components["schemas"]["PlanMergedWithMain"] | null;
             /** Plan Hash */
             plan_hash?: string | null;
             /** Revision */
@@ -36146,6 +36226,8 @@ export interface operations {
             query?: {
                 /** @description Validate against this stored plan revision (`GET /revisions`) instead of the live plan. Not with `branch`. */
                 revision?: string | null;
+                /** @description With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main. */
+                merge_with_main?: boolean;
                 /** @description Plan branch id (UUID) to read and write instead of the main branch. */
                 branch?: string | null;
             };

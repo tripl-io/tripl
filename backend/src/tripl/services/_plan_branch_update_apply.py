@@ -4,6 +4,11 @@
 module writes it onto the branch's rows in the order that keeps every identity
 free when it is needed. Nothing here commits: the caller owns the transaction,
 the new base revision and the answer to a constraint the database refuses.
+
+``_plan_branch_three_way_apply.apply_ops`` plays the same ops onto a branch
+SNAPSHOT (the merged plan a branch check reads), step for step in this order.
+A change to what is written here must be made there too;
+``test_plan_branch_three_way_apply`` compares the two.
 """
 
 from __future__ import annotations

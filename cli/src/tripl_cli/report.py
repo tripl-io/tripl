@@ -630,11 +630,23 @@ def check_document(report: CheckReport) -> JsonDict:
     ``pattern`` (the regex), ``name`` (what it was applied to) and ``match``
     (what it found, null for nothing, when ``requested`` is ``name`` and
     ``used`` is ``main``).
+
+    With ``used`` ``branch``, and only then, it also holds ``merged_with_main``
+    (``check/merged.py``): whether the calls were judged against the branch
+    merged into current main (``used``), and if not, why (``unavailable``: the
+    instance's reason, ``server_too_old`` for an instance older than the merge,
+    ``branch_ended`` for a merged or closed branch) with the instance's
+    ``message``; ``behind_main`` (main changed since the branch opened, null
+    when unknown); ``main_changed`` (main changed during the run); and
+    ``conflicts``, the fields both sides changed (``entity_type``, ``name``,
+    ``label``, ``parent``, ``field``, ``kind``, ``taken``, ``stored_choice``,
+    ``affects_check``). Null when no call was sent.
     """
     from tripl_cli.check.baseline import baseline_document
     from tripl_cli.check.coverage import coverage_document
     from tripl_cli.check.fingerprint import finding_fingerprints
     from tripl_cli.check.gate import gate_document
+    from tripl_cli.check.merged import document as merged_document
     from tripl_cli.check.model import finding_fails
     from tripl_cli.check.upload import upload_document
     from tripl_cli.check.validate import summary
@@ -654,6 +666,10 @@ def check_document(report: CheckReport) -> JsonDict:
             pattern=report.branch_pattern,
         )
     )
+    if report.branch_requested is not None and report.branch_id is not None:
+        document["plan_branch"]["merged_with_main"] = (
+            None if report.merged_with_main is None else merged_document(report.merged_with_main)
+        )
     document["mode"] = report.mode
     document["strict"] = report.strict
     document["config"] = report.config_path

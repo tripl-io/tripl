@@ -74,6 +74,16 @@ class Branch:
     status: str | None = None
     # Set when ``plan_branch_pattern`` made ``requested`` out of a longer name.
     pattern: PatternMatch | None = None
+    # The plan revision the working branch was opened from (or last updated
+    # from main to), as the branch listing names it; None when it has none.
+    base_revision_id: str | None = None
+
+    @property
+    def working(self) -> bool:
+        """Whether a working branch that is still open was read: one a merge with main fits."""
+        return (
+            self.id is not None and self.requested is not None and self.status not in ENDED_STATUSES
+        )
 
     @property
     def note(self) -> str | None:
@@ -343,7 +353,14 @@ async def resolve_branch(
     status = text_of(row, "status") or None
     if fallback and status in ENDED_STATUSES:
         return Branch(requested=name, status=status, pattern=pattern)
-    return Branch(id=branch_id, name=name, requested=name, status=status, pattern=pattern)
+    return Branch(
+        id=branch_id,
+        name=name,
+        requested=name,
+        status=status,
+        pattern=pattern,
+        base_revision_id=text_of(row, "base_revision_id"),
+    )
 
 
 async def resolve_request(reader: Reader, slug: str, request: BranchRequest | None) -> Branch:

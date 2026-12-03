@@ -93,10 +93,6 @@ def _blockers(plan: ThreeWay) -> list[UpdateBlocker]:
     return [UpdateBlocker.model_validate(blocker) for blocker in plan.blockers]
 
 
-def _main_moved(plan: ThreeWay) -> bool:
-    return any(any(counts.values()) for counts in plan.main_changes.values())
-
-
 async def preview_update(
     session: AsyncSession, slug: str, branch_id: uuid.UUID
 ) -> UpdateFromMainPreview:
@@ -138,7 +134,7 @@ async def preview_update(
     behind = is_behind(sides.base, sides.main)
     blockers = _blockers(plan)
     return UpdateFromMainPreview(
-        behind=behind or _main_moved(plan),
+        behind=behind or plan.main_moved(),
         updatable=not blockers,
         blockers=blockers,
         base_revision_id=branch.base_revision_id,
@@ -147,7 +143,7 @@ async def preview_update(
         conflicts=conflicts_response(
             plan.rows,
             stored,
-            behind=behind or _main_moved(plan),
+            behind=behind or plan.main_moved(),
             merge_blocked=merge_blocked_by(
                 sides.base,
                 sides.main,
@@ -202,7 +198,7 @@ async def update_from_main(
     previous_base_id = branch.base_revision_id
 
     probe = plan_three_way(base, sides.main, sides.branch, origins_complete=origins_complete)
-    if not (is_behind(base, sides.main) or _main_moved(probe)):
+    if not (is_behind(base, sides.main) or probe.main_moved()):
         await session.commit()
         return UpdateOutcome(
             UpdateFromMainResult(
