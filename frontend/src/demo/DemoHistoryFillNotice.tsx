@@ -15,7 +15,7 @@ import { useDemoHistoryFill } from './useDemoHistoryFill'
  * reads as status; next to the chart, a reader took the two-day line for the
  * demo's data and the empty stretch for an outage. This says it beside the
  * chart, and that the chart will move — the fill's own poller refetches the
- * series as each week lands (useDemoHistoryFill), so nothing here has to.
+ * series as the older days land (useDemoHistoryFill), so nothing here has to.
  *
  * A failed fill is said too: the demo is usable, only shorter than its
  * charts' range, and Reset is the way to the full history.
@@ -43,7 +43,7 @@ export function DemoHistoryFillNotice({
       : 'History is still loading…'
   const detail = failed
     ? 'The charts show the days this demo holds. Reset rebuilds the demo with its full history.'
-    : 'This demo opened with its last 2 days. Older days fill in from the newest back, and the charts update as each week lands.'
+    : 'This demo opened with its last 2 days. Older days fill in from the newest back, and the charts update as they land.'
   return (
     <div
       role="status"
