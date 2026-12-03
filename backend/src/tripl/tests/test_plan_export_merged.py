@@ -85,7 +85,8 @@ async def test_an_event_main_added_after_the_branch_opened_is_exported(
 
     as_is = await _export(client, s.slug, branch_id, merged=False)
     assert "shop:cart:open" not in _events(as_is)
-    assert as_is["merged_with_main"] is None
+    # Not asked: the key is left out, so the export is what it was before the parameter.
+    assert "merged_with_main" not in as_is
 
     merged = await _export(client, s.slug, branch_id)
     assert "shop:cart:open" in _events(merged)
@@ -250,6 +251,7 @@ async def test_main_and_an_ended_branch_are_exported_as_they_stand(client: Async
     project_id, main_id = await _ids(s.slug)
 
     plain = await _export(client, s.slug, merged=False)
+    assert "merged_with_main" not in plain
     on_main = await _export(client, s.slug)
     assert on_main["merged_with_main"]["used"] is False
     assert on_main["merged_with_main"]["unavailable"] == "main"

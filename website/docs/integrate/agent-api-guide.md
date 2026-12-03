@@ -2536,8 +2536,9 @@ everything else from current main. `tripl codegen` and `tripl export` ask for
 it whenever they read an open plan branch, so generated code holds what main
 gained since the branch opened. The answer's `merged_with_main` is the object
 described there (`used`, `unavailable`, `message`, `behind_main`, `main_hash`,
-`conflicts`); it is `null` when the parameter was not sent, which also tells an
-older server apart. Without `branch`, or for main, it changes nothing
+`conflicts`). Without the parameter the key is left out, so the answer is what
+it was before the parameter existed; an answer without it to a request that
+sent the parameter comes from an older server. Without `branch`, or for main, it changes nothing
 (`unavailable: main`); a merged or closed branch is exported as it ended
 (`branch_ended`). A merged export costs what a merged validation does.
 
@@ -2561,7 +2562,7 @@ was generated from:
 | `revision` | The plan revision the export reflects: the latest revision for main, the base revision for a branch, main's latest revision for a branch merged with main. `null` when no revision was ever taken. |
 | `branch` / `branch_id` | The branch the plan was read from, by name (`main` for main) and id. |
 | `plan_hash` | `sha256:…` over the exported content. It changes exactly when the export would, so a CI job can compare it instead of the whole body. |
-| `merged_with_main` | What `merge_with_main=true` did ([above](#plan-export)); `null` when it was not sent. |
+| `merged_with_main` | What `merge_with_main=true` did ([above](#plan-export)); left out when it was not sent. |
 
 There is no timestamp: the same plan exports byte-identical.
 

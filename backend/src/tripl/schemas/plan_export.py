@@ -18,7 +18,7 @@ the same plan exports byte-identical.
 ``?merge_with_main=true`` with a branch exports the branch merged into main as
 main is now (``plan_branch_merged_plan_service``); ``merged_with_main`` then
 says whether it was, why not, and which fields both sides changed, exactly as
-``POST /plan/validate`` does.
+``POST /plan/validate`` does. Without the parameter the key is left out.
 """
 
 import uuid
@@ -42,10 +42,14 @@ class PlanExportMeta(BaseModel):
     branch_id: uuid.UUID
     # sha256 over the exported content; changes whenever the export would.
     plan_hash: str
-    # What ``?merge_with_main=true`` did; ``None`` when it was not asked, so a
-    # caller tells "not merged, and why" from an older server that ignored it.
-    # Not part of ``plan_hash``: the same content hashes alike however it was read.
-    merged_with_main: PlanMergedWithMain | None = None
+    # What ``?merge_with_main=true`` did; left out of the answer when it was not
+    # asked, so an export without it is byte-identical to one from before the
+    # parameter existed, and a caller tells "not merged, and why" from an older
+    # server that ignored it. Not part of ``plan_hash``: the same content hashes
+    # alike however it was read.
+    merged_with_main: PlanMergedWithMain | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PlanExportJsonSchemaBundle(PlanExportMeta):

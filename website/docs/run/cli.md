@@ -2991,7 +2991,7 @@ once. With `--out DIR` it writes:
 
 | Format | Files |
 |--------|-------|
-| `jsonschema` | `DIR/bundle.json`, the whole bundle as served, and `DIR/<event type>/<identity>.schema.json`, one schema per event. |
+| `jsonschema` | `DIR/bundle.json`, the whole bundle as served less `merged_with_main`, and `DIR/<event type>/<identity>.schema.json`, one schema per event. |
 | `codegen_model` | `DIR/codegen_model.json`. |
 
 File names come from plan strings, so they are reduced to `[A-Za-z0-9._-]` and
@@ -3012,8 +3012,10 @@ exported while it exists and is open, and main otherwise, with a
 `Plan branch NAME not found: used the main plan.` line (or `is merged`,
 `is closed`). An open plan branch is exported merged with current main, with
 the lines [`tripl codegen`](#tripl-codegen-merged) prints (`exported` for
-`generated`), and the export itself carries the instance's
-`merged_with_main`. These lines and the `Warning:` line go to stderr, with or
+`generated`). The instance's `merged_with_main` stays out of the export
+written, to DIR or stdout: it names main's hash, which moves whenever main
+does, so the same plan (the same `plan_hash`) is always written byte-identical.
+It is in the `--json` document instead. These lines and the `Warning:` line go to stderr, with or
 without `--out`, so stdout stays the export. `tripl export` has no
 `--branch-if-exists` flag and does not read `TRIPL_PLAN_BRANCH`.
 

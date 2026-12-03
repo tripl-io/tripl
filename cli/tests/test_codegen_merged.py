@@ -216,15 +216,17 @@ def test_export_asks_for_the_merge_and_reports_it(
         in captured.err
     )
     assert json.loads(captured.out)["merged_with_main"]["used"] is True
-    # The export file keeps what the instance said.
+    # The export file leaves the report out: main's hash moves with main, and the
+    # same plan must write the same bytes.
     written = json.loads((out / "codegen_model.json").read_text(encoding="utf-8"))
-    assert written["merged_with_main"]["main_hash"] == USED["main_hash"]
+    assert "merged_with_main" not in written
+    assert written["plan_hash"] == PLAN_HASH
 
     # Printed to stdout, the export stays clean JSON: the notes go to stderr.
     _exporter(tripl_api, {**USED, "used": False, "unavailable": "no_base", "behind_main": None})
     assert main(args) == 0
     captured = capsys.readouterr()
-    json.loads(captured.out)
+    assert "merged_with_main" not in json.loads(captured.out)
     assert (
         "Plan branch checkout-redesign was exported as it stands, not merged with main: "
         "it has no record of the main it was opened from." in captured.err
