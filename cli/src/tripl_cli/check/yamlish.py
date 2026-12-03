@@ -68,7 +68,12 @@ def loads(text: str) -> Any:
     lines = _lines(text)
     if not lines:
         return None
-    value, index = _block(lines, 0, lines[0].indent)
+    try:
+        value, index = _block(lines, 0, lines[0].indent)
+    except RecursionError:
+        # Blocks and flow collections are read by recursive descent: a thousand
+        # nested levels are no config, and say so rather than crash.
+        raise YamlError("collections nested too deeply") from None
     if index != len(lines):
         raise YamlError("unexpected indentation", lines[index].number)
     return value

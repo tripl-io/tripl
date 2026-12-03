@@ -590,6 +590,8 @@ def load(path: Path) -> CheckConfig:
         document = json.loads(raw) if path.suffix == ".json" else yamlish.loads(raw)
     except (ValueError, yamlish.YamlError) as exc:
         raise TriplConfigError(f"{path} is not valid: {exc}") from None
+    except RecursionError:
+        raise TriplConfigError(f"{path} is not valid: nested too deeply") from None
     directory = path.resolve().parent
     base = directory.parent if directory.name == CONFIG_DIR else directory
     return parse(document, path=path, base=base)

@@ -654,6 +654,33 @@ def test_a_config_with_a_byte_order_mark_loads(
     )
 
 
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("check.yml", "project: demo\nsources: " + "[" * 1200 + "]" * 1200 + "\n"),
+        ("check.yml", "".join(" " * level + f"k{level}:\n" for level in range(1500))),
+        ("check.json", "[" * 100_000 + "]" * 100_000),
+    ],
+)
+def test_a_config_nested_too_deeply_is_a_config_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    body: str,
+) -> None:
+    """Exit 2 with a message, not a RecursionError traceback and exit 1."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".tripl").mkdir()
+    (tmp_path / ".tripl" / name).write_text(body, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", "--list", "--check-config", f".tripl/{name}"]) == 2
+    assert "nested too deeply" in capsys.readouterr().err
+    assert not validator.called
+
+
 # --- output formats -------------------------------------------------------------------
 def test_the_json_document_carries_every_result_and_the_summary(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
