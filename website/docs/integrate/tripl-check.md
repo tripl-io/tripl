@@ -506,7 +506,11 @@ the value is dynamic. So do a lambda's or a closure's parameter (`(name) =>`,
 `{ name -> }`, `{ name in }`), a loop variable (`for name in …`, `for (const
 name of …)`), a `catch` clause's name, a destructured name, and a local the
 scan does not read (`val name = compute()`, a TypeScript `let`, Swift's `if
-let` and `guard let`), up to the end of the block that declares it. A local set
+let` and `guard let`), up to the end of the block that declares it. A
+parameter hides the constant inside its own function only: a function with no
+body (a TypeScript overload signature, an interface's or a protocol's
+requirement) or with an expression body (`fun pick(name: String) = …`) hides
+nothing in the code after it. A local set
 once to a constant is read as that constant, as described under
 [Conditionals and locals](#conditionals).
 

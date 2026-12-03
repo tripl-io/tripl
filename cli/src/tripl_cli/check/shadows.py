@@ -24,10 +24,14 @@ What binds a name here:
   name.
 
 A binding is in reach from where it is made (a parameter's or a loop
-variable's from its group's closing bracket) to the end of the block or group
-that holds it. It errs toward hiding: a lambda's parameter is in reach past a
-lambda body written with no braces, up to where the group around it closes.
-That only ever leaves a value dynamic that a constant could have read.
+variable's from its group's closing bracket, a function's parameter's from its
+body's ``{``) to the end of the block or group that holds it. A function with
+no body (an overload signature, an interface's or a protocol's requirement, an
+abstract method) binds nothing, and nor does a named one with an expression
+body, which ``scopes`` bounds on its own. It errs toward hiding: a lambda's
+parameter is in reach past a lambda body written with no braces, up to where
+the group around it closes. That only ever leaves a value dynamic that a
+constant could have read.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from collections.abc import Callable, Sequence
 
 from tripl_cli.check.calls import closers
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
+from tripl_cli.check.scopes import body_after
 
 _LOCAL_KEYWORDS = frozenset({"val", "var", "let", "const"})
 _FUNCTION_KEYWORDS = {"kotlin": "fun", "swift": "func", "ts": "function"}
@@ -63,6 +68,10 @@ _JAVA_NOT_TYPES = frozenset(
     }
 )
 _JAVA_AFTER_NAME = ("=", ";", ":", ",", ")")
+# Before a Java `(` that opens no method's parameters.
+_JAVA_NOT_METHODS = frozenset({"if", "for", "while", "switch", "catch", "synchronized", "try"})
+# What a Java generic type's `<…>` holds, walking back from its `>`.
+_JAVA_TYPE_PUNCT = (",", ".", "<", ">", "[", "]", "&", "?")
 # What a lambda's or a closure's parameters may hold, walking back from its arrow.
 _LAMBDA_PUNCT = (",", "(", ")", ":", ".", "?", "<", ">", "[", "]", "->")
 _MAX_LAMBDA = 32
@@ -79,7 +88,7 @@ Binding = tuple[int, int, bool]
 
 
 def bindings(
-    tokens: Sequence[Token], language: str, type_braces: frozenset[int]
+    tokens: Sequence[Token], language: str, type_braces: frozenset[int], source: str
 ) -> dict[str, list[Binding]]:
     """Per name: ``(position, start, expression)`` of each binding, by position.
 
@@ -88,6 +97,7 @@ def bindings(
     ``expression`` (an arrow's parameter, see ``reaches``). ``type_braces`` are the token
     indexes of the ``{`` of each type body (``symbols.type_bodies``); for
     TypeScript the class, interface, namespace and enum bodies are found here.
+    ``source`` is the text ``tokens`` came from (``scopes.body_after``).
     """
     if language not in ("kotlin", "swift", "ts", "java"):
         return {}
@@ -152,6 +162,17 @@ def bindings(
         for position in _parameter_names(tokens, closes, first, last):
             bind(position, start=start, expression=expression)
 
+    def body_start(close: int) -> int | None:
+        """Where the parameters of the list closing at ``close`` are in reach from.
+
+        The token before the body's ``{``, which ``reaches`` then holds them
+        to; None for a signature with no body, or with an expression body.
+        """
+        body = body_after(tokens, closes, source, language, close + 1)
+        if body is None or not tokens[body[0]].is_punct("{"):
+            return None
+        return body[0] - 1
+
     function_keyword = _FUNCTION_KEYWORDS.get(language)
     for index, token in enumerate(tokens):
         following = tokens[index + 1] if index + 1 < len(tokens) else None
@@ -169,8 +190,13 @@ def bindings(
                     _swift_pattern(tokens, closes, index, bind_all)
             elif text == function_keyword:
                 opening = _parameter_list(tokens, index + 1)
-                if opening is not None:
-                    bind_parameters(opening + 1, closes[opening])
+                if opening is not None and closes[opening] < len(tokens):
+                    start = body_start(closes[opening])
+                    if start is not None:
+                        bind_parameters(opening + 1, closes[opening], start=start)
+                    elif opening == index + 1:
+                        # An anonymous `fun(x) = …`: to where the group around it closes.
+                        bind_parameters(opening + 1, closes[opening])
             elif (
                 text == "catch"
                 and following is not None
@@ -186,15 +212,15 @@ def bindings(
                 and index > 0
                 and following is not None
                 and following.is_punct(*_JAVA_AFTER_NAME)
-                and (
-                    (
-                        tokens[index - 1].kind == IDENT
-                        and tokens[index - 1].text not in _JAVA_NOT_TYPES
-                    )
-                    or tokens[index - 1].is_punct(">", "]")
-                )
+                and _java_typed(tokens, index)
             ):
-                bind(index, declared=True)
+                parent = parents[index]
+                if _java_parameter(tokens, closes, parent):
+                    start = body_start(closes[parent])
+                    if start is not None:
+                        bind(index, start=start)
+                else:
+                    bind(index, declared=True)
         elif token.kind == PUNCT:
             if token.text == "=>" and language == "ts":
                 _arrow(tokens, closes, index, bind, bind_parameters)
@@ -252,6 +278,52 @@ def _parents(tokens: Sequence[Token], closes: Sequence[int]) -> list[int]:
         if token.kind == PUNCT and token.text in _OPENERS and closes[index] < len(tokens):
             stack.append(index)
     return parents
+
+
+def _java_typed(tokens: Sequence[Token], index: int) -> bool:
+    """A type is written right before ``tokens[index]``: ``String a``, ``List<T> a``, ``T[] a``.
+
+    A ``>`` closes type arguments only back to a ``<`` right after a name with
+    nothing but names and type punctuation between, so ``n > LIMIT`` is a
+    comparison; a ``]`` is a type's only as ``[]``.
+    """
+    before = tokens[index - 1]
+    if before.kind == IDENT:
+        return before.text not in _JAVA_NOT_TYPES
+    if before.is_punct("]"):
+        return index >= 2 and tokens[index - 2].is_punct("[")
+    if not before.is_punct(">"):
+        return False
+    depth = 0
+    for position in range(index - 1, -1, -1):
+        token = tokens[position]
+        if token.is_punct(">"):
+            depth += 1
+        elif token.is_punct("<"):
+            depth -= 1
+            if depth == 0:
+                return position > 0 and tokens[position - 1].kind == IDENT
+        elif token.is_punct("?"):
+            if not tokens[position - 1].is_punct("<", ","):
+                return False  # a ternary's `?`, not a wildcard's
+        elif token.kind != IDENT and not token.is_punct(*_JAVA_TYPE_PUNCT):
+            return False
+    return False
+
+
+def _java_parameter(tokens: Sequence[Token], closes: Sequence[int], parent: int) -> bool:
+    """The ``(`` at ``parent`` opens a Java method's or constructor's parameters.
+
+    Not a statement's header (``catch (E e)``), nor a record pattern
+    (``case Point(int x) ->``), whose names are in reach past its ``->``.
+    """
+    if parent < 1 or not tokens[parent].is_punct("("):
+        return False
+    before = tokens[parent - 1]
+    if before.kind != IDENT or before.text in _JAVA_NOT_METHODS | _JAVA_NOT_TYPES:
+        return False
+    after = closes[parent] + 1
+    return after < len(tokens) and not tokens[after].is_punct("->")
 
 
 def _ts_type_braces(tokens: Sequence[Token]) -> frozenset[int]:

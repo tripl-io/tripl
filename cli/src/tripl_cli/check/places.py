@@ -151,7 +151,7 @@ class FilePlaces:
         """
         if self._shadows is None:
             self._find_bodies()
-            self._shadows = shadows.bindings(self.tokens, self.language, self._braces)
+            self._shadows = shadows.bindings(self.tokens, self.language, self._braces, self.source)
             self._closes = closers(self.tokens)
         index = self.index_at(offset)
         closes = self._closes or []

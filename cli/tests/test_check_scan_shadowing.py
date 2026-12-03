@@ -102,3 +102,78 @@ def test_every_kind_of_binding_hides_a_constant_of_its_name(tmp_path: Path) -> N
     assert constants == {("web/a.ts", 11), ("ios/A.swift", 7), ("app/A.kt", 7), ("app/A.kt", 8)}
     assert {names[at] for at in constants} == {"global_screen"}
     assert len(names) == 9 + 6 + 7
+
+
+def test_a_function_with_no_braced_body_hides_nothing_past_it(tmp_path: Path) -> None:
+    """An expression body, an overload signature or a requirement ends where it ends.
+
+    Its parameter hides the constant inside the expression at most, never in
+    the functions after it.
+    """
+    config = _repo(
+        tmp_path,
+        {
+            "app/A.kt": """
+                private const val screen = "home_open"
+                fun pick(screen: String) = analytics.track(screen)
+                interface Picker { fun pick(screen: String) }
+                fun show() { analytics.track(screen) }
+            """,
+            "web/a.ts": """
+                const screen = "home_open"
+                function pick(screen: string): void;
+                function pick(x: any): void { analytics.track(x) }
+                function show() { analytics.track(screen) }
+            """,
+            "ios/A.swift": """
+                let screen = "home_open"
+                protocol Picker { func pick(screen: String) }
+                func pick(screen: String) throws -> Int { analytics.track(screen); return 1 }
+                func show() { analytics.track(screen) }
+            """,
+            "app/B.java": """
+                class B {
+                  static final String LIMIT = "limit_hit";
+                  interface I { void pick(String LIMIT); }
+                  void f(String LIMIT) throws Exception { analytics.track(LIMIT); }
+                  void g() { analytics.track(LIMIT); }
+                }
+            """,
+        },
+    )
+    names = _names(config)
+    assert names[("app/A.kt", 2)] is None
+    assert names[("app/A.kt", 4)] == "home_open"
+    assert names[("web/a.ts", 3)] is None
+    assert names[("web/a.ts", 4)] == "home_open"
+    assert names[("ios/A.swift", 3)] is None
+    assert names[("ios/A.swift", 4)] == "home_open"
+    assert names[("app/B.java", 4)] is None
+    assert names[("app/B.java", 5)] == "limit_hit"
+
+
+def test_a_java_comparison_declares_nothing(tmp_path: Path) -> None:
+    """``n > LIMIT`` compares; ``List<String> LIMIT`` and ``String[] LIMIT`` declare."""
+    config = _repo(
+        tmp_path,
+        {
+            "app/A.java": """
+                class A {
+                  static final String LIMIT = "limit_hit";
+                  void f(int n) { if (n > LIMIT) { analytics.track(LIMIT); } }
+                  boolean g(int n) { analytics.track(LIMIT); return n > LIMIT; }
+                  void h(int a) { boolean z = a < 1 ? a > LIMIT : false; analytics.track(LIMIT); }
+                  void k() { List<String> LIMIT = load(); analytics.track(LIMIT); }
+                  void m() { String[] LIMIT = load(); analytics.track(LIMIT); }
+                }
+            """,
+        },
+    )
+    names = _names(config)
+    assert [names[("app/A.java", line)] for line in (3, 4, 5, 6, 7)] == [
+        "limit_hit",
+        "limit_hit",
+        "limit_hit",
+        None,
+        None,
+    ]
