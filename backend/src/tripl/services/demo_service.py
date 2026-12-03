@@ -128,6 +128,12 @@ def _new_demo_project(
 
     ``organization_id`` is explicit (F20 PR5): the column has no default, and a
     demo must land in the organization it was created or reset in.
+
+    The shell carries the recipe its creator meant to build, so an in-flight
+    shell is told apart by build (an extension's pool counts seeding shells of
+    its own recipe toward its size). It is only an intent: the worker that
+    seeds the shell restamps the recipe it actually ran when it promotes the
+    demo (:func:`_seed_and_promote`).
     """
     return Project(
         name=name,
@@ -453,6 +459,10 @@ async def _seed_and_promote(
     ready.generation_stage = None
     ready.generation_error = None
     ready.demo_seeded_at = now
+    # The recipe this worker seeded, not the one the shell was stamped with: in
+    # a mixed-image rolling deploy a web of one build can create the shell and
+    # a worker of another seed it, and the stamp must describe the content.
+    ready.demo_recipe_version = DEMO_RECIPE_VERSION
     # The first build replayed the last two days; the rest of the history is
     # filled once the demo is open (``demo_history_service``).
     fill = ctx is not None and demo_history_service.needs_fill(now)
