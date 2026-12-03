@@ -946,7 +946,11 @@ def _index_ts_functions(index: SymbolIndex, tokens: list[Token]) -> None:
         elif not found.block:
             if ts_functions.lone_string(tokens, found.body):
                 values = (template_text(tokens[found.body].parts),)
-        elif found.annotated or ts_functions.complete(tokens, found.body):
+        elif found.annotated:
+            # A nested function's `return` is its own, not this function's.
+            nested = ts_functions.nested_bodies(tokens, found.body)
+            values = _body_values(tokens, found.body, skip=nested)
+        elif ts_functions.complete(tokens, found.body):
             values = _body_values(tokens, found.body)
         index.add_function(found.name, values, language="ts")
 
@@ -980,10 +984,18 @@ def _single_string(span: Sequence[Token]) -> str | None:
     return template_text(span[0].parts)
 
 
-def _body_values(tokens: list[Token], open_index: int) -> tuple[str, ...] | None:
+def _body_values(
+    tokens: list[Token], open_index: int, skip: Sequence[tuple[int, int]] = ()
+) -> tuple[str, ...] | None:
+    """What every ``return`` in the block at ``open_index`` gives, outside ``skip``'s blocks."""
     close = matching(tokens, open_index)
     body = tokens[open_index + 1 : close]
-    returns = [position for position, token in enumerate(body) if token.is_ident("return")]
+    returns = [
+        position
+        for position, token in enumerate(body)
+        if token.is_ident("return")
+        and not any(start < open_index + 1 + position < end for start, end in skip)
+    ]
     if not returns:
         # Swift single-expression body: `{ "literal" }`.
         value = _single_string(body) if len(body) == 1 else None

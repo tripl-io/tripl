@@ -160,6 +160,56 @@ def complete(tokens: list[Token], open_index: int) -> bool:
     return all(token.is_punct(";") for token in body[last + 2 :])
 
 
+def nested_bodies(tokens: list[Token], open_index: int) -> tuple[tuple[int, int], ...]:
+    """The bodies of the functions the block at ``open_index`` nests, as ``(open, close)``.
+
+    An arrow's ``=> {``, a ``function (…) {`` expression, and a method
+    ``name(…) [: type] {`` of an object literal or a class: a ``return`` in
+    one of them is that function's, not the block's.
+    """
+    close = matching(tokens, open_index)
+    found: list[tuple[int, int]] = []
+    index = open_index + 1
+    while index < close:
+        token = tokens[index]
+        body: int | None = None
+        if token.is_punct("=>") and index + 1 < close and tokens[index + 1].is_punct("{"):
+            body = index + 1
+        elif token.is_punct("(") and _names_function(tokens[index - 1]):
+            body = _body_after(tokens, index)
+        if body is not None and body < close:
+            end = matching(tokens, body)
+            found.append((body, end))
+            index = end + 1
+            continue
+        index += 1
+    return tuple(found)
+
+
+def _names_function(token: Token) -> bool:
+    """``token`` before ``(`` names a function: ``function``, a method's name, ``<T>``."""
+    if token.kind == IDENT:
+        return token.text not in _CONTROL
+    return token.is_punct(">")
+
+
+def _body_after(tokens: list[Token], position: int) -> int | None:
+    """Where the body opens after the parameters at ``position`` and a return type, if any."""
+    position = matching(tokens, position) + 1
+    if position < len(tokens) and tokens[position].is_punct(":"):
+        position += 1
+        if position < len(tokens) and tokens[position].is_punct("{"):
+            position = matching(tokens, position) + 1
+        while position < len(tokens) and (
+            tokens[position].kind in (IDENT, STRING)
+            or tokens[position].is_punct("<", ">", "|", "&", ".", "[", "]", "?", ",")
+        ):
+            position += 1
+    if position < len(tokens) and tokens[position].is_punct("{"):
+        return position
+    return None
+
+
 def _nests_method(body: list[Token]) -> bool:
     """``body`` declares a method of its own (``inner() { … }``), whose ``return`` is not ours."""
     for index, token in enumerate(body):
@@ -248,17 +298,7 @@ def _has_body(tokens: list[Token], position: int) -> bool:
     position = _past_type_parameters(tokens, position)
     if position < 0 or position >= len(tokens) or not tokens[position].is_punct("("):
         return False
-    position = matching(tokens, position) + 1
-    if position < len(tokens) and tokens[position].is_punct(":"):
-        position += 1
-        if position < len(tokens) and tokens[position].is_punct("{"):
-            position = matching(tokens, position) + 1
-        while position < len(tokens) and (
-            tokens[position].kind in (IDENT, STRING)
-            or tokens[position].is_punct("<", ">", "|", "&", ".", "[", "]", "?", ",")
-        ):
-            position += 1
-    return position < len(tokens) and tokens[position].is_punct("{")
+    return _body_after(tokens, position) is not None
 
 
 def _declared(tokens: list[Token], name: str, position: int, is_async: bool) -> Function | None:
