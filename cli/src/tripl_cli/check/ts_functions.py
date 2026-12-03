@@ -39,6 +39,8 @@ _MODIFIERS = frozenset(
     | {"export", "default"}
 )
 _STRING_TYPES = frozenset({"string", "String"})
+# Tokens after `string` that make the return type another one: `string | undefined`, `string[]`.
+_TYPE_GOES_ON = ("|", "&", "[", "<", ".", "?")
 # Methods every JavaScript value has: a call of one on anything (`err.toString()`)
 # is most often the built-in, which the scan never sees, so a project method of
 # that name is not read in its place.
@@ -321,9 +323,16 @@ def _assigned(tokens: list[Token], name: str, position: int) -> Function | None:
 
 
 def _return_type(tokens: list[Token], position: int) -> tuple[bool | None, int]:
-    """Past an optional ``: type``: whether it is ``string`` (None if another), and where."""
+    """Past an optional ``: type``: whether it is ``string`` (None if another), and where.
+
+    ``string | undefined``, ``string[]`` or ``string.Foo`` only start with
+    ``string``: another type.
+    """
     if position >= len(tokens) or not tokens[position].is_punct(":"):
         return False, position
     if position + 1 < len(tokens) and tokens[position + 1].text in _STRING_TYPES:
-        return True, position + 2
+        following = position + 2
+        if following < len(tokens) and tokens[following].is_punct(*_TYPE_GOES_ON):
+            return None, position
+        return True, following
     return None, position
