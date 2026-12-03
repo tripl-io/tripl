@@ -23849,6 +23849,16 @@
             "title": "Format",
             "type": "string"
           },
+          "merged_with_main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanMergedWithMain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "plan_hash": {
             "title": "Plan Hash",
             "type": "string"
@@ -23897,6 +23907,16 @@
             "default": "jsonschema",
             "title": "Format",
             "type": "string"
+          },
+          "merged_with_main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanMergedWithMain"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "plan_hash": {
             "title": "Plan Hash",
@@ -60907,7 +60927,7 @@
     },
     "/api/v1/projects/{slug}/plan/export": {
       "get": {
-        "description": "The plan of main (or ``?branch=``) as a schema bundle or a codegen model.\n\nDeterministic: the same plan exports byte-identical, with the plan\nrevision, the branch and a content hash. Changes nothing.",
+        "description": "The plan of main (or ``?branch=``) as a schema bundle or a codegen model.\n\nDeterministic: the same plan exports byte-identical, with the plan\nrevision, the branch and a content hash. Changes nothing. With\n``merge_with_main``, ``merged_with_main`` says whether the branch was\nmerged with main, why not, and which fields both sides changed.",
         "operationId": "export_plan_api_v1_projects__slug__plan_export_get",
         "parameters": [
           {
@@ -60933,6 +60953,18 @@
               ],
               "title": "Format",
               "type": "string"
+            }
+          },
+          {
+            "description": "With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main.",
+            "in": "query",
+            "name": "merge_with_main",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main.",
+              "title": "Merge With Main",
+              "type": "boolean"
             }
           },
           {
