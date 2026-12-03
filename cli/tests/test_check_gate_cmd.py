@@ -1130,6 +1130,38 @@ def test_a_patch_series_is_undone_commit_by_commit(
 
 
 @needs_git
+def test_a_series_that_renames_a_file_away_and_adds_it_back_checks_the_new_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``git mv a b``, then a new ``a``: the new ``a`` is all new, ``b`` is the old one."""
+    root = tmp_path / "recreate"
+    base = _real_repo(
+        root,
+        {".tripl/check.yml": CONFIG, "Sources/Legacy.swift": f"func old() {{ {LEGACY_CALL} }}\n"},
+    )
+    git(root, "mv", "Sources/Legacy.swift", "Sources/Old.swift")
+    git(root, "commit", "-q", "-m", "move")
+    (root / "Sources/Legacy.swift").write_text(NEW_CALL, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "add back")
+    series = git(root, "format-patch", "-M", "--stdout", base)
+    assert "rename from Sources/Legacy.swift" in series
+    monkeypatch.chdir(root)
+    patch = root / "series.patch"
+    patch.write_text(series + "\n", encoding="utf-8")
+    assert main(["check", "--new-from-patch", str(patch)]) == 1
+    out = capsys.readouterr().out
+    assert "Sources/Legacy.swift:1:14  error  se  checkout:pay:x" in out
+    # The moved file keeps its legacy error as it was: not new.
+    assert "1 call site fails the run; 1 error is not new in this change" in out
+
+
+@needs_git
 def test_a_file_the_change_stops_tracking_is_compared_with_its_base(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
