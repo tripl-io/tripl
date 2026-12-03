@@ -427,19 +427,30 @@ def _messages(tokens: list[Token], closes: Sequence[int]) -> list[Call]:
         close = closes[index]
         first = index + 1
         parts: list[tuple[str, int]] = []
+        # The ternaries open at the send's top level: their `:` is no part's.
+        # `log:isNew ? kA : kB` holds one part, `kA :` being a branch.
+        ternaries = 0
         position = first
         while position < close:
             item = tokens[position]
             if item.kind == PUNCT and item.text in _OPENERS:
                 position = closes[position] + 1
                 continue
-            if (
+            if item.is_punct("?"):
+                ternaries += 1
+            elif item.is_punct(":") and ternaries:
+                ternaries -= 1
+            elif (
                 position > first
                 and item.kind == IDENT
                 and position + 1 < close
                 and tokens[position + 1].is_punct(":")
                 and not tokens[position - 1].is_punct(".", "->")
             ):
+                if ternaries:
+                    ternaries -= 1
+                    position += 2
+                    continue
                 parts.append((item.text, position))
             position += 1
         if not parts:
