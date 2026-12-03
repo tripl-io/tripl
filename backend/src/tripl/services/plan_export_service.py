@@ -37,7 +37,6 @@ import json
 import math
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
@@ -45,7 +44,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.event_properties import (
     EventProperty,
-    event_properties,
     leaf_schema,
     object_schema,
 )
@@ -53,11 +51,9 @@ from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
 from tripl.core.plan_validation import (
     STATUS_ARCHIVED,
     STATUS_DEPRECATED,
-    EventContext,
     PlanEvent,
     PlanEventType,
     PlanField,
-    PlanSnapshot,
 )
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
@@ -75,113 +71,22 @@ from tripl.schemas.plan_export import (
     PlanExportFormat,
     PlanExportJsonSchemaBundle,
 )
+from tripl.schemas.plan_validation import PlanMergedWithMain
+from tripl.services._plan_export_merged import load_merged_export_plan
+from tripl.services._plan_export_model import ExportPlan, FieldMeta, TypeMeta, VariableInfo
+from tripl.services.plan_branch_merged_plan_service import merged_plan
 from tripl.services.plan_branch_service import resolve_branch_id
-from tripl.services.plan_validation_service import load_event_contexts, load_plan_snapshot
+from tripl.services.plan_validation_service import (
+    load_event_contexts,
+    load_plan_snapshot,
+    merged_report,
+)
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 # ECMA-262 syntax characters; everything else is literal in a ``pattern``.
 _REGEX_SPECIALS = frozenset("\\^$.*+?()[]{}|/")
 _STRINGISH = frozenset({"string", "enum", "url"})
-
-
-# ---------------------------------------------------------------------------
-# Inputs of the pure builders
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class FieldMeta:
-    display_name: str = ""
-    description: str = ""
-    order: int = 0
-
-
-@dataclass(frozen=True)
-class TypeMeta:
-    display_name: str = ""
-    description: str = ""
-    # Field name -> presentation metadata.
-    fields: Mapping[str, FieldMeta] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class VariableInfo:
-    id: uuid.UUID
-    name: str
-    allowed_values: tuple[str, ...]
-    variable_type: str = "string"
-    json_schema: Mapping[str, Any] | None = None
-
-
-@dataclass(frozen=True)
-class ExportPlan:
-    """Everything the builders read; built once per request."""
-
-    snapshot: PlanSnapshot
-    contexts: Mapping[uuid.UUID, EventContext]
-    type_meta: Mapping[uuid.UUID, TypeMeta] = field(default_factory=dict)
-    event_descriptions: Mapping[uuid.UUID, str] = field(default_factory=dict)
-    variables: Sequence[VariableInfo] = ()
-
-    def exported_events(self, event_type: PlanEventType) -> list[PlanEvent]:
-        return [
-            ev
-            for ev in self.snapshot.events
-            if ev.event_type_id == event_type.id and ev.status != STATUS_ARCHIVED
-        ]
-
-    def ordered_fields(self, event_type: PlanEventType) -> list[PlanField]:
-        meta = self.type_meta.get(event_type.id, TypeMeta()).fields
-        return sorted(
-            event_type.fields.values(),
-            key=lambda fd: (meta.get(fd.name, FieldMeta()).order, fd.name),
-        )
-
-    def field_values(self, event: PlanEvent, event_type: PlanEventType) -> dict[str, str]:
-        """The event's non-empty stored values of its own type's fields."""
-        ctx = self.contexts.get(event.id)
-        if ctx is None:
-            return {}
-        return {
-            fd.name: ctx.field_values[fd.name]
-            for fd in self.ordered_fields(event_type)
-            if ctx.field_values.get(fd.name)
-        }
-
-    def allowed_for(self, event: PlanEvent, token: str) -> tuple[str, ...]:
-        ctx = self.contexts.get(event.id)
-        if ctx is not None and token in ctx.overrides:
-            return ctx.overrides[token]
-        return self.snapshot.variable_allowed.get(token, ())
-
-    def overrides_for(self, event: PlanEvent) -> dict[str, list[str]]:
-        """The event's per-event variable overrides, token -> values, tokens sorted."""
-        ctx = self.contexts.get(event.id)
-        if ctx is None:
-            return {}
-        return {token: list(ctx.overrides[token]) for token in sorted(ctx.overrides)}
-
-    def properties(self, event: PlanEvent, event_type: PlanEventType) -> list[EventProperty]:
-        """The event's typed JSON properties (F23), by field then path."""
-        ctx = self.contexts.get(event.id)
-        if ctx is None:
-            return []
-        return event_properties(
-            ctx.field_values,
-            [fd.name for fd in event_type.fields.values() if fd.field_type == "json"],
-            token_types=self.snapshot.variable_types,
-            required_tokens=ctx.required_tokens,
-            allowed_for=lambda token: self.allowed_for(event, token),
-        )
-
-    def token_names(self) -> dict[str, str]:
-        """Every token -> the display name of the variable that won it."""
-        names: dict[str, str] = {}
-        for var in self.variables:
-            for token in self.snapshot.variable_tokens.get(var.id, ()):
-                names[token] = var.name
-        return names
 
 
 # ---------------------------------------------------------------------------
@@ -572,13 +477,31 @@ async def export_plan(
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
     export_format: PlanExportFormat,
+    merge_with_main: bool = False,
 ) -> PlanExportJsonSchemaBundle | PlanExportCodegenModel:
-    """The plan of ``branch_id`` (``None`` = main) in ``export_format``."""
+    """The plan of ``branch_id`` (``None`` = main) in ``export_format``.
+
+    With ``merge_with_main``, the branch merged into current main where it has
+    one (``_plan_export_merged``), else the branch as it stands; either way
+    ``merged_with_main`` says which.
+    """
     resolved = await resolve_branch_id(session, project_id, branch_id)
     branch = await session.get(PlanBranch, resolved)
     assert branch is not None  # resolve_branch_id just found or created it
-    revision = await _revision_of(session, project_id, branch)
-    plan = await load_export_plan(session, project_id=project_id, branch_id=resolved)
+    report: PlanMergedWithMain | None = None
+    plan: ExportPlan | None = None
+    if merge_with_main:
+        merged = await merged_plan(session, project_id, resolved)
+        report = merged_report(merged)
+        if merged.payload is not None:
+            plan = await load_merged_export_plan(
+                session, project_id=project_id, payload=merged.payload
+            )
+            # The merged plan stands on current main, not on the branch's base.
+            revision = await _latest_revision(session, project_id)
+    if plan is None:
+        revision = await _revision_of(session, project_id, branch)
+        plan = await load_export_plan(session, project_id=project_id, branch_id=resolved)
 
     if export_format == "jsonschema":
         schemas = await asyncio.to_thread(build_json_schemas, plan)
@@ -587,6 +510,7 @@ async def export_plan(
             branch=branch.name,
             branch_id=branch.id,
             plan_hash=content_hash(schemas),
+            merged_with_main=report,
             schemas=schemas,
         )
     event_types, variables = await asyncio.to_thread(build_codegen_model, plan)
@@ -599,6 +523,7 @@ async def export_plan(
         branch=branch.name,
         branch_id=branch.id,
         plan_hash=content_hash(body),
+        merged_with_main=report,
         event_types=event_types,
         variables=variables,
     )
@@ -609,6 +534,10 @@ async def _revision_of(
 ) -> uuid.UUID | None:
     if branch.kind != BranchKind.main.value:
         return branch.base_revision_id
+    return await _latest_revision(session, project_id)
+
+
+async def _latest_revision(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
     revision_id: uuid.UUID | None = await session.scalar(
         select(PlanRevision.id)
         .where(PlanRevision.project_id == project_id)

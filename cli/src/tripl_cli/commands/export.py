@@ -6,11 +6,18 @@ event — required fields, enums from allowed values, patterns and bounds from
 field contracts — and writes, under ``--out DIR``::
 
     DIR/bundle.json                          the whole bundle, as served
+                                             (less ``merged_with_main``)
     DIR/<event type>/<identity>.schema.json  one schema per event
 
 ``--format codegen_model`` writes ``DIR/codegen_model.json``, the input of
 ``tripl codegen --model`` (offline generation, custom template development).
 Without ``--out`` the export is printed to stdout instead.
+
+An open plan branch is exported merged with current main, as ``tripl codegen``
+and ``tripl check`` read it (``codegen/merged.py``). What the instance did (the
+export's ``merged_with_main``) goes to stderr and ``--json``, never into the
+export written: it names main's hash, which moves whenever main does, so a
+committed export would change with no change to the plan it holds.
 
 File names come from plan strings, so they are sanitised to
 ``[A-Za-z0-9._-]`` and can never climb out of ``DIR``; two identities that
@@ -32,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from tripl_cli.api import plan_export
+from tripl_cli.codegen import merged as codegen_merged
 from tripl_cli.commands import add_json, add_timeout
 from tripl_cli.commands._check_config import (
     add_check_config,
@@ -40,7 +48,13 @@ from tripl_cli.commands._check_config import (
     project_of,
 )
 from tripl_cli.commands._plan import add_branch, branch_request
-from tripl_cli.commands.codegen import branch_document, display_path, fetch_export
+from tripl_cli.commands.codegen import (
+    branch_document,
+    display_path,
+    fetch_export,
+    merge_lines,
+    merged_with,
+)
 from tripl_cli.config import Config
 from tripl_cli.errors import EXIT_OK, TriplConfigError, TriplError
 from tripl_cli.model import JsonDict, as_dict
@@ -118,6 +132,16 @@ def schema_files(bundle: JsonDict, out: Path) -> dict[Path, Any]:
     return files
 
 
+def without_merge_report(payload: JsonDict) -> JsonDict:
+    """The export as written: everything served but ``merged_with_main``.
+
+    That report carries main's hash, conflicts and ``behind_main``, which move
+    with main even when nothing the export holds does; leaving it out keeps the
+    same plan (the same ``plan_hash``) written byte-identical.
+    """
+    return {key: value for key, value in payload.items() if key != "merged_with_main"}
+
+
 def _write(path: Path, text: str) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -149,6 +173,10 @@ def run(args: argparse.Namespace, config: Config) -> int:
     if note is not None:
         # On stderr always: stdout may be carrying the export itself.
         print(note, file=sys.stderr)
+    merged = merged_with(branch, payload)
+    for line in merge_lines(branch, merged, verb="exported"):
+        print(line, file=sys.stderr)
+    payload = without_merge_report(payload)
     revision = payload.get("revision")
     revision_text = None if revision is None or isinstance(revision, dict) else str(revision)
     schemas = len(as_dict(payload.get("schemas"))) if fmt == plan_export.FORMAT_JSONSCHEMA else 0
@@ -187,6 +215,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
             revision=revision_text,
             files=[display_path(path) for path in written],
             schemas=schemas,
+            merged_with_main=codegen_merged.document(merged),
         )
         json.dump(document, sys.stdout)
         sys.stdout.write("\n")

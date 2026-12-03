@@ -4474,7 +4474,9 @@ export interface paths {
          * @description The plan of main (or ``?branch=``) as a schema bundle or a codegen model.
          *
          *     Deterministic: the same plan exports byte-identical, with the plan
-         *     revision, the branch and a content hash. Changes nothing.
+         *     revision, the branch and a content hash. Changes nothing. With
+         *     ``merge_with_main``, ``merged_with_main`` says whether the branch was
+         *     merged with main, why not, and which fields both sides changed.
          */
         get: operations["export_plan_api_v1_projects__slug__plan_export_get"];
         put?: never;
@@ -15403,6 +15405,7 @@ export interface components {
              * @constant
              */
             format: "codegen_model";
+            merged_with_main?: components["schemas"]["PlanMergedWithMain"] | null;
             /** Plan Hash */
             plan_hash: string;
             /** Revision */
@@ -15425,6 +15428,7 @@ export interface components {
              * @constant
              */
             format: "jsonschema";
+            merged_with_main?: components["schemas"]["PlanMergedWithMain"] | null;
             /** Plan Hash */
             plan_hash: string;
             /** Revision */
@@ -36033,6 +36037,8 @@ export interface operations {
             query?: {
                 /** @description ``jsonschema``: one JSON Schema (draft 2020-12) per event. ``codegen_model``: the plan shaped for ``tripl codegen``. */
                 format?: "jsonschema" | "codegen_model";
+                /** @description With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main. */
+                merge_with_main?: boolean;
                 /** @description Plan branch id (UUID) to read and write instead of the main branch. */
                 branch?: string | null;
             };

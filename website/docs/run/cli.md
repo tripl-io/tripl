@@ -2831,7 +2831,7 @@ usage: tripl codegen [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--out DIR` | Write into DIR instead of the `codegen.out` directories. DIR itself when the run writes one language, `DIR/<lang>` when it writes several. Created when missing. Without `--out` and without `codegen.out`, the run is a configuration error. |
 | `--check-config PATH` | The configuration to read, as for [`tripl check`](#tripl-check). Default: the nearest `.tripl/check.yml` (or `.yaml`, or `.json`) at or above the current directory, up to the repository root. Only event types with a `codegen` block are generated. |
 | `--project SLUG` | The project to read the plan from. Overrides `project` in the configuration. One of the two is required. |
-| `--branch REF` | Generate from a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` in the configuration. Not allowed with `--model`. A merged or closed branch is still read, from the copy it held when it ended, with a `Warning:` line. |
+| `--branch REF` | Generate from a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` in the configuration. Not allowed with `--model`. An open branch is read merged with current main, as `tripl check` reads it ([below](#tripl-codegen-merged)), the request then waiting at least 60 seconds. A merged or closed branch is still read, from the copy it held when it ended, with a `Warning:` line. |
 | `--branch-if-exists REF` | Generate from the plan branch `REF` while it exists and is open, and from the live main plan when no branch has that name or id, or the branch is merged or closed; the run then prints `Plan branch REF not found: used the main plan.` (or `is merged`, `is closed`). The same flag as on [`tripl check`](#tripl-check), with the same `TRIPL_PLAN_BRANCH` variable and `branch_if_exists` configuration key. `--json` carries `plan_branch`, the object [the check document](#check-document) has. Not allowed with `--branch` or `--model`. An empty `REF` names no branch, as an empty `TRIPL_PLAN_BRANCH` does: it is what `--branch-if-exists "$VARIABLE"` passes when the pipeline did not set the variable. |
 | `--plan-branch-pattern REGEX` | The plan branch name inside the `--branch-if-exists` name, as on [`tripl check`](#tripl-check), with the same `TRIPL_PLAN_BRANCH_PATTERN` variable and `plan_branch_pattern` configuration key. Not allowed with `--branch` or `--model`. |
 | `--model FILE` | Read a saved `codegen_model` export (from [`tripl export --format codegen_model`](#tripl-export)) instead of asking the instance. No request is sent, and the header line reads `offline (from --model)`. |
@@ -2910,6 +2910,42 @@ when the instance was unavailable, so nothing was written or compared. See
 **Cost:** one request, plus one to resolve `--branch` or `--branch-if-exists`
 when you pass it. None with `--model`.
 
+### A plan branch merged with main {#tripl-codegen-merged}
+
+A plan branch is a copy of main from when it opened, so code generated from it
+as it stands lacks what main gained since. An open plan branch, however it was
+named (`--branch`, `--branch-if-exists`, `TRIPL_PLAN_BRANCH`, the
+configuration), is therefore generated **merged with current main**, the plan
+[`tripl check`](../integrate/tripl-check.md#plan-branch-merged) checks it
+against: what the branch changed comes from the branch, everything else from
+main as it is now. The instance merges it read-only; nothing is written to the
+branch or to main. There is no flag to turn this off, as there is none on
+`tripl check`; "Update from main" makes the branch itself level with main.
+
+What the code is generated from is then the plan main will hold once the branch
+merges, so `--check` stays green across the merge unless main changes in
+between. It also turns red when main changes while the branch is open, even
+outside the branch's own changes; regenerate and commit then.
+
+The run says what happened, after the summary line:
+
+```text
+Plan branch checkout-v2: generated as it will be once merged into main (main changed since the branch opened).
+Plan branch checkout-v2 and main both changed 1 field since the branch opened; this run generated the branch's version unless a choice is stored on the branch. Settle them in "Update from main" before the branch merges:
+  - event checkout:tap:pay_button in se: description
+```
+
+Up to 10 such fields are listed. Nothing is printed when the branch is level
+with main. When the instance cannot merge the branch (it has no base, or one
+from before complete merge baselines, or main changed a row the branch holds
+twice under one name), the branch is generated as it stands and a
+`Plan branch NAME was generated as it stands, not merged with main: …` line
+says why. An instance older than the merge also generates the branch as it
+stands, and the run says `This instance cannot read plan branch NAME merged
+with main, …`; the exit code is unchanged in every case. `--json` carries the
+same in `plan_branch.merged_with_main`, the object
+[the check document](#check-document) has there.
+
 ### In a GitHub Actions workflow {#tripl-codegen-in-github-actions}
 
 ```yaml
@@ -2945,7 +2981,7 @@ usage: tripl export [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--out DIR` | Write into DIR (created when missing). Without it, the export is printed to stdout as JSON and nothing else is printed. |
 | `--check-config PATH` | Read `project`, and `branch` or `branch_if_exists`, from this configuration. Default: the nearest `.tripl/check.yml` (or `.yaml`, or `.json`), as for [`tripl check`](#tripl-check). Optional: without one, pass `--project`. |
 | `--project SLUG` | The project to export. Overrides `project` in the configuration. One of the two is required. |
-| `--branch REF` | Export a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` and `branch_if_exists` in the configuration. A merged or closed branch is still read, from the copy it held when it ended, and a `Warning:` line on stderr says so. |
+| `--branch REF` | Export a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` and `branch_if_exists` in the configuration. An open branch is exported merged with current main, as [`tripl codegen`](#tripl-codegen-merged) reads it. A merged or closed branch is still read, from the copy it held when it ended, and a `Warning:` line on stderr says so. |
 | `--json` | One JSON document on stdout, every human line on stderr. Needs `--out`, because without it stdout holds the export. |
 | `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. |
 
@@ -2955,7 +2991,7 @@ once. With `--out DIR` it writes:
 
 | Format | Files |
 |--------|-------|
-| `jsonschema` | `DIR/bundle.json`, the whole bundle as served, and `DIR/<event type>/<identity>.schema.json`, one schema per event. |
+| `jsonschema` | `DIR/bundle.json`, the whole bundle as served less `merged_with_main`, and `DIR/<event type>/<identity>.schema.json`, one schema per event. |
 | `codegen_model` | `DIR/codegen_model.json`. |
 
 File names come from plan strings, so they are reduced to `[A-Za-z0-9._-]` and
@@ -2965,15 +3001,22 @@ cleanly between revisions. It then prints one line:
 `Exported <N> event schemas of <project> (<branch>, revision <revision>) to <DIR>: <count> files.`
 (`the codegen model` instead of the schema count for `codegen_model`).
 With `--json`, the document carries `project`, `branch`, `format`, `revision`,
-`files` (the paths written) and `schemas` (the number of event schemas, `0`
-for `codegen_model`).
+`files` (the paths written), `schemas` (the number of event schemas, `0`
+for `codegen_model`) and `merged_with_main` (what the instance did with an
+open plan branch, as in [`tripl codegen`](#tripl-codegen-merged); `null` when
+no plan branch was read).
 
 `branch_if_exists` in the configuration means here what it means to
 [`tripl check`](../integrate/tripl-check.md#plan-branch-ci): the plan branch is
 exported while it exists and is open, and main otherwise, with a
 `Plan branch NAME not found: used the main plan.` line (or `is merged`,
-`is closed`). That line and the `Warning:` line go to stderr, with or without
-`--out`, so stdout stays the export. `tripl export` has no
+`is closed`). An open plan branch is exported merged with current main, with
+the lines [`tripl codegen`](#tripl-codegen-merged) prints (`exported` for
+`generated`). The instance's `merged_with_main` stays out of the export
+written, to DIR or stdout: it names main's hash, which moves whenever main
+does, so the same plan (the same `plan_hash`) is always written byte-identical.
+It is in the `--json` document instead. These lines and the `Warning:` line go to stderr, with or
+without `--out`, so stdout stays the export. `tripl export` has no
 `--branch-if-exists` flag and does not read `TRIPL_PLAN_BRANCH`.
 
 In a `jsonschema` export, archived events are left out and deprecated ones are

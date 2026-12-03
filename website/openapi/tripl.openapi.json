@@ -32262,7 +32262,7 @@
           "plan-export"
         ],
         "summary": "Export Plan",
-        "description": "The plan of main (or ``?branch=``) as a schema bundle or a codegen model.\n\nDeterministic: the same plan exports byte-identical, with the plan\nrevision, the branch and a content hash. Changes nothing.",
+        "description": "The plan of main (or ``?branch=``) as a schema bundle or a codegen model.\n\nDeterministic: the same plan exports byte-identical, with the plan\nrevision, the branch and a content hash. Changes nothing. With\n``merge_with_main``, ``merged_with_main`` says whether the branch was\nmerged with main, why not, and which fields both sides changed.",
         "operationId": "export_plan_api_v1_projects__slug__plan_export_get",
         "security": [
           {
@@ -32294,6 +32294,18 @@
               "title": "Format"
             },
             "description": "``jsonschema``: one JSON Schema (draft 2020-12) per event. ``codegen_model``: the plan shaped for ``tripl codegen``."
+          },
+          {
+            "name": "merge_with_main",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main.",
+              "default": false,
+              "title": "Merge With Main"
+            },
+            "description": "With `branch`: read the branch merged into main as main is now, not the copy of main it was opened from. What the branch changed comes from the branch, everything else from current main; where both changed one field the branch's value is used unless a choice is stored on the branch. Read-only. No effect on main."
           },
           {
             "name": "branch",
@@ -60963,6 +60975,16 @@
             "type": "string",
             "title": "Plan Hash"
           },
+          "merged_with_main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanMergedWithMain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "format": {
             "type": "string",
             "const": "codegen_model",
@@ -61018,6 +61040,16 @@
           "plan_hash": {
             "type": "string",
             "title": "Plan Hash"
+          },
+          "merged_with_main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanMergedWithMain"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "format": {
             "type": "string",

@@ -2017,10 +2017,14 @@ Notes:
   `branch_if_exists` in the file). The run reads that plan branch while it exists
   and is open, and main otherwise, printing `Plan branch NAME not found: used the
   main plan.` (or `is merged`, `is closed`); `--json` carries the same in
-  `plan_branch`. Unlike `tripl check`, which checks a plan branch
+  `plan_branch`. Like `tripl check`, which checks a plan branch
   [merged with current main](tripl-check.md#plan-branch-merged), codegen
-  generates from the branch as it stands, so run "Update from main" on a branch
-  that is behind. `--branch` on a merged or closed branch still reads the copy
+  generates from an open plan branch merged with current main: the code holds
+  what main gained since the branch opened, and the run lists the fields both
+  sides changed ([details](../run/cli.md#tripl-codegen-merged)). An instance
+  older than that generates from the branch as it stands and says so; run
+  "Update from main" on a branch that is behind then. `--branch` on a merged or
+  closed branch still reads the copy
   the branch held when it ended, and prints a `Warning:` line saying so. See
   [Plan branches in CI](tripl-check.md#plan-branch-ci). When plan branches are
   named after the tracker task (`ABC-123`) and git branches are not
@@ -2029,8 +2033,9 @@ Notes:
   file): see [Plan branches named after the tracker
   task](tripl-check.md#plan-branch-pattern). The plan branch merging
   does not fail `--check` by itself: the [header](#header)'s branch name is not
-  compared. It fails when main holds other content than the branch did, for
-  example another plan change merged in between; regenerate and commit then.
+  compared, and the code was generated from the branch merged with main. It
+  fails when main changes while the branch is open, for example another plan
+  change merged in between; regenerate and commit then.
 - The header carries the plan's content hash, not its revision, so a new
   revision alone does not fail the check. A content change does change the
   hash, and with it every generated file's header, even when the change does

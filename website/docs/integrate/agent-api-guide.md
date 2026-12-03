@@ -2529,6 +2529,29 @@ included, and a `read` key is enough. Without `branch` it exports main. With
 malformed or foreign id. `format` defaults to `jsonschema`; an unknown format
 is a `422`.
 
+`merge_with_main=true` with `branch` exports the branch merged into main as
+main is now, the plan [`POST /plan/validate`](#plan-validation-merged) judges
+with the same parameter: what the branch changed comes from the branch,
+everything else from current main. `tripl codegen` and `tripl export` ask for
+it whenever they read an open plan branch, so generated code holds what main
+gained since the branch opened. The answer's `merged_with_main` is the object
+described there (`used`, `unavailable`, `message`, `behind_main`, `main_hash`,
+`conflicts`). Without the parameter the key is left out, so the answer is what
+it was before the parameter existed; an answer without it to a request that
+sent the parameter comes from an older server. Without `branch`, or for main, it changes nothing
+(`unavailable: main`); a merged or closed branch is exported as it ended
+(`branch_ended`). A merged export costs what a merged validation does.
+
+The merged plan exists only as a snapshot, which holds every column the export
+reads (display names, descriptions, field order, contracts, field values,
+overrides) except one: `created_at`, the tie-break between event types or
+events at the same position. Those are placed as main holds them (a type by
+its name, an event by the main event it copies), and rows main does not hold
+yet come after them, so an unchanged branch exports the same content as main,
+with the same `plan_hash`. The naming rule (`name_rule`) comes from the scan
+configs, as on any read. `revision` is main's latest revision, the plan the
+merge stands on, and `merged_with_main` is not part of `plan_hash`.
+
 Both formats leave out **archived** events and include **deprecated** ones,
 flagged. Both carry the same header keys, so a generated file can say what it
 was generated from:
@@ -2536,9 +2559,10 @@ was generated from:
 | Key | Meaning |
 |-----|---------|
 | `format` | `jsonschema` or `codegen_model`, as requested. |
-| `revision` | The plan revision the export reflects: the latest revision for main, the base revision for a branch. `null` when no revision was ever taken. |
+| `revision` | The plan revision the export reflects: the latest revision for main, the base revision for a branch, main's latest revision for a branch merged with main. `null` when no revision was ever taken. |
 | `branch` / `branch_id` | The branch the plan was read from, by name (`main` for main) and id. |
 | `plan_hash` | `sha256:…` over the exported content. It changes exactly when the export would, so a CI job can compare it instead of the whole body. |
+| `merged_with_main` | What `merge_with_main=true` did ([above](#plan-export)); left out when it was not sent. |
 
 There is no timestamp: the same plan exports byte-identical.
 

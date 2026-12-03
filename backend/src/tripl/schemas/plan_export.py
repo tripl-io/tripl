@@ -14,6 +14,11 @@ Both carry the plan revision and branch they were read from, and a
 ``plan_hash`` over the content, so generated code can name what it was built
 from and a CI drift check can compare cheaply. Neither carries a timestamp:
 the same plan exports byte-identical.
+
+``?merge_with_main=true`` with a branch exports the branch merged into main as
+main is now (``plan_branch_merged_plan_service``); ``merged_with_main`` then
+says whether it was, why not, and which fields both sides changed, exactly as
+``POST /plan/validate`` does. Without the parameter the key is left out.
 """
 
 import uuid
@@ -21,18 +26,30 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from tripl.schemas.plan_validation import PlanMergedWithMain
+
 PlanExportFormat = Literal["jsonschema", "codegen_model"]
 
 
 class PlanExportMeta(BaseModel):
     # The latest plan revision of the project (main), or the base revision a
-    # branch was opened from. ``None`` when no revision was ever taken.
+    # branch was opened from; for a branch merged with main, main's latest
+    # revision, the plan the merge stands on. ``None`` when no revision was
+    # ever taken.
     revision: uuid.UUID | None = None
     # The branch's name ("main" for main) and id.
     branch: str
     branch_id: uuid.UUID
     # sha256 over the exported content; changes whenever the export would.
     plan_hash: str
+    # What ``?merge_with_main=true`` did; left out of the answer when it was not
+    # asked, so an export without it is byte-identical to one from before the
+    # parameter existed, and a caller tells "not merged, and why" from an older
+    # server that ignored it. Not part of ``plan_hash``: the same content hashes
+    # alike however it was read.
+    merged_with_main: PlanMergedWithMain | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PlanExportJsonSchemaBundle(PlanExportMeta):

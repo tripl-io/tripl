@@ -38,7 +38,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -118,7 +118,7 @@ async def validate_plan(
     if revision_id is None:
         if merge_with_main:
             merged = await merged_plan(session, project_id, resolved_branch)
-            plan = PlanValidationPlan(merged_with_main=_merged_report(merged))
+            plan = PlanValidationPlan(merged_with_main=merged_report(merged))
             payload = merged_payload = merged.payload
         if payload is not None:
             snapshot = await pinned_plan_snapshot(session, project_id=project_id, payload=payload)
@@ -197,7 +197,8 @@ async def validate_plan(
     return PlanValidationResponse(items=results, summary=summary, plan=plan)
 
 
-def _merged_report(merged: MergedPlan) -> PlanMergedWithMain:
+def merged_report(merged: MergedPlan) -> PlanMergedWithMain:
+    """``merged_with_main`` of an answer: what ``merge_with_main`` did."""
     return PlanMergedWithMain(
         used=merged.payload is not None,
         unavailable=merged.unavailable,
@@ -436,14 +437,32 @@ def _pinned_variables(payload: Mapping[str, Any]) -> list[SimpleNamespace]:
     return sorted(rows, key=lambda row: (row.name, row.id))
 
 
+def _pinned_type_order(type_id: uuid.UUID, raw: Mapping[str, Any]) -> Any:
+    return (raw.get("order") or 0, str(raw.get("name") or ""))
+
+
+def _pinned_event_order(event_id: uuid.UUID, raw: Mapping[str, Any]) -> Any:
+    return (raw.get("order") or 0, str(event_id))
+
+
 async def pinned_plan_snapshot(
-    session: AsyncSession, *, project_id: uuid.UUID, payload: Mapping[str, Any]
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    payload: Mapping[str, Any],
+    type_order: Callable[[uuid.UUID, Mapping[str, Any]], Any] = _pinned_type_order,
+    event_order: Callable[[uuid.UUID, Mapping[str, Any]], Any] = _pinned_event_order,
 ) -> PlanSnapshot:
     """``load_plan_snapshot`` read from a revision's payload instead of the live rows.
 
     The naming rule is the one thing taken from today: it is the scan config's,
     not the plan's, and no revision stores it. It is looked up by the event
     type's id, so a type deleted since has none, as a type no config names has.
+
+    A payload holds no creation time, the live read's tie-break between rows
+    at one ``order``: by default a type ties by name and an event by id.
+    ``type_order`` / ``event_order`` replace those sort keys (given the row's
+    id and its payload entry) for a reader that can do better.
     """
     raw_types = sorted(
         (
@@ -451,7 +470,7 @@ async def pinned_plan_snapshot(
             for raw in _dicts(payload.get("event_types"))
             if (type_id := _uuid(raw.get("id"))) is not None
         ),
-        key=lambda pair: (pair[1].get("order") or 0, str(pair[1].get("name") or "")),
+        key=lambda pair: type_order(pair[0], pair[1]),
     )
     configs_by_type = await load_governing_scan_configs_by_type(
         session, project_id=project_id, event_type_ids=[type_id for type_id, _ in raw_types]
@@ -483,7 +502,7 @@ async def pinned_plan_snapshot(
             if (event_id := _uuid(raw.get("id"))) is not None
             and (type_id := _uuid(raw.get("event_type_id"))) is not None
         ),
-        key=lambda row: (row[2].get("order") or 0, str(row[0])),
+        key=lambda row: event_order(row[0], row[2]),
     )
     events = [
         PlanEvent(
