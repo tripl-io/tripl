@@ -173,6 +173,10 @@ event_types:
   legacy: {calls: [{function: "Analytics.shared.logEvent", name_arg: 0}]}
 ```
 
+Overloads of one callee (`log(category:action:)` and `log(eventName:)`) go to
+their own specs with `labels: [eventName]` on a call entry: the call must carry
+those labels, and of the matching specs the one listing the most labels wins.
+
 Presets: `segment_track`, `amplitude_log_event`, `snowplow_structured`,
 `snowplow_screen_view`, `snowplow_self_describing` (`tripl check --print-preset
 NAME` prints one as YAML, to start your own from). Swift, Objective-C, Kotlin,
