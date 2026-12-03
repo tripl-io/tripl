@@ -140,8 +140,9 @@ def _result(
     properties: dict[str, Any] | None = None,
     event_id: str | None = "e",
     line: int = 1,
+    path: str = "a.kt",
 ) -> CheckResult:
-    item = CheckItem(Origin("a.kt", line, 1), "event", name, fields or {}, properties, False)
+    item = CheckItem(Origin(path, line, 1), "event", name, fields or {}, properties, False)
     return CheckResult(item, "ok", event_id=event_id, identity=name)
 
 
@@ -171,6 +172,10 @@ def test_a_call_whose_event_was_not_read_is_counted_and_never_compared() -> None
     edited = summary.compare([_result(None, fields={"step": "1"})], [_result(None, line=9)])
     assert edited.unread == 2
     assert summary.compare([_result(None), _result(None)], [_result(None)]).unread == 2
+    # Unread calls that send the same thing in different files are different
+    # calls: one removed from a.kt and one added in b.kt are two.
+    swapped = summary.compare([_result(None)], [_result(None, path="b.kt")])
+    assert swapped.unread == 2
 
 
 def test_an_unread_call_the_change_did_not_touch_is_counted_once(

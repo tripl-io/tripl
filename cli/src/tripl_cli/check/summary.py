@@ -107,13 +107,19 @@ def _keys(result: CheckResult) -> set[str]:
 def _sides(
     results: Sequence[CheckResult],
 ) -> tuple[dict[tuple[str, str], _Side], Counter[str]]:
-    """The events ``results`` send, and the calls they could not read, by what they send."""
+    """The events ``results`` send, and the calls they could not read, by file and wire.
+
+    An unread call's wire is often the same for unrelated calls (no name, no
+    fields), so its file is part of the key: a call removed from one file and
+    a different one added in another count as two, not as one that stayed.
+    """
     sides: dict[tuple[str, str], _Side] = {}
     unread: Counter[str] = Counter()
     for result in results:
         event = _event(result)
         if event is None:
-            unread[json.dumps(result.item.wire(), sort_keys=True, default=str)] += 1
+            key = [result.item.origin.path, result.item.wire()]
+            unread[json.dumps(key, sort_keys=True, default=str)] += 1
             continue
         side = sides.setdefault(event, _Side())
         side.planned = side.planned or result.event_id is not None
