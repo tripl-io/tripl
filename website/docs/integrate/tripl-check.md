@@ -676,10 +676,13 @@ constant, a filled-in format, a function that returns one string):
 may be a sum, and so does one with a number or a boolean among its parts (a
 number literal, or a local set to one). Two numbers before the first string
 literal are a sum too (`1 + 2 + "x"` is `3x` in Java and TypeScript), and so
-is a number next to any other part there (`count + 1 + "_items"`), so that
-concatenation stays dynamic. Only a decimal integer is joined as it is written:
-a number the runtime prints otherwise (`0x10`, `010`, `1.50`, `2.0`, `1e3`)
-leaves a concatenation dynamic and an interpolation (`${0x10}`) a hole.
+is a number next to a part there the scan cannot read (`count + 1 + "_items"`),
+so that concatenation stays dynamic; after a string constant a number is joined
+(`PREFIX + 1 + "_done"` is `step1_done`). Only a decimal integer is joined as it
+is written: a number literal the runtime prints otherwise (`0x10`, `010`,
+`1.50`, `2.0`, `1e3`), or a local set to one, leaves a concatenation dynamic
+and an interpolation (`${0x10}`) a hole. A string constant that only looks like
+a number (`VERSION = "2.0"`) is joined as it is.
 Objective-C strings have no `+`.
 
 A call the scan reads this way, or through a [conditional or a

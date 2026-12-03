@@ -1255,6 +1255,8 @@ def test_a_concatenation_that_may_be_a_sum_stays_dynamic(language: str, argument
         ("ts", "`retry_${0x10}`"),
         ("kotlin", '"v${1.50}"'),
         ("swift", '"v\\(1.50)"'),
+        # A number a conditional's branch reads as is still a number.
+        ("kotlin", '"v" + (if (beta) 1.50 else 2.50)'),
     ],
 )
 def test_a_number_printed_otherwise_than_written_is_not_joined(
@@ -1279,6 +1281,36 @@ def test_a_decimal_integer_or_a_string_literal_is_joined(
     language: str, argument: str, name: str
 ) -> None:
     value = _read_both_ways(language, argument, _CONSTANTS)
+    assert (value.kind, value.text) == ("text", name)
+
+
+_NUMBER_LIKE = """
+object Build {
+    const val Version = "2.0"
+    const val Code = "007"
+    const val Step = "step"
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("language", "argument", "name"),
+    [
+        # A string constant that only looks like a number is joined as written.
+        ("kotlin", '"checkout_v" + Build.Version', "checkout_v2.0"),
+        ("java", '"agent_" + Build.Code', "agent_007"),
+        ("kotlin", '"checkout_v${Build.Version}"', "checkout_v2.0"),
+        ("swift", '"agent_\\(Build.Code)"', "agent_007"),
+        # A number after a string is joined to it, not added: `"step" + 1` is `step1`.
+        ("java", 'Build.Step + 1 + "_done"', "step1_done"),
+        ("ts", 'Build.Step + 1 + "_done"', "step1_done"),
+        ("ts", '1 + Build.Step + "_done"', "1step_done"),
+    ],
+)
+def test_a_string_constant_next_to_a_number_is_joined(
+    language: str, argument: str, name: str
+) -> None:
+    value = _read_both_ways(language, argument, _NUMBER_LIKE)
     assert (value.kind, value.text) == ("text", name)
 
 
