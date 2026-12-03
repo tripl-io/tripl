@@ -2995,7 +2995,9 @@ once. With `--out DIR` it writes:
 | `codegen_model` | `DIR/codegen_model.json`. |
 
 File names come from plan strings, so they are reduced to `[A-Za-z0-9._-]` and
-can never leave DIR; two identities that reduce alike get `-2`, `-3`. JSON is
+can never leave DIR; two identities that reduce alike get `-2`, `-3`. An event
+type whose name holds a `/` (`web/app`) gets one folder (`web_app`), found from
+the schema's own `x-tripl.event_type`. JSON is
 written with sorted keys and a trailing newline, so a committed export diffs
 cleanly between revisions. A schema the `bundle.json` already in DIR placed
 there and this export does not write, an event that left the plan, is removed

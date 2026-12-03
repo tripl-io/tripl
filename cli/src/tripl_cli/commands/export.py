@@ -122,7 +122,7 @@ def schema_files(bundle: JsonDict, out: Path) -> dict[Path, Any]:
     taken: set[Path] = set()
     for key in sorted(as_dict(bundle.get("schemas"))):
         schema = as_dict(bundle.get("schemas"))[key]
-        event_type, _, identity = str(key).partition("/")
+        event_type, identity = _key_parts(str(key), schema)
         directory = out / safe_name(event_type)
         stem = safe_name(identity or event_type)
         path = directory / f"{stem}.schema.json"
@@ -133,6 +133,21 @@ def schema_files(bundle: JsonDict, out: Path) -> dict[Path, Any]:
         taken.add(path)
         files[path] = schema
     return files
+
+
+def _key_parts(key: str, schema: Any) -> tuple[str, str]:
+    """``(event type, identity)`` of a ``<event type>/<identity>`` key.
+
+    An event type's name may hold a ``/`` itself (``web/app``): the schema's
+    own ``x-tripl.event_type`` says where the type ends. Without it, the
+    first ``/`` does.
+    """
+    annotation = as_dict(as_dict(schema).get("x-tripl"))
+    named = annotation.get("event_type")
+    if isinstance(named, str) and named and key.startswith(f"{named}/"):
+        return named, key[len(named) + 1 :]
+    event_type, _, identity = key.partition("/")
+    return event_type, identity
 
 
 def without_merge_report(payload: JsonDict) -> JsonDict:

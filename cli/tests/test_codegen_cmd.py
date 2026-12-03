@@ -523,6 +523,24 @@ def test_safe_names_never_leave_the_output_directory() -> None:
     ]
 
 
+def test_an_event_type_with_a_slash_in_its_name_keeps_its_own_folder() -> None:
+    """The schema's ``x-tripl.event_type`` says where the type ends in its key."""
+    web_app = {"x-tripl": {"event_type": "web/app", "identity": "open"}}
+    web = {"x-tripl": {"event_type": "web", "identity": "app_open"}}
+    nested = {"x-tripl": {"event_type": "se", "identity": "a/b"}}
+    plain = {"type": "object"}
+    bundle = {
+        "schemas": {"web/app/open": web_app, "web/app_open": web, "se/a/b": nested, "old/x": plain}
+    }
+    files = {path.as_posix(): schema for path, schema in schema_files(bundle, Path("p")).items()}
+    assert files == {
+        "p/web_app/open.schema.json": web_app,
+        "p/web/app_open.schema.json": web,
+        "p/se/a_b.schema.json": nested,
+        "p/old/x.schema.json": plain,
+    }
+
+
 def test_export_writes_the_bundle_and_one_schema_per_event(
     repo: Path,
     tripl_api: FakeInstance,
