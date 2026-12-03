@@ -291,17 +291,26 @@ async def test_the_undocumented_product_is_an_open_value_drift(
     assert any("prod_weekly" in (values or []) for values in observed)
 
 
-@pytest.mark.parametrize("hour", range(24))
-def test_every_build_hour_scans_the_undocumented_product_on_trials(hour: int) -> None:
+@pytest.mark.parametrize(
+    "now",
+    [
+        *(datetime(2026, 10, 19, hour, 20, tzinfo=UTC) for hour in range(24)),
+        datetime(2026, 10, 23, 9, 40, tzinfo=UTC),
+    ],
+    ids=lambda now: now.strftime("%Y-%m-%dT%H:%M"),
+)
+def test_every_build_hour_scans_the_undocumented_product_on_trials(now: datetime) -> None:
     """The test above's value drift, held at every build hour of a day, wall clock aside.
 
     The drift detector reads ``product_id`` from the live collection's catalog
     scan only: :data:`~.warehouse.SCAN_LOOKBACK_HOURS` ending at the build hour,
     the ``resolve_lookback_window`` the collector applies. Asked here of the
     engine directly, as the grouped scan asks it. 2026-10-19 is the day whose
-    builds at 14:00 and 15:00 UTC scanned no ``prod_weekly`` trial.
+    builds at 14:00 and 15:00 UTC scanned no ``prod_weekly`` trial, and
+    2026-10-23T09:40 a build that failed the test above the same way. The
+    warehouse model's tests hold the hours themselves over the calendar's whole
+    period.
     """
-    now = datetime(2026, 10, 19, hour, 20, tzinfo=UTC)
     window = resolve_lookback_window(
         time_column="event_time",
         lookback_hours=warehouse_builder.SCAN_LOOKBACK_HOURS,
