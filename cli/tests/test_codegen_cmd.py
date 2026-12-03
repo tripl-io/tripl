@@ -526,6 +526,30 @@ def test_export_writes_the_bundle_and_one_schema_per_event(
     assert not (repo.parent / "escape.schema.json").exists()
 
 
+def test_export_removes_the_schemas_of_events_that_left_the_plan(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    served = {"schemas": {"se/a": {"a": 1}, "se/b": {"b": 1}, "old/x": {"x": 1}}}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bundle = {"format": "jsonschema", "revision": REVISION, "branch": "main", **served}
+        return httpx.Response(200, json=bundle)
+
+    tripl_api.handler(EXPORT_URL, respond)
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    (repo / "plan/se/notes.md").write_text("mine\n", encoding="utf-8")
+    served["schemas"] = {"se/a": {"a": 2}}
+    capsys.readouterr()
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    assert "Removed 2 schema file(s)" in capsys.readouterr().out
+    left = sorted(path.relative_to(repo / "plan").as_posix() for path in (repo / "plan").rglob("*"))
+    # The event type with no schema left goes; a file no export wrote stays.
+    assert left == ["bundle.json", "se", "se/a.schema.json", "se/notes.md"]
+
+
 def test_export_prints_to_stdout_without_out(
     repo: Path,
     tripl_api: FakeInstance,

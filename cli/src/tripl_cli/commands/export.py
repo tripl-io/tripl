@@ -22,7 +22,9 @@ committed export would change with no change to the plan it holds.
 File names come from plan strings, so they are sanitised to
 ``[A-Za-z0-9._-]`` and can never climb out of ``DIR``; two identities that
 sanitise alike get ``-2``, ``-3``. JSON is written with sorted keys and a
-trailing newline, so a committed export diffs cleanly between revisions.
+trailing newline, so a committed export diffs cleanly between revisions; a
+schema the ``bundle.json`` already in ``DIR`` placed there and this export
+does not write (an event that left the plan) is removed, and nothing else.
 
 Exit codes: 0 written; 1 the instance refused the request, or a file could not
 be written; 2 a bad invocation; 4 the instance was unavailable, so nothing was
@@ -32,6 +34,7 @@ written.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -150,6 +153,38 @@ def _write(path: Path, text: str) -> None:
         raise TriplError(f"cannot write {path}: {exc}") from None
 
 
+def _previous_schemas(out: Path) -> list[Path]:
+    """The schema files the export already in ``out`` wrote, by its ``bundle.json``.
+
+    Only these are ever removed: a file in ``DIR`` no export wrote stays.
+    """
+    try:
+        previous = json.loads((out / BUNDLE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(previous, dict):
+        return []
+    return list(schema_files(previous, out))
+
+
+def _remove(paths: list[Path], out: Path) -> list[Path]:
+    """Delete ``paths``, and each event-type directory that leaves empty."""
+    removed: list[Path] = []
+    for path in paths:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise TriplError(f"cannot remove {path}: {exc}") from None
+        removed.append(path)
+        if path.parent != out:
+            # Not removed while it holds other schemas, or files of the user's own.
+            with contextlib.suppress(OSError):
+                path.parent.rmdir()
+    return removed
+
+
 def run(args: argparse.Namespace, config: Config) -> int:
     out: Path | None = args.out
     if args.as_json and out is None:
@@ -185,12 +220,16 @@ def run(args: argparse.Namespace, config: Config) -> int:
         sys.stdout.write(dumps(payload))
         return EXIT_OK
     written: list[Path] = []
+    removed: list[Path] = []
     if fmt == plan_export.FORMAT_JSONSCHEMA:
+        files = schema_files(payload, out)
+        stale = [path for path in _previous_schemas(out) if path not in files]
         _write(out / BUNDLE_FILE, dumps(payload))
         written.append(out / BUNDLE_FILE)
-        for path, schema in schema_files(payload, out).items():
+        for path, schema in files.items():
             _write(path, dumps(schema))
             written.append(path)
+        removed = _remove(stale, out)
     else:
         _write(out / MODEL_FILE, dumps(payload))
         written.append(out / MODEL_FILE)
@@ -206,6 +245,11 @@ def run(args: argparse.Namespace, config: Config) -> int:
         f"{revision_text or 'unknown'}) to {out}: {len(written)} files.",
         file=human,
     )
+    if removed:
+        print(
+            f"Removed {len(removed)} schema file(s) of events no longer in the export.",
+            file=human,
+        )
     if args.as_json:
         document = export_document(
             run_facts,

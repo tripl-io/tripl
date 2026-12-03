@@ -2997,9 +2997,13 @@ once. With `--out DIR` it writes:
 File names come from plan strings, so they are reduced to `[A-Za-z0-9._-]` and
 can never leave DIR; two identities that reduce alike get `-2`, `-3`. JSON is
 written with sorted keys and a trailing newline, so a committed export diffs
-cleanly between revisions. It then prints one line:
+cleanly between revisions. A schema the `bundle.json` already in DIR placed
+there and this export does not write, an event that left the plan, is removed
+(and its event type's folder, once empty); no other file in DIR is touched.
+It then prints one line:
 `Exported <N> event schemas of <project> (<branch>, revision <revision>) to <DIR>: <count> files.`
-(`the codegen model` instead of the schema count for `codegen_model`).
+(`the codegen model` instead of the schema count for `codegen_model`), and
+`Removed <n> schema file(s) of events no longer in the export.` when it removed any.
 With `--json`, the document carries `project`, `branch`, `format`, `revision`,
 `files` (the paths written), `schemas` (the number of event schemas, `0`
 for `codegen_model`) and `merged_with_main` (what the instance did with an
