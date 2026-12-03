@@ -141,3 +141,32 @@ def test_a_ts_method_definition_after_a_member_is_still_no_call() -> None:
         "const o = { a: b ? c : d, m(): string { return 'c'; } };\n"
     )
     assert [call.callee for call in _calls("ts", source)] == ["dec"]
+
+
+# --- Swift: enum cases and case patterns ----------------------------------------------------
+def test_swift_enum_cases_and_case_patterns_are_no_calls() -> None:
+    source = (
+        "enum Tracked {\n"
+        "  case event(String)\n"
+        "  indirect case nested(Tracked), other(Int)\n"
+        "}\n"
+        "func name(_ t: Tracked) -> String {\n"
+        "  switch t {\n"
+        "  case .event(let name): return name\n"
+        '  case .nested(let inner), .other(let inner): return ""\n'
+        '  default: return ""\n'
+        "  }\n"
+        "}\n"
+        "if case .event(let n) = t { print(n) }\n"
+        "if case let .event(n) = t { print(n) }\n"
+        "guard case var .event(n) = t else { return }\n"
+        'Analytics.send(.event("trial_started"))\n'
+        'func make() -> Tracked { return .event("made") }\n'
+    )
+    assert [(call.callee, _texts(call)) for call in _calls("swift", source)] == [
+        ("print", ["n"]),
+        ("print", ["n"]),
+        ("Analytics.send", ['. event ( "trial_started" )']),
+        ("event", ['"trial_started"']),
+        ("event", ['"made"']),
+    ]

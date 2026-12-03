@@ -75,7 +75,14 @@ _EXPRESSION_KEYWORDS = frozenset(
     }
 )
 
-# Kotlin labelled jumps: `return@forEach log(…)` is a call, not a declaration.
+# Swift words that can stand before an implicit member `.name(…)` and are no
+# receiver of it; after the pattern ones the member is matched, not called.
+_SWIFT_PATTERN_KEYWORDS = frozenset({"case", "let", "var"})
+_SWIFT_KEYWORDS = _EXPRESSION_KEYWORDS | _SWIFT_PATTERN_KEYWORDS
+# What ends a walk back through a Swift `case` list's items to its `case`.
+_SWIFT_CASE_STOPS = frozenset({"{", "}", ";", "(", "[", "=", ":", "->"})
+
+# Kotlin labelled jumps:`return@forEach log(…)` is a call, not a declaration.
 _LABELLED_JUMPS = frozenset({"return", "break", "continue"})
 
 # What ends the expression a ternary branch's call sits in, walking back to its `?`:
@@ -290,6 +297,37 @@ def _in_ternary(tokens: list[Token], opens: Sequence[int], first: int) -> bool:
     return False
 
 
+def _swift_case_item(tokens: list[Token], opens: Sequence[int], first: int) -> bool:
+    """``tokens[first]`` starts an item of a Swift ``case`` list, not a call.
+
+    ``case event(String)`` and the ``other(Int)`` of ``case a(String), other(Int)``
+    declare enum cases; ``.b(let x)`` in ``case .a(let x), .b(let x):`` is a
+    pattern. Walks back over the list's earlier items to its ``case``.
+    """
+    index = first - 1
+    if index >= 0 and tokens[index].is_punct("."):
+        index -= 1
+    if index >= 0 and tokens[index].kind == IDENT and tokens[index].text in ("let", "var"):
+        index -= 1
+    if index < 0:
+        return False
+    if tokens[index].kind == IDENT:
+        return tokens[index].text == "case"
+    if not tokens[index].is_punct(","):
+        return False
+    while index >= 0:
+        token = tokens[index]
+        if token.is_punct(")", "]") and opens[index] >= 0:
+            index = opens[index] - 1
+            continue
+        if token.kind == IDENT and token.text == "case":
+            return True
+        if token.kind == PUNCT and token.text in _SWIFT_CASE_STOPS:
+            return False
+        index -= 1
+    return False
+
+
 def _callee(
     tokens: list[Token], opens: Sequence[int], name_index: int, source: str, language: str
 ) -> tuple[str, int] | None:
@@ -313,6 +351,17 @@ def _callee(
         if before < 0:
             break
         token = tokens[before]
+        if (
+            language == "swift"
+            and token.kind == IDENT
+            and token.text in _SWIFT_KEYWORDS
+            and not (before >= 1 and tokens[before - 1].is_punct(".", "?."))
+        ):
+            # A keyword is no receiver: `return .event(…)` calls the implicit
+            # member, and `case .event(let n)` / `case let .event(n)` is a pattern.
+            if token.text in _SWIFT_PATTERN_KEYWORDS:
+                return None
+            break
         if token.kind == IDENT:
             pieces.append(".")
             pieces.append(token.text)
@@ -333,6 +382,10 @@ def _callee(
         # Only on the SAME line: Swift and Kotlin end statements at a newline,
         # so `x = y` followed by `log(…)` on the next line is a call.
         same_line = "\n" not in source[previous.end : tokens[index].offset]
+        # Swift `case event(String)` declares an enum case; `case` before a call
+        # only reads as an expression keyword in the other languages.
+        if language == "swift" and _swift_case_item(tokens, opens, index):
+            return None
         if (
             same_line
             and previous.kind == IDENT
