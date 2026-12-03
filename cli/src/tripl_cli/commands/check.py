@@ -829,7 +829,7 @@ def _change(
             "is a change with nothing in it.)"
         )
     if git is not None:
-        # The files git diff did not look at changed in ways it does not show.
+        # What git diff did not look at: files marked assume-unchanged or skip-worktree.
         found = git.changes(found)
     marking = gate_mod.mark(
         check_config,

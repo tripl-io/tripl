@@ -646,8 +646,10 @@ def plan_branch_causes(
 
 
 # What a plan puts into a finding's message: a quoted name or value, a list or
-# a pattern in brackets at its end, a ${variable}, a number.
+# a pattern in brackets at its end, a ${variable}, a number, the type it gives
+# a property (``wrong_type``: "..., but the plan types it as boolean").
 _PLAN_VALUES = (
+    re.compile(r"(?<=\btypes it as )\S+"),
     re.compile(r"'[^']*'"),
     re.compile(r"\s*\(.*\)\s*$", re.DOTALL),
     re.compile(r"\$\{[^}]*\}"),
@@ -661,7 +663,8 @@ def _rejection(finding: CheckFinding) -> tuple[str, str | None, str]:
     One code covers several rejections (``value_not_allowed``: not in the
     list, not matching the pattern, out of range), and the message is what
     tells them apart. Its values are left out, so main and a branch that only
-    changed them (another allowed value, a new minimum) reject alike. A
+    changed them (another allowed value, a new minimum, another type)
+    reject alike. A
     policy rule is named by the validator, and is the rejection on its own.
     """
     if finding.rule is not None:

@@ -22,6 +22,7 @@ CRLF; a missing newline at the end of the file still counts.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import posixpath
 import re
@@ -87,6 +88,7 @@ LS_FLAGGED = ("ls-files", "-v", "--stage")
 # Paths per git hash-object call, well inside any platform's argv limit.
 HASH_BATCH = 200
 GITLINK = "160000"
+SYMLINK = "120000"
 DEV_NULL = "/dev/null"
 _SHA = re.compile(r"[0-9a-fA-F]{7,64}")
 _MODE_LINE = re.compile(r"(?:new file mode|deleted file mode|old mode|new mode|index) ")
@@ -170,8 +172,8 @@ class FileChange:
     renamed: bool = False
     # A symlink on either side (mode 120000): its "text" is where it points.
     symlink: bool = False
-    # A file git is told not to look at (``GitChange.hidden``): it changed,
-    # and the diff does not say how, so its base cannot be rebuilt.
+    # A file git is told not to look at (``GitChange.unseen``): it changed,
+    # and git does not say how, so its base cannot be rebuilt.
     hidden: bool = False
 
 
@@ -535,30 +537,27 @@ class GitChange:
     ``diff`` the diff from it to the working tree (tracked files), and
     ``untracked`` every file git does not track, ignored ones included, each
     relative to ``root``; a directory none of whose files git tracks is
-    listed once, ending in ``/``. ``hidden`` are the tracked files marked
-    assume-unchanged or skip-worktree that differ from the index, or (marked
-    assume-unchanged) are gone from disk: git diff does not look at them, so
-    their edits are not in ``diff``.
+    listed once, ending in ``/``. ``unseen`` are the changes git diff leaves
+    out: a tracked file marked assume-unchanged or skip-worktree is taken to
+    be as the index has it (``_unseen``).
     """
 
     root: Path
     sha: str
     diff: str
     untracked: tuple[str, ...] = ()
-    hidden: tuple[str, ...] = ()
+    unseen: tuple[FileChange, ...] = ()
+
+    @property
+    def hidden(self) -> tuple[str, ...]:
+        """The files of ``unseen`` that changed in a way git does not show: no base for them."""
+        return tuple(
+            change.new_path or change.old_path or "" for change in self.unseen if change.hidden
+        )
 
     def changes(self, found: Sequence[FileChange]) -> tuple[FileChange, ...]:
-        """``found`` (the parsed ``diff``) with each hidden file as a change whose base is unknown.
-
-        One still on disk counts as changed throughout; one gone, as deleted.
-        """
-        return (
-            *found,
-            *(
-                FileChange(path, path if os.path.lexists(self.root / path) else None, hidden=True)
-                for path in self.hidden
-            ),
-        )
+        """``found`` (the parsed ``diff``), and after it what git diff left out (``unseen``)."""
+        return (*found, *self.unseen)
 
 
 def from_git(ref: str, start: Path, runner: Runner = subprocess_runner) -> GitChange:
@@ -588,9 +587,9 @@ def from_git(ref: str, start: Path, runner: Runner = subprocess_runner) -> GitCh
     )
     sha = found.stdout.strip()
     diff = _git(runner, "diff", (*_config(toplevel), *DIFF_FLAGS, sha, "--"), toplevel)
-    hidden = _hidden(runner, toplevel)
+    unseen = _unseen(runner, toplevel)
     untracked = tuple(_untracked(runner, toplevel, _scope(start, toplevel)))
-    return GitChange(toplevel, sha, diff.stdout, untracked, hidden)
+    return GitChange(toplevel, sha, diff.stdout, untracked, unseen)
 
 
 def hidden_note(paths: Sequence[str]) -> str:
@@ -598,7 +597,8 @@ def hidden_note(paths: Sequence[str]) -> str:
     shown = ", ".join(paths[:3]) + (f", and {len(paths) - 3} more" if len(paths) > 3 else "")
     return (
         f"Gate: git is told not to look at {shown} (assume-unchanged or skip-worktree), "
-        "and the file differs from what git has: every call in it counts as changed. To "
+        "and the file differs from what git has in a way git does not show: every call "
+        "in it counts as changed. To "
         "compare it, clear the mark: git update-index --no-assume-unchanged "
         "--no-skip-worktree -- PATH"
     )
@@ -616,19 +616,22 @@ def _config(top: Path) -> tuple[str, ...]:
     return GIT_CONFIG
 
 
-def _hidden(runner: Runner, top: Path) -> tuple[str, ...]:
-    """The tracked files git diff does not look at whose edits would be lost (``GitChange.hidden``).
+def _unseen(runner: Runner, top: Path) -> tuple[FileChange, ...]:
+    """The changes git diff does not look at (``GitChange.unseen``), by path.
 
     A file marked assume-unchanged (tag lowercase) or skip-worktree (``S``)
     is taken to be as the index has it. One on disk is compared with its
-    index blob, filters applied as git would; one gone from disk counts only
-    when marked assume-unchanged, since a sparse checkout leaves every
-    skip-worktree file out of the tree. When git cannot hash them, each
-    counts: what is not known to be unchanged is changed.
+    index blob: a regular file hashed by git, filters applied as git would; a
+    symlink by where it points, the blob's text. One that differs, or that is
+    something else now (a directory), changed in a way git does not show
+    (``hidden``); so did one git cannot hash, since what is not known to be
+    unchanged is changed. One gone from disk counts only when marked
+    assume-unchanged, as a sparse checkout leaves every skip-worktree file
+    out of the tree, and is deleted: the index blob is its text.
     """
     listing = _git(runner, "ls-files", (*_config(top), *LS_FLAGGED), top)
-    present: dict[str, str] = {}
-    gone: list[str] = []
+    files: dict[str, tuple[str, bool]] = {}
+    found: list[FileChange] = []
     for line in listing.stdout.splitlines():
         meta, tab, raw = line.partition("\t")
         parts = meta.split(" ")
@@ -638,25 +641,76 @@ def _hidden(runner: Runner, top: Path) -> tuple[str, ...]:
         if not (tag.islower() or tag == "S") or mode == GITLINK or stage != "0":
             continue
         path = _path(raw)
-        if os.path.lexists(top / path):
-            present[path] = blob
-        elif tag.islower():
-            gone.append(path)
-    changed: list[str] = []
-    if present:
-        paths = list(present)
-        blobs: list[str] = []
-        try:
-            for at in range(0, len(paths), HASH_BATCH):
-                batch = paths[at : at + HASH_BATCH]
-                hashed = _git(runner, "hash-object", ("hash-object", "--", *batch), top)
-                blobs.extend(hashed.stdout.split())
-        except TriplConfigError:
-            blobs = []
-        if len(blobs) != len(paths):
-            blobs = [""] * len(paths)
-        changed = [path for path, blob in zip(paths, blobs, strict=True) if blob != present[path]]
-    return tuple(sorted((*changed, *gone)))
+        at = top / path
+        link = mode == SYMLINK
+        if not os.path.lexists(at):
+            if tag.islower():
+                found.append(_deleted(runner, top, path, blob, symlink=link))
+        elif os.path.islink(at):
+            if not (link and _points(at, blob)):
+                found.append(FileChange(path, path, symlink=True, hidden=True))
+        elif at.is_file():
+            files[path] = (blob, link)
+        else:
+            found.append(FileChange(path, path, symlink=link, hidden=True))
+    paths = list(files)
+    for first in range(0, len(paths), HASH_BATCH):
+        batch = paths[first : first + HASH_BATCH]
+        for path, got in zip(batch, _hash(runner, top, batch), strict=True):
+            want, link = files[path]
+            if got != want:
+                found.append(FileChange(path, path, symlink=link, hidden=True))
+    return tuple(sorted(found, key=lambda change: change.old_path or ""))
+
+
+def _points(link: Path, blob: str) -> bool:
+    """Whether the symlink ``link`` points where ``blob`` (its index entry, mode 120000) says."""
+    try:
+        target = os.fsencode(os.readlink(link))
+    except OSError:
+        return False
+    # git's object id of a blob: its hash over a header and the bytes, SHA-1 or SHA-256.
+    algorithm = hashlib.sha256 if len(blob) == 64 else hashlib.sha1
+    data = b"blob %d\0" % len(target) + target
+    return algorithm(data, usedforsecurity=False).hexdigest() == blob
+
+
+def _hash(runner: Runner, top: Path, paths: Sequence[str]) -> list[str | None]:
+    """Each file's object id as git would store it, None for one git cannot hash.
+
+    A batch git refuses is hashed again one file at a time, so one file it
+    cannot read does not make the rest of the batch unknown.
+    """
+    try:
+        hashed: list[str | None] = list(
+            _git(runner, "hash-object", ("hash-object", "--", *paths), top).stdout.split()
+        )
+    except TriplConfigError:
+        hashed = []
+    if len(hashed) == len(paths):
+        return hashed
+    if len(paths) == 1:
+        return [None]
+    return [blob for path in paths for blob in _hash(runner, top, [path])]
+
+
+def _deleted(runner: Runner, top: Path, path: str, blob: str, *, symlink: bool) -> FileChange:
+    """The deletion of ``path``, whose text is ``blob``, as git diff would show it.
+
+    A blob git cannot read (a partial clone that does not have it) leaves the
+    deletion without a base (``hidden``).
+    """
+    try:
+        text = _git(runner, "cat-file", ("cat-file", "blob", blob), top).stdout
+    except TriplConfigError:
+        return FileChange(path, None, symlink=symlink, hidden=True)
+    if "\0" in text:
+        return FileChange(path, None, binary=True, symlink=symlink)
+    lines = split_lines(text)
+    if not lines:
+        return FileChange(path, None, symlink=symlink)
+    removed = tuple(f"-{line}" for line in lines)
+    return FileChange(path, None, (Hunk(1, len(lines), 0, 0, removed),), symlink=symlink)
 
 
 def _scope(start: Path, top: Path) -> str | None:

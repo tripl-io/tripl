@@ -1841,3 +1841,33 @@ def test_a_new_case_twin_is_new_under_core_ignorecase(
     out = capsys.readouterr().out
     assert "Sources/Main.swift:1:14  error" in out
     assert "Gate: git does not track Sources/Main.swift" in out
+
+
+@needs_git
+def test_a_deleted_file_git_is_told_not_to_look_at_is_a_deletion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "app"
+    _real_repo(
+        root,
+        {
+            ".tripl/check.yml": CONFIG,
+            "Sources/Legacy.swift": f"func legacy() {{\n    {LEGACY_CALL}\n}}\n",
+            "Sources/Old.swift": "func o() {}\n",
+        },
+    )
+    git(root, "update-index", "--assume-unchanged", "Sources/Old.swift")
+    (root / "Sources/Old.swift").unlink()
+    monkeypatch.chdir(root)
+    # Its base is the text git has, as for any deleted file: the legacy call
+    # elsewhere is unchanged, and nothing is unknown.
+    assert main(["check", "--new-from-rev", "HEAD", "--json"]) == 0
+    captured = capsys.readouterr()
+    gate = json.loads(captured.out)["gate"]
+    assert (gate["changed_items"], gate["unreconstructable"]) == (0, [])
+    assert "git is told not to look at" not in captured.err

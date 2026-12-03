@@ -400,6 +400,17 @@ def test_plan_branch_causes_tells_one_rejection_of_a_code_from_another() -> None
     ) == ((True,), (False,), (False,), (True,), (True, False))
 
 
+def test_plan_branch_causes_leaves_the_plan_type_out_of_a_wrong_type() -> None:
+    def result(kind: str) -> CheckResult:
+        text = f"'p' is a string, but the plan types it as {kind}"
+        return CheckResult(
+            _item(), "error", (CheckFinding("wrong_type", "error", text, field="p"),)
+        )
+
+    # The branch retypes the property; the value is rejected for its type on both.
+    assert plan_branch_causes([result("number")], [result("boolean")]) == ((False,),)
+
+
 def test_candidates_are_the_unchanged_results_that_would_fail() -> None:
     results = [
         CheckResult(_at(1), "error", (_finding("unknown_event", "error"),)),
