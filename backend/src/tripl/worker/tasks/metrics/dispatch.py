@@ -702,8 +702,13 @@ def _prepare_alert_deliveries(
     *,
     scan_job_id: uuid.UUID | None,
     buffered: list[int] | None = None,
+    freshness_as_of: datetime | None = None,
 ) -> list[uuid.UUID]:
     """Mint deliveries for immediate destinations, buffer for scheduled ones.
+
+    ``freshness_as_of`` is the instant the source-freshness candidate is judged
+    at (default: now). ``collect_metrics`` passes the clock its own hold was
+    judged at (``freshness.live_judgement_clock``).
 
     ``buffered`` is an out-parameter rather than a second return value so every
     existing call site keeps working unchanged: it appends the number of alerts
@@ -724,7 +729,7 @@ def _prepare_alert_deliveries(
     active_candidates.update(_get_active_property_drift_candidates(session, config))
     # "Data is late" (issue #269): at most one candidate per scan config, gated
     # by ``include_source_freshness`` in ``rule_matches_anomaly``.
-    active_candidates.update(_get_source_freshness_candidates(session, config))
+    active_candidates.update(_get_source_freshness_candidates(session, config, freshness_as_of))
     # Event lifecycle findings (GH #258): one candidate per open finding, gated
     # by ``include_lifecycle``. Every config emits them; their states live in
     # the project-global partition, so a multi-scan project alerts once.

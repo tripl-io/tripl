@@ -58,6 +58,34 @@ def _may_advance_watermark(
     return to_utc(window_to) > to_utc(current)
 
 
+def live_judgement_clock(
+    *,
+    window_opened_at: datetime,
+    window_to: datetime,
+    collected_at: datetime,
+) -> datetime:
+    """The instant a live run judges freshness at: when it fixed its window.
+
+    A live run reads up to ``window_to``, ``floor(now)`` at the moment it fixed
+    the window, so the newest bucket it can store starts one interval before
+    that. Judged on the wall clock after the read, a run that fixed its window
+    just before the next boundary and finished after it compared that newest
+    bucket against a clock where one more bucket had closed — a bucket this run
+    never read. Under zero ingestion settling (the demo's, late threshold two
+    intervals) that alone crossed the threshold: the run held its own drops as
+    "late" and could raise a false "data is late" alert.
+
+    So the verdict is taken as of the window: ``window_opened_at`` (the clock
+    read just before the window was resolved), never earlier than
+    ``window_to`` — a boundary turning between that read and the resolver's own
+    leaves the clock a hair before it, and the hold must still catch the first
+    missing bucket a run with this window can emit (``late_threshold``) — and
+    never later than ``collected_at``. A replay states its own window and is
+    judged at ``collected_at`` (see ``record_collection_freshness``).
+    """
+    return min(to_utc(collected_at), max(to_utc(window_opened_at), to_utc(window_to)))
+
+
 def record_collection_freshness(
     session: Session,
     config: ScanConfig,
@@ -66,6 +94,7 @@ def record_collection_freshness(
     window_to: datetime,
     collected_at: datetime,
     is_replay: bool,
+    judged_at: datetime | None = None,
 ) -> SourceFreshness:
     """Stamp ``last_event_at`` / ``last_collection_at`` and return freshness now.
 
@@ -79,6 +108,10 @@ def record_collection_freshness(
     collection: a replay says nothing about whether the schedule is running.
     Not committed here; it rides the run's next commit, so a run that fails
     before then records nothing.
+
+    The verdict is computed at ``judged_at`` (default ``collected_at``); a live
+    collection passes ``live_judgement_clock`` so it is not judged against a
+    bucket that closed after it fixed its window.
     """
     if _may_advance_watermark(config.last_event_at, window_to=window_to, is_replay=is_replay):
         observed = newest_event_bucket(
@@ -89,6 +122,6 @@ def record_collection_freshness(
         config.last_collection_at = to_utc(collected_at)
     return compute_freshness(
         config,
-        collected_at,
+        collected_at if judged_at is None else judged_at,
         settling=load_settling_delay(session, config.project_id),
     )

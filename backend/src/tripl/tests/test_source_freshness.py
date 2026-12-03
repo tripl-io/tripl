@@ -20,8 +20,9 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -55,9 +56,13 @@ from tripl.services.source_freshness import (
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_metrics_tasks import _create_scan_config
 from tripl.worker.tasks.metrics import detect as metrics_detect
+from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import signals as metrics_signals
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
-from tripl.worker.tasks.metrics.freshness import record_collection_freshness
+from tripl.worker.tasks.metrics.freshness import (
+    live_judgement_clock,
+    record_collection_freshness,
+)
 
 _HOUR = timedelta(hours=1)
 _NOW = datetime(2026, 9, 26, 12, 0, tzinfo=UTC)
@@ -733,6 +738,168 @@ def test_widening_is_capped_and_only_applies_while_holding(
         assert widen(session, config, delta=_HOUR, time_from=usual_from, time_to=time_to) == (
             usual_from
         )
+
+
+def test_live_judgement_clock_is_the_window_clock_bounded_by_window_and_collection() -> None:
+    window_to = _NOW
+    opened = _NOW + timedelta(minutes=59, seconds=59)
+    after_the_turn = _NOW + timedelta(hours=1, seconds=30)
+    clock = live_judgement_clock
+    # A run that straddled the hour is judged where it fixed its window.
+    assert clock(window_opened_at=opened, window_to=window_to, collected_at=after_the_turn) == (
+        opened
+    )
+    # A boundary turning between the clock read and the resolver's own read
+    # leaves the clock a hair before ``window_to``: judged at ``window_to``.
+    just_before = _NOW - timedelta(microseconds=1)
+    assert (
+        clock(window_opened_at=just_before, window_to=window_to, collected_at=after_the_turn)
+        == window_to
+    )
+    # Never past the collection itself.
+    assert clock(window_opened_at=opened, window_to=window_to, collected_at=_NOW) == _NOW
+    # Naive inputs (SQLite) come back aware UTC.
+    naive = clock(
+        window_opened_at=opened.replace(tzinfo=None),
+        window_to=window_to.replace(tzinfo=None),
+        collected_at=after_the_turn.replace(tzinfo=None),
+    )
+    assert naive == opened
+
+
+# tripl-ho8b: zero ingestion settling (the demo's) makes the late threshold two
+# intervals, so a run whose window was fixed just before the hour turned and
+# whose freshness was judged on the wall clock after it read its own newest
+# bucket against a bucket it never collected, held its own drops and raised a
+# "data is late" candidate for a source that was on time.
+_TURN = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+_TURN_HISTORY_HOURS = 30
+
+
+def test_a_live_run_straddling_the_hour_does_not_judge_its_source_late(
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The run fixes its window one tick before the next boundary, so it
+    # collects up to ``_TURN``; the warehouse read takes it past the boundary.
+    opened_at = _TURN + timedelta(minutes=59, seconds=59)
+    read_done_at = _TURN + _HOUR + timedelta(seconds=30)
+    clock = [opened_at]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> _Clock:
+            current = clock[0].astimezone(tz) if tz is not None else clock[0].replace(tzinfo=None)
+            return cls.combine(current.date(), current.timetz())
+
+    with sync_session_factory() as session:
+        config = _create_scan_config(session, with_event_type=True)
+        assert config.event_type_id is not None
+        session.add(
+            ProjectAnomalySettings(
+                project_id=config.project_id,
+                anomaly_detection_enabled=True,
+                detect_metrics=False,
+                baseline_window_buckets=14,
+                min_history_buckets=7,
+                sigma_threshold=3.0,
+                min_expected_count=10,
+                anomaly_ingestion_settling_minutes=0,
+            )
+        )
+        event = Event(
+            id=uuid.uuid4(),
+            project_id=config.project_id,
+            event_type_id=config.event_type_id,
+            name="event_name=Login",
+            description="",
+            status="implemented",
+        )
+        session.add(event)
+        # The previous run, an hour ago, saw everything up to the bucket before
+        # the newest one; this run brings the newest one in.
+        config.last_event_at = _TURN - _HOUR * 2
+        config.last_collection_at = _TURN - timedelta(minutes=1)
+        session.commit()
+        config_id, event_id = config.id, event.id
+
+    # On time through the newest bucket the run can read (``_TURN - 1h``),
+    # which is a real drop: with zero settling it is scored in this very run.
+    newest = _TURN - _HOUR
+    warehouse = _Warehouse()
+    warehouse.land(_TURN - _HOUR * _TURN_HISTORY_HOURS, newest)
+    warehouse.counts[newest] = 5
+
+    class FakeAdapter:
+        def test_connection(self) -> bool:
+            return True
+
+        def get_columns(self, base_query: str) -> list[ColumnInfo]:
+            return [
+                ColumnInfo(name="time", type_name="DateTime"),
+                ColumnInfo(name="event_name", type_name="String"),
+            ]
+
+        def get_time_bucketed_counts(
+            self,
+            base_query: str,
+            time_column: str,
+            interval: str,
+            regular_columns: list[str],
+            json_columns: list[str],
+            json_value_paths: dict[str, list[str]] | None,
+            time_from: datetime,
+            time_to: datetime,
+            limit: int = 100000,
+        ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
+            rows = warehouse.rows(time_from, time_to)
+            # The read is what takes the run past the hour.
+            clock[0] = read_done_at
+            return (["event_name"], [], rows)
+
+        def close(self) -> None:
+            return None
+
+    def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
+        with sync_session_factory() as inner:
+            persisted = inner.get(Event, event_id)
+            assert persisted is not None
+            return GenerationResult(
+                columns_analyzed=1,
+                col_meta={"event_name": {"is_json": False, "is_low": True}},
+                events_by_name={"event_name=Login": persisted},
+            )
+
+    freshness_candidates: list[dict[tuple[str, str], object]] = []
+    real_candidates = metrics_dispatch._get_source_freshness_candidates
+
+    def spy_candidates(*args: Any, **kwargs: Any) -> Any:
+        found = real_candidates(*args, **kwargs)
+        freshness_candidates.append(found)
+        return found
+
+    monkeypatch.setattr(metrics_tasks, "datetime", _Clock)
+    monkeypatch.setattr(metrics_signals, "datetime", _Clock)
+    monkeypatch.setattr(metrics_tasks, "_get_sync_session", sync_session_factory)
+    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: FakeAdapter())
+    monkeypatch.setattr(metrics_tasks, "analyze_cardinality", lambda *a, **k: object())
+    monkeypatch.setattr(metrics_tasks, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_dispatch, "_get_source_freshness_candidates", spy_candidates)
+
+    result = metrics_tasks.collect_metrics.run(str(config_id))
+
+    assert result["time_to"] == _TURN.isoformat()
+    assert clock[0] == read_done_at  # the run really did cross the hour
+    assert result["freshness_status"] == "fresh"
+    assert result["signals_held"] == 0
+    assert freshness_candidates == [{}]
+    with sync_session_factory() as session:
+        stored = session.get(ScanConfig, config_id)
+        assert stored is not None
+        assert to_utc(stored.last_event_at) == newest
+        assert to_utc(stored.last_collection_at) == read_done_at
+        # The real drop in the newest bucket fired (on every scope) instead of
+        # being held.
+        assert {to_utc(row.bucket) for row in _drops_since(session, config_id, newest)} == {newest}
 
 
 # --------------------------------------------------------------------------- #
