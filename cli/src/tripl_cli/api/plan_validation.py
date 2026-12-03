@@ -92,9 +92,10 @@ def batches[T](
 ) -> list[Sequence[T]]:
     """``items`` cut into consecutive runs of at most ``size``. Empty in, empty out.
 
-    With ``max_bytes``, a run also ends before the items' encoded JSON (as the
-    client sends it: UTF-8, no spaces) would pass that many bytes. An item over
-    ``max_bytes`` on its own still goes, in a run of its own.
+    With ``max_bytes``, a run also ends before the items' encoded JSON would
+    pass that many bytes (``_encoded_size``: an upper bound on what any
+    supported httpx sends). An item over ``max_bytes`` on its own still goes,
+    in a run of its own.
     """
     if size < 1:
         raise ValueError("batch size must be at least 1")
@@ -104,8 +105,8 @@ def batches[T](
     start = 0
     used = 0
     for index, item in enumerate(items):
-        # +1 for the comma that separates it from the item before.
-        cost = _encoded_size(item) + 1
+        # +2 for the ", " that separates it from the item before.
+        cost = _encoded_size(item) + 2
         if index > start and (index - start >= size or used + cost > max_bytes):
             runs.append(items[start:index])
             start, used = index, 0
@@ -116,9 +117,14 @@ def batches[T](
 
 
 def _encoded_size(item: Any) -> int:
-    """Bytes ``item`` takes in a request body; httpx encodes JSON the same way."""
-    text = json.dumps(item, ensure_ascii=False, separators=(",", ":"), default=str)
-    return len(text.encode("utf-8", errors="surrogatepass"))
+    """At least the bytes ``item`` takes in a request body, whichever httpx sends it.
+
+    httpx 0.28 encodes compact UTF-8; 0.27, which ``pyproject.toml`` still
+    allows, uses ``json.dumps`` defaults: every non-ASCII character escaped as
+    ``\\uXXXX`` and a space after each ``,`` and ``:``. Those defaults are never
+    shorter than the compact form, so measuring with them bounds both.
+    """
+    return len(json.dumps(item, default=str))
 
 
 def answering_plan(payload: Any) -> JsonDict:

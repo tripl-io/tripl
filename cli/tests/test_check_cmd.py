@@ -1134,7 +1134,7 @@ def test_the_route_cap_is_enforced_by_the_builder() -> None:
 
 def test_batches_are_cut_by_body_size_as_well_as_by_item_count() -> None:
     items = [{"ref": f"i{n:02d}", "name": "x" * 100} for n in range(30)]
-    one = len(json.dumps(items[0], separators=(",", ":"))) + 1
+    one = len(json.dumps(items[0])) + 2
     runs = plan_validation.batches(items, 5000, max_bytes=one * 10)
     assert [len(run) for run in runs] == [10, 10, 10]
     assert [entry for run in runs for entry in run] == items
@@ -1152,6 +1152,23 @@ def test_batches_are_cut_by_body_size_as_well_as_by_item_count() -> None:
     big = [{"name": "y" * 50}, {"name": "z" * 500}, {"name": "w"}]
     assert [len(run) for run in plan_validation.batches(big, 10, max_bytes=100)] == [1, 1, 1]
     assert plan_validation.batches([], 10, max_bytes=100) == []
+
+
+def test_a_batch_stays_under_the_cap_however_httpx_encodes_it() -> None:
+    # httpx 0.27 (still allowed) sends json.dumps defaults: non-ASCII escaped
+    # as \uXXXX and spaced; 0.28 sends compact UTF-8. A batch must fit both.
+    items = [
+        {"ref": f"i{n}", "name": "событие_оплаты", "fields": {"экран": "главный \U0001f600" * 4}}
+        for n in range(3000)
+    ]
+    runs = plan_validation.batches(items, 5000, max_bytes=100_000)
+    assert len(runs) > 1
+    for run in runs:
+        body = {"items": list(run)}
+        spaced = json.dumps(body).encode("utf-8")
+        compact = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        assert len(spaced) <= 100_000 + len('{"items": []}')
+        assert len(compact) <= len(spaced)
 
 
 def test_a_run_over_the_instance_s_body_limit_is_sent_in_several_requests(
