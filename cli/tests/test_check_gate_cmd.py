@@ -1234,6 +1234,46 @@ def test_a_link_the_patch_points_elsewhere_is_checked_against_the_link(
 
 
 @needs_git
+@pytest.mark.parametrize("move", ["edit", "out_of_sources"])
+def test_a_file_over_the_size_cap_the_change_touches_keeps_the_gate_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    move: str,
+) -> None:
+    """A source over the scan's size cap, edited or moved out of the sources, is rebuilt.
+
+    Read as unrebuildable, moving it away left every call unknown and failed
+    an error the change did not touch as new.
+    """
+    root = tmp_path / "big"
+    big = "// padding line\n" * 140_000  # over the scan's 2 MB cap
+    _real_repo(
+        root,
+        {
+            ".tripl/check.yml": CONFIG,
+            "Sources/Huge.swift": big,
+            "Sources/Legacy.swift": f"func old() {{ {LEGACY_CALL} }}\n",
+        },
+    )
+    if move == "edit":
+        (root / "Sources/Huge.swift").write_text(big + "// one more\n")
+    else:
+        (root / "vendor").mkdir()
+        git(root, "mv", "Sources/Huge.swift", "vendor/Huge.swift")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", move)
+    monkeypatch.chdir(root)
+    assert main(["check", "--new-from-rev", "HEAD~1"]) == 0
+    out = capsys.readouterr().out
+    assert "1 error is not new in this change" in out
+    assert "cannot rebuild" not in out
+
+
+@needs_git
 def test_a_file_the_change_stops_tracking_is_compared_with_its_base(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
