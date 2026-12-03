@@ -581,6 +581,10 @@ def load(path: Path) -> CheckConfig:
         raise TriplConfigError(f"check config {path} does not exist.") from None
     except OSError as exc:
         raise TriplConfigError(f"cannot read check config {path}: {exc}") from None
+    except UnicodeDecodeError as exc:
+        raise TriplConfigError(
+            f"{path} is not valid UTF-8 (byte {exc.start}); save it as UTF-8."
+        ) from None
     try:
         document = json.loads(raw) if path.suffix == ".json" else yamlish.loads(raw)
     except (ValueError, yamlish.YamlError) as exc:

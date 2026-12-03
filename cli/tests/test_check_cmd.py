@@ -607,6 +607,25 @@ def test_config_and_payload_problems_exit_2_before_any_request(
     assert not validator.called
 
 
+def test_a_config_that_is_not_utf8_is_a_config_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A Latin-1 config exits 2 with a message, not 1 (findings) with a traceback."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".tripl").mkdir()
+    (tmp_path / ".tripl" / "check.yml").write_bytes(
+        b"project: d\xe9mo\nevent_types:\n  track: {preset: segment_track}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", "--list"]) == 2
+    assert "is not valid UTF-8 (byte 10)" in capsys.readouterr().err
+    assert not validator.called
+
+
 # --- output formats -------------------------------------------------------------------
 def test_the_json_document_carries_every_result_and_the_summary(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
