@@ -846,6 +846,23 @@ def test_the_yaml_subset_reads_the_documented_config_shape() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # An apostrophe inside a plain scalar opens no quote: the comment still ends it.
+        ("set:\n  label: Rock 'n roll   # the genre\n", {"set": {"label": "Rock 'n roll"}}),
+        ("a: it's # note\n", {"a": "it's"}),
+        ("set: {label: Don't track}\n", {"set": {"label": "Don't track"}}),
+        ("a: [x'y, 'q # r']\n", {"a": ["x'y", "q # r"]}),
+        ("a: {b: \"c\", d: 'it''s'}  # c\n", {"a": {"b": "c", "d": "it's"}}),
+        ("- 'x # y'  # z\n", ["x # y"]),
+        ("'k # 1': v\n", {"k # 1": "v"}),
+    ],
+)
+def test_the_yaml_subset_reads_apostrophes_in_plain_scalars(text: str, expected: object) -> None:
+    assert yamlish.loads(text) == expected
+
+
 @pytest.mark.parametrize("text", ["a: &anchor 1", "a:\n\tb: 1", "a: 1\na: 2", "a: {b: 1"])
 def test_the_yaml_subset_refuses_what_it_does_not_support(text: str) -> None:
     with pytest.raises(yamlish.YamlError):

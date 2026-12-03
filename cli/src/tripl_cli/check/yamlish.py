@@ -106,26 +106,8 @@ def _lines(text: str) -> list[_Line]:
 
 
 def _strip_comment(raw: str) -> str:
-    quote: str | None = None
-    index = 0
-    while index < len(raw):
-        char = raw[index]
-        if quote == '"' and char == "\\":
-            index += 2
-            continue
-        if quote is not None:
-            if char == quote:
-                # '' inside a single-quoted scalar is an escaped quote.
-                if quote == "'" and raw[index + 1 : index + 2] == "'":
-                    index += 2
-                    continue
-                quote = None
-        elif char in ("'", '"') and (index == 0 or raw[index - 1] in " \t[{,:-"):
-            quote = char
-        elif char == "#" and (index == 0 or raw[index - 1] in " \t"):
-            return raw[:index]
-        index += 1
-    return raw
+    comment, _ = _scan(raw)
+    return raw if comment is None else raw[:comment]
 
 
 def _flow_depth(text: str) -> int:
@@ -139,25 +121,56 @@ def _flow_depth(text: str) -> int:
     value = value.strip()
     if not value.startswith(("{", "[")):
         return 0
-    depth = 0
+    return _scan(value)[1]
+
+
+def _scan(raw: str) -> tuple[int | None, int]:
+    """Where a ``#`` comment starts in ``raw`` (None: none), and how many flow brackets stay open.
+
+    A quote opens a quoted scalar only where a scalar starts: at the start, after
+    a key's ``:``, a ``- `` item or, in a flow collection, ``[``, ``{`` or ``,``.
+    Anywhere else it is a plain scalar's character: ``Rock 'n roll``, ``Don't``.
+    """
     quote: str | None = None
+    depth = 0
+    start = True  # a scalar may start here
     index = 0
-    while index < len(value):
-        char = value[index]
+    while index < len(raw):
+        char = raw[index]
+        following = raw[index + 1 : index + 2]
         if quote == '"' and char == "\\":
             index += 2
             continue
         if quote is not None:
             if char == quote:
+                # '' inside a single-quoted scalar is an escaped quote.
+                if quote == "'" and following == "'":
+                    index += 2
+                    continue
                 quote = None
-        elif char in ("'", '"'):
+        elif char in " \t":
+            pass
+        elif char == "#" and (index == 0 or raw[index - 1] in " \t"):
+            return index, depth
+        elif char in ("'", '"') and start:
             quote = char
-        elif char in "{[":
+            start = False
+        elif char in "[{" and (start or depth > 0):
             depth += 1
-        elif char in "}]":
+            start = True
+        elif char in "]}" and depth > 0:
             depth -= 1
+            start = False
+        elif (char == "," and depth > 0) or (
+            char == ":" and (following in ("", " ", "\t") or depth > 0)
+        ):
+            start = True  # a flow item's or a key's value starts after it
+        elif char in "-?" and start and following in ("", " ", "\t"):
+            pass  # a `- ` item or a `? ` key: the scalar starts after it
+        else:
+            start = False
         index += 1
-    return depth
+    return None, depth
 
 
 def _split_key(text: str) -> tuple[str, str] | None:
