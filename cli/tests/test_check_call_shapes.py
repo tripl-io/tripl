@@ -111,3 +111,33 @@ def test_a_swift_optional_closure_call_is_found() -> None:
 def test_a_swift_ternary_is_no_optional_call() -> None:
     source = 'let x = flag ? (a) : b\nlet y = flag ?("a") : "b"\n'
     assert _calls("swift", source) == []
+
+
+# --- TypeScript: a call after an operator in a ternary branch -------------------------------
+def test_a_ts_ternary_branch_call_after_an_operator_is_found() -> None:
+    source = (
+        "export const f = (ok: boolean, on: boolean) =>\n"
+        '  ok ? on && analytics.logEvent("a") : null;\n'
+        'const g = ok ? "x" + analytics.track("b") : null;\n'
+        'const h = ok ? a || track("c") : null;\n'
+        'const i = ok ? (x as Y).y ?? analytics.track("d") : null;\n'
+    )
+    assert [_texts(call) for call in _calls("ts", source)] == [
+        ['"a"'],
+        ['"b"'],
+        ['"c"'],
+        ['"d"'],
+    ]
+
+
+def test_a_ts_method_definition_after_a_member_is_still_no_call() -> None:
+    source = (
+        "class A {\n"
+        "  x = ok ? 1 : 2\n"
+        "  name(): string { return 'a'; }\n"
+        "  label?: string\n"
+        "  @dec() async other(a: number): Promise<string> { return 'b'; }\n"
+        "}\n"
+        "const o = { a: b ? c : d, m(): string { return 'c'; } };\n"
+    )
+    assert [call.callee for call in _calls("ts", source)] == ["dec"]

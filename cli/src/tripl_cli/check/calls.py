@@ -78,10 +78,9 @@ _EXPRESSION_KEYWORDS = frozenset(
 # Kotlin labelled jumps: `return@forEach log(…)` is a call, not a declaration.
 _LABELLED_JUMPS = frozenset({"return", "break", "continue"})
 
-# Tokens that may sit between a ternary's `?` and the call it evaluates:
-# `cond ? await track(…) : …`, `cond ? !check(…) : …`, `cond ? (track(…)) : …`.
-_TERNARY_SKIP_IDENTS = frozenset({"await", "new", "typeof", "void"})
-_TERNARY_SKIP_PUNCT = ("!", "(", "-", "+", "~")
+# What ends the expression a ternary branch's call sits in, walking back to its `?`:
+# `cond ? on && track(…) : …` is a branch, `foo(): string {` after `;` or `}` is not.
+_TERNARY_STOPS = frozenset({";", ",", "{", "}", ":", "=", "=>", "[", "("})
 
 _OPENERS = {"(": ")", "[": "]", "{": "}"}
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
@@ -267,18 +266,27 @@ def _is_labelled_jump(tokens: list[Token], label_index: int) -> bool:
     )
 
 
-def _in_ternary(tokens: list[Token], first: int) -> bool:
-    """The call starting at ``tokens[first]`` is a ternary branch (``? call(…) :``)."""
+def _in_ternary(tokens: list[Token], opens: Sequence[int], first: int) -> bool:
+    """The call starting at ``tokens[first]`` is in a ternary branch (``? … call(…) :``).
+
+    Walks back over the expression the call is part of, stepping over whole
+    bracket groups, so an operand before the call keeps it a branch:
+    ``ok ? on && track(…) : x``, ``ok ? "x" + track(…) : x``. The walk stops at
+    what ends an expression or a member (``;``, ``,``, ``{``, ``}``, ``:``, ``=``,
+    an opening bracket); a method definition ``name(params): Type {`` has
+    nothing but modifiers between it and the previous member.
+    """
     index = first - 1
     while index >= 0:
         token = tokens[index]
-        if token.kind == IDENT and token.text in _TERNARY_SKIP_IDENTS:
-            index -= 1
+        if token.is_punct("?"):
+            return True
+        if token.is_punct(")", "]") and opens[index] >= 0:
+            index = opens[index] - 1
             continue
-        if token.is_punct(*_TERNARY_SKIP_PUNCT):
-            index -= 1
-            continue
-        return token.is_punct("?")
+        if token.kind == PUNCT and token.text in _TERNARY_STOPS:
+            return False
+        index -= 1
     return False
 
 
@@ -468,7 +476,7 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
             # these languages; Swift and Kotlin use that shape for a trailing closure.
             # A `:` after a call that is the middle of a ternary is not a return type.
             following = tokens[close + 1]
-            in_ternary = _in_ternary(tokens, first)
+            in_ternary = _in_ternary(tokens, opens, first)
             if following.is_punct("{") or (
                 language == "ts" and following.is_punct(":") and not in_ternary
             ):
