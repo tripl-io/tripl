@@ -41,3 +41,44 @@ def test_objc_ternaries_with_literals_and_parentheses_read_as_before() -> None:
     ):
         [call] = _calls("objc", source)
         assert call.selector == "logEvent:", source
+
+
+# --- explicit type arguments: `track<T>(…)` ------------------------------------------------
+def test_a_ts_call_with_type_arguments_is_found() -> None:
+    source = (
+        'analytics.logEvent<Props>("bogus_event", {a: 1});\n'
+        'analytics.logEvent<Map<string, Item[]>>("nested", {});\n'
+        'analytics.logEvent<{ a: number } | Other>("object_type", {});\n'
+        'analytics.logEvent("good", {});\n'
+    )
+    calls = [call for call in _calls("ts", source) if call.callee == "analytics.logEvent"]
+    assert [_texts(call)[0] for call in calls] == [
+        '"bogus_event"',
+        '"nested"',
+        '"object_type"',
+        '"good"',
+    ]
+
+
+def test_a_kotlin_call_with_type_arguments_is_found() -> None:
+    source = 'analytics.logEvent<Props>("bogus_event")\nanalytics.logEvent<List<String?>>("n")\n'
+    calls = _calls("kotlin", source)
+    assert [(call.callee, _texts(call)) for call in calls] == [
+        ("analytics.logEvent", ['"bogus_event"']),
+        ("analytics.logEvent", ['"n"']),
+    ]
+
+
+def test_a_comparison_is_not_read_as_type_arguments() -> None:
+    source = "if (a < b && c > (d)) { x(); }\nconst y = a < b ? c : (d);\n"
+    assert [call.callee for call in _calls("ts", source)] == ["x"]
+
+
+def test_a_generic_ts_method_definition_is_still_no_call() -> None:
+    source = (
+        "class A {\n"
+        "  track<K extends keyof E>(name: K, props: E[K]): void { send(name); }\n"
+        "  other<T>(x: T) { }\n"
+        "}\n"
+    )
+    assert [call.callee for call in _calls("ts", source)] == ["send"]

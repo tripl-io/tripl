@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from tripl_cli.check.implicit_init import generic_parameters, implied_init_type
-from tripl_cli.check.lexer import IDENT, PUNCT, Token
+from tripl_cli.check.lexer import IDENT, NUMBER, PUNCT, STRING, Token
 
 # Reserved words that read as `name(` but open a statement or an expression:
 # `if (a) track(1)` has one call, not two. Only words no language here lets
@@ -89,6 +89,13 @@ _CLOSERS = {")": "(", "]": "[", "}": "{"}
 # Longest builder chain read after a call; past this it is a fluent API, not a
 # tracking call, and nothing more is learned from it.
 _MAX_CHAIN = 12
+# Explicit type arguments before a call's parentheses (`track<Props>(…)`):
+# the languages that write them there, the punctuation a type there may hold
+# besides nested `<…>` and bracketed groups, and how many tokens are read
+# before the `<` is taken for a comparison.
+_TYPE_ARGUMENT_LANGUAGES = frozenset({"ts", "kotlin"})
+_TYPE_ARGUMENT_PUNCT = {"ts": (".", ",", "|", "&", "=>", "..."), "kotlin": (".", ",", "?", "*")}
+_TYPE_ARGUMENTS_MAX = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +364,60 @@ def _chain(
     return tuple(chain), index
 
 
+def _after_type_arguments(
+    tokens: list[Token], less: int, language: str, closes: Sequence[int]
+) -> int | None:
+    """The index after the ``<…>`` opening at ``tokens[less]``, if it reads as type arguments.
+
+    Only types may stand inside (names, dots, commas, the language's type
+    operators, literal types, bracketed groups stepped over whole), so a
+    comparison (``a < b && c > (d)``) is not taken for one. ``None`` otherwise.
+    """
+    allowed = _TYPE_ARGUMENT_PUNCT[language]
+    depth = 0
+    index = less
+    stop = min(len(tokens), less + _TYPE_ARGUMENTS_MAX)
+    while index < stop:
+        token = tokens[index]
+        if token.is_punct("<"):
+            depth += 1
+        elif token.is_punct(">"):
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        elif token.kind == PUNCT and token.text in _OPENERS:
+            index = closes[index]
+            if index >= len(tokens):
+                return None
+        elif not (token.kind in (IDENT, STRING, NUMBER) or token.is_punct(*allowed)):
+            return None
+        index += 1
+    return None
+
+
+def _argument_list(
+    tokens: list[Token], index: int, language: str, closes: Sequence[int]
+) -> int | None:
+    """Where the argument list of a call named at ``tokens[index]`` opens, if it is one.
+
+    Right after the name, or after explicit type arguments in TypeScript and
+    Kotlin (``logEvent<Props>(…)``).
+    """
+    following = index + 1
+    if (
+        language in _TYPE_ARGUMENT_LANGUAGES
+        and following < len(tokens)
+        and tokens[following].is_punct("<")
+    ):
+        after = _after_type_arguments(tokens, following, language, closes)
+        if after is None:
+            return None
+        following = after
+    if following < len(tokens) and tokens[following].is_punct("("):
+        return following
+    return None
+
+
 def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     """Every function call in ``tokens``, plus every message send when ``language`` is objc.
 
@@ -377,7 +438,10 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     opens = _openers(tokens, closes)
     for index in range(len(tokens) - 1):
         token = tokens[index]
-        if token.kind != IDENT or not tokens[index + 1].is_punct("("):
+        if token.kind != IDENT:
+            continue
+        opening = _argument_list(tokens, index, language, closes)
+        if opening is None:
             continue
         found = _callee(tokens, opens, index, source, language)
         if found is None:
@@ -387,7 +451,7 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
             index > 0 and tokens[index - 1].is_punct(".")
         ):
             continue
-        close = closes[index + 1]
+        close = closes[opening]
         if language in ("ts", "java", "objc") and close + 1 < len(tokens):
             # `name(params) {` / `name(params): Type {` is a method DEFINITION in
             # these languages; Swift and Kotlin use that shape for a trailing closure.
@@ -398,7 +462,7 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
                 language == "ts" and following.is_punct(":") and not in_ternary
             ):
                 continue
-        args = _args(tokens, index + 1, close, language, closes)
+        args = _args(tokens, opening, close, language, closes)
         chain, _ = _chain(tokens, close + 1, language, closes)
         end = tokens[min(close, len(tokens) - 1)].end
         implied = implied_init_type(tokens, index, generics) if language == "swift" else None
