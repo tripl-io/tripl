@@ -1189,6 +1189,44 @@ def test_a_concatenation_that_may_be_a_sum_stays_dynamic(language: str, argument
     assert (value.kind, value.reason) == ("dynamic", "concatenation")
 
 
+@pytest.mark.parametrize(
+    ("language", "argument"),
+    [
+        ("ts", '"level_" + 2.0'),
+        ("ts", '"retry_" + 0x10'),
+        ("ts", '"v" + 1e3'),
+        ("java", '"v" + 1.50'),
+        ("java", '"v" + 010'),
+        ("ts", "`retry_${0x10}`"),
+        ("kotlin", '"v${1.50}"'),
+        ("swift", '"v\\(1.50)"'),
+    ],
+)
+def test_a_number_printed_otherwise_than_written_is_not_joined(
+    language: str, argument: str
+) -> None:
+    """``"v" + 1.50`` is ``v1.5`` at runtime, ``${0x10}`` is ``16``: not read as written."""
+    value = _read_both_ways(language, argument, _CONSTANTS)
+    assert value.text not in ("level_2.0", "retry_0x10", "v1e3", "v1.50", "v010")
+    assert value.kind == "dynamic" or value.interpolated
+
+
+@pytest.mark.parametrize(
+    ("language", "argument", "name"),
+    [
+        ("ts", '"level_" + 2', "level_2"),
+        ("java", '"v" + -1', "v-1"),
+        ("ts", "`retry_${10}`", "retry_10"),
+        ("ts", '"v" + "1.50"', "v1.50"),
+    ],
+)
+def test_a_decimal_integer_or_a_string_literal_is_joined(
+    language: str, argument: str, name: str
+) -> None:
+    value = _read_both_ways(language, argument, _CONSTANTS)
+    assert (value.kind, value.text) == ("text", name)
+
+
 def _index(language: str, source: str) -> SymbolIndex:
     symbols = SymbolIndex()
     symbols.index_tokens(tokenize(textwrap.dedent(source), language), language)

@@ -433,7 +433,11 @@ class Evaluator:
             value = self.evaluate(tokens, field=field)
         finally:
             self._anchor = anchor
-        return value if value.kind == "text" and not value.interpolated else None
+        if value.kind != "text" or value.interpolated:
+            return None
+        if not _is_literal(_strip(list(tokens))) and _misprinted((value.text or "",)):
+            return None  # `${0x10}` is `16`: not inlined as written
+        return value
 
     def _offset(self, token: Token) -> int:
         """Where ``token`` is written in the file: its string's offset inside an interpolation."""
@@ -626,6 +630,8 @@ class Evaluator:
             seen_literal = seen_literal or (len(operand) == 1 and operand[0].kind == STRING)
             value = self.evaluate(operand, field=field)
             options = _text_options(value)
+            if options is not None and not _is_literal(operand) and _misprinted(options):
+                return None  # `"v" + 1.50` is `v1.5`: not joined as written
             if options is not None:
                 if not seen_literal and any(
                     _NUMBER.fullmatch(option) for option in options if "${" not in option
@@ -1124,6 +1130,23 @@ def _conversions(
     if explicit and implicit:
         return None
     return found if max(explicit, implicit) == arguments else None
+
+
+def _is_literal(operand: Sequence[Token]) -> bool:
+    """``operand`` is one string literal: its text is joined as written."""
+    return len(operand) == 1 and operand[0].kind == STRING
+
+
+def _misprinted(options: Sequence[str]) -> bool:
+    """An option is a number printed otherwise than written: ``0x10``, ``010``, ``1.50``, ``2.0``.
+
+    A runtime prints these as ``16``, ``8``, ``1.5`` and ``2`` or ``2.0``, by
+    language; only a decimal integer is joined as it is written.
+    """
+    return any(
+        "${" not in option and _NUMBER.fullmatch(option) and not _PRINTED_INTEGER.fullmatch(option)
+        for option in options
+    )
 
 
 def _filled(

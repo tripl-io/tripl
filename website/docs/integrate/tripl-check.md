@@ -672,7 +672,10 @@ constant, a filled-in format, a function that returns one string):
 may be a sum, and so does one with a number or a boolean among its parts (a
 number literal, or a local set to one). Two numbers before the first string
 literal are a sum too (`1 + 2 + "x"` is `3x` in Java and TypeScript), so that
-concatenation stays dynamic. Objective-C strings have no `+`.
+concatenation stays dynamic. Only a decimal integer is joined as it is written:
+a number the runtime prints otherwise (`0x10`, `010`, `1.50`, `2.0`, `1e3`)
+leaves a concatenation dynamic and an interpolation (`${0x10}`) a hole.
+Objective-C strings have no `+`.
 
 A call the scan reads this way, or through a [conditional or a
 local](#conditionals) or a `Bundle().apply { … }` [properties
