@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tripl_cli.check.merged import MERGE_TIMEOUT_SECONDS
 from tripl_cli.check.model import MergeConflict, MergedWithMain
 from tripl_cli.cli import main
 from tripl_cli.codegen import merged as codegen_merged
@@ -154,6 +155,47 @@ def test_main_is_not_asked_to_merge(
     assert "merged_with_main" not in json.loads(capsys.readouterr().out)["plan_branch"]
     assert main(["codegen"]) == 0
     assert "merge_with_main" not in route.calls.last.request.url.params
+
+
+@pytest.mark.parametrize(
+    ("argv", "read_timeout"),
+    [
+        # The merge reads the whole plan three times over: it waits longer than a plain read.
+        (["codegen", "--branch", "checkout-redesign"], MERGE_TIMEOUT_SECONDS),
+        (["codegen", "--branch", "checkout-redesign", "--timeout", "90"], 90.0),
+        (
+            ["export", "--format", "codegen_model", "--branch", "checkout-redesign"],
+            MERGE_TIMEOUT_SECONDS,
+        ),
+        (
+            [
+                "export",
+                "--format",
+                "jsonschema",
+                "--branch",
+                "checkout-redesign",
+                "--timeout",
+                "90",
+            ],
+            90.0,
+        ),
+        # Nothing to merge: the default per-request timeout.
+        (["codegen"], 10.0),
+        (["export", "--format", "codegen_model"], 10.0),
+    ],
+)
+def test_a_merged_read_waits_at_least_the_merge_timeout(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    argv: list[str],
+    read_timeout: float,
+) -> None:
+    tripl_api.branches("demo", [make_branch()])
+    route = _exporter(tripl_api, USED)
+    out = ["--out", str(repo / "export")] if argv[0] == "export" else []
+    assert main([*argv, *out]) == 0
+    assert route.calls.last.request.extensions["timeout"]["read"] == read_timeout
 
 
 def test_export_asks_for_the_merge_and_reports_it(

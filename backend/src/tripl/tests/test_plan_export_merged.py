@@ -169,6 +169,56 @@ async def test_rows_tied_on_order_keep_mains_order(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_rows_only_the_branch_holds_sort_after_mains_at_one_order(
+    client: AsyncClient,
+) -> None:
+    """A row main does not hold yet has no main ``created_at``: it goes after main's.
+
+    The branch's own type is named to sort first and its event is the newest
+    row, so neither a name nor its own ``created_at`` would place it last.
+    """
+    s = await seed_validation_plan(client, "pxm-new-rows")
+    base = f"/api/v1/projects/{s.slug}/event-types"
+    created = await client.post(base, json={"name": "zz_main", "display_name": "zz_main"})
+    assert created.status_code == 201, created.text
+    project_id, main_id = await _ids(s.slug)
+    async with TestSessionLocal() as session, session.begin():
+        for name, day in (("se", 1), ("zz_main", 2)):
+            row = await session.scalar(
+                select(EventType).where(EventType.branch_id == main_id, EventType.name == name)
+            )
+            assert row is not None
+            row.order = 0
+            row.created_at = datetime(2026, 1, day, tzinfo=UTC)
+        for day, event_id in enumerate(s.events.values(), start=1):
+            event = await session.get(Event, event_id)
+            assert event is not None
+            event.order = 0
+            event.created_at = datetime(2026, 2, day, tzinfo=UTC)
+    branch_id = await _branch(client, s.slug)
+    added = await client.post(
+        base, params={"branch": str(branch_id)}, json={"name": "aa_branch", "display_name": "x"}
+    )
+    assert added.status_code == 201, added.text
+    added_event = await _add_event(project_id, branch_id, "shop:cart:open")
+    async with TestSessionLocal() as session, session.begin():
+        row = await session.scalar(
+            select(EventType).where(EventType.branch_id == branch_id, EventType.name == "aa_branch")
+        )
+        event = await session.get(Event, added_event)
+        assert row is not None and event is not None
+        row.order = 0
+        event.order = 0
+        # Older than every main row: only "not on main yet" puts it last.
+        row.created_at = event.created_at = datetime(2025, 1, 1, tzinfo=UTC)
+
+    merged = await _export(client, s.slug, branch_id)
+    assert merged["merged_with_main"]["used"] is True
+    assert [et["name"] for et in merged["event_types"]] == ["se", "zz_main", "aa_branch"]
+    assert _events(merged) == [*s.events, "shop:cart:open"]
+
+
+@pytest.mark.asyncio
 async def test_what_the_branch_changed_wins_and_main_fills_the_rest(client: AsyncClient) -> None:
     s = await seed_validation_plan(client, "pxm-columns")
     branch_id = await _branch(client, s.slug)
