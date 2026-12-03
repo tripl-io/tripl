@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from tripl_cli.check.calls import Arg, Call, find_calls
+from tripl_cli.check.compose import Placeholder, composed
 from tripl_cli.check.config import (
     FIELD_PREFIX,
     NAME,
@@ -71,8 +72,10 @@ MAX_EXPANSION = 50
 
 _IGLU = re.compile(r"iglu:[^/]+/([^/]+)/[^/]+/[^/]+")
 
-# Where a value the call spec gives itself comes from: its `set` (one fixed string).
+# Where a value the call spec gives itself comes from: its `set` (one fixed
+# string), or its `compose` (a template over several arguments).
 SPEC_SET = "set"
+SPEC_COMPOSE = "compose"
 
 # Why a ``Snapshot`` has no text for a file: it did not exist at the base.
 SKIP_ABSENT = "absent"
@@ -538,13 +541,58 @@ def collect_call(
             event_type.resolve_target(target),
             _evaluate(evaluator, link.args[0], target),
         )
-    # Last: what the helper fixes in its body wins over an argument the
-    # default label mapping led to the same field.
+    # Last: what the helper builds or fixes in its body wins over an argument
+    # the default label mapping led to the same field.
+    if spec.composed:
+        parts = _placeholder_values(call, spec, evaluator)
+        for target, template in spec.composed.items():
+            value = composed(template, parts)
+            if value is None:
+                continue  # an argument it names is not passed: no field, as for `args`
+            resolved = event_type.resolve_target(target)
+            _assign(collected, resolved, value)
+            collected.from_spec[_read_key(resolved)] = SPEC_COMPOSE
     for target, fixed in spec.fixed.items():
         resolved = event_type.resolve_target(target)
         _assign(collected, resolved, literal_text(fixed))
         collected.from_spec[_read_key(resolved)] = SPEC_SET
     return collected
+
+
+def _placeholder_values(
+    call: Call, spec: CallSpec, evaluator: Evaluator
+) -> dict[Placeholder, Value | None]:
+    """The value of every argument ``spec.composed`` names, by label, object key or position.
+
+    A label is the call's own argument label first, then a key of the object
+    argument; a position counts the unlabelled arguments as ``positional``
+    does (every argument of an Objective-C message).
+    """
+    wanted = {
+        placeholder for template in spec.composed.values() for placeholder in template.placeholders
+    }
+    found: dict[Placeholder, Value | None] = {}
+    object_keys: dict[str, Value] = {}
+    for arg in call.args:
+        if not arg.tokens:
+            continue
+        if spec.object_arg is not None and arg.index == spec.object_arg and arg.label is None:
+            value = evaluator.evaluate(arg.tokens)
+            if value.kind == "entries":
+                object_keys = dict(_flatten(value.entries))
+            continue
+        for placeholder in (
+            Placeholder(label=arg.label) if arg.label is not None else None,
+            Placeholder(position=arg.index)
+            if arg.label is None or spec.objc_selector is not None
+            else None,
+        ):
+            if placeholder in wanted and placeholder not in found:
+                found[placeholder] = evaluator.evaluate(arg.tokens, field=arg.label)
+    for placeholder in wanted:
+        if placeholder not in found and placeholder.label in object_keys:
+            found[placeholder] = object_keys[placeholder.label]
+    return found
 
 
 def _read_key(target: str) -> str:

@@ -177,7 +177,7 @@ def _call_line(call: ListedCall) -> str:
 
 
 def _from_spec(source: str | None) -> str:
-    """`` (set)`` after a value the call spec gave itself, from no argument of the call."""
+    """`` (set)`` or `` (compose)`` after a value the call spec gave or built itself."""
     return "" if source is None else f" ({source})"
 
 

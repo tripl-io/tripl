@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from tripl_cli.check.calls import Call
+from tripl_cli.check.compose import Placeholder
 from tripl_cli.check.config import (
     FIELD_PREFIX,
     NAME,
@@ -147,7 +148,8 @@ class Read:
     # like a target's, so a parameter passed on as the object names its function.
     unread_object: ReadValue | None = None
     # Target (keyed as `targets` keys it) -> how the call spec gave its value
-    # itself (`scan.SPEC_SET`), from no argument; a target not here came from one.
+    # itself: fixed (`scan.SPEC_SET`) or built from several arguments
+    # (`scan.SPEC_COMPOSE`). A target not here came from one argument.
     from_spec: Mapping[str, str] = field(default_factory=dict)
 
     def targets(self) -> Iterator[tuple[str, ReadValue]]:
@@ -544,13 +546,24 @@ def _reasons(items: Sequence[CheckItem], read: Read) -> dict[str, str]:
 
 
 def _unmapped(call: Call, spec: CallSpec) -> tuple[str, ...]:
-    """The labels (or ``#index``) of the arguments ``spec`` maps nowhere; ``null`` maps one."""
+    """The labels (or ``#index``) of the arguments ``spec`` maps nowhere; ``null`` maps one.
+
+    An argument a ``compose`` template names is read, so it is not listed.
+    """
+    composing = {
+        placeholder for template in spec.composed.values() for placeholder in template.placeholders
+    }
     unmapped: list[str] = []
     for arg in call.args:
         if not arg.tokens:
             continue  # the empty argument after a trailing comma
         if spec.object_arg is not None and arg.index == spec.object_arg and arg.label is None:
             continue  # read as the object argument
+        if Placeholder(label=arg.label) in composing or (
+            (arg.label is None or spec.objc_selector is not None)
+            and Placeholder(position=arg.index) in composing
+        ):
+            continue  # read by a `compose` template
         mapped, _ = spec.target_for(arg)
         if not mapped:
             unmapped.append(arg.label if arg.label is not None else f"#{arg.index}")
