@@ -576,7 +576,8 @@ def repository_root(start: Path) -> Path | None:
 def load(path: Path) -> CheckConfig:
     """Read and validate one config file. Every problem is a ``TriplConfigError`` (exit 2)."""
     try:
-        raw = path.read_text(encoding="utf-8")
+        # `utf-8-sig`: a byte-order mark a Windows editor writes is no part of the first key.
+        raw = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         raise TriplConfigError(f"check config {path} does not exist.") from None
     except OSError as exc:

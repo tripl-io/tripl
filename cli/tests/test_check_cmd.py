@@ -626,6 +626,34 @@ def test_a_config_that_is_not_utf8_is_a_config_error(
     assert not validator.called
 
 
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("check.yml", b"project: demo\nevent_types:\n  track: {preset: segment_track}\n"),
+        (
+            "check.json",
+            b'{"project": "demo", "event_types": {"track": {"preset": "segment_track"}}}',
+        ),
+    ],
+)
+def test_a_config_with_a_byte_order_mark_loads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    body: bytes,
+) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".tripl").mkdir()
+    (tmp_path / ".tripl" / name).write_bytes(b"\xef\xbb\xbf" + body)
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", "--list", "--check-config", f".tripl/{name}"]) == 0, (
+        capsys.readouterr().err
+    )
+
+
 # --- output formats -------------------------------------------------------------------
 def test_the_json_document_carries_every_result_and_the_summary(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
