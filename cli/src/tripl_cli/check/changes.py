@@ -324,7 +324,7 @@ def _git_block(lines: list[str], index: int) -> tuple[FileChange, int]:
             new_side, _ = _side(lines[index + 1][4:])
             new_path = new_side.removeprefix(new_prefix) if new_side is not None else new_path
         index += 2
-    hunks, index = _hunks(lines, index)
+    hunks, index = _hunks(lines, index, new_path or old_path or "")
     if added:
         old_path = None
     if deleted:
@@ -347,8 +347,13 @@ def _prefix_pair(old: str, new: str) -> tuple[str, str]:
     return "", ""
 
 
-def _hunks(lines: list[str], index: int) -> tuple[list[Hunk], int]:
-    """The hunks from ``index`` on, each read by its counts, so a ``-- x`` line is content."""
+def _hunks(lines: list[str], index: int, path: str) -> tuple[list[Hunk], int]:
+    """The hunks from ``index`` on, each read by its counts, so a ``-- x`` line is content.
+
+    A hunk with fewer lines than its header counts is refused, as ``git apply``
+    refuses it: undoing only the lines there would leave the ones cut off in
+    the base, and the calls on them would count as old.
+    """
     hunks: list[Hunk] = []
     while index < len(lines):
         match = _HUNK.match(lines[index])
@@ -380,6 +385,12 @@ def _hunks(lines: list[str], index: int) -> tuple[list[Hunk], int]:
             else:
                 break
             index += 1
+        if old_left > 0 or new_left > 0:
+            raise TriplConfigError(
+                f"--new-from-patch: the hunk {match.group(0).strip()!r} of {path} has fewer "
+                "lines than its header counts; the patch is cut short or was edited by "
+                "hand. Write it again with git diff or git format-patch."
+            )
         if index < len(lines) and lines[index].startswith("\\"):
             _no_newline(body)
             index += 1
