@@ -201,7 +201,7 @@ Each item under `calls` describes one way this event type is tracked:
 | `positional` | Targets for unlabelled arguments, in order. For `objc_selector`, targets for the selector's arguments, in order. |
 | `chain` | Builder method to target, for calls followed by a chain such as `.label("x")`. |
 | `object_arg` | The position of an argument that is an object literal of labelled values, as in `trackStructEvent({category, action})`. Nested keys read as `a.b`. |
-| `name_arg` | Shorthand for the target `name`: an argument position (`0` is the first argument) or a label. |
+| `name_arg` | Shorthand for the target `name`: an argument position (`0` is the first argument) or a label. It maps that one argument on top of `args`, or of the default label mapping when there is no `args`, so the call's other labels are still read. |
 | `properties_arg` | Shorthand for the target `properties`, the same way. |
 | `languages` | Optional. Limit the call to these languages, for example `[swift, objc]`. |
 | `labels` | Optional. Argument labels the call must carry, for example `[eventName]`: a Swift label, a Kotlin named argument or an Objective-C selector part, written as in the code without the `:` or `=`. Use it when one callee has overloads that send different events. See [Overloads of one callee](#overloads). |

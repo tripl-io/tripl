@@ -662,7 +662,7 @@ def _object_arg(
     value = evaluator.evaluate(arg.tokens)
     if value.kind != "entries":
         return
-    labels = spec.args or {}
+    labels = {**(spec.args or {}), **spec.shorthands}
     for key, entry in _flatten(value.entries):
         target = labels.get(key)
         if target is not None:

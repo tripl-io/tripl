@@ -599,7 +599,7 @@ def _default_label_fields(
         return ()
     found: list[tuple[str, str]] = []
     for arg in call.args:
-        if arg.label is None:
+        if arg.label is None or arg.label in spec.shorthands:
             continue
         if spec.objc_selector is not None:
             if arg.index < len(spec.positional):
