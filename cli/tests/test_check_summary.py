@@ -184,6 +184,20 @@ def test_an_unread_call_the_change_did_not_touch_is_counted_once(
     assert "1 call whose event the scan could not read is not compared" in out
 
 
+def test_the_check_line_counts_the_calls_only_known_at_runtime(
+    repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dynamic = "func d(name: String) {\n    Analytics.shared.logEvent(name)\n}\n"
+    (repo / "Sources/Dyn.swift").write_text(dynamic, encoding="utf-8")
+    main(["check", "--format", "markdown"])
+    assert (
+        "**Check failed:** 5 call sites, 3 ok, 0 warnings, 1 error, "
+        "1 only known at runtime (listed with `--strict`), 1 call failing the run."
+    ) in capsys.readouterr().out
+    main(["check", "--format", "markdown", "--strict"])
+    assert "only known at runtime" not in capsys.readouterr().out
+
+
 def test_a_name_cannot_break_out_of_its_table_cell() -> None:
     assert summary._code("a|b`c\nd") == "`a\\|b'c d`"
 

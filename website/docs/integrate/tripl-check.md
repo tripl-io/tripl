@@ -1230,7 +1230,9 @@ by, or the name as the call spells it.
 
 A call that only moved, to another file too, changes nothing. A call whose
 event the scan could not read is counted under the table, once even when
-both trees send it, and not compared.
+both trees send it, and not compared. The **Check** line counts every call
+site, those nothing was read from as `only known at runtime`, as the text
+output does.
 The table shows at most 50 events and the list at most 20 findings. To name a
 removed event, the run validates the calls the change removed as well: one
 more request, to the same plan.

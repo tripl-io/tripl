@@ -238,11 +238,17 @@ def _finding_lines(report: CheckReport) -> list[str]:
     what = "call site" if report.mode == MODE_STATIC else "event"
     failing = [result for result in report.results if report.fails(result)]
     verdict = "failed" if report.exit_code else "passed"
-    lines = [
+    head = (
         f"**Check {verdict}:** {plural(counts['checked'], what)}, {counts['ok']} ok, "
         f"{plural(counts['warnings'], 'warning')}, {plural(counts['errors'], 'error')}"
-        + (f", {plural(len(failing), 'call')} failing the run." if failing else "."),
-    ]
+    )
+    # As the text summary says it: a call nothing was read from is never
+    # checked, and the numbers must add up to the calls the run found.
+    if counts["dynamic"]:
+        head += f", {counts['dynamic']} only known at runtime"
+        if not report.strict:
+            head += " (listed with `--strict`)"
+    lines = [head + (f", {plural(len(failing), 'call')} failing the run." if failing else ".")]
     shown = 0
     for result in failing:
         for finding in result.findings:
