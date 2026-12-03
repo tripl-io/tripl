@@ -444,8 +444,17 @@ def test_seed_task_binds_the_creating_request_id(monkeypatch: pytest.MonkeyPatch
     assert seen == ["req-123", None]
 
 
+# Another build's stamp: the recipe before and after this one, derived so a
+# recipe bump never turns one of them into the current version.
+_OTHER_BUILD_RECIPES = [
+    str(int(demo_service.DEMO_RECIPE_VERSION) - 1),
+    str(int(demo_service.DEMO_RECIPE_VERSION) + 1),
+    None,
+]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("shell_recipe", ["4", "6", None])
+@pytest.mark.parametrize("shell_recipe", _OTHER_BUILD_RECIPES, ids=["older", "newer", "unstamped"])
 async def test_promotion_stamps_the_recipe_the_worker_seeded(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, shell_recipe: str | None
 ) -> None:
