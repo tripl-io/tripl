@@ -30,7 +30,9 @@ def _config(root: Path, text: str) -> CheckConfig:
     return parse(yamlish.loads(textwrap.dedent(text)), path=None, base=root)
 
 
-def _routed(config: CheckConfig) -> list[tuple[int, str, str | None, dict[str, object]]]:
+def _routed(
+    config: CheckConfig,
+) -> list[tuple[int, str | None, str | None, dict[str, object]]]:
     return [
         (item.origin.line, item.event_type, item.name, dict(item.fields))
         for item in scan(config).items
@@ -282,3 +284,38 @@ def test_bad_labels_are_config_errors_naming_the_key(
     assert "event_types.se.calls[0].labels" in str(excinfo.value)
     assert message in str(excinfo.value)
     assert excinfo.value.exit_code == 2
+
+
+def test_a_label_in_another_script_is_a_label(tmp_path: Path) -> None:
+    """A label the lexer reads as an identifier is one ``labels`` accepts too."""
+    root = _repo(
+        tmp_path,
+        {
+            "App/Settings.swift": """
+                func onAppear() {
+                    logger.log(categoría: "settings", acción: "open")
+                    logger.log(eventName: "settings_opened")
+                }
+            """
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          legacy:
+            calls:
+              - function: "logger.log"
+                args: {eventName: name}
+          se:
+            calls:
+              - function: "logger.log"
+                labels: [categoría, acción]
+                args: {categoría: category, acción: action}
+        """,
+    )
+    assert _routed(config) == [
+        (2, "se", None, {"category": "settings", "action": "open"}),
+        (3, "legacy", "settings_opened", {}),
+    ]

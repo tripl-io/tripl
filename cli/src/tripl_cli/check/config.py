@@ -273,7 +273,9 @@ _DEFAULT_LABELS = {
     "extras": PROPERTIES,
 }
 _SELECTOR = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*:)+")
-_LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A label as the lexer reads an identifier: a letter (any script) or `_`, then
+# letters, digits, `_` or `$`; a Swift/Kotlin backquoted name is its inner text.
+_LABEL = re.compile(r"[^\W\d][\w$]*")
 
 
 @dataclass(frozen=True)

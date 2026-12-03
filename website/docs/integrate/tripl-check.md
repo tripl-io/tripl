@@ -271,6 +271,11 @@ event_types:
   any other label is a config error, since the spec would match nothing.
 - `labels` only picks the spec; `args`, `positional` and the default label
   mapping still say where each argument goes.
+- Only the arguments inside the parentheses count. The label of a Swift
+  trailing closure written after them (`} onError: { … }`) is not one a spec
+  can list.
+- A label may use letters of any script (`acción`), as the code does; a
+  Swift or Kotlin backquoted name is written without its backquotes.
 
 A single label can be written without the brackets (`labels: eventName`). A
 `labels` that is empty, is neither a label nor a list of labels, names `_` or
