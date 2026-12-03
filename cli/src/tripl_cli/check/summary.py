@@ -21,6 +21,8 @@ With no gate there is no base, and the summary holds the findings alone.
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -75,7 +77,8 @@ class EventChange:
 @dataclass(frozen=True)
 class ChangeSummary:
     changes: tuple[EventChange, ...] = ()
-    # Calls whose event the scan could not read, on either side: not compared.
+    # Calls whose event the scan could not read: not compared. Each is counted
+    # once, the tree's own and those of the base the change took away.
     unread: int = 0
 
     def count(self, kind: str) -> int:
@@ -101,13 +104,16 @@ def _keys(result: CheckResult) -> set[str]:
     return {*result.item.fields, *(properties if isinstance(properties, Mapping) else ())}
 
 
-def _sides(results: Sequence[CheckResult]) -> tuple[dict[tuple[str, str], _Side], int]:
+def _sides(
+    results: Sequence[CheckResult],
+) -> tuple[dict[tuple[str, str], _Side], Counter[str]]:
+    """The events ``results`` send, and the calls they could not read, by what they send."""
     sides: dict[tuple[str, str], _Side] = {}
-    unread = 0
+    unread: Counter[str] = Counter()
     for result in results:
         event = _event(result)
         if event is None:
-            unread += 1
+            unread[json.dumps(result.item.wire(), sort_keys=True, default=str)] += 1
             continue
         side = sides.setdefault(event, _Side())
         side.planned = side.planned or result.event_id is not None
@@ -136,7 +142,9 @@ def compare(base: Sequence[CheckResult], head: Sequence[CheckResult]) -> ChangeS
             changes.append(EventChange(REMOVED, *event, side.planned, tuple(side.places)))
     order = {ADDED: 0, CHANGED: 1, REMOVED: 2}
     changes.sort(key=lambda change: (order[change.kind], change.event_type, change.event))
-    return ChangeSummary(tuple(changes), unread_before + unread_after)
+    # A call both trees send is one call, not one per tree.
+    unread = unread_after.total() + (unread_before - unread_after).total()
+    return ChangeSummary(tuple(changes), unread)
 
 
 def _code(text: str) -> str:

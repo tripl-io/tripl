@@ -165,7 +165,23 @@ def test_property_keys_count_as_what_an_event_sends() -> None:
 def test_a_call_whose_event_was_not_read_is_counted_and_never_compared() -> None:
     found = summary.compare([_result(None)], [_result(None), _result("open")])
     assert [(change.kind, change.event) for change in found.changes] == [("added", "open")]
-    assert found.unread == 2
+    # The same call in both trees, counted once.
+    assert found.unread == 1
+    # One the change removed counts as well as one it added.
+    edited = summary.compare([_result(None, fields={"step": "1"})], [_result(None, line=9)])
+    assert edited.unread == 2
+    assert summary.compare([_result(None), _result(None)], [_result(None)]).unread == 2
+
+
+def test_an_unread_call_the_change_did_not_touch_is_counted_once(
+    repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dynamic = "func d(name: String) {\n    Analytics.shared.logEvent(name)\n}\n"
+    (repo / "Sources/Dyn.swift").write_text(dynamic, encoding="utf-8")
+    patch = _patch(repo, {"README.md": "Read me.\n"})
+    main(["check", "--new-from-patch", patch, "--format", "markdown"])
+    out = capsys.readouterr().out
+    assert "1 call whose event the scan could not read is not compared" in out
 
 
 def test_a_name_cannot_break_out_of_its_table_cell() -> None:

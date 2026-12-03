@@ -1229,7 +1229,8 @@ by, or the name as the call spells it.
   does not have is also an `unknown_event` error below the table.
 
 A call that only moved, to another file too, changes nothing. A call whose
-event the scan could not read is counted under the table and not compared.
+event the scan could not read is counted under the table, once even when
+both trees send it, and not compared.
 The table shows at most 50 events and the list at most 20 findings. To name a
 removed event, the run validates the calls the change removed as well: one
 more request, to the same plan.
