@@ -202,6 +202,24 @@ def test_an_event_type_the_plan_lacks_is_exit_1(
     assert "the plan has no event type named 'sd'" in capsys.readouterr().err
 
 
+def test_without_a_plan_hash_a_part_or_another_branch_checks_clean(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The fallback hash is the plan's: not the run's languages, nor its branch."""
+    unhashed = {key: value for key, value in MODEL.items() if key != "plan_hash"}
+    (repo / "main.json").write_text(json.dumps(dict(unhashed, branch="main")), "utf-8")
+    (repo / "feature.json").write_text(json.dumps(dict(unhashed, branch="feature-x")), "utf-8")
+    assert main(["codegen", "--model", "main.json"]) == 0
+    assert main(["codegen", "--model", "main.json", "--check"]) == 0
+    assert main(["codegen", "--model", "main.json", "--lang", "swift", "--check"]) == 0
+    assert main(["codegen", "--model", "feature.json"]) == 0
+    capsys.readouterr()
+    assert main(["codegen", "--model", "main.json", "--check"]) == 0, capsys.readouterr().out
+    changed = dict(unhashed, branch="main", revision="other")
+    (repo / "revised.json").write_text(json.dumps(changed), "utf-8")
+    assert main(["codegen", "--model", "revised.json", "--check"]) == 0
+
+
 # --- codegen: from the instance --------------------------------------------------------
 def test_codegen_reads_the_codegen_model_export(
     repo: Path,
