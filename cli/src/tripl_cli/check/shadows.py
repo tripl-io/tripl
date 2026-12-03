@@ -27,7 +27,10 @@ What binds a name here:
 
 A binding is in reach from where it is made (a parameter's or a loop
 variable's from its group's closing bracket, a function's parameter's from its
-body's ``{``) to the end of the block or group that holds it. A function with
+body's ``{``) to the end of the block or group that holds it. A Swift
+``if let``, ``while let``, ``if case let`` or ``for … in`` binding is in
+reach in that statement's body only, and a ``switch`` case's ``let`` up to
+the next ``case``. A function with
 no body (an overload signature, an interface's or a protocol's requirement, an
 abstract method) binds nothing, and nor does a named one with an expression
 body, which ``scopes`` bounds on its own. A body written with no braces (an
@@ -137,6 +140,7 @@ def bindings(
         *,
         declared: bool = False,
         start: int | None = None,
+        end: int | None = None,
         expression: bool = False,
     ) -> None:
         if declared:
@@ -146,7 +150,7 @@ def bindings(
         if start is None:
             start = start_of(position)
         found.setdefault(tokens[position].text, []).append(
-            (position, start, end_of(start, expression=expression))
+            (position, start, end_of(start, expression=expression) if end is None else end)
         )
 
     def end_of(start: int, *, expression: bool) -> int:
@@ -169,13 +173,21 @@ def bindings(
             _statement_end(tokens, closes, start),
         )
 
-    def bind_all(first: int, last: int, *, kind: str | None = None) -> None:
+    def bind_all(
+        first: int,
+        last: int,
+        *,
+        kind: str | None = None,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> None:
         """Each name the destructuring between ``first`` and ``last`` binds."""
         last = min(last, len(tokens))
-        start = start_of(min(last, len(tokens) - 1))
+        if start is None:
+            start = start_of(min(last, len(tokens) - 1))
         kind = kind or tokens[first - 1].text
         for inner in _pattern_names(tokens, closes, first, last, kind):
-            bind(inner, start=start)
+            bind(inner, start=start, end=end)
 
     def bind_parameters(
         first: int,
@@ -225,15 +237,22 @@ def bindings(
                     start = body_start(closes[parents[index]])
                     if start is not None and following.kind == IDENT:
                         bind(index + 1, start=start)
-                elif following.kind == IDENT:
-                    bind(index + 1, declared=True)
+                    continue
+                # Swift's `if let`, `while let`, `case let`: in reach in that body only.
+                start, end = (
+                    _swift_scope(tokens, closes, parents, index)
+                    if language == "swift"
+                    else (None, None)
+                )
+                if following.kind == IDENT:
+                    bind(index + 1, declared=True, start=start, end=end)
                 elif following.is_punct("(", "[", "{"):
                     close = closes[index + 1]
                     if parents[index] < 0 or parents[index] in type_braces:
                         continue
-                    bind_all(index + 2, close)
+                    bind_all(index + 2, close, start=start, end=end)
                 if language == "swift":
-                    _swift_pattern(tokens, closes, index, bind_all)
+                    _swift_pattern(tokens, closes, index, bind_all, start=start, end=end)
             elif text == function_keyword:
                 opening = _parameter_list(tokens, index + 1)
                 if opening is not None and closes[opening] < len(tokens):
@@ -505,7 +524,13 @@ _Bind = Callable[..., None]
 
 
 def _swift_pattern(
-    tokens: Sequence[Token], closes: Sequence[int], index: int, bind_all: _Bind
+    tokens: Sequence[Token],
+    closes: Sequence[int],
+    index: int,
+    bind_all: _Bind,
+    *,
+    start: int | None,
+    end: int | None,
 ) -> None:
     """``case let .some(name)``: each name in the enum case's pattern."""
     following = tokens[index + 1]
@@ -517,7 +542,8 @@ def _swift_pattern(
         else:
             break
     if index + 1 < position < len(tokens) and tokens[position].is_punct("("):
-        bind_all(position + 1, closes[position], kind="{")  # `.point(x: a)` binds `a`
+        # `.point(x: a)` binds `a`
+        bind_all(position + 1, closes[position], kind="{", start=start, end=end)
 
 
 def _arrow(
@@ -613,13 +639,76 @@ def _loop_or_closure(
             if position > 0 and tokens[position - 1].is_ident("for"):
                 bind_parameters(position + 1, index, climb=True)
                 return
-        elif language == "swift" and (token.is_ident("for") or token.is_punct("{")):
+        elif language == "swift" and token.is_ident("for"):
+            body = _block_after(tokens, closes, index)
+            if position + 1 < index and body is not None:
+                bind_parameters(position + 1, index, start=body - 1)
+            return
+        elif language == "swift" and token.is_punct("{"):
             if position + 1 < index:
                 bind_parameters(position + 1, index)
             return
         if token.kind != IDENT and not token.is_punct(*_LAMBDA_PUNCT):
             return
         position -= 1
+
+
+def _swift_scope(
+    tokens: Sequence[Token], closes: Sequence[int], parents: Sequence[int], index: int
+) -> tuple[int | None, int | None]:
+    """``(start, end)`` of what the Swift ``let``/``var`` at ``index`` binds; None: the default.
+
+    In a condition of an ``if``, ``while``, ``for`` or ``catch`` (``if let``,
+    ``if case let``, ``case .a(let x)``) the names are in reach in that
+    statement's body only; in a ``switch``'s ``case`` up to the next
+    ``case`` or ``default``. A ``guard let`` and a plain local reach to the
+    end of the block that holds them (the default).
+    """
+    case = -1
+    position = index - 1
+    while position >= 0:
+        token = tokens[position]
+        if token.kind == PUNCT:
+            if token.text in ("{", "}", ";"):
+                break
+            if token.text in (")", "]"):
+                opening = _opening(closes, position)
+                if opening is None:
+                    break
+                position = opening
+        elif token.is_ident("case"):
+            case = position
+        elif token.is_ident("if", "while", "for", "catch"):
+            if token.text == "while" and position > 0 and tokens[position - 1].is_punct("}"):
+                break  # a `repeat { … } while …`
+            body = _block_after(tokens, closes, position)
+            return (None, None) if body is None else (body - 1, len(tokens))
+        elif token.is_ident("guard"):
+            break
+        position -= 1
+    if case < 0 or parents[case] < 0:
+        return None, None
+    block = parents[case]
+    for ahead in range(index + 1, min(closes[block], len(tokens))):
+        if parents[ahead] == block and tokens[ahead].is_ident("case", "default"):
+            return None, ahead
+    return None, None
+
+
+def _block_after(tokens: Sequence[Token], closes: Sequence[int], position: int) -> int | None:
+    """The first ``{`` after ``position`` outside brackets: a statement's body, if any."""
+    position += 1
+    while position < len(tokens):
+        token = tokens[position]
+        if token.is_punct("{"):
+            return position
+        if token.kind == PUNCT and token.text in ("(", "["):
+            position = closes[position] + 1
+            continue
+        if token.kind == PUNCT and token.text in (";", *_CLOSERS):
+            return None
+        position += 1
+    return None
 
 
 def _opening(closes: Sequence[int], close: int) -> int | None:

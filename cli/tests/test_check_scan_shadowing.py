@@ -312,3 +312,56 @@ def test_a_kotlin_constructor_property_hides_a_constant_in_its_class_only(
         "kt_screen",
         None,
     ]
+
+
+def test_a_swift_condition_or_loop_binding_hides_a_constant_in_its_body_only(
+    tmp_path: Path,
+) -> None:
+    """``if let``, ``while let``, ``if case let``, ``for … in`` and a ``case``'s ``let``.
+
+    Each binds its name in the statement's body (or up to the next ``case``),
+    never in what follows it; a ``guard let`` binds to the end of the block.
+    """
+    config = _repo(
+        tmp_path,
+        {
+            "ios/C.swift": 'let step = "g_step"\n',
+            "ios/A.swift": """
+                func a() { if let step = current { analytics.track(step) }
+                  analytics.track(step) }
+                func b() { while let step = it.next() { analytics.track(step) }
+                  analytics.track(step) }
+                func c() { if case let .some(step) = opt { analytics.track(step) }
+                  analytics.track(step) }
+                func d(steps: [String]) { for step in steps { analytics.track(step) }
+                  analytics.track(step) }
+                func e() { if case .some(let step) = opt, ok { analytics.track(step) }
+                  analytics.track(step) }
+                func f(x: E) { switch x {
+                  case .a(let step): analytics.track(step)
+                  case .b: analytics.track(step)
+                  }
+                  analytics.track(step) }
+                func g() { guard let step = current else { return }
+                  analytics.track(step) }
+            """,
+        },
+    )
+    names = _names(config)
+    lines = [line for line in range(1, 20) if ("ios/A.swift", line) in names]
+    assert {line: names[("ios/A.swift", line)] for line in lines} == {
+        1: None,
+        2: "g_step",
+        3: None,
+        4: "g_step",
+        5: None,
+        6: "g_step",
+        7: None,
+        8: "g_step",
+        9: None,
+        10: "g_step",
+        12: None,
+        13: "g_step",
+        15: "g_step",
+        17: None,
+    }
