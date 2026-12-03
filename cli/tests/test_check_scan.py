@@ -1180,6 +1180,12 @@ def test_constants_joined_with_plus_are_read(language: str, argument: str, name:
         # "3x" in Java and TypeScript.
         ("java", '1 + 2 + "x"'),
         ("ts", '1 + 2 + "x"'),
+        # So is one number next to a part not read: `count + 1 + "_items"` is
+        # "6_items" when count is 5.
+        ("ts", 'count + 1 + "_items"'),
+        ("java", 'count + 1 + "_items"'),
+        ("ts", '1 + count + "_items"'),
+        ("kotlin", 'Events.Prefix + count + 1 + "_x"'),
         # Objective-C has no `+` for strings.
         ("objc", "Events.Prefix + Events.Shown"),
     ],

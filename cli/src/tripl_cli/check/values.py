@@ -616,7 +616,7 @@ class Evaluator:
                 operands = [[token] for token in span]
             else:
                 return None
-        literal = any(len(op) == 1 and op[0].kind == STRING for op in operands)
+        literal = any(_is_literal(op) for op in operands)
         if not literal and (
             self.language == "objc" or not all(_may_be_text(operand) for operand in operands)
         ):
@@ -624,7 +624,9 @@ class Evaluator:
         pieces: list[tuple[str, ...]] = []
         constants: list[Entry] = []
         interpolated = False
-        numbers = 0  # operands read as a number, before the first string literal
+        # Operands before the first string literal: a number among several of
+        # them may be added to the others, read or not (`count + 1 + "x"`).
+        leading = next((at for at, op in enumerate(operands) if _is_literal(op)), len(operands))
         seen_literal = False
         for operand in operands:
             seen_literal = seen_literal or (len(operand) == 1 and operand[0].kind == STRING)
@@ -633,12 +635,12 @@ class Evaluator:
             if options is not None and not _is_literal(operand) and _misprinted(options):
                 return None  # `"v" + 1.50` is `v1.5`: not joined as written
             if options is not None:
-                if not seen_literal and any(
-                    _NUMBER.fullmatch(option) for option in options if "${" not in option
+                if (
+                    not seen_literal
+                    and (not literal or leading > 1)
+                    and any(_NUMBER.fullmatch(option) for option in options if "${" not in option)
                 ):
-                    numbers += 1
-                    if not literal or numbers > 1:
-                        return None  # a sum, or may be one
+                    return None  # a sum, or may be one
                 pieces.append(options)
                 constants.extend(value.constants)
                 interpolated = interpolated or value.interpolated
