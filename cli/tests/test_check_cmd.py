@@ -994,6 +994,37 @@ def test_a_listing_the_console_cannot_encode_is_escaped_and_the_reports_kept(
     assert report.is_file()
 
 
+def test_a_markdown_summary_the_console_cannot_encode_is_escaped_and_the_reports_kept(
+    repo: Path, validator: Any, configured_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The Markdown summary is not ASCII: on a cp1252 pipe a Cyrillic file name
+    # crashed the run after its reports were written, and so lost them.
+    _write(repo, {"Sources/Экран.swift": BAD_CALL})
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    report = repo / "tripl-check.xml"
+    argv = ["check", "--format", "markdown", "--report", f"junit={report}"]
+    assert main(argv) == 1
+    console.flush()
+    assert "\\u042d\\u043a\\u0440\\u0430\\u043d.swift" in raw.getvalue().decode("cp1252")
+    assert report.is_file()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a file name that is not UTF-8 is Linux-only")
+def test_a_markdown_summary_names_a_file_that_is_not_utf8(
+    repo: Path, validator: Any, configured_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # os.walk hands the name over as lone surrogates, which no stream encodes.
+    (repo / "Sources" / os.fsdecode(b"Bad\xff.swift")).write_text(BAD_CALL, encoding="utf-8")
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    assert main(["check", "--format", "markdown"]) == 1
+    console.flush()
+    assert "Bad\\udcff.swift" in raw.getvalue().decode("utf-8")
+
+
 def test_a_run_that_crashes_leaves_no_report_behind(
     repo: Path, tripl_api: FakeInstance, configured_env: None
 ) -> None:

@@ -1127,7 +1127,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         # the run and removes its reports, as the text summary does.
         try:
             with _writing(sys.stdout):
-                sys.stdout.write(_render(output, report, scan_root))
+                sys.stdout.write(_encodable(_render(output, report, scan_root), sys.stdout))
         except TriplError:
             # tripl has the run already: say so before the error that ends it.
             if uploaded is not None:
@@ -1492,8 +1492,17 @@ def _say(text: str, stream: TextIO) -> None:
     arrives from os.walk as lone surrogates, which no stream encodes. Both
     print as backslash escapes, the way stderr already prints them.
     """
+    print(_encodable(text, stream), file=stream)
+
+
+def _encodable(text: str, stream: TextIO) -> str:
+    """``text`` with what ``stream`` cannot encode as backslash escapes (see ``_say``).
+
+    The Markdown summary needs it as much as the text one: it quotes file
+    names and values too, and JSON, SARIF, JUnit and Code Quality are ASCII.
+    """
     encoding = stream.encoding or "utf-8"
-    print(text.encode(encoding, "backslashreplace").decode(encoding), file=stream)
+    return text.encode(encoding, "backslashreplace").decode(encoding)
 
 
 def _write(path: Path, text: str, *, what: str = "report") -> None:
