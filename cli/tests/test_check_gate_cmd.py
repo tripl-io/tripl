@@ -1197,6 +1197,42 @@ def test_a_link_the_diff_adds_is_not_followed_into_a_fifo(
     assert finished == [0]
 
 
+@pytest.mark.parametrize(("today", "fits"), [("v2.md", True), ("v3.md", False)])
+def test_a_link_the_patch_points_elsewhere_is_checked_against_the_link(
+    repo: Path,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    today: str,
+    fits: bool,
+) -> None:
+    """Retargeting a docs link the scan never reads leaves every other call as it was."""
+    (repo / "docs").mkdir()
+    for name in ("v1.md", "v2.md", "v3.md"):
+        (repo / "docs" / name).write_text(f"{name}\n", encoding="utf-8")
+    (repo / "docs/current").symlink_to(today)
+    patch = (
+        "diff --git a/docs/current b/docs/current\n"
+        "index 1111111..2222222 120000\n"
+        "--- a/docs/current\n"
+        "+++ b/docs/current\n"
+        "@@ -1 +1 @@\n"
+        "-v1.md\n"
+        "\\ No newline at end of file\n"
+        "+v2.md\n"
+        "\\ No newline at end of file\n"
+    )
+    code = main(["check", "--new-from-patch", save(repo, patch)])
+    out = capsys.readouterr().out
+    if fits:
+        assert code == 0, out
+        assert "cannot rebuild" not in out
+    else:
+        # A link the patch does not fit: not a patch of this checkout.
+        assert code == 1, out
+        assert "the diff cannot rebuild docs/current as it was" in out
+
+
 @needs_git
 def test_a_file_the_change_stops_tracking_is_compared_with_its_base(
     tmp_path: Path,

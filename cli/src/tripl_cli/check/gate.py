@@ -426,6 +426,17 @@ def _fold(changes: Sequence[FileChange], root: Path) -> tuple[list[_Net], list[s
             continue
         before = None
         tried = not (after.broken or change.binary or change.hidden) and current is not None
+        if tried and change.symlink and new is not None and os.path.islink(root / new):
+            # The hunks are where the link points, not what it reads: they are
+            # checked against the link, and what it read at the base is unknown.
+            try:
+                fits = reverse_apply(os.readlink(root / new), change) is not None
+            except OSError:
+                fits = False
+            state[old] = replace(
+                after, base_path=old, text=None, broken=True, mismatch=after.mismatch or not fits
+            )
+            continue
         if current is not None and tried:
             before = reverse_apply(current, change)
         earlier = state.pop(old, None) if old != new else None

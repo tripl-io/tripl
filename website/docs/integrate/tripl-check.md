@@ -1098,7 +1098,9 @@ as untouched, and a `Gate:` line (and the JSON `gate`) says so.
 - A scanned file that is a symlink changes with the file it points at,
   wherever that file sits, under `exclude:` or outside `sources:`. When the
   change moves any symlink, every scanned file read through a link counts as
-  changed, because where a chain of links led at the base is not known.
+  changed, because where a chain of links led at the base is not known. A
+  link's hunks are checked against where the link points, not what it
+  reads: pointing a link the scan does not read elsewhere changes nothing else.
 - A submodule the change moves (a new commit, or tracked edits in it) counts
   as changed as a whole, every call in it (it is listed with a trailing `/`):
   the diff names its commit, not its files. An untracked file in it does not
