@@ -37,7 +37,10 @@ a baseline holding nothing.
 
 ``--prune-baseline`` rewrites the file without what this run no longer has
 (an entry's count lowered, or the entry dropped, its severity lowered to the
-worst still seen); it never adds anything.
+worst still seen); it never adds anything. A run without ``--strict`` leaves
+the ``dynamic_value`` entries a ``--strict`` run wrote as they are, and does
+not count them as stale: only ``--strict`` reports those findings, so such a
+run cannot tell whether they are still there.
 
 Captured events (``--payloads``) are matched by presence, not by count: how
 many times a test run fired an event is runtime frequency, not copies of a
@@ -59,6 +62,7 @@ from tripl_cli import __version__
 from tripl_cli.check.fingerprint import FINGERPRINT_KEY
 from tripl_cli.check.gate import item_key
 from tripl_cli.check.model import (
+    CODE_DYNAMIC_VALUE,
     CODE_NO_VERDICT,
     SEVERITY_ERROR,
     SEVERITY_INFO,
@@ -107,6 +111,14 @@ class Entry:
     def group(self) -> Group:
         return (self.key, self.code, self.field, self.rule)
 
+    def seen_by(self, strict: bool) -> bool:
+        """Whether a run, ``--strict`` or not, reports findings like this entry's at all.
+
+        ``dynamic_value`` is ``--strict``'s alone: the CLI adds it and the
+        validator notes it only under ``--strict``.
+        """
+        return strict or self.code != CODE_DYNAMIC_VALUE
+
 
 @dataclass(frozen=True)
 class Baseline:
@@ -134,13 +146,18 @@ class Matching:
     worst: tuple[str | None, ...]
     presence: bool = False
 
-    def stale(self, entries: Sequence[Entry]) -> int:
+    def stale(self, entries: Sequence[Entry], *, strict: bool = True) -> int:
         """How many findings the file holds that this run did not have.
 
         By presence, an entry this run saw holds nothing stale, and one it
-        did not see is stale as a whole.
+        did not see is stale as a whole. An entry the run could not see
+        (``Entry.seen_by``) holds nothing stale either.
         """
-        pairs = zip(entries, self.seen, strict=True)
+        pairs = [
+            (entry, seen)
+            for entry, seen in zip(entries, self.seen, strict=True)
+            if entry.seen_by(strict)
+        ]
         if self.presence:
             return sum(entry.count for entry, seen in pairs if not seen)
         return sum(entry.count - seen for entry, seen in pairs)
@@ -397,12 +414,15 @@ def entry_order(entry: Entry) -> tuple[str, str, str, str, str]:
     return (entry.key, entry.code, entry.field or "", entry.rule or "", entry.severity)
 
 
-def pruned(entries: Sequence[Entry], matching: Matching) -> tuple[Entry, ...]:
+def pruned(
+    entries: Sequence[Entry], matching: Matching, *, strict: bool = True
+) -> tuple[Entry, ...]:
     """``entries`` without what this run no longer has; nothing is ever added.
 
     An entry keeps the count of findings it held in this run and their worst
     severity; one that held none is dropped. Its example stays as written.
-    By presence (captured events) the count is never adjusted.
+    By presence (captured events) the count is never adjusted. An entry the
+    run could not see (``Entry.seen_by``) is kept as it is.
     """
     kept = (
         replace(
@@ -410,8 +430,10 @@ def pruned(entries: Sequence[Entry], matching: Matching) -> tuple[Entry, ...]:
             count=entry.count if matching.presence else seen,
             severity=worst or entry.severity,
         )
+        if entry.seen_by(strict)
+        else entry
         for entry, seen, worst in zip(entries, matching.seen, matching.worst, strict=True)
-        if seen
+        if seen or not entry.seen_by(strict)
     )
     return tuple(sorted(kept, key=entry_order))
 

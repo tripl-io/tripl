@@ -4920,7 +4920,7 @@ a baseline even with no marker and no gate.
 
 | Key | Meaning |
 |-----|---------|
-| `baseline` | What the baseline held and this run matched: `path` (the file as given), `action` (`"check"`, `"prune"` or `"write"`), `entries` and `findings` (the file's entries and the findings they hold, counts summed: as read, or as written), `baselined` (this run's findings the file holds), `stale` (the file's findings this run did not have), `pruned` (under `--prune-baseline`, the findings dropped from the file, `0` when none, else `null`) and `not_pruned` (why `--prune-baseline` left the file alone, else `null`). |
+| `baseline` | What the baseline held and this run matched: `path` (the file as given), `action` (`"check"`, `"prune"` or `"write"`), `entries` and `findings` (the file's entries and the findings they hold, counts summed: as read, or as written), `baselined` (this run's findings the file holds), `stale` (the file's findings this run did not have; without `--strict`, its `dynamic_value` entries are left out, as only `--strict` reports them), `pruned` (under `--prune-baseline`, the findings dropped from the file, `0` when none, else `null`) and `not_pruned` (why `--prune-baseline` left the file alone, else `null`). |
 | `results[].findings[].baselined` | Whether the baseline holds the finding, so it does not fail the run. Always `false` for a suppressed finding and for `no_verdict`. |
 | `results[].findings[].fails` | With a baseline: severe, not suppressed, not baselined, and, under a gate too, new in the change. |
 

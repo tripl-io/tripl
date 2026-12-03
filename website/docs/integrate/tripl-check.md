@@ -1382,7 +1382,10 @@ and never adds one: a new finding still fails the run, and stays out of the
 file. Nothing is written when nothing changed, nor when the run could not see
 everything, because what it did not see would be dropped: the instance was
 unavailable (exit 4), nothing was checked, a configured file was not read, or
-an item got no verdict (`Baseline: … not pruned: …`). Run the prune by hand,
+an item got no verdict (`Baseline: … not pruned: …`). A run without
+`--strict` keeps the `dynamic_value` entries of a baseline written with
+`--strict`, and does not count them as stale: only `--strict` reports those
+findings, so prune such a baseline with `--strict`. Run the prune by hand,
 or in a separate maintenance job that commits the result through a merge
 request, never in the check job itself: a gate that rewrites its own baseline
 gates nothing.

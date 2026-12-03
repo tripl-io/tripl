@@ -542,6 +542,34 @@ def test_prune_lowers_counts_and_drops_entries_and_never_adds(
     assert (repo / BASELINE).read_bytes() == before
 
 
+def test_a_run_without_strict_keeps_the_entries_only_strict_reports(
+    repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # dynamic_value is reported under --strict alone: a run without it cannot
+    # tell whether those findings are still there, so it neither calls them
+    # stale nor prunes them.
+    dynamic = (
+        "func d(l: String) {\n"
+        "    Analytics.shared.log(category: .home, action: .open, label: l)\n"
+        "}\n"
+    )
+    _write(repo, {"Sources/Dyn.swift": dynamic})
+    (repo / "Sources/Legacy.swift").unlink()
+    assert main(["check", "--strict", "--write-baseline", BASELINE]) == 0
+    written = _entries(repo / BASELINE)
+    assert ("dynamic_value", "label") in {(e["code"], e["field"]) for e in written}
+    capsys.readouterr()
+    assert main(["check", "--baseline", BASELINE]) == 0
+    assert "not seen in this run" not in capsys.readouterr().out
+    assert main(["check", "--baseline", BASELINE, "--prune-baseline"]) == 0
+    assert _entries(repo / BASELINE) == written
+    assert main(["check", "--strict", "--baseline", BASELINE]) == 0
+    # A --strict prune still drops one the code no longer has.
+    _write(repo, {"Sources/Dyn.swift": "func d() {}\n"})
+    assert main(["check", "--strict", "--baseline", BASELINE, "--prune-baseline"]) == 0
+    assert "dynamic_value" not in {e["code"] for e in _entries(repo / BASELINE)}
+
+
 def test_prune_writes_nothing_when_the_instance_was_unavailable(
     repo: Path, tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

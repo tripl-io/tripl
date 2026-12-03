@@ -1422,7 +1422,7 @@ def _with_baseline(
         action=BASELINE_PRUNE if args.prune_baseline else BASELINE_CHECK,
         entries=len(baseline.entries),
         findings=baseline.findings,
-        stale=matching.stale(baseline.entries),
+        stale=matching.stale(baseline.entries, strict=report.strict),
     )
     written: tuple[str, str] | None = None  # unless the prune changes the file
     if args.prune_baseline:
@@ -1430,7 +1430,7 @@ def _with_baseline(
         if unseen is not None:
             info = replace(info, not_pruned=unseen)
         else:
-            kept = baseline_mod.pruned(baseline.entries, matching)
+            kept = baseline_mod.pruned(baseline.entries, matching, strict=report.strict)
             info = replace(info, pruned=baseline.findings - sum(entry.count for entry in kept))
             if kept != tuple(sorted(baseline.entries, key=baseline_mod.entry_order)):
                 text = baseline_mod.render_file(kept, project=report.project, mode=report.mode)
