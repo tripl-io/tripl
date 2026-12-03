@@ -15,7 +15,8 @@ What binds a name here:
   destructuring, and each name in a Swift ``case let .some(name)`` pattern),
   a Java typed local (``String name = …``), unless it is declared at the
   file's top level or straight in a type's body: that is the constant itself,
-  or a type's member, which ``values.Evaluator`` reads on its own;
+  or a type's member, which ``values.Evaluator`` reads on its own; a Kotlin
+  primary constructor's ``val``/``var`` property, in its class's body only;
 * a parameter of a ``fun``, ``func`` or ``function`` (a named one or not), of
   a Java method, of a TypeScript arrow (``(a, b) =>``, ``a =>``), a Kotlin
   lambda (``{ a, b -> }``), a Java lambda (``(a) ->``, ``a ->``), a Swift
@@ -219,7 +220,12 @@ def bindings(
                 and following is not None
                 and not (index > 0 and tokens[index - 1].is_punct(".", "?."))
             ):
-                if following.kind == IDENT:
+                if language == "kotlin" and _constructor_property(tokens, parents, index):
+                    # A class's property: in reach in the class's body only, if it has one.
+                    start = body_start(closes[parents[index]])
+                    if start is not None and following.kind == IDENT:
+                        bind(index + 1, start=start)
+                elif following.kind == IDENT:
                     bind(index + 1, declared=True)
                 elif following.is_punct("(", "[", "{"):
                     close = closes[index + 1]
@@ -326,6 +332,17 @@ def _parents(tokens: Sequence[Token], closes: Sequence[int]) -> list[int]:
         if token.kind == PUNCT and token.text in _OPENERS and closes[index] < len(tokens):
             stack.append(index)
     return parents
+
+
+def _constructor_property(tokens: Sequence[Token], parents: Sequence[int], index: int) -> bool:
+    """The Kotlin ``val``/``var`` at ``index`` declares a primary constructor's property.
+
+    It sits straight in a ``(`` that is no ``when (val x = …)`` subject's.
+    """
+    opening = parents[index]
+    return (
+        opening > 0 and tokens[opening].is_punct("(") and not tokens[opening - 1].is_ident("when")
+    )
 
 
 def _java_typed(tokens: Sequence[Token], index: int) -> bool:

@@ -281,3 +281,34 @@ def test_a_body_with_no_braces_ends_with_its_line(tmp_path: Path) -> None:
     ]
     assert names[("app/A.kt", 2)] is None
     assert names[("app/A.kt", 3)] == "kt_step"
+
+
+def test_a_kotlin_constructor_property_hides_a_constant_in_its_class_only(
+    tmp_path: Path,
+) -> None:
+    """``class X(val name: …)`` binds ``name`` in the class's body, not after the class."""
+    config = _repo(
+        tmp_path,
+        {
+            "app/C.kt": 'const val screenName = "kt_screen"\n',
+            "app/A.kt": """
+                class HomeViewModel(private val screenName: String) : ViewModel() {
+                  fun shown() { analytics.track(screenName) }
+                }
+                object Other { fun opened() { analytics.track(screenName) } }
+                data class Ev(val screenName: String)
+                fun later() { analytics.track(screenName) }
+                class Holder<T>(var screenName: T) : Base(), Marker
+                fun last() { analytics.track(screenName) }
+                fun w() { when (val screenName = get()) { else -> analytics.track(screenName) } }
+            """,
+        },
+    )
+    names = _names(config)
+    assert [names[("app/A.kt", line)] for line in (2, 4, 6, 8, 9)] == [
+        None,
+        "kt_screen",
+        "kt_screen",
+        "kt_screen",
+        None,
+    ]
