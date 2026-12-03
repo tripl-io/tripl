@@ -1092,6 +1092,8 @@ as untouched, and a `Gate:` line (and the JSON `gate`) says so.
   with its base like any other.)
 - A file the diff deletes whose base cannot be rebuilt may have defined
   constants other calls read: every call counts as changed.
+- A path the diff names that is not a regular file (a link to a FIFO or a
+  device), or is larger than the scan reads, is not read: it cannot be rebuilt.
 - A hunk with fewer lines than its `@@` header counts (a patch cut short, or
   edited by hand) is refused, as `git apply` refuses it: the run stops with a
   usage error (exit 2) rather than treat the lines cut off as old.
