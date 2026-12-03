@@ -535,7 +535,7 @@ def _upsert_shadow_event_candidates(
     stored one (``last_seen_at``), so an older window refreshes nothing but
     ``first_seen_at``. The newest-first history fill ends on its OLDEST window,
     and the inbox, ordered by ``observed_count``, would otherwise rank names by
-    a month-old week instead of the latest one.
+    a month-old day instead of the latest one.
 
     ``event_type_id`` moves only while the candidate is still ``new``, and only
     with a window at least as new: it is the type Accept pre-fills, and once a

@@ -32,9 +32,9 @@ Each stage commits as the worker does. ``demo_service`` owns the stages, the
 cancel checks between them and the cleanup on failure.
 
 The rest of the history (back to :func:`~.noise.history_days`) is filled once
-the demo is open, by a task of its own (:func:`fill_history`): week-long replay
-jobs that only store, newest first — a visitor looks at the last week first,
-and it is whole after the first job rather than the last — then one
+the demo is open, by a task of its own (:func:`fill_history`): one-day replay
+jobs that only store, newest first — a visitor looks at the last days first,
+so the history grows back from the first build a day at a time — then one
 detection, attribution and dispatch pass over the whole history, then the
 steps that read the whole history — the composition metrics derived from it,
 the weekly promo verdicts, the planned-window tags, the lifecycle pass, the
