@@ -36,6 +36,7 @@ from tripl_cli.check.config import (
     NAME,
     NAME_IGLU,
     PROPERTIES,
+    RESERVED_TARGETS,
     VALUE_NUMBER,
     CallSpec,
     CheckConfig,
@@ -59,6 +60,7 @@ from tripl_cli.check.places import FilePlaces
 from tripl_cli.check.suppress import attach, markers
 from tripl_cli.check.symbols import SymbolIndex
 from tripl_cli.check.values import Evaluator, Value
+from tripl_cli.check.values import text as literal_text
 from tripl_cli.errors import TriplConfigError
 
 # Past this a file is generated or bundled, not written by hand.
@@ -68,6 +70,9 @@ MAX_FILE_BYTES = 2_000_000
 MAX_EXPANSION = 50
 
 _IGLU = re.compile(r"iglu:[^/]+/([^/]+)/[^/]+/[^/]+")
+
+# Where a value the call spec gives itself comes from: its `set` (one fixed string).
+SPEC_SET = "set"
 
 # Why a ``Snapshot`` has no text for a file: it did not exist at the base.
 SKIP_ABSENT = "absent"
@@ -506,6 +511,9 @@ class _Collected:
     name: Value | None = None
     fields: dict[str, Value] | None = None
     properties: Value | None = None
+    # Target (keyed as `Read.targets` keys it) -> how the call spec itself gave
+    # its value (`SPEC_SET`): read from no argument of the call.
+    from_spec: dict[str, str] = field(default_factory=dict)
 
 
 def collect_call(
@@ -530,7 +538,18 @@ def collect_call(
             event_type.resolve_target(target),
             _evaluate(evaluator, link.args[0], target),
         )
+    # Last: what the helper fixes in its body wins over an argument the
+    # default label mapping led to the same field.
+    for target, fixed in spec.fixed.items():
+        resolved = event_type.resolve_target(target)
+        _assign(collected, resolved, literal_text(fixed))
+        collected.from_spec[_read_key(resolved)] = SPEC_SET
     return collected
+
+
+def _read_key(target: str) -> str:
+    """``target`` keyed as ``Read.targets`` keys it: ``field:<x>`` only for a reserved name."""
+    return target if target in RESERVED_TARGETS else field_target(target.removeprefix(FIELD_PREFIX))
 
 
 def _evaluate(evaluator: Evaluator, arg: Arg, target: str) -> Value:

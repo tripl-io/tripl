@@ -169,8 +169,16 @@ def render_listing(found: Inventory, *, config: str | None) -> str:
 def _call_line(call: ListedCall) -> str:
     """``path:line:col  event_type  callee  name=... field=...``: what was read per target."""
     parts = [location(call.origin), call.event_type, _flat(call.origin.snippet)]
-    read = " ".join(f"{target}={_shown(value.value)}" for target, value in call.read.targets())
+    read = " ".join(
+        f"{target}={_shown(value.value)}{_from_spec(call.read.from_spec.get(target))}"
+        for target, value in call.read.targets()
+    )
     return "  ".join([*parts, read] if read else parts)
+
+
+def _from_spec(source: str | None) -> str:
+    """`` (set)`` after a value the call spec gave itself, from no argument of the call."""
+    return "" if source is None else f" ({source})"
 
 
 def _shown(value: Value) -> str:

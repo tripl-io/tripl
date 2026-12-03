@@ -146,6 +146,9 @@ class Read:
     # call): then none of its keys reached a target. Its reason is refined
     # like a target's, so a parameter passed on as the object names its function.
     unread_object: ReadValue | None = None
+    # Target (keyed as `targets` keys it) -> how the call spec gave its value
+    # itself (`scan.SPEC_SET`), from no argument; a target not here came from one.
+    from_spec: Mapping[str, str] = field(default_factory=dict)
 
     def targets(self) -> Iterator[tuple[str, ReadValue]]:
         """``(target, value)`` for the name, each field, then properties.
@@ -467,6 +470,7 @@ def _listed(
         ),
         unmapped=_unmapped(call, spec),
         unread_object=None if unread is None else _refine(unread, scope, scopes, found, at),
+        from_spec=dict(collected.from_spec),
     )
     return ListedCall(
         origin=origin,

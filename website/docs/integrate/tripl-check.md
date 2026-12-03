@@ -205,6 +205,7 @@ Each item under `calls` describes one way this event type is tracked:
 | `properties_arg` | Shorthand for the target `properties`, the same way. |
 | `languages` | Optional. Limit the call to these languages, for example `[swift, objc]`. |
 | `labels` | Optional. Argument labels the call must carry, for example `[eventName]`: a Swift label, a Kotlin named argument or an Objective-C selector part, written as in the code without the `:` or `=`. Use it when one callee has overloads that send different events. See [Overloads of one callee](#overloads). |
+| `set` | Optional. Target to a constant value every matched call sends for it, for a helper that fixes a field in its own body, for example `{category: auth}`. See [Values a helper fixes](#fixed-values). |
 
 A **target** is one of:
 
@@ -281,6 +282,43 @@ A single label can be written without the brackets (`labels: eventName`). A
 `labels` that is empty, is neither a label nor a list of labels, names `_` or
 something else that is not an identifier, lists a label twice, or names a part
 an `objc_selector` does not have is a config error (exit 2).
+
+### Values a helper fixes {#fixed-values}
+
+A feature helper often fixes one field in its own body and takes the others
+as arguments: `logAuthEvent(action:label:)` always sends category `auth`. Its
+calls never pass the category, so a call spec that maps only arguments leaves
+that field out. `set` gives the field its value:
+
+```yaml
+event_types:
+  se:
+    calls:
+      # Swift: logAuthEvent(action: "login", label: "email")
+      #   func logAuthEvent(action: String, label: String) {
+      #       Analytics.shared.log(category: "auth", action: action, label: label)
+      #   }
+      - function: "logAuthEvent"
+        args: {action: action, label: label}
+        set: {category: auth}
+```
+
+- A key is a target, as in `args`: a plan field, `name` (for a helper that
+  sends one flat event) or `field:<x>`. `properties`, `name:iglu` and
+  `value:number` cannot be set. The event type's `field_map` applies, as it
+  does to every target.
+- A value is one string, read as if the call had passed it as a literal: it
+  is checked against the field's allowed values and builds the identity like
+  one. A number or `true` must be quoted (`"1"`).
+- A target that `set` gives and that an argument is also mapped to (in
+  `args`, `positional`, `chain`, `name_arg` or `properties_arg`, after
+  `field_map`) is a config error (exit 2). An argument mapped to `null` is
+  not mapped. Without `args`, a label that the default mapping leads to a
+  set field is overridden by `set`: the helper sends its own value.
+- A call that passes no value the scan can read is still sent when a field
+  is set, because that field is known.
+- [`--list`](#list) marks a set value with `(set)` on the call's line
+  (`category=auth (set)`), and the JSON says so in `read.from_spec`.
 
 ### Structured events and flat names {#identity}
 
@@ -1338,7 +1376,8 @@ It prints three things:
 - **Every call the config matches**, with what the scan read from it: the
   event name, each field and the properties, named as a call spec names them
   (a field called `name` is `field:name`). `?` is a value the scan did not
-  read. Under such a call, an indented line says why, and `not mapped:` names
+  read, and `(set)` after a value says the call spec gave it
+  ([`set`](#fixed-values)), not an argument of the call. Under such a call, an indented line says why, and `not mapped:` names
   the arguments the call spec maps to no target. A `?` inside `{…}` is a
   dictionary entry the scan did not read. It gets no line: its reason is only
   in the JSON, under the dictionary's `entries`
@@ -1808,7 +1847,7 @@ Human text and progress messages go to stderr when stdout carries `json`,
 |------|---------|
 | **0** | No errors, or only errors a `tripl-check-ignore` marker [suppresses](#suppress), or, under a [gate](#new-findings), that are not new in the change, or, with a [baseline](#baseline), that the baseline holds. Warnings are allowed unless you pass `--strict`, and malformed or unused markers unless you pass [`--strict-suppressions`](#strict-suppressions). `--write-baseline` exits 0 once it wrote the file, unless an item got no verdict. |
 | **1** | At least one error, or at least one warning with `--strict`, that no `tripl-check-ignore` marker suppresses and that, under a gate, is new in the change and, with a baseline, is not in it. A malformed or unused marker fails the run on its own only with [`--strict-suppressions`](#strict-suppressions). Also: the instance refused a request (an invalid or expired key, a project the key cannot see, a redirect). Then no document or report is written. Also: the output could not be written to stdout for a reason other than a reader that closed the pipe (a full disk, `> /dev/full`). That is one line on stderr, `tripl: cannot write to stdout: ...`, and no report is left behind. |
-| **2** | A config or usage error: no config file in static mode, invalid YAML, an unknown key or preset, a call without exactly one of `function` / `pattern` / `objc_selector`, a call's `labels` that is empty, neither an argument label nor a list of them, names `_`, lists one twice or names a part its `objc_selector` does not have, a configuration that matches no call, a `--payloads` file that is not valid JSON, holds no events or holds an event with neither `event_type` nor `name`, no project, `--json` together with another `--format`, a `--report` that is not `FORMAT=PATH`, names one file twice or names a directory, a link or a special file, a `--branch` that matches nothing, `--branch` together with `--branch-if-exists`, or `branch` together with `branch_if_exists` in the config. Under a [gate](#new-findings): a gate flag with `--list` or `--payloads`, a `REF` that starts with `-`, no git, not a git checkout, a commit that is not in the clone, a repository git refuses as owned by another user, a git call over 60 seconds, or a patch that cannot be read, holds no diff or is not in git's format; all before any request. With a [baseline](#baseline): a `--baseline` file that is missing, not valid JSON or not a baseline, holds an entry tripl did not write, or is of another version, `fingerprint_key`, project or mode; a baseline file, read or written, that is also a `--report` path; `--baseline` with `--write-baseline`, `--write-baseline` with a gate flag or `--prune-baseline`, `--prune-baseline` without `--baseline`, any of them with `--list`, or a file to write that is a directory, a link or a special file; all before any request. [`--strict-suppressions`](#strict-suppressions) with `--payloads` or `--list`. |
+| **2** | A config or usage error: no config file in static mode, invalid YAML, an unknown key or preset, a call without exactly one of `function` / `pattern` / `objc_selector`, a call's `labels` that is empty, neither an argument label nor a list of them, names `_`, lists one twice or names a part its `objc_selector` does not have, a call's [`set`](#fixed-values) that is not a mapping, gives a value that is not a string or a target it cannot set, or sets a target an argument is also mapped to, a configuration that matches no call, a `--payloads` file that is not valid JSON, holds no events or holds an event with neither `event_type` nor `name`, no project, `--json` together with another `--format`, a `--report` that is not `FORMAT=PATH`, names one file twice or names a directory, a link or a special file, a `--branch` that matches nothing, `--branch` together with `--branch-if-exists`, or `branch` together with `branch_if_exists` in the config. Under a [gate](#new-findings): a gate flag with `--list` or `--payloads`, a `REF` that starts with `-`, no git, not a git checkout, a commit that is not in the clone, a repository git refuses as owned by another user, a git call over 60 seconds, or a patch that cannot be read, holds no diff or is not in git's format; all before any request. With a [baseline](#baseline): a `--baseline` file that is missing, not valid JSON or not a baseline, holds an entry tripl did not write, or is of another version, `fingerprint_key`, project or mode; a baseline file, read or written, that is also a `--report` path; `--baseline` with `--write-baseline`, `--write-baseline` with a gate flag or `--prune-baseline`, `--prune-baseline` without `--baseline`, any of them with `--list`, or a file to write that is a directory, a link or a special file; all before any request. [`--strict-suppressions`](#strict-suppressions) with `--payloads` or `--list`. |
 | **4** | The instance was unavailable: it could not be reached, the request timed out, or it answered `429` or a `5xx`. Nothing was checked, and no document or report is written. Let it pass in CI when an outage of tripl should not block merges. |
 
 A configuration that matches no call checks nothing, and a CI check must not

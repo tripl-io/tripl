@@ -1236,7 +1236,7 @@ LIST_DOCUMENT_KEYS: dict[str, Any] = {
     "forwarders": list,
     "unmatched": list,
 }
-READ_KEYS = {"name", "fields", "properties", "unmapped", "object_argument"}
+READ_KEYS = {"name", "fields", "properties", "unmapped", "object_argument", "from_spec"}
 VALUE_KEYS = {"kind", "text", "choices", "entries", "reason", "expression", "declared"}
 
 
