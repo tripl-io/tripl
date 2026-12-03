@@ -615,3 +615,14 @@ def test_a_typed_json_property_is_a_typed_parameter_sent_unquoted(tmp_path: Path
         """'props': '{"amount": ${amount}, "coupon": "${coupon}", """
         """"paid": ${paid}, "qty": ${qty}}'""" in ts
     )
+
+
+@pytest.mark.parametrize("tokens", [7, True, "abc", {"a": 1}])
+def test_a_variables_tokens_of_the_wrong_type_read_as_absent(tokens: object) -> None:
+    raw = json.loads((FIXTURES / "model.json").read_text(encoding="utf-8"))
+    raw["variables"][2]["tokens"] = tokens
+    model = parse_model(raw)
+    assert model.variables is not None
+    assert "sheet" not in model.variables
+    assert not {"a", "b", "c"} & set(model.variables)
+    assert "sheet_id" in model.variables
