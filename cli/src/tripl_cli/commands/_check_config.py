@@ -47,11 +47,21 @@ def check_config_of(args: argparse.Namespace) -> CheckConfig | None:
 
 
 def project_flag(args: argparse.Namespace, command: str) -> str | None:
-    """The one ``--project``, or None. Given twice is a refusal naming ``command``."""
+    """The one ``--project``, or None. Given twice is a refusal naming ``command``.
+
+    So is an empty or blank one: a pipeline's ``--project "$VAR"`` with the
+    variable unset. Sent as the slug, it asks for ``/projects//…``, and the
+    404 that comes back is exit 1, which a CI job may be told to allow.
+    """
     slugs: list[str] = list(args.project or ())
     if len(slugs) > 1:
         raise TriplConfigError(
             f"--project was given {len(slugs)} times; tripl {command} reads one project."
+        )
+    if slugs and not slugs[0].strip():
+        raise TriplConfigError(
+            "--project is empty: name the project's slug, or leave the flag out to use "
+            "`project:` from .tripl/check.yml."
         )
     return slugs[0] if slugs else None
 

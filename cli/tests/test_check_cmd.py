@@ -454,6 +454,22 @@ def test_branch_is_resolved_by_name_and_sent_as_its_id(
     assert document["branch"] == {"id": "b-9f21", "name": "checkout-redesign"}
 
 
+@pytest.mark.parametrize("slug", ["", " "])
+def test_an_empty_project_flag_is_a_usage_error_before_any_request(
+    repo: Path,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    slug: str,
+) -> None:
+    # `--project "$VAR"` with VAR unset: never POST /projects//plan/validate,
+    # whose 404 is exit 1, the code a CI job may be told to allow.
+    assert main(["check", "--project", slug]) == 2
+    assert "--project is empty" in capsys.readouterr().err
+    assert not validator.called
+    assert main(["check", "--list", "--project", slug]) == 2
+
+
 # --- payload mode ------------------------------------------------------------------
 def test_payloads_report_a_missing_required_field_with_a_non_zero_exit(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
