@@ -586,6 +586,41 @@ def test_export_removes_the_schemas_of_events_that_left_the_plan(
     assert left == ["bundle.json", "se", "se/a.schema.json", "se/notes.md"]
 
 
+def test_export_into_another_branchs_export_removes_none_of_its_schemas(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Another project's or branch's ``bundle.json`` in DIR: its schemas are not this export's."""
+    branch_id = "00000000-0000-0000-0000-00000000000a"
+    other = {"branch": "main", "branch_id": "00000000-0000-0000-0000-00000000000b"}
+    (repo / "plan/page").mkdir(parents=True)
+    (repo / "plan/bundle.json").write_text(
+        json.dumps({**other, "format": "jsonschema", "schemas": {"page/home": {"h": 1}}}),
+        encoding="utf-8",
+    )
+    (repo / "plan/page/home.schema.json").write_text('{"h": 1}\n', encoding="utf-8")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bundle = {"format": "jsonschema", "revision": REVISION, "branch": "main"}
+        return httpx.Response(
+            200, json={**bundle, "branch_id": branch_id, "schemas": {"screen/open": {"o": 1}}}
+        )
+
+    tripl_api.handler(EXPORT_URL, respond)
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    assert "Removed" not in capsys.readouterr().out
+    left = sorted(path.relative_to(repo / "plan").as_posix() for path in (repo / "plan").rglob("*"))
+    assert left == [
+        "bundle.json",
+        "page",
+        "page/home.schema.json",
+        "screen",
+        "screen/open.schema.json",
+    ]
+
+
 def test_export_prints_to_stdout_without_out(
     repo: Path,
     tripl_api: FakeInstance,

@@ -3001,7 +3001,9 @@ the schema's own `x-tripl.event_type`. JSON is
 written with sorted keys and a trailing newline, so a committed export diffs
 cleanly between revisions. A schema the `bundle.json` already in DIR placed
 there and this export does not write, an event that left the plan, is removed
-(and its event type's folder, once empty); no other file in DIR is touched.
+(and its event type's folder, once empty) when that `bundle.json` is of the same
+plan branch (its `branch_id`); no other file in DIR is touched, and an export of
+another project or branch into the same DIR removes nothing.
 It then prints one line:
 `Exported <N> event schemas of <project> (<branch>, revision <revision>) to <DIR>: <count> files.`
 (`the codegen model` instead of the schema count for `codegen_model`), and

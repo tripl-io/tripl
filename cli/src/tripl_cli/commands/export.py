@@ -24,7 +24,8 @@ File names come from plan strings, so they are sanitised to
 sanitise alike get ``-2``, ``-3``. JSON is written with sorted keys and a
 trailing newline, so a committed export diffs cleanly between revisions; a
 schema the ``bundle.json`` already in ``DIR`` placed there and this export
-does not write (an event that left the plan) is removed, and nothing else.
+does not write (an event that left the plan) is removed when that bundle is of
+the same plan branch, and nothing else.
 
 Exit codes: 0 written; 1 the instance refused the request, or a file could not
 be written; 2 a bad invocation; 4 the instance was unavailable, so nothing was
@@ -168,16 +169,21 @@ def _write(path: Path, text: str) -> None:
         raise TriplError(f"cannot write {path}: {exc}") from None
 
 
-def _previous_schemas(out: Path) -> list[Path]:
+def _previous_schemas(out: Path, bundle: JsonDict) -> list[Path]:
     """The schema files the export already in ``out`` wrote, by its ``bundle.json``.
 
-    Only these are ever removed: a file in ``DIR`` no export wrote stays.
+    Only these are ever removed, and only when that export is of the plan
+    branch ``bundle`` is of (its ``branch_id``): an export of another project
+    or branch into the same ``DIR`` removes nothing it placed. A file in
+    ``DIR`` no export wrote stays.
     """
     try:
         previous = json.loads((out / BUNDLE_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    if not isinstance(previous, dict):
+    if not isinstance(previous, dict) or any(
+        previous.get(key) != bundle.get(key) for key in ("branch_id", "branch")
+    ):
         return []
     return list(schema_files(previous, out))
 
@@ -238,7 +244,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
     removed: list[Path] = []
     if fmt == plan_export.FORMAT_JSONSCHEMA:
         files = schema_files(payload, out)
-        stale = [path for path in _previous_schemas(out) if path not in files]
+        stale = [path for path in _previous_schemas(out, payload) if path not in files]
         _write(out / BUNDLE_FILE, dumps(payload))
         written.append(out / BUNDLE_FILE)
         for path, schema in files.items():
