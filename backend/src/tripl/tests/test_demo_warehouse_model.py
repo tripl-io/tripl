@@ -814,7 +814,10 @@ def test_every_hour_of_the_calendar_period_holds_the_undocumented_product() -> N
     ``Trial Started``'s rate varies with the hour of the week and the 14-day mix
     shifts, and the rest of the calendar cycles every 14 (releases) and 15
     (incidents) days, so after their least common multiple every hour has come
-    round in every phase. A demo built at 2026-10-23T09:40 scanned 06:00-09:00,
+    round at every rate. The random draws are seeded by the absolute hour and do
+    not repeat, so the sweep checks the draws of this one period only; the story
+    row holds the product in any hour that draws at least one trial, and every
+    hour here does. A demo built at 2026-10-23T09:40 scanned 06:00-09:00,
     whose trials drew no ``prod_weekly`` before the hour's story row: the value
     drift was missing at that build hour as at 2026-10-19 14:00. Only the
     trials are generated (``_generate_events`` yields exactly the full hour's
