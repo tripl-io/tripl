@@ -101,7 +101,9 @@ async def validate(
     items = [enforce_limits(item) for item in items]
     wire, positions = unique_items(items)
     verdicts: dict[str, JsonDict] = {}
-    for batch in plan_validation.batches(wire, batch_size):
+    for batch in plan_validation.batches(
+        wire, batch_size, max_bytes=plan_validation.MAX_BODY_BYTES
+    ):
         response = await reader.send(
             plan_validation.validate(
                 slug,

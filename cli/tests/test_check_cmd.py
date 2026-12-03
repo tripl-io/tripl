@@ -1085,6 +1085,63 @@ def test_the_route_cap_is_enforced_by_the_builder() -> None:
     assert [len(batch) for batch in batches] == [5000, 5000, 2001]
 
 
+def test_batches_are_cut_by_body_size_as_well_as_by_item_count() -> None:
+    items = [{"ref": f"i{n:02d}", "name": "x" * 100} for n in range(30)]
+    one = len(json.dumps(items[0], separators=(",", ":"))) + 1
+    runs = plan_validation.batches(items, 5000, max_bytes=one * 10)
+    assert [len(run) for run in runs] == [10, 10, 10]
+    assert [entry for run in runs for entry in run] == items
+    assert [len(run) for run in plan_validation.batches(items, 4, max_bytes=one * 10)] == [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        2,
+    ]
+    # An item over the budget on its own is still sent, alone.
+    big = [{"name": "y" * 50}, {"name": "z" * 500}, {"name": "w"}]
+    assert [len(run) for run in plan_validation.batches(big, 10, max_bytes=100)] == [1, 1, 1]
+    assert plan_validation.batches([], 10, max_bytes=100) == []
+
+
+def test_a_run_over_the_instance_s_body_limit_is_sent_in_several_requests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The instance refuses a body over max_request_body_mb (2 MiB by default)
+    # with a 413 before the route sees it, whatever the number of items.
+    limit = 2 * 1024 * 1024
+    sizes: list[int] = []
+
+    def _limited(request: httpx.Request) -> httpx.Response:
+        sizes.append(len(request.content))
+        if len(request.content) > limit:
+            return httpx.Response(413, json={"detail": "Request body too large"})
+        return _respond(request)
+
+    tripl_api.handler(VALIDATE_URL, _limited, method="POST")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    capture = tmp_path / "events.ndjson"
+    with capture.open("w", encoding="utf-8") as out:
+        for n in range(2500):
+            properties = {f"p{k}": f"{n:06d}-" + "v" * 33 for k in range(20)}
+            event = {"event_type": "legacy", "name": "trial_started", "properties": properties}
+            out.write(json.dumps(event) + "\n")
+    assert main(["check", "--payloads", str(capture), "--project", "demo", "--json"]) == 0
+    assert len(sizes) > 1
+    assert max(sizes) <= plan_validation.MAX_BODY_BYTES < 1024 * 1024
+    document = json.loads(capsys.readouterr().out)
+    assert len(document["results"]) == 2500
+    assert {result["status"] for result in document["results"]} == {"ok"}
+
+
 def test_a_verdict_the_route_dropped_is_an_error_not_a_pass() -> None:
     class _Dropping(_RecordingReader):
         async def send(self, request: Any) -> Any:

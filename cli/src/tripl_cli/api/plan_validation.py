@@ -19,6 +19,7 @@ out, and judged the calls against the branch as it stands.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -32,6 +33,13 @@ ENDPOINTS: tuple[tuple[str, str], ...] = (("post", VALIDATE),)
 # The route's own cap on one request body. The CLI splits a larger run into
 # batches of at most this many items rather than letting the route answer 422.
 MAX_ITEMS = 5000
+
+# A batch's own cap on the size of its encoded body. The instance refuses any
+# body over ``max_request_body_mb`` with a 413 before the route sees it; that
+# setting is 2 MiB by default and never below 1 MiB, so batches are cut below
+# the lowest value it can take. 5000 items of a few hundred bytes each are over
+# it, so the item cap alone does not keep a run under the limit.
+MAX_BODY_BYTES = 1_000_000
 
 # The route's per-item bounds (``PlanValidationItemIn``). The CLI enforces them
 # before sending, so one oversize captured value becomes a warning on its own
@@ -79,11 +87,38 @@ def validate(
     )
 
 
-def batches[T](items: Sequence[T], size: int = MAX_ITEMS) -> list[Sequence[T]]:
-    """``items`` cut into consecutive runs of at most ``size``. Empty in, empty out."""
+def batches[T](
+    items: Sequence[T], size: int = MAX_ITEMS, *, max_bytes: int | None = None
+) -> list[Sequence[T]]:
+    """``items`` cut into consecutive runs of at most ``size``. Empty in, empty out.
+
+    With ``max_bytes``, a run also ends before the items' encoded JSON (as the
+    client sends it: UTF-8, no spaces) would pass that many bytes. An item over
+    ``max_bytes`` on its own still goes, in a run of its own.
+    """
     if size < 1:
         raise ValueError("batch size must be at least 1")
-    return [items[start : start + size] for start in range(0, len(items), size)]
+    if max_bytes is None:
+        return [items[start : start + size] for start in range(0, len(items), size)]
+    runs: list[Sequence[T]] = []
+    start = 0
+    used = 0
+    for index, item in enumerate(items):
+        # +1 for the comma that separates it from the item before.
+        cost = _encoded_size(item) + 1
+        if index > start and (index - start >= size or used + cost > max_bytes):
+            runs.append(items[start:index])
+            start, used = index, 0
+        used += cost
+    if start < len(items):
+        runs.append(items[start:])
+    return runs
+
+
+def _encoded_size(item: Any) -> int:
+    """Bytes ``item`` takes in a request body; httpx encodes JSON the same way."""
+    text = json.dumps(item, ensure_ascii=False, separators=(",", ":"), default=str)
+    return len(text.encode("utf-8", errors="surrogatepass"))
 
 
 def answering_plan(payload: Any) -> JsonDict:

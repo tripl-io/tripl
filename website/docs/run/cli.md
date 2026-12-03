@@ -2410,7 +2410,8 @@ usage: tripl check [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. `--list` ignores it: it sends no request. |
 
 **Read-only, unless `--upload`. A `tk_r_` key is enough.** The request is a
-`POST` only because it carries the calls it found, up to 5,000 per request, to
+`POST` only because it carries the calls it found, up to 5,000 and about 1 MB
+per request (under the instance's smallest body limit), to
 [`POST /projects/{slug}/plan/validate`](../integrate/agent-api-guide.md#plan-validation).
 It changes nothing. `--upload` adds one write,
 [`POST /projects/{slug}/check-runs`](../integrate/agent-api-guide.md#check-runs),
@@ -2797,7 +2798,8 @@ seen: write it again, or prune it. See the guide's
 [Formats and concatenations](../integrate/tripl-check.md#formats) and
 [Enum sources](../integrate/tripl-check.md#enum-sources).
 
-**Cost:** one request per 5,000 calls or payloads, plus one to resolve
+**Cost:** one request per 5,000 distinct calls or payloads, or per 1 MB of
+them when that comes first, plus one to resolve
 `--branch` or `--branch-if-exists` when you pass it. Under a gate with a plan
 branch that was read, one more batch:
 the unchanged calls that would fail, validated against main.
