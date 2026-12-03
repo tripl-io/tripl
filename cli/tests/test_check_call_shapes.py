@@ -82,3 +82,32 @@ def test_a_generic_ts_method_definition_is_still_no_call() -> None:
         "}\n"
     )
     assert [call.callee for call in _calls("ts", source)] == ["send"]
+
+
+# --- optional calls: `f?.(…)` and `f?(…)` ---------------------------------------------------
+def test_a_ts_optional_call_is_found() -> None:
+    source = (
+        'window.analytics?.logEvent?.("bogus_event");\n'
+        "globalThis.__triplRecord?.({ event: 1 });\n"
+        'window.analytics.logEvent("ok_event");\n'
+    )
+    calls = _calls("ts", source)
+    assert [(call.callee, _texts(call)) for call in calls] == [
+        ("window.analytics.logEvent", ['"bogus_event"']),
+        ("globalThis.__triplRecord", ["{ event : 1 }"]),
+        ("window.analytics.logEvent", ['"ok_event"']),
+    ]
+
+
+def test_a_swift_optional_closure_call_is_found() -> None:
+    source = 'analytics.track?("signup")\nanalytics.track("ok")\n'
+    calls = _calls("swift", source)
+    assert [(call.callee, _texts(call)) for call in calls] == [
+        ("analytics.track", ['"signup"']),
+        ("analytics.track", ['"ok"']),
+    ]
+
+
+def test_a_swift_ternary_is_no_optional_call() -> None:
+    source = 'let x = flag ? (a) : b\nlet y = flag ?("a") : "b"\n'
+    assert _calls("swift", source) == []

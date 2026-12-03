@@ -401,7 +401,9 @@ def _argument_list(
     """Where the argument list of a call named at ``tokens[index]`` opens, if it is one.
 
     Right after the name, or after explicit type arguments in TypeScript and
-    Kotlin (``logEvent<Props>(…)``).
+    Kotlin (``logEvent<Props>(…)``). An optional call opens it too: TypeScript
+    ``logEvent?.(…)`` and Swift ``track?(…)``, whose ``?`` touches the name and
+    the parenthesis (a Swift ternary's ``?`` has a space before it).
     """
     following = index + 1
     if (
@@ -413,6 +415,15 @@ def _argument_list(
         if after is None:
             return None
         following = after
+    if following + 1 < len(tokens) and tokens[following + 1].is_punct("("):
+        mark = tokens[following]
+        if (language == "ts" and mark.is_punct("?.")) or (
+            language == "swift"
+            and mark.is_punct("?")
+            and tokens[following - 1].end == mark.offset
+            and mark.end == tokens[following + 1].offset
+        ):
+            following += 1
     if following < len(tokens) and tokens[following].is_punct("("):
         return following
     return None
