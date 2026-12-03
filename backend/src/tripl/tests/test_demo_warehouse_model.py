@@ -16,6 +16,7 @@ Pins what the demo promises rather than numbers copied from output:
 from __future__ import annotations
 
 import collections
+import math
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -805,6 +806,43 @@ def test_every_hour_holds_the_undocumented_product_on_trials() -> None:
             if row["event_name"] == roster.VARIABLE_DRIFT_EVENT
         ]
         assert roster.UNDOCUMENTED_PRODUCT in products, hour
+
+
+def test_every_hour_of_the_calendar_period_holds_the_undocumented_product() -> None:
+    """The week above, held over the calendar's whole period.
+
+    ``Trial Started``'s rate varies with the hour of the week and the 14-day mix
+    shifts, and the rest of the calendar cycles every 14 (releases) and 15
+    (incidents) days, so after their least common multiple every hour has come
+    round in every phase. A demo built at 2026-10-23T09:40 scanned 06:00-09:00,
+    whose trials drew no ``prod_weekly`` before the hour's story row: the value
+    drift was missing at that build hour as at 2026-10-19 14:00. Only the
+    trials are generated (``_generate_events`` yields exactly the full hour's
+    rows of the events it is asked for), which keeps the sweep about a second.
+    """
+    period_days = math.lcm(
+        7,
+        calendar.RELEASE_INTERVAL.days,
+        calendar.INCIDENT_ROTATION_DAYS,
+        *(shift.cycle_days for shift in calendar.MIX_SHIFTS),
+    )
+    trials_only = frozenset({roster.VARIABLE_DRIFT_EVENT})
+    start = datetime(2026, 10, 1, tzinfo=UTC)
+    issue_hour = datetime(2026, 10, 23, 6, tzinfo=UTC)
+    assert rows._generate_events(rows.epoch_hour(issue_hour), trials_only) == [
+        row
+        for row in rows.events_for_hour(issue_hour)
+        if row["event_name"] == roster.VARIABLE_DRIFT_EVENT
+    ]
+    missing = [
+        hour
+        for hour in (start + offset * HOUR for offset in range(period_days * 24))
+        if all(
+            row["product_id"] != roster.UNDOCUMENTED_PRODUCT
+            for row in rows._generate_events(rows.epoch_hour(hour), trials_only)
+        )
+    ]
+    assert not missing, missing[:5]
 
 
 def test_contract_findings_reach_the_orders_table() -> None:
