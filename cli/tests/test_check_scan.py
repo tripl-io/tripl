@@ -863,6 +863,26 @@ def test_the_yaml_subset_reads_apostrophes_in_plain_scalars(text: str, expected:
     assert yamlish.loads(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A flow collection over several lines: a quote after a line's `,` or at
+        # its start opens a scalar, whose ` #` is no comment.
+        ("names: [\n  \"a\", 'b # c'\n]\n", {"names": ["a", "b # c"]}),
+        ("names: [\n  'b # c',  # note\n  d\n]\n", {"names": ["b # c", "d"]}),
+        (
+            "a: {k: 'v # w',\n  m: \"n # o\"}  # end\nb: 1\n",
+            {"a": {"k": "v # w", "m": "n # o"}, "b": 1},
+        ),
+        ("a: [x,  # one\n  y]\n", {"a": ["x", "y"]}),
+    ],
+)
+def test_the_yaml_subset_reads_quotes_on_a_flow_collections_later_lines(
+    text: str, expected: object
+) -> None:
+    assert yamlish.loads(text) == expected
+
+
 @pytest.mark.parametrize("text", ["a: &anchor 1", "a:\n\tb: 1", "a: 1\na: 2", "a: {b: 1"])
 def test_the_yaml_subset_refuses_what_it_does_not_support(text: str) -> None:
     with pytest.raises(yamlish.YamlError):

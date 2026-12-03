@@ -80,28 +80,30 @@ def loads(text: str) -> Any:
 
 
 def _lines(text: str) -> list[_Line]:
-    """Comment-free, non-blank logical lines, with flow collections joined up."""
-    physical: list[_Line] = []
+    """Comment-free, non-blank logical lines, with flow collections joined up.
+
+    A line that goes on a flow collection left open is read for its comment
+    as part of that collection: after its ``,`` a quote opens a scalar, and a
+    `` #`` inside it is no comment.
+    """
+    joined: list[_Line] = []
+    pending: _Line | None = None
     for number, raw in enumerate(text.splitlines(), start=1):
         if "\t" in raw[: len(raw) - len(raw.lstrip())]:
             raise YamlError("indent with spaces, not tabs", number)
-        stripped = _strip_comment(raw).rstrip()
-        if not stripped.strip():
-            continue
-        if stripped.strip() in ("---", "..."):
-            if physical:
-                raise YamlError("only one YAML document is supported", number)
-            continue
-        indent = len(stripped) - len(stripped.lstrip(" "))
-        physical.append(_Line(indent, stripped.strip(), number))
-    joined: list[_Line] = []
-    pending: _Line | None = None
-    for line in physical:
-        pending = (
-            line
-            if pending is None
-            else _Line(pending.indent, f"{pending.text} {line.text}", pending.number)
-        )
+        if pending is not None:
+            combined = f"{pending.text} {raw.strip()}"
+            pending = _Line(pending.indent, _strip_comment(combined).rstrip(), pending.number)
+        else:
+            stripped = _strip_comment(raw).rstrip()
+            if not stripped.strip():
+                continue
+            if stripped.strip() in ("---", "..."):
+                if joined:
+                    raise YamlError("only one YAML document is supported", number)
+                continue
+            indent = len(stripped) - len(stripped.lstrip(" "))
+            pending = _Line(indent, stripped.strip(), number)
         if _flow_depth(pending.text) <= 0:
             joined.append(pending)
             pending = None
