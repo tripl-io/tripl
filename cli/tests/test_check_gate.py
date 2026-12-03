@@ -411,6 +411,43 @@ def test_plan_branch_causes_leaves_the_plan_type_out_of_a_wrong_type() -> None:
     assert plan_branch_causes([result("number")], [result("boolean")]) == ((False,),)
 
 
+def test_plan_branch_causes_matches_one_finding_worded_another_way() -> None:
+    def result(*findings: CheckFinding) -> CheckResult:
+        return CheckResult(_item(), "error", findings)
+
+    archived = CheckFinding(
+        "deprecated_event", "error", "'e' is archived: it must no longer be sent"
+    )
+    deprecated = CheckFinding("deprecated_event", "warning", "'e' is deprecated")
+    # The CLI's word for a field the plan does not have, the server's for one it does.
+    runtime = CheckFinding(
+        "dynamic_value", "warning", "the value of 'f' is not known until runtime", field="f"
+    )
+    unchecked = CheckFinding(
+        "dynamic_value", "info", "'f' is set at runtime and was not checked", field="f"
+    )
+    nowhere = CheckFinding("unknown_event", "error", "The plan has no event 'e'")
+    unfit = CheckFinding("unknown_event", "warning", "No planned event fits 'e_${}'")
+    # The branch un-archives the event, plans the field, or makes the identity
+    # dynamic: each is main's finding, milder, not the branch's.
+    assert plan_branch_causes(
+        [result(deprecated), result(unchecked), result(unfit)],
+        [result(archived), result(runtime), result(nowhere)],
+    ) == ((False,), (False,), (False,))
+    # The other way round it is the branch's: more severe than main's.
+    assert plan_branch_causes([result(archived)], [result(deprecated)]) == ((True,),)
+
+
+def test_plan_branch_causes_reads_the_rejection_past_quotes_in_the_value() -> None:
+    def result(text: str) -> CheckResult:
+        finding = CheckFinding("value_not_allowed", "error", text, field="f")
+        return CheckResult(_item(), "error", (finding,))
+
+    on_branch = "'it's' is not one of the allowed values of 'f' (x'y)"
+    on_main = "'it's' is not one of the allowed values of 'f' (a)"
+    assert plan_branch_causes([result(on_branch)], [result(on_main)]) == ((False,),)
+
+
 def test_candidates_are_the_unchanged_results_that_would_fail() -> None:
     results = [
         CheckResult(_at(1), "error", (_finding("unknown_event", "error"),)),

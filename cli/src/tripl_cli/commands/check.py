@@ -809,8 +809,6 @@ def _change(
         git: changes_mod.GitChange | None
         git = changes_mod.from_git(ref, check_config.root, runner=default_runner())
         root, sha, text, untracked = git.root, git.sha, git.diff, git.untracked
-        if git.hidden:
-            _emit(changes_mod.hidden_note(git.hidden), sys.stderr, primary=False)
         info = GateInfo(source=GATE_REV, files=0, rev=ref, base=sha)
     else:
         git = None
@@ -841,6 +839,12 @@ def _change(
         # What today's scan did not read: its calls at the base are not compared.
         unread=frozenset(entry.path for entry in skipped),
     )
+    if git is not None:
+        # Only the marked files the scan reads: a local config file marked
+        # skip-worktree and edited elsewhere in the repository changes no call.
+        hidden = gate_mod.read_as_changed(marking, check_config.root, root, git.hidden)
+        if hidden:
+            _emit(changes_mod.hidden_note(hidden), sys.stderr, primary=False)
     info = replace(
         info,
         files=marking.files,

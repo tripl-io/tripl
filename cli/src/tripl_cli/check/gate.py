@@ -36,8 +36,9 @@ A run against a plan branch takes one more look: the branch's own edits can
 fail an unchanged call (an event it archives). Those items are validated
 against main as well (``candidates``, in the caller's one ``run_gate``), and
 a finding main does not have, or has less severe, is new: the branch caused it
-(``plan_branch_causes``). Main's finding is the same one when it rejects
-the same thing the same way: the code, the field, and the rule or wording.
+(``plan_branch_causes``). Main's finding is the same one when it has the
+same code and field, and the same rule, or for a value the same way of
+rejecting it (a list, a pattern, a bound).
 
 ``apply_gate`` writes the answer onto the results as ``in_change`` and
 ``cause``, on copies; the rest is ``CheckReport.fails``.
@@ -527,6 +528,19 @@ def _prefix(root: Path, repo_root: Path) -> PurePosixPath | None:
         return None
 
 
+def read_as_changed(
+    marking: Marking, root: Path, repo_root: Path, paths: Sequence[str]
+) -> tuple[str, ...]:
+    """Of ``paths`` (relative to ``repo_root``), the ones the scan reads and cannot rebuild.
+
+    ``root`` is the check root: a file outside it, or one its config does not
+    read, is not among ``marking.unreconstructable``, and changes no call.
+    """
+    prefix = _prefix(root, repo_root)
+    broken = set(marking.unreconstructable)
+    return tuple(path for path in paths if _under(path, prefix) in broken)
+
+
 def _under(path: str | None, prefix: PurePosixPath | None) -> str | None:
     """A repository-relative diff path, relative to the check root; None outside it."""
     if path is None or prefix is None:
@@ -622,7 +636,7 @@ def plan_branch_causes(
     """
     causes: list[tuple[bool, ...]] = []
     for on_branch, on_main in zip(branch, main, strict=True):
-        pool: dict[tuple[str, str | None, str], list[int]] = defaultdict(list)
+        pool: dict[tuple[str, str | None, str | None], list[int]] = defaultdict(list)
         for finding in on_main.findings:
             pool[_rejection(finding)].append(_RANK.get(finding.severity, 0))
         for ranks in pool.values():
@@ -645,34 +659,41 @@ def plan_branch_causes(
     return tuple(causes)
 
 
-# What a plan puts into a finding's message: a quoted name or value, a list or
-# a pattern in brackets at its end, a ${variable}, a number, the type it gives
-# a property (``wrong_type``: "..., but the plan types it as boolean").
-_PLAN_VALUES = (
-    re.compile(r"(?<=\btypes it as )\S+"),
-    re.compile(r"'[^']*'"),
-    re.compile(r"\s*\(.*\)\s*$", re.DOTALL),
-    re.compile(r"\$\{[^}]*\}"),
-    re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"),
+# The ways one ``value_not_allowed`` rejects a value, by the fixed words of
+# the validator's message (``plan_validation.check_field_contract`` and
+# ``check_variable_value``): never the value, the field or the plan's list,
+# pattern or bound in it, which a branch may change without rejecting the
+# value another way.
+_VALUE_NOT_ALLOWED = "value_not_allowed"
+_VALUE_REJECTIONS = (
+    ("list", " is not one of the allowed values of "),
+    ("pattern", " does not match the contract pattern of "),
+    ("not_a_number", " has a numeric range contract"),
+    ("not_finite", " is not a finite number"),
+    ("minimum", " is below the minimum "),
+    ("maximum", " is above the maximum "),
+    ("variable", " is not an allowed value of variable "),
 )
 
 
-def _rejection(finding: CheckFinding) -> tuple[str, str | None, str]:
-    """What a finding rejects: its code, its field, and its rule or else its message's wording.
+def _rejection(finding: CheckFinding) -> tuple[str, str | None, str | None]:
+    """What a finding rejects: its code, its field, and its rule or how it rejects the value.
 
-    One code covers several rejections (``value_not_allowed``: not in the
-    list, not matching the pattern, out of range), and the message is what
-    tells them apart. Its values are left out, so main and a branch that only
-    changed them (another allowed value, a new minimum, another type)
-    reject alike. A
-    policy rule is named by the validator, and is the rejection on its own.
+    A policy rule is named by the validator, and is the rejection on its own.
+    ``value_not_allowed`` covers several (not in the list, not matching the
+    pattern, out of range), told apart by the message's fixed words
+    (``_VALUE_REJECTIONS``). Every other code is one rejection whatever its
+    message says: the CLI and the server word some alike findings
+    differently, and an archived event's error and a deprecated one's warning
+    are one finding at two severities.
     """
     if finding.rule is not None:
         return finding.code, finding.field, f"@{finding.rule}"
-    wording = finding.message
-    for values in _PLAN_VALUES:
-        wording = values.sub(" * ", wording)
-    return finding.code, finding.field, " ".join(wording.split())
+    if finding.code == _VALUE_NOT_ALLOWED:
+        for kind, words in _VALUE_REJECTIONS:
+            if words in finding.message:
+                return finding.code, finding.field, kind
+    return finding.code, finding.field, None
 
 
 def apply_gate(

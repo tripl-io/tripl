@@ -1871,3 +1871,41 @@ def test_a_deleted_file_git_is_told_not_to_look_at_is_a_deletion(
     gate = json.loads(captured.out)["gate"]
     assert (gate["changed_items"], gate["unreconstructable"]) == (0, [])
     assert "git is told not to look at" not in captured.err
+
+
+@needs_git
+def test_a_marked_file_the_scan_does_not_read_is_not_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    top = tmp_path / "repo"
+    _real_repo(
+        top,
+        {
+            "ios/.tripl/check.yml": CONFIG,
+            "ios/Sources/Legacy.swift": f"func legacy() {{\n    {LEGACY_CALL}\n}}\n",
+            "ios/Sources/Main.swift": "func m() {}\n",
+            "ios/notes.txt": "a\n",
+            ".env": "A=1\n",
+        },
+    )
+    # Local files marked and edited, one above the check root, one it does not scan.
+    git(top, "update-index", "--skip-worktree", ".env")
+    git(top, "update-index", "--assume-unchanged", "ios/notes.txt")
+    (top / ".env").write_text("A=2\n", encoding="utf-8")
+    (top / "ios/notes.txt").write_text("b\n", encoding="utf-8")
+    monkeypatch.chdir(top / "ios")
+    assert main(["check", "--new-from-rev", "HEAD", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["gate"]["unreconstructable"] == []
+    assert "git is told not to look at" not in captured.err
+    # One the scan reads is named, alone.
+    git(top, "update-index", "--assume-unchanged", "ios/Sources/Main.swift")
+    (top / "ios/Sources/Main.swift").write_text(NEW_CALL, encoding="utf-8")
+    assert main(["check", "--new-from-rev", "HEAD"]) == 1
+    err = capsys.readouterr().err
+    assert "Gate: git is told not to look at ios/Sources/Main.swift (" in err

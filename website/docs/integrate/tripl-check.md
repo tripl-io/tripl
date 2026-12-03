@@ -932,13 +932,15 @@ minus `exclude:`), nothing is scanned twice and nothing is new.
 the change left alone, for example an event the branch archives. Those calls
 are validated against main too, in one more batch: a finding main does not
 have, or has at a lower severity, was caused by the branch, and it is new
-(`cause: "plan_branch"` in JSON). Main has the same finding when it rejects
-the same field the same way: the same code, and the same rule or, with none,
-the same message once the plan's values in it (names, lists, patterns,
-numbers, a property's type) are left out. So a value the
-branch rejects by a pattern where main rejects it by its list of allowed
-values is the branch's, while one both reject by the list, the branch's
-longer by a value, is not. A `policy_violation` of a rule main's policy did
+(`cause: "plan_branch"` in JSON). Main has the same finding when it has the
+same code for the same field, worded however it is: an event the branch
+un-archives (main's error, the branch's warning that it is deprecated) is
+main's finding, milder. A `value_not_allowed` is the same finding only when
+both reject the value the same way: by the list of allowed values, a
+pattern, a minimum, a maximum, or a variable's values. So a value the branch
+rejects by a pattern where main rejects it by its list is the branch's, while
+one both reject by the list, the branch's longer by a value, is not. A
+`policy_violation` of a rule main's policy did
 not report on the call counts as one main does not have. When
 the instance [merges the branch with current main](#plan-branch-merged) (JSON
 `plan_branch.merged_with_main.used: true`), what main changed after the branch
