@@ -234,3 +234,50 @@ def test_a_destructuring_binds_its_names_not_its_keys_or_defaults(tmp_path: Path
         "home_screen",
         None,
     ]
+
+
+def test_a_body_with_no_braces_ends_with_its_line(tmp_path: Path) -> None:
+    """An arrow's expression body or a loop's one statement holds its binding to that line.
+
+    With no semicolon to end it, the arrow's parameter, a function type's
+    parameter or the loop's variable hides the constant on the next line no more.
+    """
+    config = _repo(
+        tmp_path,
+        {
+            "web/c.ts": 'export const screen = "home_screen"\n',
+            "web/a.ts": """
+                const fmt = (screen: string) => screen.trim()
+                analytics.track(screen)
+                export function Home() {
+                  const go = (screen: string) => navigate(screen)
+                  useEffect(() => { analytics.track(screen) }, [])
+                }
+                type Handler = (screen: string) => void
+                analytics.track(screen)
+                const both = (screen: string) =>
+                  analytics.track(screen)
+                function f(xs: string[]) {
+                  for (const screen of xs) log(screen)
+                  analytics.track(screen)
+                }
+            """,
+            "app/C.kt": 'const val STEP = "kt_step"\n',
+            "app/A.kt": """
+                fun f(steps: List<String>) {
+                  for (STEP in steps) analytics.track(STEP)
+                  analytics.track(STEP)
+                }
+            """,
+        },
+    )
+    names = _names(config)
+    assert [names[("web/a.ts", line)] for line in (2, 5, 8, 10, 13)] == [
+        "home_screen",
+        "home_screen",
+        "home_screen",
+        None,
+        "home_screen",
+    ]
+    assert names[("app/A.kt", 2)] is None
+    assert names[("app/A.kt", 3)] == "kt_step"

@@ -155,12 +155,10 @@ class FilePlaces:
             self._closes = closers(self.tokens)
         index = self.index_at(offset)
         closes = self._closes or []
-        for position, start, expression in self._shadows.get(name, ()):
+        for position, start, end in self._shadows.get(name, ()):
             if position >= index:
                 break
-            if start < index and shadows.reaches(
-                self.tokens, closes, start, index, expression=expression
-            ):
+            if shadows.reaches(self.tokens, closes, start, end, index):
                 return True
         return any(
             scope.holds(index) and scope.parameter(name) is not None

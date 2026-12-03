@@ -29,10 +29,11 @@ variable's from its group's closing bracket, a function's parameter's from its
 body's ``{``) to the end of the block or group that holds it. A function with
 no body (an overload signature, an interface's or a protocol's requirement, an
 abstract method) binds nothing, and nor does a named one with an expression
-body, which ``scopes`` bounds on its own. It errs toward hiding: a lambda's
-parameter is in reach past a lambda body written with no braces, up to where
-the group around it closes. That only ever leaves a value dynamic that a
-constant could have read.
+body, which ``scopes`` bounds on its own. A body written with no braces (an
+arrow's or a lambda's expression, a loop's one statement) ends where
+``scopes.expression_end`` ends it: at the end of its line, unless the line
+goes on. Where it errs, it errs toward hiding, which only ever leaves a value
+dynamic that a constant could have read.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from collections.abc import Callable, Sequence
 
 from tripl_cli.check.calls import closers
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
-from tripl_cli.check.scopes import body_after
+from tripl_cli.check.scopes import body_after, expression_end
 
 # The words that declare a local, per language: Kotlin's `x?.let { … }` is a call.
 _LOCAL_KEYWORDS: dict[str, frozenset[str]] = {
@@ -90,17 +91,20 @@ _DECLARATIONS = frozenset(
 )
 
 
-Binding = tuple[int, int, bool]
+Binding = tuple[int, int, int]
+# Before the `(` of a statement's header whose body may be one statement with no braces.
+_HEADERS = frozenset({"for", "while", "if", "catch", "when"})
 
 
 def bindings(
     tokens: Sequence[Token], language: str, type_braces: frozenset[int], source: str
 ) -> dict[str, list[Binding]]:
-    """Per name: ``(position, start, expression)`` of each binding, by position.
+    """Per name: ``(position, start, end)`` of each binding, by position.
 
     ``position`` is the binding name's token index; the binding is in reach
-    from token ``start`` on, to the end of an expression only when
-    ``expression`` (an arrow's parameter, see ``reaches``). ``type_braces`` are the token
+    after token ``start`` and before token ``end`` (see ``reaches``), which
+    bounds a body written with no braces: an arrow's or a lambda's
+    expression, a loop's one statement. ``type_braces`` are the token
     indexes of the ``{`` of each type body (``symbols.type_bodies``); for
     TypeScript the class, interface, namespace and enum bodies are found here.
     ``source`` is the text ``tokens`` came from (``scopes.body_after``).
@@ -138,8 +142,30 @@ def bindings(
             parent = parents[position]
             if parent < 0 or parent in type_braces:
                 return  # a file-scope declaration, or a type's member
+        if start is None:
+            start = start_of(position)
         found.setdefault(tokens[position].text, []).append(
-            (position, start_of(position) if start is None else start, expression)
+            (position, start, end_of(start, expression=expression))
+        )
+
+    def end_of(start: int, *, expression: bool) -> int:
+        """Where a body written with no braces after ``tokens[start]`` ends, else past the end.
+
+        An arrow's or a lambda's expression (``expression``), or the one
+        statement after a loop's or a condition's header ``)``. A body in
+        braces is bounded by ``reaches``.
+        """
+        after = start + 1
+        if after >= len(tokens) or tokens[after].is_punct("{"):
+            return len(tokens)
+        if not expression:
+            opening = _opening(closes, start) if tokens[start].is_punct(")") else None
+            if opening is None or opening == 0 or not tokens[opening - 1].is_ident(*_HEADERS):
+                return len(tokens)
+            return expression_end(tokens, source, start, language, closes)
+        return min(
+            expression_end(tokens, source, start, language, closes),
+            _statement_end(tokens, closes, start),
         )
 
     def bind_all(first: int, last: int, *, kind: str | None = None) -> None:
@@ -246,24 +272,19 @@ def bindings(
 
 
 def reaches(
-    tokens: Sequence[Token],
-    closes: Sequence[int],
-    start: int,
-    index: int,
-    *,
-    expression: bool = False,
+    tokens: Sequence[Token], closes: Sequence[int], start: int, end: int, index: int
 ) -> bool:
-    """Whether the binding in reach from ``start`` is at token ``index``.
+    """Whether the binding ``(…, start, end)`` of ``bindings`` is in reach at token ``index``.
 
-    Up to where the block or group open at ``start`` closes; when a block
-    follows ``start`` (a function's, a loop's or an arrow's body), up to
-    where that block closes. An ``expression`` (an arrow's body written with
-    no braces) also ends at a ``;`` or ``,`` outside brackets, or where a
-    declaration starts.
+    After ``start`` and before ``end``, and up to where the block or group
+    open at ``start`` closes; when a block follows ``start`` (a function's,
+    a loop's or an arrow's body), up to where that block closes.
     """
+    if not start < index < end:
+        return False
     position = start + 1
     if position < len(tokens) and tokens[position].is_punct("{"):
-        return position < index < closes[position]
+        return index < closes[position]
     while position < index:
         token = tokens[position]
         if token.kind == PUNCT:
@@ -273,12 +294,25 @@ def reaches(
                 continue
             if token.text in _CLOSERS:
                 return False
-            if expression and token.text in (";", ","):
-                return False
-        elif expression and token.kind == IDENT and token.text in _DECLARATIONS:
-            return False
         position += 1
     return True
+
+
+def _statement_end(tokens: Sequence[Token], closes: Sequence[int], start: int) -> int:
+    """The first ``;`` or ``,`` outside brackets after ``start``, or where a declaration starts."""
+    position = start + 1
+    while position < len(tokens):
+        token = tokens[position]
+        if token.kind == PUNCT:
+            if token.text in _OPENERS:
+                position = closes[position] + 1
+                continue
+            if token.text in (";", ",", *_CLOSERS):
+                return position
+        elif token.kind == IDENT and token.text in _DECLARATIONS:
+            return position
+        position += 1
+    return len(tokens)
 
 
 def _parents(tokens: Sequence[Token], closes: Sequence[int]) -> list[int]:
