@@ -75,7 +75,7 @@ describe('DemoHistoryFillNotice', () => {
     expect(status).toHaveAttribute('data-slot', 'demo-history-fill-notice')
     expect(status).toHaveTextContent('History is still loading — 40%.')
     expect(status).toHaveTextContent(
-      'This demo opened with its last 2 days. Older days fill in from the newest back, and the charts update as each week lands.',
+      'This demo opened with its last 2 days. Older days fill in from the newest back, and the charts update as they land.',
     )
   })
 
