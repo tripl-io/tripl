@@ -619,15 +619,27 @@ def _placeholder_values(
             else None,
         ):
             if placeholder in wanted and placeholder not in found:
-                found[placeholder] = (
-                    ("arg", arg.index),
-                    evaluator.evaluate(arg.tokens, field=arg.label),
-                )
+                found[placeholder] = (("arg", arg.index), _part_value(evaluator, arg, spec))
     for placeholder in wanted:
         if placeholder not in found and placeholder.label in object_keys:
             key = placeholder.label
             found[placeholder] = (("key", key), object_keys[key])
     return found
+
+
+def _part_value(evaluator: Evaluator, arg: Arg, spec: CallSpec) -> Value:
+    """``arg`` read as a template part, the way its own mapping reads it.
+
+    An argument that also goes to a field is evaluated with that field's name
+    as the hint (``_evaluate``), so a Swift implicit member such as ``.paywall``
+    resolves to the same enum case in the field and in the template; read
+    another way, ``linked`` could not pair the two and would send combinations
+    the call never does.
+    """
+    mapped, target = spec.target_for(arg)
+    if mapped and target is not None:
+        return _evaluate(evaluator, arg, target)
+    return evaluator.evaluate(arg.tokens, field=arg.label)
 
 
 def _read_key(target: str) -> str:

@@ -256,6 +256,44 @@ def test_an_argument_in_a_template_and_its_own_field_takes_one_branch_in_both(
     )
 
 
+def test_a_template_reads_an_implicit_member_as_its_own_field_does(tmp_path: Path) -> None:
+    # `screen` goes to `section`: the field and the template must resolve
+    # `.paywall` through one enum, or the linked branches come apart.
+    root = _repo(
+        tmp_path,
+        {
+            "App/Screens.swift": """
+                enum Screen: String { case paywall = "s_pay"; case home = "s_home" }
+                enum Section: String { case paywall = "sec_pay"; case home = "sec_home" }
+                func f(c: Bool) {
+                    trackScreen(screen: c ? .paywall : .home, id: "x")
+                    trackScreen(screen: .paywall, id: "x")
+                }
+            """,
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          pv:
+            calls:
+              - function: "trackScreen"
+                args: {screen: section, id: null}
+                compose: {page: "{screen}/{id}"}
+        """,
+    )
+    assert _sent(config) == sorted(
+        [
+            (4, None, {"section": "sec_pay", "page": "sec_pay/x"}),
+            (4, None, {"section": "sec_home", "page": "sec_home/x"}),
+            (5, None, {"section": "sec_pay", "page": "sec_pay/x"}),
+        ],
+        key=repr,
+    )
+
+
 def test_a_template_missing_an_argument_sends_no_field_even_from_a_default_label(
     tmp_path: Path,
 ) -> None:
@@ -366,6 +404,10 @@ def test_composed_values_keep_the_part_reason_and_cap_the_choices() -> None:
             '{function: "f", set: {page: home}, compose: {page: "{a}"}}',
             "'page' is also given by `set` (page: 'home'); give it one value or build it",
         ),
+        (
+            '{function: "f", args: {schema: "name:iglu"}, compose: {name: "{a}"}}',
+            "'name' is also mapped from an argument (to 'name:iglu')",
+        ),
     ],
 )
 def test_a_bad_compose_is_a_config_error(tmp_path: Path, call: str, message: str) -> None:
@@ -450,3 +492,24 @@ def test_list_gives_no_label_advice_for_a_field_compose_or_set_gives(tmp_path: P
     assert dict(call.read.from_spec) == {"screen": "compose", "kind": "set"}
     # `screen` and `kind` came from the spec; only `id` is read from its label.
     assert call.default_label_fields == (("id", "id"),)
+
+
+def test_two_compose_keys_the_field_map_leads_to_one_field_are_a_config_error(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(TriplConfigError) as raised:
+        _config(
+            tmp_path,
+            """
+            project: demo
+            event_types:
+              pv:
+                field_map: {screen_page: page}
+                calls:
+                  - function: "f"
+                    compose: {page: "{a}/{b}", screen_page: "{b}"}
+            """,
+        )
+    assert "pv.calls[0].compose.screen_page: 'screen_page' and 'page' are one field ('page'" in (
+        str(raised.value)
+    )

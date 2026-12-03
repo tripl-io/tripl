@@ -243,6 +243,14 @@ def test_set_goes_through_the_field_map(tmp_path: Path) -> None:
             "also mapped from an argument",
         ),
         ('{function: "f", name_arg: 0, set: {name: x}}', "also mapped from an argument"),
+        (
+            '{function: "f", args: {schema: "name:iglu"}, set: {name: x}}',
+            "'name' is also mapped from an argument (to 'name:iglu')",
+        ),
+        (
+            '{function: "f", set: {category: a, "field:category": b}}',
+            "'field:category' and 'category' are one field ('category'",
+        ),
         ('{function: "f", set: {properties: x}}', "is not one it can set"),
         ('{function: "f", set: {"value:number": "1"}}', "is not one it can set"),
         ('{function: "f", set: {category: 1}}', 'expected a string, got int 1; quote it, e.g. "1"'),
@@ -273,6 +281,26 @@ def test_a_field_map_leading_a_mapped_target_to_a_set_field_is_a_config_error(
                   - {function: "f", args: {kind: kind}, set: {category: auth}}
             """,
         )
+
+
+def test_two_set_keys_the_field_map_leads_to_one_field_are_a_config_error(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(TriplConfigError) as raised:
+        _config(
+            tmp_path,
+            """
+            project: demo
+            event_types:
+              se:
+                field_map: {cat: category}
+                calls:
+                  - {function: "f", args: {action: action}, set: {category: auth, cat: other}}
+            """,
+        )
+    assert "se.calls[0].set.cat: 'cat' and 'category' are one field ('category'" in str(
+        raised.value
+    )
 
 
 def test_set_and_an_argument_mapped_to_null_live_together(tmp_path: Path) -> None:

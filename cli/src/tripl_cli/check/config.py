@@ -842,19 +842,30 @@ def _plain_target(target: str) -> str:
 def check_given(spec: CallSpec, event_type: EventTypeSpec) -> None:
     """A target ``set`` or ``compose`` gives comes from nowhere else (exit 2).
 
-    Not from an argument, and not from the other key. Compared after the
-    event type's ``field_map``, which can lead two targets to one field.
+    Not from an argument, not from the other key, and not from a second key
+    of its own. Compared after the event type's ``field_map``, which can lead
+    two targets to one field, and with ``name:iglu`` as ``name``: both write
+    the event name.
     """
     if not (spec.fixed or spec.composed):
         return
 
     def field_of(target: str) -> str:
-        return _plain_target(event_type.resolve_target(target))
+        resolved = event_type.resolve_target(target)
+        return NAME if resolved == NAME_IGLU else _plain_target(resolved)
 
     mapped = {field_of(target): target for target in spec.mapped_targets()}
     fixed = {field_of(target): target for target in spec.fixed}
     for key, given in (("set", spec.fixed), ("compose", spec.composed)):
+        seen: dict[str, str] = {}
         for target in given:
+            first = seen.setdefault(field_of(target), target)
+            if first != target:
+                raise TriplConfigError(
+                    f"{spec.where}.{key}.{target}: {target!r} and {first!r} are one field "
+                    f"({field_of(target)!r}, after the event type's field_map); `{key}` "
+                    "gives a field once."
+                )
             written = mapped.get(field_of(target))
             if written is not None:
                 raise TriplConfigError(

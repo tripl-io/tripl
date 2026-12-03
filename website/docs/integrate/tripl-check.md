@@ -313,8 +313,10 @@ event_types:
   one. A number or `true` must be quoted (`"1"`).
 - A target that `set` gives and that an argument is also mapped to (in
   `args`, `positional`, `chain`, `name_arg` or `properties_arg`, after
-  `field_map`) is a config error (exit 2). An argument mapped to `null` is
-  not mapped. Without `args`, a label that the default mapping leads to a
+  `field_map`) is a config error (exit 2), and so are two `set` keys that
+  `field_map` leads to one field. `set: {name: …}` beside an argument mapped
+  to `name:iglu` is one too: both give the event name. An argument mapped to
+  `null` is not mapped. Without `args`, a label that the default mapping leads to a
   set field is overridden by `set`: the helper sends its own value.
 - A call that passes no value the scan can read is still sent when a field
   is set, because that field is known.
@@ -349,7 +351,9 @@ event_types:
   `screen` is above. It does not count as `not mapped:` in [`--list`](#list).
   When it is a choice, both fields take the same branch: with `screen: c ?
   "a" : "b"`, the check sends `screen` `a` with page `a/…` and `b` with
-  `b/…`, never `a` with `b/…`.
+  `b/…`, never `a` with `b/…`. The template reads it as its own field does,
+  so a Swift implicit member such as `.paywall` is the same enum case in
+  both.
 - The field is text when every part the template names is a literal, and
   one of several values when a part is a [choice between
   constants](#conditionals): every combination is checked, as for a
@@ -370,7 +374,8 @@ event_types:
   argument at all (a constant goes under `set`), names a nested key without
   `object_arg`, or names a part or position an `objc_selector` does not have
   is a config error (exit 2), and so is a target that an argument is also
-  mapped to or that `set` also gives.
+  mapped to (`name:iglu` counts as `name`), that `set` also gives, or that a
+  second `compose` key leads to through `field_map`.
 - `--list` marks a built value with `(compose)` on the call's line
   (`page=paywall/annual (compose)`), and the JSON says so in `read.from_spec`.
 
