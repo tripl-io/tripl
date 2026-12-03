@@ -349,7 +349,7 @@ def test_read_patch_from_a_file_and_from_stdin(
 
 # --- git, through a recording runner --------------------------------------------------
 class GitRunner(FakeRunner):
-    """``FakeRunner`` keyed by git subcommand: toplevel, verify, diff, others, stage."""
+    """``FakeRunner`` keyed by git subcommand: toplevel, verify, diff, flagged, others, stage."""
 
     @staticmethod
     def key(command: Command) -> str:
@@ -358,6 +358,8 @@ class GitRunner(FakeRunner):
             return "toplevel"
         if "--verify" in argv:
             return "verify"
+        if "-v" in argv:
+            return "flagged"
         if "--stage" in argv:
             return "stage"
         if "ls-files" in argv:
@@ -384,8 +386,11 @@ def test_git_runs_with_a_fixed_argv_and_its_own_settings(git_found: None) -> Non
         "the diff",
         ("build/", "Sources/Gen.swift", "Sources/café.swift"),
     )
-    toplevel, verify, diff, others, stage = runner.calls
+    toplevel, verify, diff, flagged, others, stage = runner.calls
     assert stage.argv[-2:] == ("ls-files", "--stage")
+    # Each tracked file with its tag: assume-unchanged and skip-worktree ones.
+    assert flagged.argv[-3:] == ("ls-files", "-v", "--stage")
+    assert flagged.cwd == Path("/repo")
     assert stage.cwd == Path("/repo")
     # Every file git does not track, ignored ones too, a directory of them once.
     assert others.argv[-5:] == (
@@ -685,3 +690,94 @@ def test_git_diff_no_index_pairs_map_onto_the_checkout(tmp_path: Path, isolated_
     assert done.returncode == 1
     found = {(c.old_path, c.new_path) for c in parse_unified_diff(done.stdout)}
     assert found == {("src/x.ts", "./src/x.ts"), (None, "./src/new.ts"), ("src/gone.ts", None)}
+
+
+@needs_git
+def test_files_git_diff_does_not_look_at_are_hidden_changes(
+    tmp_path: Path, isolated_git: None
+) -> None:
+    root = tmp_path / "repo"
+    make_repo(
+        root,
+        {
+            "src/assumed.ts": "one\n",
+            "src/skipped.ts": "one\n",
+            "src/both.ts": "one\n",
+            "src/untouched.ts": "one\n",
+            "src/gone.ts": "one\n",
+            "src/sparse.ts": "one\n",
+            "src/crlf.ts": "one\n",
+        },
+    )
+    (root / ".gitattributes").write_text("src/crlf.ts text eol=crlf\n", encoding="utf-8")
+    git(root, "add", ".gitattributes")
+    git(root, "commit", "-q", "-m", "attributes")
+    (root / "src/crlf.ts").unlink()
+    git(root, "checkout", "--", "src/crlf.ts")  # on disk with CRLF: as git has it
+    for flag, path in (
+        ("--assume-unchanged", "src/assumed.ts"),
+        ("--skip-worktree", "src/skipped.ts"),
+        ("--assume-unchanged", "src/both.ts"),
+        ("--skip-worktree", "src/both.ts"),
+        ("--assume-unchanged", "src/untouched.ts"),
+        ("--assume-unchanged", "src/gone.ts"),
+        ("--skip-worktree", "src/sparse.ts"),
+        ("--assume-unchanged", "src/crlf.ts"),
+    ):
+        git(root, "update-index", flag, path)
+    for path in ("src/assumed.ts", "src/skipped.ts", "src/both.ts"):
+        (root / path).write_text("two\n", encoding="utf-8")
+    (root / "src/gone.ts").unlink()
+    (root / "src/sparse.ts").unlink()  # a sparse checkout leaves it out
+    found = from_git("HEAD", root)
+    assert found.diff == ""  # git diff saw none of it
+    # Unchanged once cleaned (CRLF on disk, LF in git) is unchanged; a
+    # skip-worktree file gone from disk is a sparse checkout's, not an edit.
+    assert found.hidden == ("src/assumed.ts", "src/both.ts", "src/gone.ts", "src/skipped.ts")
+    changed = found.changes(())
+    assert all(change.hidden for change in changed)
+    assert [(change.old_path, change.new_path) for change in changed] == [
+        ("src/assumed.ts", "src/assumed.ts"),
+        ("src/both.ts", "src/both.ts"),
+        ("src/gone.ts", None),
+        ("src/skipped.ts", "src/skipped.ts"),
+    ]
+    assert reverse_apply("two\n", changed[0]) is None
+    note = changes.hidden_note(found.hidden)
+    assert "git is told not to look at src/assumed.ts, src/both.ts, src/gone.ts, and 1 more" in note
+    assert "git update-index --no-assume-unchanged --no-skip-worktree" in note
+
+
+def test_a_file_git_cannot_hash_counts_as_hidden(tmp_path: Path, git_found: None) -> None:
+    (tmp_path / "a.ts").write_text("one\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("one\n", encoding="utf-8")
+    runner = GitRunner(**{"git hash-object -- a.ts b.ts": 128})
+    runner.stdout = {
+        "toplevel": f"{tmp_path}\n",
+        "verify": "abc123\n",
+        "flagged": (
+            f"h 100644 {'1' * 40} 0\ta.ts\n"
+            f"S 100644 {'2' * 40} 0\tb.ts\n"
+            f"H 100644 {'3' * 40} 0\tc.ts\n"
+            f"h 160000 {'4' * 40} 0\tVendor\n"
+        ),
+    }
+    assert from_git("HEAD", tmp_path, runner).hidden == ("a.ts", "b.ts")
+
+
+@needs_git
+def test_a_case_twin_is_untracked_whatever_core_ignorecase_says(
+    tmp_path: Path, isolated_git: None
+) -> None:
+    root = tmp_path / "repo"
+    make_repo(root, {"src/track.ts": "one\n"})
+    if (root / ".GIT").exists():
+        pytest.skip("the filesystem ignores case")
+    git(root, "config", "core.ignorecase", "true")
+    (root / "src/Track.ts").write_text("two\n", encoding="utf-8")
+    assert "src/Track.ts" in from_git("HEAD", root).untracked
+    # Where the filesystem ignores case, git is right to: nothing is pinned.
+    assert changes._config(root) == (*changes.GIT_CONFIG, *changes.CASE_SENSITIVE)
+    (root / ".GIT").mkdir()
+    assert changes._config(root) == changes.GIT_CONFIG
+    assert changes._config(tmp_path) == changes.GIT_CONFIG  # no .git: the repository's own

@@ -36,7 +36,8 @@ A run against a plan branch takes one more look: the branch's own edits can
 fail an unchanged call (an event it archives). Those items are validated
 against main as well (``candidates``, in the caller's one ``run_gate``), and
 a finding main does not have, or has less severe, is new: the branch caused it
-(``plan_branch_causes``).
+(``plan_branch_causes``). Main's finding is the same one when it rejects
+the same thing the same way: the code, the field, and the rule or wording.
 
 ``apply_gate`` writes the answer onto the results as ``in_change`` and
 ``cause``, on copies; the rest is ``CheckReport.fails``.
@@ -61,6 +62,7 @@ from tripl_cli.check.model import (
     CODE_NO_VERDICT,
     SEVERITY_ERROR,
     SEVERITY_WARNING,
+    CheckFinding,
     CheckItem,
     CheckReport,
     CheckResult,
@@ -411,7 +413,7 @@ def _fold(changes: Sequence[FileChange], root: Path) -> tuple[list[_Net], list[s
             state[new or ""] = replace(after, base_path=None, text=None)
             continue
         before = None
-        tried = not (after.broken or change.binary) and current is not None
+        tried = not (after.broken or change.binary or change.hidden) and current is not None
         if current is not None and tried:
             before = reverse_apply(current, change)
         state[old] = replace(
@@ -610,17 +612,19 @@ def plan_branch_causes(
     """Per result, per finding: whether the plan branch caused it.
 
     A finding is the branch's when main's verdict on the same item has no
-    finding with the same code, field and rule at the same severity or a
+    finding of the same rejection (``_rejection``) at the same severity or a
     higher one, counted as multisets: an event the branch archives turns
     main's warning into the branch's error, and that error is new. So is a
     policy rule the branch makes a call break, even where main's policy
-    already failed the call on another rule.
+    already failed the call on another rule, and a contract the branch gives
+    a field that the value breaks another way (a pattern, where main lists
+    the allowed values).
     """
     causes: list[tuple[bool, ...]] = []
     for on_branch, on_main in zip(branch, main, strict=True):
-        pool: dict[tuple[str, str | None, str | None], list[int]] = defaultdict(list)
+        pool: dict[tuple[str, str | None, str], list[int]] = defaultdict(list)
         for finding in on_main.findings:
-            pool[(finding.code, finding.field, finding.rule)].append(_RANK.get(finding.severity, 0))
+            pool[_rejection(finding)].append(_RANK.get(finding.severity, 0))
         for ranks in pool.values():
             ranks.sort(reverse=True)
         caused = [False] * len(on_branch.findings)
@@ -630,7 +634,7 @@ def plan_branch_causes(
         )
         for index in order:
             finding = on_branch.findings[index]
-            ranks = pool[(finding.code, finding.field, finding.rule)]
+            ranks = pool[_rejection(finding)]
             # The most severe of main's left: it matches this one if any does,
             # and the branch's findings after this one are no more severe.
             if ranks and ranks[0] >= _RANK.get(finding.severity, 0):
@@ -639,6 +643,33 @@ def plan_branch_causes(
                 caused[index] = True
         causes.append(tuple(caused))
     return tuple(causes)
+
+
+# What a plan puts into a finding's message: a quoted name or value, a list or
+# a pattern in brackets at its end, a ${variable}, a number.
+_PLAN_VALUES = (
+    re.compile(r"'[^']*'"),
+    re.compile(r"\s*\(.*\)\s*$", re.DOTALL),
+    re.compile(r"\$\{[^}]*\}"),
+    re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"),
+)
+
+
+def _rejection(finding: CheckFinding) -> tuple[str, str | None, str]:
+    """What a finding rejects: its code, its field, and its rule or else its message's wording.
+
+    One code covers several rejections (``value_not_allowed``: not in the
+    list, not matching the pattern, out of range), and the message is what
+    tells them apart. Its values are left out, so main and a branch that only
+    changed them (another allowed value, a new minimum) reject alike. A
+    policy rule is named by the validator, and is the rejection on its own.
+    """
+    if finding.rule is not None:
+        return finding.code, finding.field, f"@{finding.rule}"
+    wording = finding.message
+    for values in _PLAN_VALUES:
+        wording = values.sub(" * ", wording)
+    return finding.code, finding.field, " ".join(wording.split())
 
 
 def apply_gate(

@@ -375,6 +375,31 @@ def test_plan_branch_causes_tells_one_policy_rule_from_another() -> None:
     ) == ((True,), (False, True), (False,))
 
 
+def test_plan_branch_causes_tells_one_rejection_of_a_code_from_another() -> None:
+    def result(*messages: str) -> CheckResult:
+        return CheckResult(
+            _item(),
+            "error",
+            tuple(
+                CheckFinding("value_not_allowed", "error", text, field="plan") for text in messages
+            ),
+        )
+
+    listed = "'gold' is not one of the allowed values of 'plan' (free, pro)"
+    relisted = "'gold' is not one of the allowed values of 'plan' (free, pro, team)"
+    pattern = "'gold' does not match the contract pattern of 'plan' (^(free|pro)$)"
+    low = "3 is below the minimum 5 of 'plan'"
+    lower = "3 is below the minimum 10 of 'plan'"
+    high = "3 is above the maximum 2 of 'plan'"
+    # The branch rejects the value another way than main does: its rejection.
+    # The same way with other values from the plan (one more allowed value,
+    # another minimum): main's rejection, not new.
+    assert plan_branch_causes(
+        [result(pattern), result(relisted), result(lower), result(high), result(listed, pattern)],
+        [result(listed), result(listed), result(low), result(low), result(pattern)],
+    ) == ((True,), (False,), (False,), (True,), (True, False))
+
+
 def test_candidates_are_the_unchanged_results_that_would_fail() -> None:
     results = [
         CheckResult(_at(1), "error", (_finding("unknown_event", "error"),)),

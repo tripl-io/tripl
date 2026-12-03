@@ -806,10 +806,14 @@ def _change(
             _emit("--new-from-rev is empty: every finding counts.", sys.stderr, primary=False)
             return None
         untracked: tuple[str, ...]
+        git: changes_mod.GitChange | None
         git = changes_mod.from_git(ref, check_config.root, runner=default_runner())
         root, sha, text, untracked = git.root, git.sha, git.diff, git.untracked
+        if git.hidden:
+            _emit(changes_mod.hidden_note(git.hidden), sys.stderr, primary=False)
         info = GateInfo(source=GATE_REV, files=0, rev=ref, base=sha)
     else:
+        git = None
         spec = args.new_from_patch
         text = changes_mod.read_patch(spec)
         # Relative to the repository root, else to the working directory,
@@ -824,6 +828,9 @@ def _change(
             f"{info.patch} holds no diff ({changes_mod.GIT_FORMAT_ONLY} An empty file "
             "is a change with nothing in it.)"
         )
+    if git is not None:
+        # The files git diff did not look at changed in ways it does not show.
+        found = git.changes(found)
     marking = gate_mod.mark(
         check_config,
         items,

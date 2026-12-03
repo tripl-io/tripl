@@ -932,8 +932,13 @@ minus `exclude:`), nothing is scanned twice and nothing is new.
 the change left alone, for example an event the branch archives. Those calls
 are validated against main too, in one more batch: a finding main does not
 have, or has at a lower severity, was caused by the branch, and it is new
-(`cause: "plan_branch"` in JSON). A `policy_violation` of a rule main's
-policy did not report on the call counts as one main does not have. When
+(`cause: "plan_branch"` in JSON). Main has the same finding when it rejects
+the same field the same way: the same code, and the same rule or, with none,
+the same message once the plan's values in it are left out. So a value the
+branch rejects by a pattern where main rejects it by its list of allowed
+values is the branch's, while one both reject by the list, the branch's
+longer by a value, is not. A `policy_violation` of a rule main's policy did
+not report on the call counts as one main does not have. When
 the instance [merges the branch with current main](#plan-branch-merged) (JSON
 `plan_branch.merged_with_main.used: true`), what main changed after the branch
 opened is in both verdicts and is never counted as the branch's. When it does
@@ -1005,15 +1010,23 @@ as untouched, and a `Gate:` line (and the JSON `gate`) says so.
   are refused with `--list` and `--payloads` (a captured event has no source
   to compare; a [baseline](#baseline) gates those).
 
-**Known limits.** The gate reads the change from git's diff, so what git
-leaves out of the diff it does not see:
+- With `--new-from-rev`, a file git is told not to look at
+  (`git update-index --assume-unchanged` or `--skip-worktree`) is not in git's
+  diff, so the gate compares it with what git has itself: one that differs
+  counts as changed throughout, every call in it, and so does one marked
+  assume-unchanged that is gone from disk. They are listed as files the diff
+  cannot rebuild (JSON `unreconstructable`), and stderr says why
+  (`Gate: git is told not to look at …`), with the command that clears the
+  mark so the file is compared call by call. A skip-worktree file that is not
+  on disk (a sparse checkout) is not part of the change.
+- With `--new-from-rev` on a filesystem that tells case apart, the gate runs
+  git with `core.ignorecase=false`, whatever the repository says, so a new file
+  whose name differs from a tracked one's only in case is untracked, and new.
 
-- A file git is told not to look at (`git update-index --assume-unchanged`
-  or `--skip-worktree`) is not in the diff: an edit to it reads as unchanged
-  under `--new-from-rev`.
-- A clean filter in `.gitattributes` (`filter=…`, other than git-lfs) diffs
-  what the filter makes of the file, not the file: an edit the filter hides
-  reads as unchanged.
+**Known limits.** The gate reads the change from git's diff, so what git
+leaves out of the diff it does not see: a clean filter in `.gitattributes`
+(`filter=…`, other than git-lfs) diffs what the filter makes of the file, not
+the file, so an edit the filter hides reads as unchanged.
 
 **When git cannot answer** the run stops with exit 2 before any request: git
 is not installed (use the `ghcr.io/tripl-io/tripl-cli` image, which ships it,
