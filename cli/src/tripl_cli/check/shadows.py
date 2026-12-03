@@ -1,0 +1,454 @@
+"""Where a parameter or a local hides a constant of its name.
+
+A bare ``screen`` the run's symbol index knows as a file-scope constant is
+that constant only where nothing nearer binds the name: inside ``fun
+show(screen: String)``, ``{ screen -> … }`` or after ``const screen =
+getIt()`` it is the parameter or the local, and its value is whatever the
+caller passed. ``bindings`` lists, per name, every place in one file that
+binds it so, and from which token on the binding is in reach;
+``FilePlaces.hides`` asks whether one of them reaches a use.
+
+What binds a name here:
+
+* a local declared with ``val``/``var``/``let``/``const`` (each name of a
+  destructuring, and each name in a Swift ``case let .some(name)`` pattern),
+  a Java typed local (``String name = …``), unless it is declared at the
+  file's top level or straight in a type's body: that is the constant itself,
+  or a type's member, which ``values.Evaluator`` reads on its own;
+* a parameter of a ``fun``, ``func`` or ``function`` (a named one or not), of
+  a Java method, of a TypeScript arrow (``(a, b) =>``, ``a =>``), a Kotlin
+  lambda (``{ a, b -> }``), a Java lambda (``(a) ->``, ``a ->``), a Swift
+  closure (``{ a, b in }``);
+* a loop's variable (Kotlin ``for (a in …)``, Swift ``for a in``; the
+  TypeScript ``for (const a of …)`` is a ``const``), a ``catch`` clause's
+  name.
+
+A binding is in reach from where it is made (a parameter's or a loop
+variable's from its group's closing bracket) to the end of the block or group
+that holds it. It errs toward hiding: a lambda's parameter is in reach past a
+lambda body written with no braces, up to where the group around it closes.
+That only ever leaves a value dynamic that a constant could have read.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from tripl_cli.check.calls import closers
+from tripl_cli.check.lexer import IDENT, PUNCT, Token
+
+_LOCAL_KEYWORDS = frozenset({"val", "var", "let", "const"})
+_FUNCTION_KEYWORDS = {"kotlin": "fun", "swift": "func", "ts": "function"}
+_OPENERS = ("(", "[", "{")
+_CLOSERS = (")", "]", "}")
+# Words a Java statement starts with that are no type: `return name;` declares nothing.
+_JAVA_NOT_TYPES = frozenset(
+    {
+        "return",
+        "new",
+        "throw",
+        "case",
+        "else",
+        "yield",
+        "assert",
+        "instanceof",
+        "default",
+        "break",
+        "continue",
+        "do",
+        "this",
+        "super",
+        "package",
+        "import",
+    }
+)
+_JAVA_AFTER_NAME = ("=", ";", ":", ",", ")")
+# What a lambda's or a closure's parameters may hold, walking back from its arrow.
+_LAMBDA_PUNCT = (",", "(", ")", ":", ".", "?", "<", ">", "[", "]", "->")
+_MAX_LAMBDA = 32
+# The words that start a TypeScript type's body, which declares members, not locals.
+_TS_TYPES = frozenset({"class", "interface", "namespace", "module", "enum"})
+_TS_HEADER = 48
+# What no expression holds outside brackets: where one starts, an arrow's body ended.
+_DECLARATIONS = frozenset(
+    {"function", "const", "let", "var", "class", "export", "import", "return", "if", "for"}
+)
+
+
+Binding = tuple[int, int, bool]
+
+
+def bindings(
+    tokens: Sequence[Token], language: str, type_braces: frozenset[int]
+) -> dict[str, list[Binding]]:
+    """Per name: ``(position, start, expression)`` of each binding, by position.
+
+    ``position`` is the binding name's token index; the binding is in reach
+    from token ``start`` on, to the end of an expression only when
+    ``expression`` (an arrow's parameter, see ``reaches``). ``type_braces`` are the token
+    indexes of the ``{`` of each type body (``symbols.type_bodies``); for
+    TypeScript the class, interface, namespace and enum bodies are found here.
+    """
+    if language not in ("kotlin", "swift", "ts", "java"):
+        return {}
+    tokens = list(tokens)
+    closes = closers(tokens)
+    parents = _parents(tokens, closes)
+    if language == "ts":
+        type_braces = type_braces | _ts_type_braces(tokens)
+    found: dict[str, list[Binding]] = {}
+
+    def start_of(position: int) -> int:
+        # Out of the `[` groups around it (a destructuring), then out of one `(`
+        # (a loop's, a condition's or a constructor's header): in reach from
+        # where they close.
+        start = position
+        while parents[start] >= 0 and tokens[parents[start]].is_punct("["):
+            start = closes[parents[start]]
+            if start >= len(tokens):
+                return len(tokens)
+        if parents[start] >= 0 and tokens[parents[start]].is_punct("("):
+            start = closes[parents[start]]
+        return min(start, len(tokens))
+
+    def bind(
+        position: int,
+        *,
+        declared: bool = False,
+        start: int | None = None,
+        expression: bool = False,
+    ) -> None:
+        if declared:
+            parent = parents[position]
+            if parent < 0 or parent in type_braces:
+                return  # a file-scope declaration, or a type's member
+        found.setdefault(tokens[position].text, []).append(
+            (position, start_of(position) if start is None else start, expression)
+        )
+
+    def bind_all(first: int, last: int, *, declared: bool = False) -> None:
+        for inner in range(first, min(last, len(tokens))):
+            if tokens[inner].kind == IDENT:
+                bind(inner, declared=declared, start=start_of(min(last, len(tokens) - 1)))
+
+    def bind_parameters(
+        first: int,
+        last: int,
+        *,
+        climb: bool = False,
+        start: int | None = None,
+        expression: bool = False,
+    ) -> None:
+        """The names in the parameters between ``first`` and ``last`` (exclusive).
+
+        In reach from ``start``, else from ``last`` (the list's ``)``, the
+        arrow), or from where the group around ``last`` closes (``climb``: a
+        loop's header).
+        """
+        if last >= len(tokens):
+            return
+        if start is None:
+            start = start_of(last) if climb else last
+        for position in _parameter_names(tokens, closes, first, last):
+            bind(position, start=start, expression=expression)
+
+    function_keyword = _FUNCTION_KEYWORDS.get(language)
+    for index, token in enumerate(tokens):
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        if token.kind == IDENT:
+            text = token.text
+            if text in _LOCAL_KEYWORDS and following is not None and language != "java":
+                if following.kind == IDENT:
+                    bind(index + 1, declared=True)
+                elif following.is_punct("(", "[", "{"):
+                    close = closes[index + 1]
+                    if parents[index] < 0 or parents[index] in type_braces:
+                        continue
+                    bind_all(index + 2, close)
+                if language == "swift":
+                    _swift_pattern(tokens, closes, index, bind_all)
+            elif text == function_keyword:
+                opening = _parameter_list(tokens, index + 1)
+                if opening is not None:
+                    bind_parameters(opening + 1, closes[opening])
+            elif (
+                text == "catch"
+                and following is not None
+                and following.is_punct("(")
+                and index + 2 < len(tokens)
+                and tokens[index + 2].kind == IDENT
+            ):
+                bind(index + 2)
+            elif text == "in" and language in ("kotlin", "swift"):
+                _loop_or_closure(tokens, closes, index, language, bind_parameters)
+            if (
+                language == "java"
+                and index > 0
+                and following is not None
+                and following.is_punct(*_JAVA_AFTER_NAME)
+                and (
+                    (
+                        tokens[index - 1].kind == IDENT
+                        and tokens[index - 1].text not in _JAVA_NOT_TYPES
+                    )
+                    or tokens[index - 1].is_punct(">", "]")
+                )
+            ):
+                bind(index, declared=True)
+        elif token.kind == PUNCT:
+            if token.text == "=>" and language == "ts":
+                _arrow(tokens, closes, index, bind, bind_parameters)
+            elif token.text == "->" and language in ("kotlin", "java"):
+                _lambda(tokens, closes, parents, index, language, bind, bind_parameters)
+    for positions in found.values():
+        positions.sort()
+    return found
+
+
+def reaches(
+    tokens: Sequence[Token],
+    closes: Sequence[int],
+    start: int,
+    index: int,
+    *,
+    expression: bool = False,
+) -> bool:
+    """Whether the binding in reach from ``start`` is at token ``index``.
+
+    Up to where the block or group open at ``start`` closes; when a block
+    follows ``start`` (a function's, a loop's or an arrow's body), up to
+    where that block closes. An ``expression`` (an arrow's body written with
+    no braces) also ends at a ``;`` or ``,`` outside brackets, or where a
+    declaration starts.
+    """
+    position = start + 1
+    if position < len(tokens) and tokens[position].is_punct("{"):
+        return position < index < closes[position]
+    while position < index:
+        token = tokens[position]
+        if token.kind == PUNCT:
+            if token.text in _OPENERS:
+                close = closes[position]
+                position = position + 1 if close >= index else close + 1
+                continue
+            if token.text in _CLOSERS:
+                return False
+            if expression and token.text in (";", ","):
+                return False
+        elif expression and token.kind == IDENT and token.text in _DECLARATIONS:
+            return False
+        position += 1
+    return True
+
+
+def _parents(tokens: Sequence[Token], closes: Sequence[int]) -> list[int]:
+    """Per token index: the index of the innermost bracket open around it, else -1."""
+    parents = [-1] * len(tokens)
+    stack: list[int] = []
+    for index, token in enumerate(tokens):
+        while stack and closes[stack[-1]] <= index:
+            stack.pop()
+        parents[index] = stack[-1] if stack else -1
+        if token.kind == PUNCT and token.text in _OPENERS and closes[index] < len(tokens):
+            stack.append(index)
+    return parents
+
+
+def _ts_type_braces(tokens: Sequence[Token]) -> frozenset[int]:
+    """The ``{`` of each TypeScript class, interface, namespace or enum body."""
+    found: set[int] = set()
+    for index, token in enumerate(tokens):
+        if token.kind != IDENT or token.text not in _TS_TYPES:
+            continue
+        if index > 0 and tokens[index - 1].is_punct("."):
+            continue
+        for position in range(index + 1, min(index + _TS_HEADER, len(tokens))):
+            ahead = tokens[position]
+            if ahead.is_punct("{"):
+                found.add(position)
+                break
+            if ahead.is_punct(";", "=", "=>", "}", ")"):
+                break
+    return frozenset(found)
+
+
+def _parameter_list(tokens: Sequence[Token], position: int) -> int | None:
+    """The ``(`` of the parameters after ``fun``/``func``/``function`` at ``position - 1``."""
+    limit = min(position + _MAX_LAMBDA, len(tokens))
+    depth = 0
+    while position < limit:
+        token = tokens[position]
+        if token.is_punct("<"):
+            depth += 1
+        elif token.is_punct(">"):
+            depth -= 1
+        elif token.is_punct("(") and depth <= 0:
+            return position
+        elif token.kind == PUNCT and token.text not in (".", ",", "?", "*"):
+            return None
+        position += 1
+    return None
+
+
+def _parameter_names(
+    tokens: Sequence[Token], closes: Sequence[int], first: int, last: int
+) -> list[int]:
+    """The name in each comma-separated parameter between ``first`` and ``last``.
+
+    The last name before the parameter's ``:`` or ``=`` (Swift's argument
+    label and Java's type come before it), and every name of a destructuring
+    (a ``{ … }`` or ``[ … ]`` or ``( … )`` group) there. A default value and a
+    type are not read.
+    """
+    names: list[int] = []
+    position = first
+    last = min(last, len(tokens))
+    while position < last:
+        candidate = -1
+        done = False
+        while position < last and not tokens[position].is_punct(","):
+            token = tokens[position]
+            if token.kind == PUNCT and token.text in _OPENERS:
+                close = min(closes[position], last)
+                if not done:
+                    names.extend(i for i in range(position + 1, close) if tokens[i].kind == IDENT)
+                position = close + 1
+                continue
+            if token.is_punct(":", "="):
+                done = True
+            elif token.kind == IDENT and not done:
+                candidate = position
+            position += 1
+        if candidate >= 0:
+            names.append(candidate)
+        position += 1
+    return names
+
+
+_Bind = Callable[..., None]
+
+
+def _swift_pattern(
+    tokens: Sequence[Token], closes: Sequence[int], index: int, bind_all: _Bind
+) -> None:
+    """``case let .some(name)``: each name in the enum case's pattern."""
+    following = tokens[index + 1]
+    position = index + (2 if following.is_punct(".") else 1)
+    while position < len(tokens) and tokens[position].kind == IDENT:
+        position += 1
+        if position < len(tokens) and tokens[position].is_punct("."):
+            position += 1
+        else:
+            break
+    if index + 1 < position < len(tokens) and tokens[position].is_punct("("):
+        bind_all(position + 1, closes[position])
+
+
+def _arrow(
+    tokens: Sequence[Token],
+    closes: Sequence[int],
+    index: int,
+    bind: _Bind,
+    bind_parameters: _Bind,
+) -> None:
+    """A TypeScript arrow's parameters: ``a =>``, ``(a, b) =>``, ``(a): T =>``."""
+    before = index - 1
+    if before < 0:
+        return
+    token = tokens[before]
+    if token.kind == IDENT and (before == 0 or not tokens[before - 1].is_punct(":", ".")):
+        bind(before, start=index, expression=True)
+        return
+    # Back to the parameter list's `)`, past a return type.
+    for position in range(before, max(-1, before - _MAX_LAMBDA), -1):
+        ahead = tokens[position]
+        if ahead.is_punct(")") and (position == before or tokens[position + 1].is_punct(":")):
+            opening = _opening(closes, position)
+            if opening is not None:
+                bind_parameters(opening + 1, position, start=index, expression=True)
+            return
+        if ahead.is_punct(";", "{", "}", "=", "=>"):
+            return
+
+
+def _lambda(
+    tokens: Sequence[Token],
+    closes: Sequence[int],
+    parents: Sequence[int],
+    index: int,
+    language: str,
+    bind: _Bind,
+    bind_parameters: _Bind,
+) -> None:
+    """A Kotlin lambda's ``{ a, b ->`` or a Java lambda's ``(a, b) ->`` / ``a ->``."""
+    if language == "java":
+        before = index - 1
+        if before < 0:
+            return
+        token = tokens[before]
+        if token.is_punct(")"):
+            opening = _opening(closes, before)
+            if opening is not None:
+                bind_parameters(opening + 1, before, start=index, expression=True)
+        elif token.kind == IDENT:
+            back = before - 1
+            while back >= 1 and tokens[back].is_punct(",") and tokens[back - 1].kind == IDENT:
+                back -= 2
+            if back < 0 or not tokens[back].is_ident("case", "default"):
+                bind(before, start=index, expression=True)
+        return
+    brace = parents[index]
+    if brace < 0 or not tokens[brace].is_punct("{") or index - brace > _MAX_LAMBDA:
+        return
+    for position in range(brace + 1, index):
+        token = tokens[position]
+        if token.kind != IDENT and not token.is_punct(*_LAMBDA_PUNCT):
+            return
+    if _when_body(tokens, closes, brace):
+        return
+    bind_parameters(brace + 1, index)
+
+
+def _when_body(tokens: Sequence[Token], closes: Sequence[int], brace: int) -> bool:
+    """Whether the ``{`` at ``brace`` opens a Kotlin ``when``'s entries."""
+    before = brace - 1
+    if before < 0:
+        return False
+    if tokens[before].is_ident("when"):
+        return True
+    if tokens[before].is_punct(")"):
+        opening = _opening(closes, before)
+        return opening is not None and opening > 0 and tokens[opening - 1].is_ident("when")
+    return False
+
+
+def _loop_or_closure(
+    tokens: Sequence[Token],
+    closes: Sequence[int],
+    index: int,
+    language: str,
+    bind_parameters: _Bind,
+) -> None:
+    """Kotlin's ``for (a in …)``, Swift's ``for a in …`` and closure ``{ a, b in``."""
+    position = index - 1
+    while position >= 0 and index - position <= _MAX_LAMBDA:
+        token = tokens[position]
+        if language == "kotlin" and token.is_punct("("):
+            if position > 0 and tokens[position - 1].is_ident("for"):
+                bind_parameters(position + 1, index, climb=True)
+                return
+        elif language == "swift" and (token.is_ident("for") or token.is_punct("{")):
+            if position + 1 < index:
+                bind_parameters(position + 1, index)
+            return
+        if token.kind != IDENT and not token.is_punct(*_LAMBDA_PUNCT):
+            return
+        position -= 1
+
+
+def _opening(closes: Sequence[int], close: int) -> int | None:
+    """The index of the bracket that ``close`` closes."""
+    for position in range(close - 1, -1, -1):
+        if closes[position] == close:
+            return position
+    return None

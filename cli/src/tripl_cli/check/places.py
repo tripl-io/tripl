@@ -33,7 +33,8 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 
-from tripl_cli.check.calls import matching
+from tripl_cli.check import shadows
+from tripl_cli.check.calls import closers, matching
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
 from tripl_cli.check.scopes import ScopeIndex, expression_end
 from tripl_cli.check.symbols import type_bodies
@@ -98,6 +99,10 @@ class FilePlaces:
         # where anything at all binds the name. Built on first use.
         self._constant_locals: dict[str, list[int]] | None = None
         self._bindings: dict[str, list[int]] | None = None
+        # Per name: what binds it as a parameter or a local, see `shadows`.
+        self._shadows: dict[str, list[shadows.Binding]] | None = None
+        self._braces: frozenset[int] = frozenset()
+        self._closes: list[int] | None = None
 
     @property
     def scopes(self) -> ScopeIndex:
@@ -114,14 +119,8 @@ class FilePlaces:
 
     def types_around(self, offset: int) -> list[tuple[str, ...]]:
         """The members' path of each type body holding ``offset``, innermost first."""
-        if self._starts is None:
-            found = type_bodies(self.tokens, self.language)
-            last = len(self.tokens) - 1
-            self._starts = [self.tokens[brace].offset for brace, _, _ in found]
-            self._bodies = [
-                (self.tokens[min(close, last)].offset if last >= 0 else 0, path)
-                for _, close, path in found
-            ]
+        self._find_bodies()
+        assert self._starts is not None
         around: list[tuple[str, ...]] = []
         # Bodies open in order and nest, so those holding `offset` are among the
         # ones that opened before it, the innermost last. An unnamed companion
@@ -131,6 +130,42 @@ class FilePlaces:
             if offset < close and (not around or path != around[-1]):
                 around.append(path)
         return around
+
+    def _find_bodies(self) -> None:
+        if self._starts is None:
+            found = type_bodies(self.tokens, self.language)
+            last = len(self.tokens) - 1
+            self._starts = [self.tokens[brace].offset for brace, _, _ in found]
+            self._braces = frozenset(brace for brace, _, _ in found)
+            self._bodies = [
+                (self.tokens[min(close, last)].offset if last >= 0 else 0, path)
+                for _, close, path in found
+            ]
+
+    def hides(self, offset: int, name: str) -> bool:
+        """Whether a parameter or a local named ``name`` is what the name at ``offset`` reads.
+
+        Then a file-scope constant of that name, in this file or another, is
+        not: see ``shadows``. A parameter of a named function around it
+        (``scopes``), or a binding ``shadows.bindings`` finds in reach.
+        """
+        if self._shadows is None:
+            self._find_bodies()
+            self._shadows = shadows.bindings(self.tokens, self.language, self._braces)
+            self._closes = closers(self.tokens)
+        index = self.index_at(offset)
+        closes = self._closes or []
+        for position, start, expression in self._shadows.get(name, ()):
+            if position >= index:
+                break
+            if start < index and shadows.reaches(
+                self.tokens, closes, start, index, expression=expression
+            ):
+                return True
+        return any(
+            scope.holds(index) and scope.parameter(name) is not None
+            for scope in self.scopes.functions
+        )
 
     def shadowed(self, offset: int, name: str) -> bool:
         """Whether ``name`` at ``offset`` may be a parameter or a local, not a type's member.

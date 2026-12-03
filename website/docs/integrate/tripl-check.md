@@ -499,6 +499,17 @@ written like a constant is looked up that way (`PLAY_START`, `PlayStart`,
 local declared before it in that function, has the same name. In Swift, write `Self.playStart` for a member
 of the type around the call; a bare `playStart` is not read.
 
+A parameter or a local hides a constant of its name, in any language and
+whatever the case of the name: in `func show(name: String) { log(name) }` the
+call sends what the caller passed, not the file-scope `name` of any file, so
+the value is dynamic. So do a lambda's or a closure's parameter (`(name) =>`,
+`{ name -> }`, `{ name in }`), a loop variable (`for name in …`, `for (const
+name of …)`), a `catch` clause's name, a destructured name, and a local the
+scan does not read (`val name = compute()`, a TypeScript `let`, Swift's `if
+let` and `guard let`), up to the end of the block that declares it. A local set
+once to a constant is read as that constant, as described under
+[Conditionals and locals](#conditionals).
+
 Only declarations that cannot be reassigned are read: a stored `var` (Swift or
 Kotlin), a TypeScript `let`, `var` or `static` that is not `readonly`, a Java
 `String` field that is not `final`, and an Objective-C pointer without `const`

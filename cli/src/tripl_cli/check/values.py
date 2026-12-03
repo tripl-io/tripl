@@ -382,11 +382,13 @@ class Evaluator:
                 resolved = self.symbols.member(owner, hint=field)
             else:
                 resolved = self.symbols.lookup([token.text], hint=field, language=self.language)
-            if resolved is not None:
+            # A parameter or a local of that name hides any constant of it.
+            hidden = resolved is not None and self._hidden(token)
+            if resolved is not None and not hidden:
                 return text(resolved[0], constants=resolved[1])
             if not self.explain:
                 return dynamic(token.text)
-            reason = _path_reason(token.text, shorthand=False)
+            reason = REASON_VARIABLE if hidden else _path_reason(token.text, shorthand=False)
             if reason == REASON_UNKNOWN_CONSTANT and self._ambiguous_name(token, field):
                 reason = REASON_AMBIGUOUS_CONSTANT
             return dynamic(
@@ -467,6 +469,14 @@ class Evaluator:
         except RecursionError:
             return None
         return value if _constant_options(value) is not None else None
+
+    def _hidden(self, token: Token) -> bool:
+        """Whether a parameter or a local, not a constant, is what the bare ``token`` names.
+
+        ``places.FilePlaces.hides``; never inside an interpolation read on
+        its own, whose tokens are not the file's.
+        """
+        return self.places is not None and self.places.hides(self._offset(token), token.text)
 
     def _member_path(self, token: Token) -> tuple[str, ...] | None:
         """The path of the Kotlin or Java constant ``token`` names without its type, if any.

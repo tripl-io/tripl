@@ -1,0 +1,104 @@
+"""A parameter or a local hides a file-scope constant of its name, in its file or another.
+
+Each fixture is SYNTHETIC: a wrapper whose parameter, or a local set to
+something the scan cannot read, shares its name with a file-scope constant
+somewhere in the repository. The call sends what the caller passed, so its
+value is dynamic, never that constant.
+"""
+
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+
+from tripl_cli.check import yamlish
+from tripl_cli.check.config import CheckConfig, parse
+from tripl_cli.check.scan import scan
+
+CONFIG = """
+project: demo
+event_types:
+  event:
+    calls: [{function: "analytics.track", positional: [name]}]
+"""
+
+
+def _repo(root: Path, files: dict[str, str]) -> CheckConfig:
+    for relative, body in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(body).lstrip("\n"), encoding="utf-8")
+    return parse(yamlish.loads(textwrap.dedent(CONFIG)), path=None, base=root)
+
+
+def _names(config: CheckConfig) -> dict[tuple[str, int], str | None]:
+    return {(item.origin.path, item.origin.line): item.name for item in scan(config).items}
+
+
+def test_a_parameter_hides_a_constant_another_file_declares(tmp_path: Path) -> None:
+    config = _repo(
+        tmp_path,
+        {
+            "src/Constants.swift": 'let name = "onboarding_done"\n',
+            "src/Paywall.swift": """
+                func show(name: String) { analytics.track(name) }
+                func shown() { analytics.track(name) }
+            """,
+            "web/consts.ts": 'export const eventName = "app_ready"\n',
+            "web/track.ts": """
+                function trackEvent(eventName: string) { analytics.track(eventName) }
+                analytics.track(eventName)
+            """,
+        },
+    )
+    names = _names(config)
+    assert names[("src/Paywall.swift", 1)] is None
+    assert names[("web/track.ts", 1)] is None
+    # Where nothing binds the name, it is still the constant.
+    assert names[("src/Paywall.swift", 2)] == "onboarding_done"
+    assert names[("web/track.ts", 2)] == "app_ready"
+
+
+def test_every_kind_of_binding_hides_a_constant_of_its_name(tmp_path: Path) -> None:
+    config = _repo(
+        tmp_path,
+        {
+            "web/a.ts": """
+                const screen = "global_screen"
+                function f(screen: string) { analytics.track(screen) }
+                const g = (screen) => analytics.track(screen)
+                function h() { const screen = getIt(); analytics.track(screen) }
+                function l(xs: string[]) { for (const screen of xs) { analytics.track(screen) } }
+                function c() { try { go() } catch (screen) { analytics.track(screen) } }
+                function d({ screen }: P) { analytics.track(screen) }
+                items.forEach(function (screen) { analytics.track(screen) })
+                function r(flag: boolean) { let screen = "a"; if (flag) { screen = "b" }
+                  analytics.track(screen) }
+                function ok() { analytics.track(screen) }
+            """,
+            "ios/A.swift": """
+                let screen = "global_screen"
+                func show(screen: String) { analytics.track(screen) }
+                let c = { screen in analytics.track(screen) }
+                func a(xs: [String]) { for screen in xs { analytics.track(screen) } }
+                func b(x: String?) { if let screen = x { analytics.track(screen) } }
+                func g(x: String?) { guard let screen = x else { return }; analytics.track(screen) }
+                func ok() { analytics.track(screen) }
+            """,
+            "app/A.kt": """
+                private const val screen = "global_screen"
+                fun show(screen: String) { analytics.track(screen) }
+                val l = { screen: String -> analytics.track(screen) }
+                fun a(xs: List<String>) { for (screen in xs) { analytics.track(screen) } }
+                fun b() { when (val screen = get()) { else -> analytics.track(screen) } }
+                fun v() { val screen = computeScreen(); analytics.track(screen) }
+                fun w(x: String) { when (x) { screen -> analytics.track(screen) } }
+                fun ok() { analytics.track(screen) }
+            """,
+        },
+    )
+    names = _names(config)
+    constants = {at for at, name in names.items() if name is not None}
+    assert constants == {("web/a.ts", 11), ("ios/A.swift", 7), ("app/A.kt", 7), ("app/A.kt", 8)}
+    assert {names[at] for at in constants} == {"global_screen"}
+    assert len(names) == 9 + 6 + 7
