@@ -204,6 +204,7 @@ Each item under `calls` describes one way this event type is tracked:
 | `name_arg` | Shorthand for the target `name`: an argument position (`0` is the first argument) or a label. |
 | `properties_arg` | Shorthand for the target `properties`, the same way. |
 | `languages` | Optional. Limit the call to these languages, for example `[swift, objc]`. |
+| `labels` | Optional. Argument labels the call must carry, for example `[eventName]`: a Swift label, a Kotlin named argument or an Objective-C selector part, written as in the code without the `:` or `=`. Use it when one callee has overloads that send different events. See [Overloads of one callee](#overloads). |
 
 A **target** is one of:
 
@@ -229,6 +230,57 @@ same name, except the usual labels for the name (`name`, `event`, `eventName`,
 `event_properties`, `attributes`, `extras`). An Objective-C selector part maps
 to the word after `With`, so `trackWithCategory:` gives `category`. With
 `args`, only the listed labels are read.
+
+### Overloads of one callee {#overloads}
+
+A call spec matches the callee, not the arguments: `logger.log(category:
+"settings", action: "open")` and `logger.log(eventName: "settings_opened")`
+both read as `logger.log`. Without `labels`, the first spec that matches takes
+both calls, and the overload it was not written for reads nothing. Name the
+labels an overload carries and each call goes to its own spec, even in
+another event type:
+
+```yaml
+event_types:
+  se:
+    calls:
+      # Swift: logger.log(category: "settings", action: "open")
+      - function: "logger.log"
+        args: {category: category, action: action}
+  legacy:
+    calls:
+      # Swift: logger.log(eventName: "settings_opened", parameters: ["source": "menu"])
+      - function: "logger.log"
+        labels: [eventName]
+        args: {eventName: name, parameters: properties}
+```
+
+- A spec with `labels` matches only a call that carries **every** label it
+  lists; other labels may be there too. A label is written as in the code:
+  `eventName` for Swift `eventName:` and Kotlin `eventName =`.
+- Of the specs that match a call, the one that lists the **most** labels wins,
+  whatever its place in the file. Among specs with as many labels, the first
+  one wins, as it always has. So a spec without `labels`, like `se` above,
+  keeps the calls that no labelled spec takes.
+- An unlabelled argument (Swift `_`) has no label to list, and `_` itself is
+  a config error: give the labelled overload its `labels` and leave the other
+  one without.
+- For an `objc_selector` the selector already names every part, so
+  `logEventName:parameters:` and `logCategory:action:` never match the same
+  message. `labels` there must be parts of the selector (`[logEventName]`);
+  any other label is a config error, since the spec would match nothing.
+- `labels` only picks the spec; `args`, `positional` and the default label
+  mapping still say where each argument goes.
+- Only the arguments inside the parentheses count. The label of a Swift
+  trailing closure written after them (`} onError: { … }`) is not one a spec
+  can list.
+- A label may use letters of any script (`acción`), as the code does; a
+  Swift or Kotlin backquoted name is written without its backquotes.
+
+A single label can be written without the brackets (`labels: eventName`). A
+`labels` that is empty, is neither a label nor a list of labels, names `_` or
+something else that is not an identifier, lists a label twice, or names a part
+an `objc_selector` does not have is a config error (exit 2).
 
 ### Structured events and flat names {#identity}
 
@@ -1756,7 +1808,7 @@ Human text and progress messages go to stderr when stdout carries `json`,
 |------|---------|
 | **0** | No errors, or only errors a `tripl-check-ignore` marker [suppresses](#suppress), or, under a [gate](#new-findings), that are not new in the change, or, with a [baseline](#baseline), that the baseline holds. Warnings are allowed unless you pass `--strict`, and malformed or unused markers unless you pass [`--strict-suppressions`](#strict-suppressions). `--write-baseline` exits 0 once it wrote the file, unless an item got no verdict. |
 | **1** | At least one error, or at least one warning with `--strict`, that no `tripl-check-ignore` marker suppresses and that, under a gate, is new in the change and, with a baseline, is not in it. A malformed or unused marker fails the run on its own only with [`--strict-suppressions`](#strict-suppressions). Also: the instance refused a request (an invalid or expired key, a project the key cannot see, a redirect). Then no document or report is written. Also: the output could not be written to stdout for a reason other than a reader that closed the pipe (a full disk, `> /dev/full`). That is one line on stderr, `tripl: cannot write to stdout: ...`, and no report is left behind. |
-| **2** | A config or usage error: no config file in static mode, invalid YAML, an unknown key or preset, a call without exactly one of `function` / `pattern` / `objc_selector`, a configuration that matches no call, a `--payloads` file that is not valid JSON, holds no events or holds an event with neither `event_type` nor `name`, no project, `--json` together with another `--format`, a `--report` that is not `FORMAT=PATH`, names one file twice or names a directory, a link or a special file, a `--branch` that matches nothing, `--branch` together with `--branch-if-exists`, or `branch` together with `branch_if_exists` in the config. Under a [gate](#new-findings): a gate flag with `--list` or `--payloads`, a `REF` that starts with `-`, no git, not a git checkout, a commit that is not in the clone, a repository git refuses as owned by another user, a git call over 60 seconds, or a patch that cannot be read, holds no diff or is not in git's format; all before any request. With a [baseline](#baseline): a `--baseline` file that is missing, not valid JSON or not a baseline, holds an entry tripl did not write, or is of another version, `fingerprint_key`, project or mode; a baseline file, read or written, that is also a `--report` path; `--baseline` with `--write-baseline`, `--write-baseline` with a gate flag or `--prune-baseline`, `--prune-baseline` without `--baseline`, any of them with `--list`, or a file to write that is a directory, a link or a special file; all before any request. [`--strict-suppressions`](#strict-suppressions) with `--payloads` or `--list`. |
+| **2** | A config or usage error: no config file in static mode, invalid YAML, an unknown key or preset, a call without exactly one of `function` / `pattern` / `objc_selector`, a call's `labels` that is empty, neither an argument label nor a list of them, names `_`, lists one twice or names a part its `objc_selector` does not have, a configuration that matches no call, a `--payloads` file that is not valid JSON, holds no events or holds an event with neither `event_type` nor `name`, no project, `--json` together with another `--format`, a `--report` that is not `FORMAT=PATH`, names one file twice or names a directory, a link or a special file, a `--branch` that matches nothing, `--branch` together with `--branch-if-exists`, or `branch` together with `branch_if_exists` in the config. Under a [gate](#new-findings): a gate flag with `--list` or `--payloads`, a `REF` that starts with `-`, no git, not a git checkout, a commit that is not in the clone, a repository git refuses as owned by another user, a git call over 60 seconds, or a patch that cannot be read, holds no diff or is not in git's format; all before any request. With a [baseline](#baseline): a `--baseline` file that is missing, not valid JSON or not a baseline, holds an entry tripl did not write, or is of another version, `fingerprint_key`, project or mode; a baseline file, read or written, that is also a `--report` path; `--baseline` with `--write-baseline`, `--write-baseline` with a gate flag or `--prune-baseline`, `--prune-baseline` without `--baseline`, any of them with `--list`, or a file to write that is a directory, a link or a special file; all before any request. [`--strict-suppressions`](#strict-suppressions) with `--payloads` or `--list`. |
 | **4** | The instance was unavailable: it could not be reached, the request timed out, or it answered `429` or a `5xx`. Nothing was checked, and no document or report is written. Let it pass in CI when an outage of tripl should not block merges. |
 
 A configuration that matches no call checks nothing, and a CI check must not

@@ -479,11 +479,17 @@ def _unmatch_declarations(
 def _first_match(
     event_types: Iterable[EventTypeSpec], call: Call, language: str
 ) -> tuple[EventTypeSpec, CallSpec] | None:
+    """The spec ``call`` goes to: of those that match, the one requiring the most
+    argument ``labels`` (so ``log(eventName:)`` reaches its own spec even when a
+    spec for any ``log`` comes first), then the first in the config."""
+    best: tuple[EventTypeSpec, CallSpec] | None = None
     for event_type in event_types:
         for spec in event_type.calls:
+            if best is not None and len(spec.labels) <= len(best[1].labels):
+                continue
             if spec.matches(call, language):
-                return event_type, spec
-    return None
+                best = event_type, spec
+    return best
 
 
 def call_origin(source: SourceFile, call: Call, lines: LineIndex) -> Origin:

@@ -47,6 +47,12 @@ callee, or over the type of a Swift ``Type.init`` call) or ``objc_selector``
     (``trackStructEvent({category, action})``); nested keys read as ``a.b``.
 ``name_arg`` / ``properties_arg``
     shorthands: an int is a position, a string a label.
+``labels``
+    argument labels the call must carry (``[eventName]``), to send overloads of
+    one callee (``log(category:action:)``, ``log(eventName:)``) to their own
+    specs. Of the specs that match a call, the one naming the most labels wins,
+    then the first in the file; without ``labels`` a spec matches whatever the
+    call's labels, as before.
 
 A target is a plan field name, or one of the reserved targets ``name`` (the
 event's name/identity), ``name:iglu`` (the event name inside an Iglu schema
@@ -246,6 +252,7 @@ _CALL_KEYS = frozenset(
         "name_arg",
         "properties_arg",
         "languages",
+        "labels",
     }
 )
 _ENUM_KEYS = frozenset({"file", "files", "languages"})
@@ -266,6 +273,9 @@ _DEFAULT_LABELS = {
     "extras": PROPERTIES,
 }
 _SELECTOR = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*:)+")
+# A label as the lexer reads an identifier: a letter (any script) or `_`, then
+# letters, digits, `_` or `$`; a Swift/Kotlin backquoted name is its inner text.
+_LABEL = re.compile(r"[^\W\d][\w$]*")
 
 
 @dataclass(frozen=True)
@@ -282,10 +292,17 @@ class CallSpec:
     chain: Mapping[str, str | None] = field(default_factory=dict)
     object_arg: int | None = None
     languages: frozenset[str] = frozenset()
+    # Argument labels the call must carry, to tell overloads of one callee apart
+    # (`log(category:action:)` / `log(eventName:)`). Empty: any arguments.
+    labels: tuple[str, ...] = ()
 
     def matches(self, call: Call, language: str) -> bool:
         if self.languages and language not in self.languages:
             return False
+        if self.labels:
+            carried = {arg.label for arg in call.args}
+            if not all(label in carried for label in self.labels):
+                return False
         if self.objc_selector is not None:
             if call.selector != self.objc_selector:
                 return False
@@ -734,7 +751,48 @@ def parse_call(raw: Any, where: str) -> CallSpec:
         chain=chain,
         object_arg=object_arg,
         languages=_languages(body.get("languages"), where),
+        labels=_labels(body, selector, where),
     )
+
+
+def _labels(body: Mapping[str, Any], selector: str | None, where: str) -> tuple[str, ...]:
+    """``labels``: argument labels a call must carry to match the spec."""
+    if "labels" not in body:
+        return ()
+    raw = body["labels"]
+    if raw is None or raw == []:
+        raise TriplConfigError(
+            f"{where}.labels: name at least one argument label, e.g. [eventName], "
+            "or drop the key to match the call whatever its labels."
+        )
+    labels: list[str] = []
+    for number, label in enumerate(_names(raw, f"{where}.labels")):
+        if not _LABEL.fullmatch(label):
+            raise TriplConfigError(
+                f"{where}.labels[{number}]: {label!r} is not an argument label; give the "
+                "label as written before the colon (Swift, Objective-C) or the "
+                "`=` (Kotlin), e.g. eventName."
+            )
+        if label == "_":
+            raise TriplConfigError(
+                f"{where}.labels[{number}]: '_' is not an argument label; an unlabelled "
+                "argument has no label to list, so the spec would match no call. Give "
+                "the labelled overload its labels and leave the other spec without."
+            )
+        if label in labels:
+            raise TriplConfigError(f"{where}.labels: {label!r} is listed twice.")
+        labels.append(label)
+    if selector is not None:
+        parts = selector.rstrip(":").split(":")
+        missing = [label for label in labels if label not in parts]
+        if missing:
+            raise TriplConfigError(
+                f"{where}.labels: {', '.join(repr(label) for label in missing)} "
+                f"{'is' if len(missing) == 1 else 'are'} not a part of the selector "
+                f"{selector!r} (its parts are {', '.join(parts)}), so the spec would "
+                "match no call."
+            )
+    return tuple(labels)
 
 
 # --- the codegen blocks ---------------------------------------------------------
