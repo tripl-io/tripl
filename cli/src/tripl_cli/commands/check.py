@@ -1002,7 +1002,9 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         if gated is not None:
             info, changed = gated
             causes: dict[int, tuple[bool, ...]] = {}
-            if branch.id is not None:
+            # `requested` too: a strict --branch naming main resolves to main's
+            # own id, and main compared with itself is no plan branch.
+            if branch.id is not None and branch.requested is not None:
                 # A plan branch can fail a call the change left alone: ask main
                 # about those, in this same run_gate, so an outage is still exit 4.
                 picked = gate_mod.candidates(results, changed, args.strict)
