@@ -442,3 +442,56 @@ def test_seed_task_binds_the_creating_request_id(monkeypatch: pytest.MonkeyPatch
     demo_provision.seed_demo_project(str(uuid.uuid4()), "req-123")
     demo_provision.seed_demo_project(str(uuid.uuid4()))
     assert seen == ["req-123", None]
+
+
+# Another build's stamp: the recipe before and after this one, derived so a
+# recipe bump never turns one of them into the current version.
+_OTHER_BUILD_RECIPES = [
+    str(int(demo_service.DEMO_RECIPE_VERSION) - 1),
+    str(int(demo_service.DEMO_RECIPE_VERSION) + 1),
+    None,
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shell_recipe", _OTHER_BUILD_RECIPES, ids=["older", "newer", "unstamped"])
+async def test_promotion_stamps_the_recipe_the_worker_seeded(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, shell_recipe: str | None
+) -> None:
+    # In a mixed-image rolling deploy the web that creates the shell and the
+    # worker that seeds it can be of different builds. The ready demo must say
+    # which recipe built its content, i.e. the seeding worker's, not the
+    # creator's.
+    queued: list[uuid.UUID] = []
+
+    async def _hold(_session: AsyncSession, project_id: uuid.UUID, _rid: str | None) -> None:
+        queued.append(project_id)
+
+    async def _nothing(_session: AsyncSession, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(demo_service, "enqueue_demo_seed", _hold)
+    monkeypatch.setattr(demo_service, "_seed_demo_content", _nothing)
+
+    resp = await client.post("/api/v1/projects/demo")
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["generation_status"] == "seeding"
+    # The shell carries its creator's recipe while it seeds, so a pool can
+    # count it toward its own build.
+    assert resp.json()["demo_recipe_version"] == demo_service.DEMO_RECIPE_VERSION
+    (project_id,) = queued
+
+    async with TestSessionLocal() as session:
+        shell = await session.get(Project, project_id)
+        assert shell is not None
+        shell.demo_recipe_version = shell_recipe  # stamped by a web of another build
+        await session.commit()
+
+    async with TestSessionLocal() as session:
+        assert await demo_service.finish_demo_provision(session, project_id) == "ready"
+
+    async with TestSessionLocal() as session:
+        ready = await session.get(Project, project_id)
+        assert ready is not None
+        assert ready.generation_status == "ready"
+        assert ready.demo_recipe_version == demo_service.DEMO_RECIPE_VERSION
