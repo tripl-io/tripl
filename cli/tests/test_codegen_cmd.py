@@ -621,6 +621,30 @@ def test_export_into_another_branchs_export_removes_none_of_its_schemas(
     ]
 
 
+def test_export_removes_the_file_an_older_export_placed_by_the_first_slash(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``web/app/signup`` of event type ``web/app`` once went to ``web/app_signup``.
+
+    Exported again into that DIR, it moves to ``web_app/signup``: the older
+    file goes, or the event's schema would be there twice.
+    """
+    schema = {"x-tripl": {"event_type": "web/app", "identity": "signup"}}
+    bundle = {"format": "jsonschema", "revision": REVISION, "branch": "main"}
+    served = {**bundle, "schemas": {"web/app/signup": schema}}
+    (repo / "plan/web").mkdir(parents=True)
+    (repo / "plan/bundle.json").write_text(json.dumps(served), encoding="utf-8")
+    (repo / "plan/web/app_signup.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    tripl_api.handler(EXPORT_URL, lambda request: httpx.Response(200, json=served))
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    capsys.readouterr()
+    left = sorted(path.relative_to(repo / "plan").as_posix() for path in (repo / "plan").rglob("*"))
+    assert left == ["bundle.json", "web_app", "web_app/signup.schema.json"]
+
+
 def test_export_prints_to_stdout_without_out(
     repo: Path,
     tripl_api: FakeInstance,

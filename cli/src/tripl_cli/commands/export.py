@@ -117,13 +117,17 @@ def dumps(document: Any) -> str:
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def schema_files(bundle: JsonDict, out: Path) -> dict[Path, Any]:
-    """``{path: schema}`` for every schema in a ``jsonschema`` bundle."""
+def schema_files(bundle: JsonDict, out: Path, *, first_slash: bool = False) -> dict[Path, Any]:
+    """``{path: schema}`` for every schema in a ``jsonschema`` bundle.
+
+    ``first_slash``: where an export before ``_key_parts`` read the schema's
+    own event type placed it, the type ending at the key's first ``/``.
+    """
     files: dict[Path, Any] = {}
     taken: set[Path] = set()
     for key in sorted(as_dict(bundle.get("schemas"))):
         schema = as_dict(bundle.get("schemas"))[key]
-        event_type, identity = _key_parts(str(key), schema)
+        event_type, identity = _key_parts(str(key), None if first_slash else schema)
         directory = out / safe_name(event_type)
         stem = safe_name(identity or event_type)
         path = directory / f"{stem}.schema.json"
@@ -185,7 +189,8 @@ def _previous_schemas(out: Path, bundle: JsonDict) -> list[Path]:
         previous.get(key) != bundle.get(key) for key in ("branch_id", "branch")
     ):
         return []
-    return list(schema_files(previous, out))
+    # An older CLI put an event type named with a `/` elsewhere: its files count too.
+    return list({**schema_files(previous, out), **schema_files(previous, out, first_slash=True)})
 
 
 def _remove(paths: list[Path], out: Path) -> list[Path]:
