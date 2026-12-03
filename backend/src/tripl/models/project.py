@@ -92,6 +92,8 @@ class Project(UUIDMixin, TimestampMixin, Base):
     )
     # Which demo scenario recipe produced this workspace, so a reset or a
     # future migration can tell what shape to expect. NULL for real projects.
+    # A seeding shell carries its creator's recipe; the worker that seeds it
+    # restamps the recipe it actually ran when it promotes the demo to ready.
     demo_recipe_version: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
     # Provisioning state machine. Real projects are ``ready`` from creation;
     # demos flow seeding -> ready / failed. Non-``ready`` demos are hidden from
