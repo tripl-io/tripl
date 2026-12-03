@@ -250,6 +250,12 @@ def test_without_labels_the_first_spec_still_wins(tmp_path: Path) -> None:
     assert [row[1] for row in _routed(config)] == ["se", "se"]
 
 
+def test_a_single_label_may_be_given_as_a_bare_string(tmp_path: Path) -> None:
+    body = "event_types: {se: {calls: [{function: x, labels: eventName}]}}"
+    config = parse(yamlish.loads(body), path=None, base=tmp_path)
+    assert config.event_types[0].calls[0].labels == ("eventName",)
+
+
 @pytest.mark.parametrize(
     ("call", "message"),
     [
@@ -258,6 +264,8 @@ def test_without_labels_the_first_spec_still_wins(tmp_path: Path) -> None:
         ("{function: x, labels: [event-name]}", "'event-name' is not an argument label"),
         ("{function: x, labels: ['eventName:']}", "'eventName:' is not an argument label"),
         ("{function: x, labels: [a, a]}", "'a' is listed twice"),
+        ("{function: x, labels: [_]}", "'_' is not an argument label"),
+        ("{function: x, labels: [eventName, _]}", "'_' is not an argument label"),
         ("{function: x, labels: {a: b}}", "labels: expected a list"),
         (
             "{objc_selector: 'logEvent:parameters:', labels: [eventName]}",

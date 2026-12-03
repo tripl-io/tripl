@@ -771,6 +771,12 @@ def _labels(body: Mapping[str, Any], selector: str | None, where: str) -> tuple[
                 "label as written before the colon (Swift, Objective-C) or the "
                 "`=` (Kotlin), e.g. eventName."
             )
+        if label == "_":
+            raise TriplConfigError(
+                f"{where}.labels[{number}]: '_' is not an argument label; an unlabelled "
+                "argument has no label to list, so the spec would match no call. Give "
+                "the labelled overload its labels and leave the other spec without."
+            )
         if label in labels:
             raise TriplConfigError(f"{where}.labels: {label!r} is listed twice.")
         labels.append(label)
