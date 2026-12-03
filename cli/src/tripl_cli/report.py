@@ -860,6 +860,10 @@ def check_list_document(
                 # An object argument the scan could not read, which is why
                 # none of its keys reached a target; null otherwise.
                 "object_argument": _read_document(call.read.unread_object),
+                # Target -> `set` or `compose`: a value the call spec gives
+                # itself, or builds from several arguments; `{}` when every
+                # value came from one argument.
+                "from_spec": dict(call.read.from_spec),
             },
             "dynamic": dict(call.dynamic),
             "items": [

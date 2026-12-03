@@ -53,6 +53,16 @@ callee, or over the type of a Swift ``Type.init`` call) or ``objc_selector``
     specs. Of the specs that match a call, the one naming the most labels wins,
     then the first in the file; without ``labels`` a spec matches whatever the
     call's labels, as before.
+``set``
+    target -> a constant value every matched call sends for it, for a helper
+    that fixes a field in its own body (``logAuthEvent(action:)`` always sends
+    category ``auth``): ``{category: auth}``. Read as a literal argument would
+    be; a target an argument is also mapped to is a config error.
+``compose``
+    target -> a template building its value from several arguments, named in
+    braces as ``args`` and ``positional`` name them: ``{page: "{screen}/{id}"}``
+    (``compose.py``). Dynamic when any part is; a target an argument is also
+    mapped to, or that ``set`` gives, is a config error.
 
 A target is a plan field name, or one of the reserved targets ``name`` (the
 event's name/identity), ``name:iglu`` (the event name inside an Iglu schema
@@ -152,6 +162,7 @@ from typing import Any
 
 from tripl_cli.check import yamlish
 from tripl_cli.check.calls import Arg, Call
+from tripl_cli.check.compose import Template, parse_template
 from tripl_cli.check.lexer import LANGUAGE_ALIASES
 from tripl_cli.errors import TriplConfigError
 from tripl_cli.plan_branch_pattern import CONFIG_KEY, compile_pattern
@@ -253,8 +264,13 @@ _CALL_KEYS = frozenset(
         "properties_arg",
         "languages",
         "labels",
+        "set",
+        "compose",
     }
 )
+# Targets a call spec's `set` or `compose` can give: a value is one string, so
+# never the properties dictionary, and never the codegen-only numeric value.
+_GIVEN_REFUSED = frozenset({NAME_IGLU, PROPERTIES, VALUE_NUMBER})
 _ENUM_KEYS = frozenset({"file", "files", "languages"})
 _DEFAULT_LABELS = {
     "name": NAME,
@@ -295,6 +311,18 @@ class CallSpec:
     # Argument labels the call must carry, to tell overloads of one callee apart
     # (`log(category:action:)` / `log(eventName:)`). Empty: any arguments.
     labels: tuple[str, ...] = ()
+    # Target -> the value every matched call sends for it: what the called
+    # helper fixes in its own body (`logAuthEvent(action:)` always sends
+    # category "auth"), read as if the call passed it as a literal.
+    fixed: Mapping[str, str] = field(default_factory=dict)
+    # Target -> the template it is built from out of several arguments
+    # (`compose: {page: "{screen}/{id}"}`; `compose.py`).
+    composed: Mapping[str, Template] = field(default_factory=dict)
+
+    def mapped_targets(self) -> frozenset[str]:
+        """Every target an argument, a position or a chain method maps to, ``null`` left out."""
+        targets = [*(self.args or {}).values(), *self.positional, *self.chain.values()]
+        return frozenset(target for target in targets if target is not None)
 
     def matches(self, call: Call, language: str) -> bool:
         if self.languages and language not in self.languages:
@@ -593,9 +621,10 @@ def parse(document: Any, *, path: Path | None, base: Path) -> CheckConfig:
                 spec_body.get("field_map") or {}, f"{type_where}.field_map"
             ).items()
         }
-        event_types.append(
-            EventTypeSpec(str(type_name), tuple(calls), field_map, tuple(presets), codegen)
-        )
+        event_type = EventTypeSpec(str(type_name), tuple(calls), field_map, tuple(presets), codegen)
+        for call in calls:
+            check_given(call, event_type)
+        event_types.append(event_type)
     enums: list[EnumSource] = []
     for number, item in enumerate(_list(top.get("enums"), f"{where}: enums")):
         enum_where = f"{where}: enums[{number}]"
@@ -752,7 +781,105 @@ def parse_call(raw: Any, where: str) -> CallSpec:
         object_arg=object_arg,
         languages=_languages(body.get("languages"), where),
         labels=_labels(body, selector, where),
+        fixed=_fixed(body.get("set"), f"{where}.set"),
+        composed=_composed(body.get("compose"), f"{where}.compose", selector, object_arg),
     )
+
+
+def _fixed(raw: Any, where: str) -> dict[str, str]:
+    """``set``: target -> the one string every matched call sends for it."""
+    if raw is None:
+        return {}
+    fixed: dict[str, str] = {}
+    for key, value in _mapping(raw, where).items():
+        target = _given_target(key, where, "set")
+        if not isinstance(value, str):
+            hint = 'quote it, e.g. "1"' if isinstance(value, bool | int | float) else "one string"
+            raise TriplConfigError(
+                f"{where}.{key}: expected a string, got {type(value).__name__} {value!r}; {hint}."
+            )
+        fixed[target] = value
+    return fixed
+
+
+def _composed(
+    raw: Any, where: str, selector: str | None, object_arg: int | None
+) -> dict[str, Template]:
+    """``compose``: target -> a template of the arguments it is built from."""
+    if raw is None:
+        return {}
+    composed: dict[str, Template] = {}
+    for key, value in _mapping(raw, where).items():
+        target = _given_target(key, where, "build")
+        if not isinstance(value, str) or not value:
+            raise TriplConfigError(
+                f'{where}.{key}: expected a template string such as "{{screen}}/{{id}}", '
+                f"got {value!r}."
+            )
+        composed[target] = parse_template(
+            value, f"{where}.{key}", selector=selector, object_arg=object_arg
+        )
+    return composed
+
+
+def _given_target(key: Any, where: str, verb: str) -> str:
+    """A ``set`` or ``compose`` key: a target that takes one string."""
+    target = _target(key, f"{where}.{key}")
+    if target is None or target in _GIVEN_REFUSED:
+        raise TriplConfigError(
+            f"{where}.{key}: `{where.rsplit('.', 1)[-1]}` gives a plan field (or `name`) "
+            f"one value; {key!r} is not one it can {verb}."
+        )
+    return target
+
+
+def _plain_target(target: str) -> str:
+    """``field:category`` is ``category``; ``field:name`` stays, as it is no event name."""
+    name = target.removeprefix(FIELD_PREFIX)
+    return target if name in RESERVED_TARGETS else name
+
+
+def check_given(spec: CallSpec, event_type: EventTypeSpec) -> None:
+    """A target ``set`` or ``compose`` gives comes from nowhere else (exit 2).
+
+    Not from an argument, not from the other key, and not from a second key
+    of its own. Compared after the event type's ``field_map``, which can lead
+    two targets to one field, and with ``name:iglu`` as ``name``: both write
+    the event name.
+    """
+    if not (spec.fixed or spec.composed):
+        return
+
+    def field_of(target: str) -> str:
+        resolved = event_type.resolve_target(target)
+        return NAME if resolved == NAME_IGLU else _plain_target(resolved)
+
+    mapped = {field_of(target): target for target in spec.mapped_targets()}
+    fixed = {field_of(target): target for target in spec.fixed}
+    for key, given in (("set", spec.fixed), ("compose", spec.composed)):
+        seen: dict[str, str] = {}
+        for target in given:
+            first = seen.setdefault(field_of(target), target)
+            if first != target:
+                raise TriplConfigError(
+                    f"{spec.where}.{key}.{target}: {target!r} and {first!r} are one field "
+                    f"({field_of(target)!r}, after the event type's field_map); `{key}` "
+                    "gives a field once."
+                )
+            written = mapped.get(field_of(target))
+            if written is not None:
+                raise TriplConfigError(
+                    f"{spec.where}.{key}.{target}: {target!r} is also mapped from an argument "
+                    f"(to {written!r}); a field comes from `{key}` or from an argument, "
+                    "not both."
+                )
+            if key == "compose" and field_of(target) in fixed:
+                set_target = fixed[field_of(target)]
+                raise TriplConfigError(
+                    f"{spec.where}.compose.{target}: {target!r} is also given by `set` "
+                    f"({set_target}: {spec.fixed[set_target]!r}); give it one value or build "
+                    "it, not both."
+                )
 
 
 def _labels(body: Mapping[str, Any], selector: str | None, where: str) -> tuple[str, ...]:

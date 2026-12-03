@@ -31,11 +31,13 @@ from pathlib import Path
 from typing import Any
 
 from tripl_cli.check.calls import Arg, Call, find_calls
+from tripl_cli.check.compose import Placeholder, Template, composed, linked
 from tripl_cli.check.config import (
     FIELD_PREFIX,
     NAME,
     NAME_IGLU,
     PROPERTIES,
+    RESERVED_TARGETS,
     VALUE_NUMBER,
     CallSpec,
     CheckConfig,
@@ -59,6 +61,7 @@ from tripl_cli.check.places import FilePlaces
 from tripl_cli.check.suppress import attach, markers
 from tripl_cli.check.symbols import SymbolIndex
 from tripl_cli.check.values import Evaluator, Value
+from tripl_cli.check.values import text as literal_text
 from tripl_cli.errors import TriplConfigError
 
 # Past this a file is generated or bundled, not written by hand.
@@ -68,6 +71,11 @@ MAX_FILE_BYTES = 2_000_000
 MAX_EXPANSION = 50
 
 _IGLU = re.compile(r"iglu:[^/]+/([^/]+)/[^/]+/[^/]+")
+
+# Where a value the call spec gives itself comes from: its `set` (one fixed
+# string), or its `compose` (a template over several arguments).
+SPEC_SET = "set"
+SPEC_COMPOSE = "compose"
 
 # Why a ``Snapshot`` has no text for a file: it did not exist at the base.
 SKIP_ABSENT = "absent"
@@ -506,6 +514,20 @@ class _Collected:
     name: Value | None = None
     fields: dict[str, Value] | None = None
     properties: Value | None = None
+    # Target (keyed as `Read.targets` keys it) -> the key of the call spec that
+    # gave its value instead of one argument: `SPEC_SET` (a constant) or
+    # `SPEC_COMPOSE` (a template over several arguments).
+    from_spec: dict[str, str] = field(default_factory=dict)
+    # Target (keyed the same way) -> the one argument its value was read from.
+    sources: dict[str, _Source] = field(default_factory=dict)
+    # Targets that share an argument with a composed choice, and the rows of
+    # values they take together (`compose.linked`); `call_items` expands each
+    # group as one, so it pairs no values the call cannot send together.
+    linked: list[tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]] = field(default_factory=list)
+
+
+# An argument of a call: its index, or the key path inside the object argument.
+_Source = tuple[str, int | str]
 
 
 def collect_call(
@@ -520,7 +542,12 @@ def collect_call(
             continue
         if not mapped or target is None:
             continue
-        _assign(collected, event_type.resolve_target(target), _evaluate(evaluator, arg, target))
+        _assign(
+            collected,
+            event_type.resolve_target(target),
+            _evaluate(evaluator, arg, target),
+            ("arg", arg.index),
+        )
     for link in call.chain:
         target = spec.chain.get(link.method)
         if target is None or not link.args:
@@ -530,7 +557,94 @@ def collect_call(
             event_type.resolve_target(target),
             _evaluate(evaluator, link.args[0], target),
         )
+    # Last: what the helper builds or fixes in its body wins over an argument
+    # the default label mapping led to the same field.
+    choices: dict[str, Template] = {}
+    parts: dict[Placeholder, tuple[_Source, Value]] = {}
+    if spec.composed:
+        parts = _placeholder_values(call, spec, evaluator)
+        values = {placeholder: value for placeholder, (_, value) in parts.items()}
+        for target, template in spec.composed.items():
+            resolved = event_type.resolve_target(target)
+            value = composed(template, values)
+            if value is None:
+                # An argument it names is not passed: no field, as for `args`,
+                # even if the default label mapping read one of the same name.
+                _unassign(collected, resolved)
+                continue
+            _assign(collected, resolved, value)
+            collected.from_spec[_read_key(resolved)] = SPEC_COMPOSE
+            if value.kind == "choices":
+                choices[_read_key(resolved)] = template
+    for target, fixed in spec.fixed.items():
+        resolved = event_type.resolve_target(target)
+        _assign(collected, resolved, literal_text(fixed))
+        collected.from_spec[_read_key(resolved)] = SPEC_SET
+    if choices:
+        plain = {
+            slot: (source, value)
+            for slot, source in collected.sources.items()
+            if (value := _slot_value(collected, slot)) is not None
+        }
+        collected.linked = linked(choices, parts, plain)
     return collected
+
+
+def _placeholder_values(
+    call: Call, spec: CallSpec, evaluator: Evaluator
+) -> dict[Placeholder, tuple[_Source, Value]]:
+    """The argument and value of every one ``spec.composed`` names, by label, key or position.
+
+    A label is the call's own argument label first, then a key of the object
+    argument; a position counts the unlabelled arguments as ``positional``
+    does (every argument of an Objective-C message).
+    """
+    wanted = {
+        placeholder for template in spec.composed.values() for placeholder in template.placeholders
+    }
+    found: dict[Placeholder, tuple[_Source, Value]] = {}
+    object_keys: dict[str, Value] = {}
+    for arg in call.args:
+        if not arg.tokens:
+            continue
+        if spec.object_arg is not None and arg.index == spec.object_arg and arg.label is None:
+            value = evaluator.evaluate(arg.tokens)
+            if value.kind == "entries":
+                object_keys = dict(_flatten(value.entries))
+            continue
+        for placeholder in (
+            Placeholder(label=arg.label) if arg.label is not None else None,
+            Placeholder(position=arg.index)
+            if arg.label is None or spec.objc_selector is not None
+            else None,
+        ):
+            if placeholder in wanted and placeholder not in found:
+                found[placeholder] = (("arg", arg.index), _part_value(evaluator, arg, spec))
+    for placeholder in wanted:
+        if placeholder not in found and placeholder.label in object_keys:
+            key = placeholder.label
+            found[placeholder] = (("key", key), object_keys[key])
+    return found
+
+
+def _part_value(evaluator: Evaluator, arg: Arg, spec: CallSpec) -> Value:
+    """``arg`` read as a template part, the way its own mapping reads it.
+
+    An argument that also goes to a field is evaluated with that field's name
+    as the hint (``_evaluate``), so a Swift implicit member such as ``.paywall``
+    resolves to the same enum case in the field and in the template; read
+    another way, ``linked`` could not pair the two and would send combinations
+    the call never does.
+    """
+    mapped, target = spec.target_for(arg)
+    if mapped and target is not None:
+        return _evaluate(evaluator, arg, target)
+    return evaluator.evaluate(arg.tokens, field=arg.label)
+
+
+def _read_key(target: str) -> str:
+    """``target`` keyed as ``Read.targets`` keys it: ``field:<x>`` only for a reserved name."""
+    return target if target in RESERVED_TARGETS else field_target(target.removeprefix(FIELD_PREFIX))
 
 
 def _evaluate(evaluator: Evaluator, arg: Arg, target: str) -> Value:
@@ -552,7 +666,7 @@ def _object_arg(
     for key, entry in _flatten(value.entries):
         target = labels.get(key)
         if target is not None:
-            _assign(collected, event_type.resolve_target(target), entry)
+            _assign(collected, event_type.resolve_target(target), entry, ("key", key))
 
 
 def _flatten(entries: Iterable[tuple[str, Value]], prefix: str = "") -> Iterator[tuple[str, Value]]:
@@ -563,9 +677,16 @@ def _flatten(entries: Iterable[tuple[str, Value]], prefix: str = "") -> Iterator
             yield from _flatten(value.entries, f"{path}.")
 
 
-def _assign(collected: _Collected, target: str, value: Value) -> None:
+def _assign(
+    collected: _Collected, target: str, value: Value, source: _Source | None = None
+) -> None:
+    """``target`` takes ``value``, read from the argument ``source`` (None: from no one)."""
     if value.kind == "absent" or target == VALUE_NUMBER:
         return  # the numeric value is no plan field: nothing to check
+    slot = NAME if target == NAME_IGLU else _read_key(target)
+    collected.sources.pop(slot, None)
+    if source is not None and target not in (NAME_IGLU, PROPERTIES):
+        collected.sources[slot] = source  # the Iglu name is a part of what it read
     if target == NAME:
         collected.name = value
     elif target == NAME_IGLU:
@@ -575,6 +696,24 @@ def _assign(collected: _Collected, target: str, value: Value) -> None:
     else:
         assert collected.fields is not None
         collected.fields[target.removeprefix(FIELD_PREFIX)] = value
+
+
+def _unassign(collected: _Collected, target: str) -> None:
+    """``target`` takes no value: the call sends no such field (or no name)."""
+    slot = NAME if target == NAME_IGLU else _read_key(target)
+    collected.sources.pop(slot, None)
+    if slot == NAME:
+        collected.name = None
+    else:
+        assert collected.fields is not None
+        collected.fields.pop(target.removeprefix(FIELD_PREFIX), None)
+
+
+def _slot_value(collected: _Collected, slot: str) -> Value | None:
+    """The value ``collected`` holds for ``slot``, a target keyed as ``Read.targets`` keys it."""
+    if slot == NAME:
+        return collected.name
+    return (collected.fields or {}).get(slot.removeprefix(FIELD_PREFIX))
 
 
 def _iglu_name(value: Value) -> Value:
@@ -650,15 +789,36 @@ def call_items(
                 constants=constants,
             )
         ]
+    # One axis per target, or per group of targets `compose` linked: a group
+    # expands as its rows, so its values stay paired as the call sends them.
+    axes: list[tuple[tuple[str, ...], list[tuple[str | None, ...]]]] = [
+        (slots, list(rows)) for slots, rows in collected.linked
+    ]
+    grouped = {slot for slots, _ in axes for slot in slots}
+    for slot, options in (
+        (NAME, names),
+        *(
+            (field_target(name), options)
+            for name, options in zip(field_names, field_options, strict=True)
+        ),
+    ):
+        if slot not in grouped:
+            axes.append(((slot,), [(option,) for option in options]))
     items: list[CheckItem] = []
-    for combination in itertools.islice(itertools.product(names, *field_options), MAX_EXPANSION):
-        name, *values = combination
+    for combination in itertools.islice(
+        itertools.product(*(rows for _, rows in axes)), MAX_EXPANSION
+    ):
+        chosen = {
+            slot: value
+            for (slots, _), row in zip(axes, combination, strict=True)
+            for slot, value in zip(slots, row, strict=True)
+        }
         items.append(
             CheckItem(
                 origin=origin,
                 event_type=event_type,
-                name=name,
-                fields=dict(zip(field_names, values, strict=True)),
+                name=chosen[NAME],
+                fields={name: chosen[field_target(name)] for name in field_names},
                 properties=properties,
                 complete=False,
                 dynamic=tuple(dynamic_targets),

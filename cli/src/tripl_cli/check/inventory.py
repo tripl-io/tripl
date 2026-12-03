@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from tripl_cli.check.calls import Call
+from tripl_cli.check.compose import Placeholder
 from tripl_cli.check.config import (
     FIELD_PREFIX,
     NAME,
@@ -146,6 +147,10 @@ class Read:
     # call): then none of its keys reached a target. Its reason is refined
     # like a target's, so a parameter passed on as the object names its function.
     unread_object: ReadValue | None = None
+    # Target (keyed as `targets` keys it) -> how the call spec gave its value
+    # itself: fixed (`scan.SPEC_SET`) or built from several arguments
+    # (`scan.SPEC_COMPOSE`). A target not here came from one argument.
+    from_spec: Mapping[str, str] = field(default_factory=dict)
 
     def targets(self) -> Iterator[tuple[str, ReadValue]]:
         """``(target, value)`` for the name, each field, then properties.
@@ -467,13 +472,16 @@ def _listed(
         ),
         unmapped=_unmapped(call, spec),
         unread_object=None if unread is None else _refine(unread, scope, scopes, found, at),
+        from_spec=dict(collected.from_spec),
     )
     return ListedCall(
         origin=origin,
         event_type=event_type.name,
         read=read,
         dynamic=_reasons(items, read),
-        default_label_fields=_default_label_fields(call, spec, event_type, fields),
+        default_label_fields=_default_label_fields(
+            call, spec, event_type, fields, collected.from_spec
+        ),
         items=items,
         suppressions=suppressions,
     )
@@ -540,13 +548,24 @@ def _reasons(items: Sequence[CheckItem], read: Read) -> dict[str, str]:
 
 
 def _unmapped(call: Call, spec: CallSpec) -> tuple[str, ...]:
-    """The labels (or ``#index``) of the arguments ``spec`` maps nowhere; ``null`` maps one."""
+    """The labels (or ``#index``) of the arguments ``spec`` maps nowhere; ``null`` maps one.
+
+    An argument a ``compose`` template names is read, so it is not listed.
+    """
+    composing = {
+        placeholder for template in spec.composed.values() for placeholder in template.placeholders
+    }
     unmapped: list[str] = []
     for arg in call.args:
         if not arg.tokens:
             continue  # the empty argument after a trailing comma
         if spec.object_arg is not None and arg.index == spec.object_arg and arg.label is None:
             continue  # read as the object argument
+        if Placeholder(label=arg.label) in composing or (
+            (arg.label is None or spec.objc_selector is not None)
+            and Placeholder(position=arg.index) in composing
+        ):
+            continue  # read by a `compose` template
         mapped, _ = spec.target_for(arg)
         if not mapped:
             unmapped.append(arg.label if arg.label is not None else f"#{arg.index}")
@@ -565,9 +584,17 @@ def _unread_object(call: Call, spec: CallSpec, evaluator: Evaluator) -> Value | 
 
 
 def _default_label_fields(
-    call: Call, spec: CallSpec, event_type: EventTypeSpec, fields: Mapping[str, Value]
+    call: Call,
+    spec: CallSpec,
+    event_type: EventTypeSpec,
+    fields: Mapping[str, Value],
+    from_spec: Mapping[str, str],
 ) -> tuple[tuple[str, str], ...]:
-    """``(field, label)`` for each field a label reached with no ``args:`` to say where it goes."""
+    """``(field, label)`` for each field a label reached with no ``args:`` to say where it goes.
+
+    A field ``set`` or ``compose`` gives is left out: its value came from the
+    spec, not the label, and mapping the label there is a config error.
+    """
     if spec.args is not None:
         return ()
     found: list[tuple[str, str]] = []
@@ -584,6 +611,8 @@ def _default_label_fields(
         if resolved in RESERVED_TARGETS:
             continue
         name = resolved.removeprefix(FIELD_PREFIX)
+        if field_target(name) in from_spec:
+            continue
         if name in fields and (name, arg.label) not in found:
             found.append((name, arg.label))
     return tuple(found)
