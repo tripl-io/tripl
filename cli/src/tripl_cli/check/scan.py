@@ -105,12 +105,20 @@ class ScanOutcome:
 # --- globbing -------------------------------------------------------------------
 @lru_cache(maxsize=256)
 def glob_regex(pattern: str) -> re.Pattern[str]:
-    """A ``**``-aware glob over POSIX relative paths. ``{a,b}`` alternation is supported."""
-    out: list[str] = []
-    index = 0
+    """A ``**``-aware glob over POSIX relative paths. ``{a,b}`` alternation is supported.
+
+    Each alternative is a glob of its own: ``{web/**,lib/**}`` and
+    ``**/{*.test,*.spec}.ts`` match as the two patterns they stand for.
+    """
     text = pattern.strip()
     if text.startswith("./"):
         text = text[2:]
+    return re.compile(_glob_body(text))
+
+
+def _glob_body(text: str) -> str:
+    out: list[str] = []
+    index = 0
     while index < len(text):
         char = text[index]
         if text.startswith("**/", index):
@@ -126,18 +134,37 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
             out.append("[^/]")
             index += 1
         elif char == "{":
-            end = text.find("}", index)
+            options, end = _brace_options(text, index)
             if end < 0:
                 out.append(re.escape(char))
                 index += 1
             else:
-                options = text[index + 1 : end].split(",")
-                out.append("(?:" + "|".join(re.escape(option) for option in options) + ")")
+                out.append("(?:" + "|".join(_glob_body(option) for option in options) + ")")
                 index = end + 1
         else:
             out.append(re.escape(char))
             index += 1
-    return re.compile("".join(out))
+    return "".join(out)
+
+
+def _brace_options(text: str, start: int) -> tuple[list[str], int]:
+    """The comma-separated options of the ``{…}`` at ``start`` and its ``}``; -1 if unclosed."""
+    options: list[str] = []
+    depth = 0
+    last = start + 1
+    for index in range(start + 1, len(text)):
+        char = text[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            if depth == 0:
+                options.append(text[last:index])
+                return options, index
+            depth -= 1
+        elif char == "," and depth == 0:
+            options.append(text[last:index])
+            last = index + 1
+    return [], -1
 
 
 def _matches(relative: str, patterns: Iterable[str]) -> bool:

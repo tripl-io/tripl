@@ -280,6 +280,38 @@ def test_globs_understand_double_star_and_alternation() -> None:
     assert glob_regex("src/**/*.{ts,tsx}").fullmatch("src/x/y.tsx")
 
 
+@pytest.mark.parametrize(
+    ("pattern", "path", "matched"),
+    [
+        ("{web/**,lib/**}", "web/b.ts", True),
+        ("{web/**,lib/**}", "lib/x/c.ts", True),
+        ("{web/**,lib/**}", "src/a.ts", False),
+        ("{src/**,web/**}", "src/a.ts", True),
+        ("**/{*.test,*.spec}.ts", "a/x.test.ts", True),
+        ("**/{*.test,*.spec}.ts", "x.spec.ts", True),
+        ("**/{*.test,*.spec}.ts", "a/x.ts", False),
+        ("{a,{b,c}/d}/x", "c/d/x", True),
+        ("{a,b", "{a,b", True),
+    ],
+)
+def test_a_glob_inside_braces_is_a_glob(pattern: str, path: str, matched: bool) -> None:
+    assert bool(glob_regex(pattern).fullmatch(path)) is matched
+
+
+def test_sources_and_excludes_take_globs_inside_braces(tmp_path: Path) -> None:
+    for relative in ("src/a.ts", "web/b.ts", "lib/c.ts"):
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text('analytics.track("x")\n', encoding="utf-8")
+
+    def files(extra: str) -> set[str]:
+        text = f"project: demo\n{extra}event_types:\n  track: {{preset: segment_track}}\n"
+        config = parse(yamlish.loads(text), path=None, base=tmp_path)
+        return {item.origin.path for item in scan(config).items}
+
+    assert files('exclude: ["{web/**,lib/**}"]\n') == {"src/a.ts"}
+    assert files('sources: ["{src/**,web/**}"]\n') == {"src/a.ts", "web/b.ts"}
+
+
 # --- a project's own wrapper: Swift, multi-line, enum shorthand -----------------------
 SWIFT_ENUMS = """
 enum AppEvents {
