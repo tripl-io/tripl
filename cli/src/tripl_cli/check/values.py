@@ -169,6 +169,12 @@ _NUMBER = re.compile(
     r"-?(?:0[xXbBoO][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9]+(?:[eE][-+]?[0-9]+)?)"
 )
 _PRINTED_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]*)")
+# A number every runtime here prints as written: a decimal integer, or a short
+# decimal fraction with no trailing zero, from 0.001 to below 10^7 (Java and
+# Kotlin print a double outside that range in exponent form: `1.0E-4`).
+_PRINTED_AS_WRITTEN = re.compile(
+    r"-?(?:0|[1-9][0-9]*|[1-9][0-9]{0,6}\.[0-9]{0,8}[1-9]|0\.(?!000)[0-9]{0,8}[1-9])"
+)
 # Binary operators, assignment and a lambda's arrow: each binds looser than a
 # member call. A comparison `<` / `>` does too, but the same tokens also open
 # and close a type-argument list (`listOf<String>()`), so `_has_operator`
@@ -1159,10 +1165,13 @@ def _misprinted(options: Sequence[str]) -> bool:
     """An option is a number printed otherwise than written: ``0x10``, ``010``, ``1.50``, ``2.0``.
 
     A runtime prints these as ``16``, ``8``, ``1.5`` and ``2`` or ``2.0``, by
-    language; only a decimal integer is joined as it is written.
+    language; a decimal integer and a short fraction such as ``1.5`` are
+    joined as they are written (``_PRINTED_AS_WRITTEN``).
     """
     return any(
-        "${" not in option and _NUMBER.fullmatch(option) and not _PRINTED_INTEGER.fullmatch(option)
+        "${" not in option
+        and _NUMBER.fullmatch(option)
+        and not _PRINTED_AS_WRITTEN.fullmatch(option)
         for option in options
     )
 

@@ -5062,3 +5062,27 @@ def test_an_object_forwarder_in_each_language_carries_the_label_its_callers_writ
     for function in ("plain", "sendJ", "cfun"):
         assert "as the object argument  " in rows[function]
         assert "labelled" not in rows[function]
+
+
+@pytest.mark.parametrize(
+    ("language", "argument", "name"),
+    [
+        ("ts", '"rate_" + 0.25', "rate_0.25"),
+        ("java", '"v" + 1.5', "v1.5"),
+        ("kotlin", '"v" + 1.5', "v1.5"),
+        ("ts", "`v${1.5}`", "v1.5"),
+        ("swift", '"v\\(2.75)"', "v2.75"),
+    ],
+)
+def test_a_short_decimal_fraction_is_joined_as_written(
+    language: str, argument: str, name: str
+) -> None:
+    """``1.5`` prints as ``1.5`` everywhere: only a trailing zero or an exponent form differs."""
+    value = _read_both_ways(language, argument, _CONSTANTS)
+    assert (value.kind, value.text) == ("text", name)
+
+
+@pytest.mark.parametrize("number", ["0.0001", "12345678.5", "1.50", "0.1234567890123"])
+def test_a_fraction_a_runtime_may_print_otherwise_is_not_joined(number: str) -> None:
+    value = _read_both_ways("java", f'"v" + {number}', _CONSTANTS)
+    assert value.kind == "dynamic" or value.interpolated
