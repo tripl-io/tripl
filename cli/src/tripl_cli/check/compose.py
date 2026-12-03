@@ -17,14 +17,19 @@ The field is text when every part is, one of several values when a part is a
 choice between constants, and dynamic when any part is: then it keeps that
 part's reason, so ``--list`` explains it as it would the argument. A call that
 passes no argument for a placeholder, or passes ``null``, does not send the
-field, as a mapped argument it does not pass sends nothing.
+field, as a mapped argument it does not pass sends nothing, even when the
+default label mapping would read the field from an argument of its own name.
+
+An argument a template reads may also be mapped to a field of its own. When it
+is a choice (``c ? "signup" : "login"``), both fields take the same branch:
+``linked`` pairs them, so the check never sends a combination the call cannot.
 """
 
 from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 
 from tripl_cli.check.model import REASON_CONCATENATION
@@ -182,8 +187,7 @@ def composed(template: Template, values: Mapping[Placeholder, Value | None]) -> 
     names = list(options)
     built: dict[str, None] = {}
     for combination in itertools.product(*(options[name] for name in names)):
-        chosen = dict(zip(names, combination, strict=True))
-        built["".join(p if isinstance(p, str) else chosen[p] for p in template.parts)] = None
+        built[fill(template, dict(zip(names, combination, strict=True)))] = None
         if len(built) > MAX_CHOICES:
             return dynamic(reason=REASON_CONCATENATION, expression=template.source)
     if len(built) > 1:
@@ -191,3 +195,80 @@ def composed(template: Template, values: Mapping[Placeholder, Value | None]) -> 
     interpolated = any(value.interpolated for value in parts.values())
     constants = tuple(entry for value in parts.values() for entry in value.constants)
     return text(next(iter(built)), interpolated=interpolated, constants=constants)
+
+
+def fill(template: Template, chosen: Mapping[Placeholder, str]) -> str:
+    """``template`` with each placeholder replaced by its ``chosen`` text."""
+    return "".join(part if isinstance(part, str) else chosen[part] for part in template.parts)
+
+
+def _options(value: Value) -> tuple[str, ...] | None:
+    """The texts ``value`` may be, when it is one or a choice of several; else None."""
+    if value.kind == "text" and value.text is not None:
+        return (value.text,)
+    if value.kind == "choices":
+        return value.choices
+    return None
+
+
+def linked(
+    templates: Mapping[str, Template],
+    parts: Mapping[Placeholder, tuple[Hashable, Value]],
+    plain: Mapping[str, tuple[Hashable, Value]],
+) -> list[tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]]:
+    """Slots whose values share an argument, with the rows of values they take together.
+
+    ``templates`` are the slots built as a choice; ``parts`` the argument (any
+    key naming it once) and value of each placeholder; ``plain`` the slots
+    read straight from one argument. Slots sharing an argument with a choice
+    form one group: each row is one branch of every argument in it, so a
+    template's ``{flow}`` and the ``flow`` field it is also mapped to never
+    disagree. A slot sharing nothing is left out: it expands on its own.
+    Rows are capped at ``symbols.MAX_CHOICES``, as the choices themselves are.
+    """
+    sources: dict[str, dict[Hashable, tuple[str, ...]]] = {}
+    for slot, template in templates.items():
+        known: dict[Hashable, tuple[str, ...]] = {}
+        for placeholder in template.placeholders:
+            if placeholder not in parts:
+                break
+            source, value = parts[placeholder]
+            options = _options(value)
+            if options is None:
+                break
+            known.setdefault(source, options)
+        else:
+            sources[slot] = known
+    groups: list[tuple[list[str], dict[Hashable, tuple[str, ...]]]] = []
+    for slot, needed in sources.items():
+        joined = [group for group in groups if group[1].keys() & needed.keys()]
+        merged: tuple[list[str], dict[Hashable, tuple[str, ...]]] = ([slot], dict(needed))
+        for group in joined:
+            groups.remove(group)
+            merged = (group[0] + merged[0], {**group[1], **merged[1]})
+        groups.append(merged)
+    found: list[tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]] = []
+    for slots, branches in groups:
+        reads = {
+            slot: source
+            for slot, (source, value) in plain.items()
+            if slot not in slots and branches.get(source) == _options(value)
+        }
+        if len(slots) + len(reads) < 2 or all(len(texts) < 2 for texts in branches.values()):
+            continue
+        order = list(branches)
+        rows: dict[tuple[str, ...], None] = {}
+        for combination in itertools.product(*(branches[source] for source in order)):
+            branch = dict(zip(order, combination, strict=True))
+            row = tuple(
+                fill(
+                    templates[slot],
+                    {p: branch[parts[p][0]] for p in templates[slot].placeholders},
+                )
+                for slot in slots
+            ) + tuple(branch[source] for source in reads.values())
+            rows[row] = None
+            if len(rows) >= MAX_CHOICES:
+                break
+        found.append(((*slots, *reads), tuple(rows)))
+    return found

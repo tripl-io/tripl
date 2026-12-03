@@ -347,6 +347,9 @@ event_types:
   labels, so it uses positions. Write `{{` and `}}` for a literal brace.
 - An argument a template names may also be mapped to a field of its own, as
   `screen` is above. It does not count as `not mapped:` in [`--list`](#list).
+  When it is a choice, both fields take the same branch: with `screen: c ?
+  "a" : "b"`, the check sends `screen` `a` with page `a/…` and `b` with
+  `b/…`, never `a` with `b/…`.
 - The field is text when every part the template names is a literal, and
   one of several values when a part is a [choice between
   constants](#conditionals): every combination is checked, as for a
@@ -358,7 +361,9 @@ event_types:
   `concatenation`.
 - A call that does not pass an argument the template names, or passes
   `null`, does not send the field, just as a mapped argument it does not pass
-  sends nothing.
+  sends nothing. This holds without `args` too: the helper builds the field
+  itself, so an argument that the default mapping would lead to it (a
+  `page:` label for `page`) is not read as that field.
 - A key is a target, as for [`set`](#fixed-values): a plan field, `name` or
   `field:<x>`, after `field_map`. A template that is not a string, has a lone
   `{` or `}`, names something other than a label or a position, names no
@@ -1425,10 +1430,11 @@ It prints three things:
 - **Every call the config matches**, with what the scan read from it: the
   event name, each field and the properties, named as a call spec names them
   (a field called `name` is `field:name`). `?` is a value the scan did not
-  read. `(set)` after a value says the call spec gave it
-  ([`set`](#fixed-values)), and `(compose)` that the spec built it from
-  several arguments ([`compose`](#composed-fields)), not from one argument. Under such a call, an indented line says why, and `not mapped:` names
-  the arguments the call spec maps to no target. A `?` inside `{…}` is a
+  read; under a call with one, an indented line says why. `not mapped:`
+  names the arguments the call spec maps to no target. `(set)` after a value
+  says the call spec gave it ([`set`](#fixed-values)), and `(compose)` that
+  the spec built it from several arguments ([`compose`](#composed-fields)),
+  rather than reading it from one argument. A `?` inside `{…}` is a
   dictionary entry the scan did not read. It gets no line: its reason is only
   in the JSON, under the dictionary's `entries`
   (`read.properties.entries.<key>.reason`).

@@ -77,9 +77,8 @@ def test_a_field_is_built_from_the_labelled_arguments_it_names(tmp_path: Path) -
         (3, {"screen": "paywall", "page": None}),
         # An argument it names is not passed: no field, as for an `args` one.
         (4, {"screen": "home"}),
+        # `screen` is one argument: its field and the page take the same branch.
         (5, {"screen": "a", "page": "a/x"}),
-        (5, {"screen": "a", "page": "b/x"}),
-        (5, {"screen": "b", "page": "a/x"}),
         (5, {"screen": "b", "page": "b/x"}),
         # An interpolated part keeps its hole, as the same text in the code would.
         (6, {"screen": "promo", "page": "promo/${offerId}"}),
@@ -203,6 +202,112 @@ def test_compose_builds_a_name_and_reads_braces_written_twice(tmp_path: Path) ->
     assert (item.name, dict(item.fields)) == ("signup_email", {"variant": "{email}"})
 
 
+def test_an_argument_in_a_template_and_its_own_field_takes_one_branch_in_both(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "App/Flows.swift": """
+                func f(c: Bool, d: Bool) {
+                    track(flow: c ? "signup" : "login", step: "start")
+                    track(flow: c ? "signup" : "login", step: d ? "a" : "b", mode: "x")
+                }
+            """,
+            "web/flows.ts": """
+                function f(c: boolean) {
+                    track({ flow: c ? "signup" : "login", step: "start" });
+                }
+            """,
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          legacy:
+            calls:
+              - function: "track"
+                languages: [swift]
+                args: {flow: flow, step: null, mode: mode}
+                compose: {name: "{flow}_{step}", page: "{flow}/{mode}"}
+              - function: "track"
+                languages: [typescript]
+                object_arg: 0
+                args: {flow: flow}
+                compose: {name: "{flow}_{step}"}
+        """,
+    )
+    assert _sent(config) == sorted(
+        [
+            # Never `signup_start` with flow `login`: the call cannot send it.
+            (2, "signup_start", {"flow": "signup"}),
+            (2, "login_start", {"flow": "login"}),
+            # `step` is a branch of its own: it pairs with either flow.
+            (3, "signup_a", {"flow": "signup", "mode": "x", "page": "signup/x"}),
+            (3, "signup_b", {"flow": "signup", "mode": "x", "page": "signup/x"}),
+            (3, "login_a", {"flow": "login", "mode": "x", "page": "login/x"}),
+            (3, "login_b", {"flow": "login", "mode": "x", "page": "login/x"}),
+            (2, "signup_start", {"flow": "signup"}),
+            (2, "login_start", {"flow": "login"}),
+        ],
+        key=repr,
+    )
+
+
+def test_a_template_missing_an_argument_sends_no_field_even_from_a_default_label(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "App/Screens.swift": """
+                func show() {
+                    trackScreen(page: "legacy", screen: "a")
+                    trackScreen(page: "legacy", screen: "a", id: "1")
+                }
+            """
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          pv:
+            calls:
+              - {function: "trackScreen", compose: {page: "{screen}/{id}"}}
+        """,
+    )
+    # The helper builds `page` itself: its `page:` argument is not the field.
+    assert _sent(config) == [
+        (2, None, {"screen": "a"}),
+        (3, None, {"screen": "a", "id": "1", "page": "a/1"}),
+    ]
+
+
+def test_compose_goes_through_the_field_map(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {"App/Screens.swift": 'func f() {\n    trackScreen(screen: "home", id: "main")\n}\n'},
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          pv:
+            field_map: {page: url}
+            calls:
+              - function: "trackScreen"
+                args: {screen: null, id: null}
+                compose: {page: "{screen}/{id}"}
+        """,
+    )
+    assert _sent(config) == [(2, None, {"url": "home/main"})]
+
+
 def test_composed_values_keep_the_part_reason_and_cap_the_choices() -> None:
     template = parse_template("{a}/{b}", "compose.page")
     a, b = Placeholder(label="a"), Placeholder(label="b")
@@ -237,6 +342,8 @@ def test_composed_values_keep_the_part_reason_and_cap_the_choices() -> None:
         ('{function: "f", compose: {page: "{{x}}"}}', "names no argument"),
         ('{function: "f", compose: {page: 1}}', "expected a template string"),
         ('{function: "f", compose: {properties: "{a}"}}', "is not one it can build"),
+        ('{function: "f", compose: {"value:number": "{a}"}}', "is not one it can build"),
+        ('{function: "f", compose: {"name:iglu": "{a}"}}', "is not one it can build"),
         ('{function: "f", compose: {page: "{user.id}"}}', "names a nested key"),
         (
             '{objc_selector: "trackScreen:id:", compose: {page: "{screen}/{id}"}}',
@@ -257,7 +364,7 @@ def test_composed_values_keep_the_part_reason_and_cap_the_choices() -> None:
         ),
         (
             '{function: "f", set: {page: home}, compose: {page: "{a}"}}',
-            "'page' is also under `set` (as 'page')",
+            "'page' is also given by `set` (page: 'home'); give it one value or build it",
         ),
     ],
 )
@@ -314,3 +421,32 @@ def test_list_marks_a_built_value_and_counts_its_arguments_as_mapped(
         "line": 1,
         "type": None,
     }
+
+
+def test_list_gives_no_label_advice_for_a_field_compose_or_set_gives(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "App/Screens.swift": """
+                func show() {
+                    trackScreen(screen: "home", id: "1", kind: "full")
+                }
+            """
+        },
+    )
+    config = _config(
+        root,
+        """
+        project: demo
+        event_types:
+          pv:
+            calls:
+              - function: "trackScreen"
+                compose: {screen: "{screen}/{id}"}
+                set: {kind: page}
+        """,
+    )
+    [call] = inventory(config).calls
+    assert dict(call.read.from_spec) == {"screen": "compose", "kind": "set"}
+    # `screen` and `kind` came from the spec; only `id` is read from its label.
+    assert call.default_label_fields == (("id", "id"),)

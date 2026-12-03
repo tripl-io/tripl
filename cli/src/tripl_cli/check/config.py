@@ -863,9 +863,11 @@ def check_given(spec: CallSpec, event_type: EventTypeSpec) -> None:
                     "not both."
                 )
             if key == "compose" and field_of(target) in fixed:
+                set_target = fixed[field_of(target)]
                 raise TriplConfigError(
-                    f"{spec.where}.compose.{target}: {target!r} is also under `set` "
-                    f"(as {fixed[field_of(target)]!r}); give it one value or build it, not both."
+                    f"{spec.where}.compose.{target}: {target!r} is also given by `set` "
+                    f"({set_target}: {spec.fixed[set_target]!r}); give it one value or build "
+                    "it, not both."
                 )
 
 

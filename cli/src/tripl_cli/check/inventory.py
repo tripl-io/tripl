@@ -479,7 +479,9 @@ def _listed(
         event_type=event_type.name,
         read=read,
         dynamic=_reasons(items, read),
-        default_label_fields=_default_label_fields(call, spec, event_type, fields),
+        default_label_fields=_default_label_fields(
+            call, spec, event_type, fields, collected.from_spec
+        ),
         items=items,
         suppressions=suppressions,
     )
@@ -582,9 +584,17 @@ def _unread_object(call: Call, spec: CallSpec, evaluator: Evaluator) -> Value | 
 
 
 def _default_label_fields(
-    call: Call, spec: CallSpec, event_type: EventTypeSpec, fields: Mapping[str, Value]
+    call: Call,
+    spec: CallSpec,
+    event_type: EventTypeSpec,
+    fields: Mapping[str, Value],
+    from_spec: Mapping[str, str],
 ) -> tuple[tuple[str, str], ...]:
-    """``(field, label)`` for each field a label reached with no ``args:`` to say where it goes."""
+    """``(field, label)`` for each field a label reached with no ``args:`` to say where it goes.
+
+    A field ``set`` or ``compose`` gives is left out: its value came from the
+    spec, not the label, and mapping the label there is a config error.
+    """
     if spec.args is not None:
         return ()
     found: list[tuple[str, str]] = []
@@ -601,6 +611,8 @@ def _default_label_fields(
         if resolved in RESERVED_TARGETS:
             continue
         name = resolved.removeprefix(FIELD_PREFIX)
+        if field_target(name) in from_spec:
+            continue
         if name in fields and (name, arg.label) not in found:
             found.append((name, arg.label))
     return tuple(found)
