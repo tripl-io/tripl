@@ -22,6 +22,7 @@ CRLF; a missing newline at the end of the file still counts.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import posixpath
 import re
@@ -54,6 +55,11 @@ GIT_CONFIG = (
     "-c",
     "diff.mnemonicPrefix=false",
 )
+# On a case-sensitive filesystem a repository that says core.ignorecase=true
+# hides a new file whose name differs from a tracked one's only in case: it
+# is in neither the diff nor the untracked list. Pinned there only; on a
+# case-insensitive one git is right to ignore case (``_config``).
+CASE_SENSITIVE = ("-c", "core.ignorecase=false")
 DIFF_FLAGS = (
     "diff",
     "--no-color",
@@ -76,7 +82,13 @@ DIFF_FLAGS = (
 LS_OTHERS = ("ls-files", "--others", "--directory", "--no-empty-directory", "--full-name")
 # Every tracked path with its mode: a submodule is a gitlink, mode 160000.
 LS_STAGE = ("ls-files", "--stage")
+# The same with each entry's tag first: lowercase for a file marked
+# assume-unchanged, ``S`` for skip-worktree. git diff does not look at either.
+LS_FLAGGED = ("ls-files", "-v", "--stage")
+# Paths per git hash-object call, well inside any platform's argv limit.
+HASH_BATCH = 200
 GITLINK = "160000"
+SYMLINK = "120000"
 DEV_NULL = "/dev/null"
 _SHA = re.compile(r"[0-9a-fA-F]{7,64}")
 _MODE_LINE = re.compile(r"(?:new file mode|deleted file mode|old mode|new mode|index) ")
@@ -160,6 +172,9 @@ class FileChange:
     renamed: bool = False
     # A symlink on either side (mode 120000): its "text" is where it points.
     symlink: bool = False
+    # A file git is told not to look at (``GitChange.unseen``): it changed,
+    # and git does not say how, so its base cannot be rebuilt.
+    hidden: bool = False
 
 
 # --- parsing ------------------------------------------------------------------------
@@ -465,9 +480,9 @@ def reverse_apply(current: str, change: FileChange) -> str | None:
 
     None when the change does not fit: a hunk whose new side is not what the
     file holds at that place (the diff is of another tree), hunks out of order,
-    or a binary change.
+    or a binary change, or a hidden one.
     """
-    if change.binary:
+    if change.binary or change.hidden:
         return None
     lines = split_lines(current)
     base: list[str] = []
@@ -522,13 +537,27 @@ class GitChange:
     ``diff`` the diff from it to the working tree (tracked files), and
     ``untracked`` every file git does not track, ignored ones included, each
     relative to ``root``; a directory none of whose files git tracks is
-    listed once, ending in ``/``.
+    listed once, ending in ``/``. ``unseen`` are the changes git diff leaves
+    out: a tracked file marked assume-unchanged or skip-worktree is taken to
+    be as the index has it (``_unseen``).
     """
 
     root: Path
     sha: str
     diff: str
     untracked: tuple[str, ...] = ()
+    unseen: tuple[FileChange, ...] = ()
+
+    @property
+    def hidden(self) -> tuple[str, ...]:
+        """The files of ``unseen`` that changed in a way git does not show: no base for them."""
+        return tuple(
+            change.new_path or change.old_path or "" for change in self.unseen if change.hidden
+        )
+
+    def changes(self, found: Sequence[FileChange]) -> tuple[FileChange, ...]:
+        """``found`` (the parsed ``diff``), and after it what git diff left out (``unseen``)."""
+        return (*found, *self.unseen)
 
 
 def from_git(ref: str, start: Path, runner: Runner = subprocess_runner) -> GitChange:
@@ -557,9 +586,131 @@ def from_git(ref: str, start: Path, runner: Runner = subprocess_runner) -> GitCh
         ref=ref,
     )
     sha = found.stdout.strip()
-    diff = _git(runner, "diff", (*GIT_CONFIG, *DIFF_FLAGS, sha, "--"), toplevel)
+    diff = _git(runner, "diff", (*_config(toplevel), *DIFF_FLAGS, sha, "--"), toplevel)
+    unseen = _unseen(runner, toplevel)
     untracked = tuple(_untracked(runner, toplevel, _scope(start, toplevel)))
-    return GitChange(toplevel, sha, diff.stdout, untracked)
+    return GitChange(toplevel, sha, diff.stdout, untracked, unseen)
+
+
+def hidden_note(paths: Sequence[str]) -> str:
+    """The warning for ``GitChange.hidden``: which files, why, and how to clear the mark."""
+    shown = ", ".join(paths[:3]) + (f", and {len(paths) - 3} more" if len(paths) > 3 else "")
+    return (
+        f"Gate: git is told not to look at {shown} (assume-unchanged or skip-worktree), "
+        "and the file differs from what git has in a way git does not show: every call "
+        "in it counts as changed. To "
+        "compare it, clear the mark: git update-index --no-assume-unchanged "
+        "--no-skip-worktree -- PATH"
+    )
+
+
+def _config(top: Path) -> tuple[str, ...]:
+    """``GIT_CONFIG``, and ``core.ignorecase=false`` when ``top``'s filesystem tells case apart.
+
+    Told by ``.git`` itself: a name that differs only in case finds it on a
+    filesystem that ignores case. With no ``.git`` there (``GIT_DIR`` set),
+    the repository's own setting stands.
+    """
+    if os.path.lexists(top / ".git") and not os.path.lexists(top / ".GIT"):
+        return (*GIT_CONFIG, *CASE_SENSITIVE)
+    return GIT_CONFIG
+
+
+def _unseen(runner: Runner, top: Path) -> tuple[FileChange, ...]:
+    """The changes git diff does not look at (``GitChange.unseen``), by path.
+
+    A file marked assume-unchanged (tag lowercase) or skip-worktree (``S``)
+    is taken to be as the index has it. One on disk is compared with its
+    index blob: a regular file hashed by git, filters applied as git would; a
+    symlink by where it points, the blob's text. One that differs, or that is
+    something else now (a directory), changed in a way git does not show
+    (``hidden``); so did one git cannot hash, since what is not known to be
+    unchanged is changed. One gone from disk counts only when marked
+    assume-unchanged, as a sparse checkout leaves every skip-worktree file
+    out of the tree, and is deleted: the index blob is its text.
+    """
+    listing = _git(runner, "ls-files", (*_config(top), *LS_FLAGGED), top)
+    files: dict[str, tuple[str, bool]] = {}
+    found: list[FileChange] = []
+    for line in listing.stdout.splitlines():
+        meta, tab, raw = line.partition("\t")
+        parts = meta.split(" ")
+        if not tab or len(parts) != 4 or len(parts[0]) != 1:
+            continue
+        tag, mode, blob, stage = parts
+        if not (tag.islower() or tag == "S") or mode == GITLINK or stage != "0":
+            continue
+        path = _path(raw)
+        at = top / path
+        link = mode == SYMLINK
+        if not os.path.lexists(at):
+            if tag.islower():
+                found.append(_deleted(runner, top, path, blob, symlink=link))
+        elif os.path.islink(at):
+            if not (link and _points(at, blob)):
+                found.append(FileChange(path, path, symlink=True, hidden=True))
+        elif at.is_file():
+            files[path] = (blob, link)
+        else:
+            found.append(FileChange(path, path, symlink=link, hidden=True))
+    paths = list(files)
+    for first in range(0, len(paths), HASH_BATCH):
+        batch = paths[first : first + HASH_BATCH]
+        for path, got in zip(batch, _hash(runner, top, batch), strict=True):
+            want, link = files[path]
+            if got != want:
+                found.append(FileChange(path, path, symlink=link, hidden=True))
+    return tuple(sorted(found, key=lambda change: change.old_path or ""))
+
+
+def _points(link: Path, blob: str) -> bool:
+    """Whether the symlink ``link`` points where ``blob`` (its index entry, mode 120000) says."""
+    try:
+        target = os.fsencode(os.readlink(link))
+    except OSError:
+        return False
+    # git's object id of a blob: its hash over a header and the bytes, SHA-1 or SHA-256.
+    algorithm = hashlib.sha256 if len(blob) == 64 else hashlib.sha1
+    data = b"blob %d\0" % len(target) + target
+    return algorithm(data, usedforsecurity=False).hexdigest() == blob
+
+
+def _hash(runner: Runner, top: Path, paths: Sequence[str]) -> list[str | None]:
+    """Each file's object id as git would store it, None for one git cannot hash.
+
+    A batch git refuses is hashed again one file at a time, so one file it
+    cannot read does not make the rest of the batch unknown.
+    """
+    try:
+        hashed: list[str | None] = list(
+            _git(runner, "hash-object", ("hash-object", "--", *paths), top).stdout.split()
+        )
+    except TriplConfigError:
+        hashed = []
+    if len(hashed) == len(paths):
+        return hashed
+    if len(paths) == 1:
+        return [None]
+    return [blob for path in paths for blob in _hash(runner, top, [path])]
+
+
+def _deleted(runner: Runner, top: Path, path: str, blob: str, *, symlink: bool) -> FileChange:
+    """The deletion of ``path``, whose text is ``blob``, as git diff would show it.
+
+    A blob git cannot read (a partial clone that does not have it) leaves the
+    deletion without a base (``hidden``).
+    """
+    try:
+        text = _git(runner, "cat-file", ("cat-file", "blob", blob), top).stdout
+    except TriplConfigError:
+        return FileChange(path, None, symlink=symlink, hidden=True)
+    if "\0" in text:
+        return FileChange(path, None, binary=True, symlink=symlink)
+    lines = split_lines(text)
+    if not lines:
+        return FileChange(path, None, symlink=symlink)
+    removed = tuple(f"-{line}" for line in lines)
+    return FileChange(path, None, (Hunk(1, len(lines), 0, 0, removed),), symlink=symlink)
 
 
 def _scope(start: Path, top: Path) -> str | None:
@@ -578,11 +729,11 @@ def _untracked(runner: Runner, top: Path, scope: str | None) -> list[str]:
     path, and so on down. ``scope`` is the check root relative to ``top``
     ("." for all of it): a submodule outside it is not the scan's.
     """
-    others = _git(runner, "ls-files", (*GIT_CONFIG, *LS_OTHERS), top)
+    others = _git(runner, "ls-files", (*_config(top), *LS_OTHERS), top)
     found = [_path(line) for line in others.stdout.splitlines() if line.strip()]
     if scope is None:
         return found
-    staged = _git(runner, "ls-files", (*GIT_CONFIG, *LS_STAGE), top)
+    staged = _git(runner, "ls-files", (*_config(top), *LS_STAGE), top)
     seen: set[str] = set()
     for line in staged.stdout.splitlines():
         meta, tab, raw = line.partition("\t")

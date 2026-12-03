@@ -375,6 +375,79 @@ def test_plan_branch_causes_tells_one_policy_rule_from_another() -> None:
     ) == ((True,), (False, True), (False,))
 
 
+def test_plan_branch_causes_tells_one_rejection_of_a_code_from_another() -> None:
+    def result(*messages: str) -> CheckResult:
+        return CheckResult(
+            _item(),
+            "error",
+            tuple(
+                CheckFinding("value_not_allowed", "error", text, field="plan") for text in messages
+            ),
+        )
+
+    listed = "'gold' is not one of the allowed values of 'plan' (free, pro)"
+    relisted = "'gold' is not one of the allowed values of 'plan' (free, pro, team)"
+    pattern = "'gold' does not match the contract pattern of 'plan' (^(free|pro)$)"
+    low = "3 is below the minimum 5 of 'plan'"
+    lower = "3 is below the minimum 10 of 'plan'"
+    high = "3 is above the maximum 2 of 'plan'"
+    # The branch rejects the value another way than main does: its rejection.
+    # The same way with other values from the plan (one more allowed value,
+    # another minimum): main's rejection, not new.
+    assert plan_branch_causes(
+        [result(pattern), result(relisted), result(lower), result(high), result(listed, pattern)],
+        [result(listed), result(listed), result(low), result(low), result(pattern)],
+    ) == ((True,), (False,), (False,), (True,), (True, False))
+
+
+def test_plan_branch_causes_leaves_the_plan_type_out_of_a_wrong_type() -> None:
+    def result(kind: str) -> CheckResult:
+        text = f"'p' is a string, but the plan types it as {kind}"
+        return CheckResult(
+            _item(), "error", (CheckFinding("wrong_type", "error", text, field="p"),)
+        )
+
+    # The branch retypes the property; the value is rejected for its type on both.
+    assert plan_branch_causes([result("number")], [result("boolean")]) == ((False,),)
+
+
+def test_plan_branch_causes_matches_one_finding_worded_another_way() -> None:
+    def result(*findings: CheckFinding) -> CheckResult:
+        return CheckResult(_item(), "error", findings)
+
+    archived = CheckFinding(
+        "deprecated_event", "error", "'e' is archived: it must no longer be sent"
+    )
+    deprecated = CheckFinding("deprecated_event", "warning", "'e' is deprecated")
+    # The CLI's word for a field the plan does not have, the server's for one it does.
+    runtime = CheckFinding(
+        "dynamic_value", "warning", "the value of 'f' is not known until runtime", field="f"
+    )
+    unchecked = CheckFinding(
+        "dynamic_value", "info", "'f' is set at runtime and was not checked", field="f"
+    )
+    nowhere = CheckFinding("unknown_event", "error", "The plan has no event 'e'")
+    unfit = CheckFinding("unknown_event", "warning", "No planned event fits 'e_${}'")
+    # The branch un-archives the event, plans the field, or makes the identity
+    # dynamic: each is main's finding, milder, not the branch's.
+    assert plan_branch_causes(
+        [result(deprecated), result(unchecked), result(unfit)],
+        [result(archived), result(runtime), result(nowhere)],
+    ) == ((False,), (False,), (False,))
+    # The other way round it is the branch's: more severe than main's.
+    assert plan_branch_causes([result(archived)], [result(deprecated)]) == ((True,),)
+
+
+def test_plan_branch_causes_reads_the_rejection_past_quotes_in_the_value() -> None:
+    def result(text: str) -> CheckResult:
+        finding = CheckFinding("value_not_allowed", "error", text, field="f")
+        return CheckResult(_item(), "error", (finding,))
+
+    on_branch = "'it's' is not one of the allowed values of 'f' (x'y)"
+    on_main = "'it's' is not one of the allowed values of 'f' (a)"
+    assert plan_branch_causes([result(on_branch)], [result(on_main)]) == ((False,),)
+
+
 def test_candidates_are_the_unchanged_results_that_would_fail() -> None:
     results = [
         CheckResult(_at(1), "error", (_finding("unknown_event", "error"),)),
