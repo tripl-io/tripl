@@ -177,3 +177,22 @@ def test_a_java_comparison_declares_nothing(tmp_path: Path) -> None:
         None,
         None,
     ]
+
+
+def test_a_kotlin_let_call_declares_nothing(tmp_path: Path) -> None:
+    """``user?.let { … }`` calls ``let``: Kotlin declares a local with ``val`` or ``var`` only."""
+    config = _repo(
+        tmp_path,
+        {
+            "app/A.kt": """
+                private const val SCREEN = "home_open"
+                fun f(user: User?) {
+                  user?.let { analytics.track(SCREEN) }
+                  user.let { analytics.track(SCREEN) }
+                  analytics.track(SCREEN)
+                }
+            """,
+        },
+    )
+    names = _names(config)
+    assert [names[("app/A.kt", line)] for line in (3, 4, 5)] == ["home_open"] * 3

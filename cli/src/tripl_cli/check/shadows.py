@@ -10,7 +10,8 @@ binds it so, and from which token on the binding is in reach;
 
 What binds a name here:
 
-* a local declared with ``val``/``var``/``let``/``const`` (each name of a
+* a local declared with Kotlin's ``val``/``var``, Swift's ``let``/``var`` or
+  TypeScript's ``const``/``let``/``var`` (each name of a
   destructuring, and each name in a Swift ``case let .some(name)`` pattern),
   a Java typed local (``String name = …``), unless it is declared at the
   file's top level or straight in a type's body: that is the constant itself,
@@ -42,7 +43,12 @@ from tripl_cli.check.calls import closers
 from tripl_cli.check.lexer import IDENT, PUNCT, Token
 from tripl_cli.check.scopes import body_after
 
-_LOCAL_KEYWORDS = frozenset({"val", "var", "let", "const"})
+# The words that declare a local, per language: Kotlin's `x?.let { … }` is a call.
+_LOCAL_KEYWORDS: dict[str, frozenset[str]] = {
+    "kotlin": frozenset({"val", "var"}),
+    "swift": frozenset({"let", "var"}),
+    "ts": frozenset({"const", "let", "var"}),
+}
 _FUNCTION_KEYWORDS = {"kotlin": "fun", "swift": "func", "ts": "function"}
 _OPENERS = ("(", "[", "{")
 _CLOSERS = (")", "]", "}")
@@ -174,11 +180,16 @@ def bindings(
         return body[0] - 1
 
     function_keyword = _FUNCTION_KEYWORDS.get(language)
+    local_keywords = _LOCAL_KEYWORDS.get(language, frozenset())
     for index, token in enumerate(tokens):
         following = tokens[index + 1] if index + 1 < len(tokens) else None
         if token.kind == IDENT:
             text = token.text
-            if text in _LOCAL_KEYWORDS and following is not None and language != "java":
+            if (
+                text in local_keywords
+                and following is not None
+                and not (index > 0 and tokens[index - 1].is_punct(".", "?."))
+            ):
                 if following.kind == IDENT:
                     bind(index + 1, declared=True)
                 elif following.is_punct("(", "[", "{"):
