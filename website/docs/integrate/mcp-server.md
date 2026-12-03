@@ -386,6 +386,14 @@ read-only, and a closed one is read-only until someone reopens it in the app,
 so a write naming either comes back as a tool error carrying the backend's
 `409` message.
 
+A read with `branch_id` answers the branch **as it stands**: a copy of main
+from when the branch opened, without what main gained since. No tool reads a
+branch merged with current main, the plan `tripl check` and `tripl codegen`
+use for an open branch; `get_branch_diff` says whether the branch is behind
+main, and the REST
+[`GET /plan/export?branch=…&merge_with_main=true`](./agent-api-guide.md#plan-export)
+returns the merged plan when an integration needs it.
+
 ## Deliberately not exposed in v1
 
 The following surfaces exist in the REST API but are intentionally left out of

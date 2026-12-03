@@ -278,7 +278,10 @@ def test_codegen_branch_if_exists_uses_an_open_branch(
     assert main(["codegen", "--branch-if-exists", "checkout-redesign", "--json"]) == 0
     assert route.calls.last.request.url.params["branch"] == "b-9f21"
     captured = capsys.readouterr()
-    assert json.loads(captured.out)["plan_branch"] == {
+    plan_branch = json.loads(captured.out)["plan_branch"]
+    # This fake instance predates `merge_with_main` (test_codegen_merged.py).
+    assert plan_branch.pop("merged_with_main")["unavailable"] == "server_too_old"
+    assert plan_branch == {
         "requested": "checkout-redesign",
         "status": "draft",
         "used": "branch",

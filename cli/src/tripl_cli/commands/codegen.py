@@ -38,7 +38,10 @@ from typing import Any
 import httpx
 
 from tripl_cli.api import plan_export
+from tripl_cli.check import merged as merged_mod
 from tripl_cli.check.config import CODEGEN_LANGUAGES
+from tripl_cli.check.model import MergedWithMain
+from tripl_cli.codegen import merged as codegen_merged
 from tripl_cli.codegen.files import SyncResult, sync
 from tripl_cli.codegen.generate import GeneratedFile, generate
 from tripl_cli.codegen.model import CodegenModel, parse_model
@@ -138,13 +141,27 @@ def fetch_export(
     *,
     timeout: float,
 ) -> tuple[JsonDict, Branch, Run]:
-    """One export read (plus the branch listing when a branch was named)."""
+    """One export read (plus the branch listing when a branch was named).
+
+    An open plan branch is asked for merged with current main; ``merged_with``
+    reads back what the instance did.
+    """
     context = begin(config)
 
     async def body(client: httpx.AsyncClient) -> tuple[Any, Branch, int]:
         reader = context.reader(client)
         branch = await resolve_request(reader, project, asked)
-        payload = await reader.send(plan_export.export(project, export_format, branch=branch.id))
+        # An open plan branch is read merged with current main, as `tripl
+        # check` reads it (`codegen/merged.py`); the merge takes longer.
+        merge = branch.working
+        request = plan_export.export(
+            project,
+            export_format,
+            branch=branch.id,
+            merge_with_main=merge,
+            timeout=max(timeout, merged_mod.MERGE_TIMEOUT_SECONDS) if merge else None,
+        )
+        payload = await reader.send(request)
         return payload, branch, reader.requests
 
     # A gate's read: `codegen --check` and an export a pipeline commits must
@@ -157,6 +174,18 @@ def fetch_export(
         requests=requests,
     )
     return plan_export.document(payload), branch, run
+
+
+def merged_with(branch: Branch, payload: JsonDict) -> MergedWithMain | None:
+    """What the instance did with ``merge_with_main``; ``None`` when it was not asked."""
+    return codegen_merged.read(branch.id, branch.requested, branch.working, payload)
+
+
+def merge_lines(branch: Branch, merged: MergedWithMain | None, *, verb: str) -> list[str]:
+    """The run's lines about the merge (``codegen/merged.py``)."""
+    if merged is None:
+        return []
+    return codegen_merged.lines(branch.name or branch.requested or "", merged, verb=verb)
 
 
 def display_path(path: Path) -> str:
@@ -230,6 +259,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
         )
         base_url = run_facts.instance.base_url
         source = config.sources.get("base_url", "unknown")
+    merged = merged_with(branch, payload)
     model: CodegenModel = parse_model(payload)
     if model.branch is None and branch.name is not None:
         model = replace(model, branch=branch.name)
@@ -247,7 +277,13 @@ def run(args: argparse.Namespace, config: Config) -> int:
     print(_summary(rows, check=args.check, model=model), file=human)
     if branch.note is not None:
         print(branch.note, file=human)
+    for line in merge_lines(branch, merged, verb="generated"):
+        print(line, file=human)
     if args.as_json:
+        plan_branch = branch.document
+        if plan_branch is not None and branch.id is not None:
+            # As in `tripl check --json`: set whenever a plan branch was read.
+            plan_branch["merged_with_main"] = codegen_merged.document(merged)
         document = codegen_document(
             run_facts,
             project=project,
@@ -256,7 +292,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
             check=args.check,
             files=rows,
             exit_code=exit_code,
-            plan_branch=branch.document,
+            plan_branch=plan_branch,
         )
         json.dump(document, sys.stdout)
         sys.stdout.write("\n")

@@ -193,14 +193,15 @@ def _conflict_lines(
         f"{head}, {which} read by this check, which used the branch's version unless a "
         f"choice is stored on the branch; {settle}:"
     ]
-    said.extend(f"  - {_describe(conflict, code)}" for conflict in read_here[:MAX_LISTED])
+    said.extend(f"  - {describe(conflict, code)}" for conflict in read_here[:MAX_LISTED])
     more = len(read_here) - MAX_LISTED
     if more > 0:
         said.append(f"  - and {more} more (see --format json).")
     return said
 
 
-def _describe(conflict: MergeConflict, code: Callable[[str], str]) -> str:
+def describe(conflict: MergeConflict, code: Callable[[str], str] = str) -> str:
+    """One conflicting field in words: what, where, and whose version the merged plan holds."""
     what = conflict.entity_type.replace("_", " ")
     where = f" in {code(conflict.parent)}" if conflict.parent else ""
     if conflict.kind == KIND_PRESENCE or conflict.field == PRESENCE_FIELD:
@@ -223,6 +224,28 @@ def _describe(conflict: MergeConflict, code: Callable[[str], str]) -> str:
 
 def _is_event_status(conflict: MergeConflict) -> bool:
     return conflict.entity_type == ENTITY_EVENT and conflict.field == FIELD_STATUS
+
+
+def why_not_merged(merged: MergedWithMain, fresh: str = "checked against current main") -> str:
+    """Why the instance read the branch as it stands, in words.
+
+    ``fresh`` is what happens to a new branch with the same changes, in the
+    words of the command that says it.
+    """
+    why = {
+        UNAVAILABLE_NO_BASE: "it has no record of the main it was opened from",
+        UNAVAILABLE_INCOMPLETE_BASE: (
+            "it was opened before tripl kept a complete copy of the main it started from; "
+            f"a new branch with the same changes is {fresh}"
+        ),
+        UNAVAILABLE_UPDATE_BLOCKED: (
+            "main changed a row the branch holds more than once under one name; resolve "
+            f"that in {UPDATE_FROM_MAIN}"
+        ),
+    }.get(merged.unavailable or "")
+    if why is None:
+        why = merged.message.rstrip(".") if merged.message else "the instance did not say why"
+    return why
 
 
 def _not_merged(branch: str, merged: MergedWithMain, code: Callable[[str], str]) -> str | None:
@@ -248,19 +271,7 @@ def _not_merged(branch: str, merged: MergedWithMain, code: Callable[[str], str])
             f"can show up here as errors. {UPDATE_FROM_MAIN} on the branch fixes that, or "
             "upgrade the instance."
         )
-    why = {
-        UNAVAILABLE_NO_BASE: "it has no record of the main it was opened from",
-        UNAVAILABLE_INCOMPLETE_BASE: (
-            "it was opened before tripl kept a complete copy of the main it started from; "
-            "a new branch with the same changes is checked against current main"
-        ),
-        UNAVAILABLE_UPDATE_BLOCKED: (
-            "main changed a row the branch holds more than once under one name; resolve "
-            f"that in {UPDATE_FROM_MAIN}"
-        ),
-    }.get(reason or "")
-    if why is None:
-        why = merged.message.rstrip(".") if merged.message else "the instance did not say why"
+    why = why_not_merged(merged)
     note = f"Plan branch {name} was checked as it stands, not merged with main: {why}."
     if merged.behind_main:
         note += (

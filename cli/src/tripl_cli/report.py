@@ -1024,7 +1024,8 @@ def codegen_document(
     """``tripl codegen --json``: one row per file, with what happened to it.
 
     ``plan_branch`` is the same object as in ``tripl check --json``: the plan
-    branch asked for, its status, and whether it or main was read.
+    branch asked for, its status, and whether it or main was read; with
+    ``merged_with_main`` when the plan branch was read.
 
     ``status`` is ``created``, ``changed``, ``unchanged`` or ``stale`` (a file
     this run no longer produces, carrying the generated-file marker). Under
@@ -1052,12 +1053,16 @@ def export_document(
     revision: str | None,
     files: Sequence[str],
     schemas: int,
+    merged_with_main: JsonDict | None = None,
 ) -> JsonDict:
     """``tripl export --json``: what was exported and where it was written.
 
     ``files`` lists the paths written (empty when the export went to stdout, in
     which case the export itself is NOT embedded — use ``--out -`` for that).
     ``schemas`` counts the event schemas in a ``jsonschema`` export, else 0.
+    ``merged_with_main`` is what the instance did with a plan branch merged
+    with main (``codegen/merged.py``), the object ``tripl check --json`` has
+    under ``plan_branch``; ``None`` when no plan branch was read.
     """
     document = _run_envelope("export", run)
     document["project"] = project
@@ -1066,6 +1071,7 @@ def export_document(
     document["revision"] = revision
     document["files"] = list(files)
     document["schemas"] = schemas
+    document["merged_with_main"] = merged_with_main
     return document
 
 

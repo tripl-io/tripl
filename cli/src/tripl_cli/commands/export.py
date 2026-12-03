@@ -12,6 +12,10 @@ field contracts — and writes, under ``--out DIR``::
 ``tripl codegen --model`` (offline generation, custom template development).
 Without ``--out`` the export is printed to stdout instead.
 
+An open plan branch is exported merged with current main, as ``tripl codegen``
+and ``tripl check`` read it (``codegen/merged.py``); the export's
+``merged_with_main`` says what the instance did.
+
 File names come from plan strings, so they are sanitised to
 ``[A-Za-z0-9._-]`` and can never climb out of ``DIR``; two identities that
 sanitise alike get ``-2``, ``-3``. JSON is written with sorted keys and a
@@ -32,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from tripl_cli.api import plan_export
+from tripl_cli.codegen import merged as codegen_merged
 from tripl_cli.commands import add_json, add_timeout
 from tripl_cli.commands._check_config import (
     add_check_config,
@@ -40,7 +45,13 @@ from tripl_cli.commands._check_config import (
     project_of,
 )
 from tripl_cli.commands._plan import add_branch, branch_request
-from tripl_cli.commands.codegen import branch_document, display_path, fetch_export
+from tripl_cli.commands.codegen import (
+    branch_document,
+    display_path,
+    fetch_export,
+    merge_lines,
+    merged_with,
+)
 from tripl_cli.config import Config
 from tripl_cli.errors import EXIT_OK, TriplConfigError, TriplError
 from tripl_cli.model import JsonDict, as_dict
@@ -149,6 +160,9 @@ def run(args: argparse.Namespace, config: Config) -> int:
     if note is not None:
         # On stderr always: stdout may be carrying the export itself.
         print(note, file=sys.stderr)
+    merged = merged_with(branch, payload)
+    for line in merge_lines(branch, merged, verb="exported"):
+        print(line, file=sys.stderr)
     revision = payload.get("revision")
     revision_text = None if revision is None or isinstance(revision, dict) else str(revision)
     schemas = len(as_dict(payload.get("schemas"))) if fmt == plan_export.FORMAT_JSONSCHEMA else 0
@@ -187,6 +201,7 @@ def run(args: argparse.Namespace, config: Config) -> int:
             revision=revision_text,
             files=[display_path(path) for path in written],
             schemas=schemas,
+            merged_with_main=codegen_merged.document(merged),
         )
         json.dump(document, sys.stdout)
         sys.stdout.write("\n")

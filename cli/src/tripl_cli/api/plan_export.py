@@ -5,6 +5,12 @@ every plan read follows (see ``api/branches.py``): omitted means the live main
 plan. ``format`` is sent explicitly even for the route's default, so a future
 default change on the server can never silently change what a pinned CI step
 generates.
+
+``?merge_with_main=true`` with a branch exports the branch merged into main as
+main is now, as ``/plan/validate`` reads it (``api/plan_validation.py``). The
+answer's ``merged_with_main`` says whether that was done, why not, and which
+fields both sides changed; an instance older than the parameter leaves the key
+out and exports the branch as it stands.
 """
 
 from __future__ import annotations
@@ -23,14 +29,31 @@ FORMAT_CODEGEN_MODEL = "codegen_model"
 FORMATS: tuple[str, ...] = (FORMAT_JSONSCHEMA, FORMAT_CODEGEN_MODEL)
 
 
-def export(slug: str, export_format: str, *, branch: str | None = None) -> ApiRequest:
-    """One export. ``export_format`` is one of ``FORMATS``."""
+def export(
+    slug: str,
+    export_format: str,
+    *,
+    branch: str | None = None,
+    merge_with_main: bool = False,
+    timeout: float | None = None,
+) -> ApiRequest:
+    """One export. ``export_format`` is one of ``FORMATS``.
+
+    ``merge_with_main`` only means something with ``branch``, and is left off
+    the wire when false. ``timeout`` replaces the per-request timeout for this
+    one request.
+    """
     if export_format not in FORMATS:
         raise ValueError(f"unknown export format {export_format!r}; expected one of {FORMATS}")
     return ApiRequest(
         "GET",
         EXPORT.format(slug=slug),
-        params={"format": export_format, "branch": branch},
+        params={
+            "format": export_format,
+            "branch": branch,
+            "merge_with_main": True if merge_with_main else None,
+        },
+        timeout=timeout,
     )
 
 
