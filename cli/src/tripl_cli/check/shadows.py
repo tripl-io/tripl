@@ -142,10 +142,13 @@ def bindings(
             (position, start_of(position) if start is None else start, expression)
         )
 
-    def bind_all(first: int, last: int, *, declared: bool = False) -> None:
-        for inner in range(first, min(last, len(tokens))):
-            if tokens[inner].kind == IDENT:
-                bind(inner, declared=declared, start=start_of(min(last, len(tokens) - 1)))
+    def bind_all(first: int, last: int, *, kind: str | None = None) -> None:
+        """Each name the destructuring between ``first`` and ``last`` binds."""
+        last = min(last, len(tokens))
+        start = start_of(min(last, len(tokens) - 1))
+        kind = kind or tokens[first - 1].text
+        for inner in _pattern_names(tokens, closes, first, last, kind):
+            bind(inner, start=start)
 
     def bind_parameters(
         first: int,
@@ -379,33 +382,72 @@ def _parameter_names(
     """The name in each comma-separated parameter between ``first`` and ``last``.
 
     The last name before the parameter's ``:`` or ``=`` (Swift's argument
-    label and Java's type come before it), and every name of a destructuring
-    (a ``{ … }`` or ``[ … ]`` or ``( … )`` group) there. A default value and a
-    type are not read.
+    label and Java's type come before it), or each name a destructuring there
+    binds (see ``_pattern_names``). A default value and a type are not read.
+    """
+    return _pattern_names(tokens, closes, first, min(last, len(tokens)), "(")
+
+
+def _pattern_names(
+    tokens: Sequence[Token], closes: Sequence[int], first: int, last: int, kind: str
+) -> list[int]:
+    """The names each comma-separated element between ``first`` and ``last`` binds.
+
+    ``kind`` is the bracket the elements sit in. In a ``{`` (a TypeScript
+    object pattern, a Swift enum case's labels) a ``:`` renames, so the name
+    after it is bound (``{ key: name }``); elsewhere a type follows it. What
+    follows an element's ``=`` is its default value, which binds nothing; an
+    element that starts with a bracket is a nested destructuring.
     """
     names: list[int] = []
     position = first
-    last = min(last, len(tokens))
     while position < last:
-        candidate = -1
-        done = False
-        while position < last and not tokens[position].is_punct(","):
-            token = tokens[position]
-            if token.kind == PUNCT and token.text in _OPENERS:
-                close = min(closes[position], last)
-                if not done:
-                    names.extend(i for i in range(position + 1, close) if tokens[i].kind == IDENT)
-                position = close + 1
-                continue
-            if token.is_punct(":", "="):
-                done = True
-            elif token.kind == IDENT and not done:
-                candidate = position
-            position += 1
-        if candidate >= 0:
-            names.append(candidate)
-        position += 1
+        end = position
+        while end < last and not tokens[end].is_punct(","):
+            if tokens[end].kind == PUNCT and tokens[end].text in _OPENERS:
+                end = closes[end]
+            end += 1
+        end = min(end, last)
+        names.extend(_element_names(tokens, closes, position, end, kind))
+        position = end + 1
     return names
+
+
+def _element_names(
+    tokens: Sequence[Token], closes: Sequence[int], first: int, last: int, kind: str
+) -> list[int]:
+    """The names one element of a parameter list or a destructuring binds."""
+    colon = -1
+    position = first
+    while position < last:
+        token = tokens[position]
+        if token.kind == PUNCT and token.text in _OPENERS:
+            position = closes[position] + 1
+            continue
+        if token.is_punct("="):
+            last = position
+            break
+        if token.is_punct(":") and colon < 0:
+            colon = position
+        position += 1
+    if colon >= 0:
+        first, last = (colon + 1, last) if kind == "{" else (first, colon)
+    while first < last and tokens[first].is_punct("..."):
+        first += 1
+    if first < last and tokens[first].kind == PUNCT and tokens[first].text in _OPENERS:
+        close = min(closes[first], last)
+        return _pattern_names(tokens, closes, first + 1, close, tokens[first].text)
+    candidate = -1
+    position = first
+    while position < last:
+        token = tokens[position]
+        if token.kind == PUNCT and token.text in _OPENERS:
+            position = closes[position] + 1
+            continue
+        if token.kind == IDENT:
+            candidate = position
+        position += 1
+    return [candidate] if candidate >= 0 else []
 
 
 _Bind = Callable[..., None]
@@ -424,7 +466,7 @@ def _swift_pattern(
         else:
             break
     if index + 1 < position < len(tokens) and tokens[position].is_punct("("):
-        bind_all(position + 1, closes[position])
+        bind_all(position + 1, closes[position], kind="{")  # `.point(x: a)` binds `a`
 
 
 def _arrow(

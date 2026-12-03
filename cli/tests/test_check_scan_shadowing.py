@@ -196,3 +196,41 @@ def test_a_kotlin_let_call_declares_nothing(tmp_path: Path) -> None:
     )
     names = _names(config)
     assert [names[("app/A.kt", line)] for line in (3, 4, 5)] == ["home_open"] * 3
+
+
+def test_a_destructuring_binds_its_names_not_its_keys_or_defaults(tmp_path: Path) -> None:
+    """``{ key: name = fallback }`` binds ``name``: neither the key nor the default is bound."""
+    config = _repo(
+        tmp_path,
+        {
+            "web/c.ts": 'export const homeScreen = "home_screen"\n',
+            "web/a.tsx": """
+                export function Header({ screen = homeScreen }: Props) {
+                  analytics.track(homeScreen)
+                }
+                export function Footer({ homeScreen: label, list: [first = homeScreen] }: P) {
+                  analytics.track(homeScreen)
+                }
+                function f(o: Options) {
+                  const { homeScreen: renamed, nested: { homeScreen: deeper } } = o;
+                  const { other = homeScreen } = o;
+                  analytics.track(homeScreen)
+                }
+                function g(o: Options) {
+                  const { homeScreen } = o;
+                  analytics.track(homeScreen)
+                }
+                const h = ({ homeScreen: label }: P) => analytics.track(homeScreen)
+                const k = ({ label: homeScreen }: P) => analytics.track(homeScreen)
+            """,
+        },
+    )
+    names = _names(config)
+    assert [names[("web/a.tsx", line)] for line in (2, 5, 10, 14, 16, 17)] == [
+        "home_screen",
+        "home_screen",
+        "home_screen",
+        None,
+        "home_screen",
+        None,
+    ]
