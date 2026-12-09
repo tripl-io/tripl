@@ -109,6 +109,50 @@ def item_span(item: AlertDeliveryItem) -> tuple[datetime | None, datetime | None
     return getattr(item, "span_from", None), getattr(item, "span_to", None)
 
 
+def item_first_bucket(item: AlertDeliveryItem) -> datetime:
+    """The earliest bucket a line names: its run's start, or its peak if earlier.
+
+    A digest line's ``bucket`` is its PEAK, which can sit after the run began
+    (14:00-16:00 peaking at 15:00) or before it, in an earlier episode. Anything
+    that asks when an incident started reads this, never ``bucket`` alone.
+    """
+    start, _ = item_span(item)
+    bucket = to_utc(item.bucket)
+    return bucket if start is None else min(bucket, to_utc(start))
+
+
+def item_last_bucket(item: AlertDeliveryItem) -> datetime:
+    """The newest bucket a line names: its run's end, or its peak if later.
+
+    The bucket the incident was last seen at, which is the one the signals list
+    shows as the scope's newest anomaly. ``bucket`` alone is the PEAK on a
+    digest line and lags it by the rest of the run.
+    """
+    _, end = item_span(item)
+    bucket = to_utc(item.bucket)
+    return bucket if end is None else max(bucket, to_utc(end))
+
+
+def item_covers_bucket(
+    bucket: datetime,
+    span_from: datetime | None,
+    span_to: datetime | None,
+    wanted: datetime,
+) -> bool:
+    """Does a line with this peak ``bucket`` and span speak for ``wanted``?
+
+    Its peak, or any bucket of its latest run. Taken as columns rather than an
+    item so a query that selected only those can ask it. Every value is
+    normalised to UTC, since SQLite hands back naive datetimes.
+    """
+    target = to_utc(wanted)
+    if to_utc(bucket) == target:
+        return True
+    if span_from is None or span_to is None:
+        return False
+    return to_utc(span_from) <= target <= to_utc(span_to)
+
+
 def duration_label(length: timedelta, unit: IntervalUnit) -> str:
     """ "3h", "45m", "2d", "3w": a run's length in its own interval's unit.
 
