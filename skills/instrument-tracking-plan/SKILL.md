@@ -68,9 +68,15 @@ Start from what the branch changed, then subtract what the code already sends.
 
 **With MCP:**
 
-1. `get_branch_diff(slug, branch_id)`: keep the entries with
-   `entity_type` `event` and `kind` `added` or `changed`. Read `renames` before
-   you treat a removal as a deletion: a rename is a removal beside an addition.
+1. `get_branch_diff(slug, branch_id)`: keep the entries with `kind` `added` or
+   `changed` and `entity_type` `event`. Also keep `field_definition`,
+   `variable` and `event_type` entries whose `parent` is an event type listed
+   under `event_types` in the check config: a new allowed value, a renamed
+   field or a new required field arrives as one of these, not as an `event`
+   entry. Map each to the events and calls it affects with
+   `get_event_type_fields` or `get_variable_values` before you write the list.
+   Read `renames` before you treat a removal as a deletion: a rename is a
+   removal beside an addition.
 2. For each event: `get_event(slug, event_id, branch_id)` for its field values,
    status and description (the description usually says when it fires);
    `get_event_type_fields(slug, event_type_id, branch_id)` for required fields
@@ -82,11 +88,17 @@ Start from what the branch changed, then subtract what the code already sends.
 
 **With the CLI** (there is no diff command):
 
-1. `tripl check --branch PLAN_BRANCH --coverage --json`: the document's
+1. Scope the task with two runs, `tripl check --coverage --json` (main) and
+   `tripl check --branch PLAN_BRANCH --coverage --json`. In the document,
    `coverage.not_found` lists planned events that no scanned call sends, and
    `coverage.maybe_dynamic` those a call the scan could not fully read may
-   send. Coverage counts only events with status `ready_for_dev`,
-   `implemented` or `live`.
+   send. `not_found` covers the whole plan, not only the branch: it includes
+   events on main for a long time that another platform or repository sends.
+   The task's events are those in the branch's `not_found` that main's does
+   not list. (`tripl events list --branch PLAN_BRANCH --json` against
+   `tripl events list --json` gives the same difference.) Ask the user before
+   you instrument anything outside that difference. Coverage counts only
+   events with status `ready_for_dev`, `implemented` or `live`.
 2. If the team records the ticket in a meta field,
    `tripl events list --project SLUG --branch PLAN_BRANCH --meta-value ABC-123`
    finds the task's events whatever their status. `--status draft` (repeatable)

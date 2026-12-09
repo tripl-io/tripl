@@ -113,3 +113,10 @@ def test_the_walk_finds_the_commands_the_skill_is_built_on() -> None:
         for path, _ in _invocations(segment, paths)
     }
     assert {"tripl check", "tripl codegen", "tripl events list", "tripl plan branches"} <= named
+
+
+def test_the_cli_path_scopes_not_found_to_the_branch() -> None:
+    """``coverage.not_found`` spans the whole plan, so the skill diffs it with main."""
+    text = (SKILLS_ROOT / "instrument-tracking-plan" / "SKILL.md").read_text()
+    assert "covers the whole plan" in text
+    assert "tripl check --coverage --json" in text

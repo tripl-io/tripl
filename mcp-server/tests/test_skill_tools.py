@@ -74,3 +74,10 @@ def test_the_reference_tool_tables_name_registered_tools(tools: dict[str, Any]) 
         or not _argument_names(row.group("arguments")) <= _properties(tools[row.group("tool")])
     ]
     assert not wrong, f"{REFERENCE.name}'s tool tables name what the server lacks: {wrong}"
+
+
+def test_the_mcp_path_keeps_the_diff_entries_that_change_event_calls() -> None:
+    """A new value, renamed field or required field is not an ``event`` entry."""
+    text = (REPO_ROOT / "skills" / "instrument-tracking-plan" / "SKILL.md").read_text()
+    for entity_type in ("field_definition", "variable", "event_type"):
+        assert f"`{entity_type}`" in text, entity_type
