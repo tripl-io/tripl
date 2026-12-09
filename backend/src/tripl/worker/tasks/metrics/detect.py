@@ -1434,6 +1434,13 @@ def _recalculate_project_metric_anomalies(
         history_from = metric_evaluation_start - interval_spec.delta * required_history_buckets(
             interval_spec.delta, settings
         )
+        history_from = _metric_current_grid_history_from(
+            session,
+            metric_definition_id=metric.id,
+            grid=grid,
+            history_from=history_from,
+            time_to=evaluation_end,
+        )
         points = _load_metric_value_points(
             session,
             metric_definition_id=metric.id,
@@ -1586,6 +1593,45 @@ def _current_grid_history_from(config: ScanConfig, history_from: datetime) -> da
         return history_from
     grid_start = floor_to_bucket(to_utc(config.interval_changed_at), config.interval)
     return max(to_utc(history_from), grid_start)
+
+
+def _metric_current_grid_history_from(
+    session: Session,
+    *,
+    metric_definition_id: uuid.UUID,
+    grid: MetricGrid,
+    history_from: datetime,
+    time_to: datetime,
+) -> datetime:
+    """:func:`_current_grid_history_from` for a catalog metric fed by scans.
+
+    An ``event_composition`` metric stores its values under each source scan's
+    id, and :func:`_metric_grid_population` picks the source configs by their
+    CURRENT interval, so the values a source wrote on its old grid before an
+    interval edit stayed in the summed series. The history starts at the latest
+    edit among the configs that contributed to it, floored to the metric's grid:
+    before that instant the sum mixes two grids. ``sql`` / ``fact`` metrics own
+    their interval and are left alone.
+    """
+    if grid.scan_config_id is None or grid.interval is None:
+        return history_from
+    source_ids = _metric_source_config_ids(
+        session,
+        metric_definition_id=metric_definition_id,
+        grid=grid,
+        history_from=history_from,
+        time_to=time_to,
+    )
+    if not source_ids:
+        return history_from
+    changed = session.execute(
+        select(ScanConfig.interval_changed_at).where(
+            ScanConfig.id.in_(source_ids),
+            ScanConfig.interval_changed_at.is_not(None),
+        )
+    ).scalars()
+    starts = [floor_to_bucket(to_utc(at), grid.interval) for at in changed if at is not None]
+    return max([to_utc(history_from), *starts])
 
 
 def _recalculate_metric_anomalies(
