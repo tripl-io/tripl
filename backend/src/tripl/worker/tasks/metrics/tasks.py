@@ -85,7 +85,10 @@ from tripl.worker.tasks.metrics.detect import (
     coverage_history_start,
 )
 from tripl.worker.tasks.metrics.dispatch import _prepare_alert_deliveries
-from tripl.worker.tasks.metrics.freshness import record_collection_freshness
+from tripl.worker.tasks.metrics.freshness import (
+    live_judgement_clock,
+    record_collection_freshness,
+)
 from tripl.worker.tasks.metrics.generation import (
     _accumulate_replay_json_samples_from_events,
     _augment_json_value_paths_for_replay_tokens,
@@ -761,6 +764,10 @@ def execute_collect_metrics(
         assert config.interval is not None
         interval_spec = get_interval(config.interval)
         delta = interval_spec.delta
+        # Freshness is judged as of this read, not after the warehouse read
+        # (``live_judgement_clock``): a run that straddles a bucket boundary
+        # must not read a bucket it never collected as late data.
+        window_opened_at = datetime.now(UTC)
         time_from_dt, time_to_dt, is_replay = _resolve_collection_window(
             session,
             config=config,
@@ -1287,13 +1294,24 @@ def execute_collect_metrics(
         # lost: the series is stored complete and a later run re-scores those
         # buckets once the data lands. A replay never holds: it re-scores a
         # window the operator chose, and the live lateness says nothing about it.
+        collected_at = datetime.now(UTC)
+        freshness_judged_at = (
+            collected_at
+            if is_replay
+            else live_judgement_clock(
+                window_opened_at=window_opened_at,
+                window_to=time_to_dt,
+                collected_at=collected_at,
+            )
+        )
         freshness = record_collection_freshness(
             session,
             config,
             window_from=time_from_dt,
             window_to=time_to_dt,
-            collected_at=datetime.now(UTC),
+            collected_at=collected_at,
             is_replay=is_replay,
+            judged_at=freshness_judged_at,
         )
         hold_drops = not is_replay and is_holding(freshness)
         # A demo's "last updated" (the demo banner) is its newest collection:
@@ -1399,6 +1417,9 @@ def execute_collect_metrics(
                 config,
                 scan_job_id=job.id if job else None,
                 buffered=buffered_counts,
+                # The "data is late" verdict on the same clock as the hold, so
+                # the two can never disagree about this run.
+                freshness_as_of=freshness_judged_at,
             )
         visible_signals_after = _get_visible_signal_scope_keys(session, config.id)
         signals_added = len(visible_signals_after - visible_signals_before)
