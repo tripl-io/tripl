@@ -1,6 +1,7 @@
 import random
 from datetime import UTC, datetime, timedelta
 from math import isclose, pi, sin, sqrt
+from typing import Any
 
 import pytest
 
@@ -1223,7 +1224,9 @@ def _quiet_night_busy_day(hour: int) -> float:
     return (40 + 160 * daytime) * (0.7 if day % 7 >= 5 else 1.0)
 
 
-def _newest_bucket_rows(rates: list[float], *, seed: int) -> list[DetectedAnomaly]:
+def _newest_bucket_rows(
+    rates: list[float], *, seed: int, settings: AnomalyDetectionSettings = SETTINGS
+) -> list[DetectedAnomaly]:
     """Poisson-like counts drawn around ``rates``, scored the way a production
     scan scores them (the newest 30 buckets), and the rows on the newest one."""
     rng = random.Random(seed)
@@ -1236,7 +1239,7 @@ def _newest_bucket_rows(rates: list[float], *, seed: int) -> list[DetectedAnomal
             interval=timedelta(hours=1),
             evaluation_start=_bucket(newest - 29),
             evaluation_end=_bucket(newest + 1),
-            settings=SETTINGS,
+            settings=settings,
         ).anomalies
         if anomaly.bucket == _bucket(newest)
     ]
@@ -1312,6 +1315,87 @@ def test_an_outage_inside_a_drop_run_keeps_its_row() -> None:
     rows = _newest_bucket_rows(rates, seed=1)
 
     assert [(row.direction, row.actual_count) for row in rows] == [("drop", 0.0)]
+
+
+PRODUCTION_SETTINGS = AnomalyDetectionSettings(
+    baseline_window_buckets=14,
+    min_history_buckets=7,
+    sigma_threshold=4.0,
+    min_expected_count=50,
+)
+
+
+def test_a_drop_in_busy_hours_only_folds_into_its_trend_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hours 09-16 fell to 40% for good, on a series running 200 an hour at
+    night and 1,000 by day. Only a third of the day moved, so the run never
+    read its size off the raw moves, and the trend's move, an average over
+    the whole day (x0.8), was far smaller than the busy hours' own (x0.4): a
+    busy hour of the sustained drop read as another incident on days three and
+    four (hours +63 and +84, 392 against 680.4 at 15:00), and alerted again.
+    Each busy hour is now judged by the move it kept the days before. Scanned
+    every 3 hours for 6 days the way production scans, no head row inside the
+    run is left unfolded."""
+    start = datetime(2026, 1, 5, tzinfo=UTC)  # a Monday
+    total_hours = 24 * 28
+    step_hour = total_hours - 24 * 6
+
+    def rate(hour: int) -> float:
+        busy = step_hour <= hour and 9 <= hour % 24 < 17
+        return 5 * _quiet_night_busy_day(hour) * (0.4 if busy else 1.0)
+
+    rng = random.Random(3)
+    counts = [float(max(0, round(rng.gauss(rate(h), sqrt(rate(h)))))) for h in range(total_hours)]
+
+    verdicts: list[tuple[datetime, bool]] = []
+    explained_by_shift = anomaly_detector._explained_by_shift
+
+    def recording(anomaly: DetectedAnomaly, *rest: Any) -> bool:
+        verdict = explained_by_shift(anomaly, *rest)
+        verdicts.append((anomaly.bucket, verdict))
+        return verdict
+
+    monkeypatch.setattr(anomaly_detector, "_explained_by_shift", recording)
+
+    unfolded_heads: list[int] = []
+    for end_hour in range(step_hour, total_hours + 1, 3):
+        verdicts.clear()
+        detect_anomalies(
+            [
+                SeriesPoint(bucket=start + timedelta(hours=hour), count=counts[hour])
+                for hour in range(max(0, end_hour - 534), end_hour)
+            ],
+            interval=timedelta(hours=1),
+            evaluation_start=start + timedelta(hours=end_hour - 30),
+            evaluation_end=start + timedelta(hours=end_hour),
+            settings=PRODUCTION_SETTINGS,
+            settling_buckets=2,
+        )
+        head = start + timedelta(hours=end_hour - 3)
+        if (head, False) in verdicts:
+            unfolded_heads.append(end_hour - 3 - step_hour)
+
+    assert unfolded_heads == []
+
+
+def test_a_spike_days_after_a_launch_keeps_its_row_at_production_volume() -> None:
+    """At 1,000 an hour by day, four days after a launch from a trickle, a x3
+    spike at 14:00 (2,051 against 755) was folded into the launch's run. No
+    pre-launch count clears the volume floor, so the run read the launch as a
+    flat addition, which fits a scaling badly: its seasonal profile was left
+    over as scatter of 14 noise units, and that scatter, as the band's floor,
+    came to 476 around the spike."""
+    newest = 24 * 26 + 14
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (1.0 if hour >= newest - 100 else 0.01)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] *= 3
+
+    rows = _newest_bucket_rows(rates, seed=1, settings=PRODUCTION_SETTINGS)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
 
 
 def test_phase_expectation_relevels_within_one_short_cycle() -> None:
