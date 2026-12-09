@@ -754,11 +754,48 @@ class TrendShiftResult:
     moved there (``"spike"`` up, ``"drop"`` down): only a per-bucket row moving
     the same way re-announces the shift. A row moving AGAINST it is another
     incident inside the run, and keeps its row.
+
+    ``shift_ratios`` says, for each of those buckets, how far its run moved the
+    level: the trend at the run's furthest point in that bucket's direction over
+    the trend one cycle before that point. A per-bucket row only re-announces
+    the shift when that move explains it (``_explained_by_shift``). A bucket has
+    no ratio where one means nothing (a signed series, a level at or below
+    zero), and its same-direction row is taken as the shift, as before.
     """
 
     anomalies: list[DetectedAnomaly]
     shifted_buckets: frozenset[datetime]
     shift_directions: Mapping[datetime, str] = field(default_factory=dict)
+    shift_ratios: Mapping[datetime, float] = field(default_factory=dict)
+
+
+def _explained_by_shift(
+    anomaly: DetectedAnomaly, ratio: float | None, settings: AnomalyDetectionSettings
+) -> bool:
+    """Whether a per-bucket row inside a same-direction trend run is that run's
+    level change re-announced, rather than another incident riding on it.
+
+    The row is scored again with its expectation moved by the run's whole shift
+    (``ratio``, see ``TrendShiftResult.shift_ratios``), against a band that is
+    never narrowed. A bucket the per-bucket path flags only because its level
+    has not caught up with the shift no longer clears the bar; a spike to three
+    times its expectation, on a level that rose a fifth, still does. Without
+    this, a gentle week-on-week rise claimed every bucket of its run, a fresh
+    spike at the series' newest edge among them, and the spike was left with no
+    row at all: the run's one trend row is dated where the rise began, a day or
+    more earlier, and the dispatcher alerts only on a series' newest bucket.
+
+    The run's whole shift, not the trend at the bucket itself: STL's trend is
+    centred and smooth, so at a sharp step's first hours it is still bending,
+    and measured there it left those hours reading as incidents of their own.
+    """
+    if ratio is None or anomaly.effective_stddev <= 0:
+        return True
+    expected = anomaly.expected_count * ratio
+    z_score = (anomaly.actual_count - expected) / (anomaly.effective_stddev * max(ratio, 1.0))
+    if anomaly.direction == "spike":
+        return z_score < settings.sigma_threshold
+    return z_score > -settings.sigma_threshold
 
 
 def _departs_from_pre_shift(actual: float, reconstructed: float) -> bool:
@@ -801,11 +838,25 @@ def _detect_trend_shift(
     anomalies: list[DetectedAnomaly] = []
     shifted_buckets: set[datetime] = set()
     shift_directions: dict[datetime, str] = {}
+    shift_ratios: dict[datetime, float] = {}
 
     def claim(run: list[tuple[int, SeriesPoint, float, float, float, float]]) -> None:
-        for _idx, member, _level, _scale, _stddev, member_z in run:
+        # The run's furthest move each way, as a ratio of levels; see
+        # ``TrendShiftResult.shift_ratios``.
+        ratios = [
+            (member_z > 0, trend[member_idx] / level)
+            for member_idx, _member, level, _scale, _stddev, member_z in run
+            if not signed and level > 0 and trend[member_idx] > 0
+        ]
+        peak = {
+            rising: (max if rising else min)(ratio for up, ratio in ratios if up == rising)
+            for rising in {up for up, _ratio in ratios}
+        }
+        for member_idx, member, level, _scale, _stddev, member_z in run:
             shifted_buckets.add(member.bucket)
             shift_directions[member.bucket] = "spike" if member_z > 0 else "drop"
+            if not signed and level > 0 and trend[member_idx] > 0:
+                shift_ratios[member.bucket] = peak[member_z > 0]
 
     # A sustained shift spans many buckets; we collapse each contiguous shifted
     # run into a SINGLE row, and a run whose anchor lies before
@@ -962,6 +1013,7 @@ def _detect_trend_shift(
         anomalies=anomalies,
         shifted_buckets=frozenset(shifted_buckets),
         shift_directions=shift_directions,
+        shift_ratios=shift_ratios,
     )
 
 
@@ -1655,11 +1707,14 @@ def detect_anomalies(
         # every scan. Same incident means same direction: a bucket that DROPS
         # inside a run the trend reads as a rise (a three-hour outage on a series
         # whose fitted trend is climbing) is not the rise re-announced, and
-        # dropping its row left the outage with no row at all.
+        # dropping its row left the outage with no row at all. Nor is a bucket
+        # the shift cannot account for: a spike far beyond a gentle rise is
+        # another incident riding on it (``_explained_by_shift``).
         settled_primary = [
             anomaly
             for anomaly in primary
             if trend.shift_directions.get(anomaly.bucket) != anomaly.direction
+            or not _explained_by_shift(anomaly, trend.shift_ratios.get(anomaly.bucket), settings)
         ]
         merged = _merge_anomalies(settled_primary, trend.anomalies)
 
