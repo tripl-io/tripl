@@ -123,7 +123,8 @@ _FORBIDDEN_FUNCTION_RE = re.compile(
 # here: changing session settings for the statements after it (``set_config``),
 # seeing or cancelling other sessions of the role, holding advisory locks,
 # sleeping on a connection, reading server files, opening large objects or
-# other databases. ``DemoPostgresAdapter`` checks every statement it runs
+# other databases, writing to the WAL from a read-only transaction
+# (``pg_logical_emit_message``). ``DemoPostgresAdapter`` checks every statement it runs
 # against this, so scans, fact tables, SQL metrics and previews of a ``demo``
 # source are all covered without each schema knowing its source's type.
 # The ``*_to_xml`` family and ``ts_stat`` / ``ts_rewrite`` run a query given
@@ -143,6 +144,7 @@ _DEMO_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
     r"pg_stat_get_\w+",
     r"pg_lock_status",
     r"pg_(?:safe_snapshot_)?blocking_pids",
+    r"pg_isolation_test_session_is_blocked",
     r"pg_sleep\w*",
     r"lo_\w+",
     r"lo(?:read|write)",
@@ -153,6 +155,7 @@ _DEMO_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
     r"pg_reload_conf",
     r"pg_rotate_logfile",
     r"pg_notify",
+    r"pg_logical_emit_message",
     r"(?:query|cursor|table|schema|database)_to_xml\w*",
     r"ts_stat",
     r"ts_rewrite",
@@ -180,6 +183,14 @@ _DEMO_COMMENT_MARKERS: tuple[str, ...] = ("--", "/*", "*/")
 # ``;`` is refused too (the same reason names are matched inside literals). A
 # trailing ``;`` ends the one statement and is harmless.
 _DEMO_SECOND_STATEMENT_RE = re.compile(r";\s*\S")
+# What a demo statement may start with: a query. Every statement the adapter
+# sends is a ``SELECT`` or ``WITH ... SELECT``; any other statement is a way
+# past the checks above that no privilege holds: ``NOTIFY`` reaches other
+# sessions without ``pg_notify``, ``DO`` runs PL/pgSQL that builds a name out
+# of pieces this scan cannot join, ``SET`` / ``PREPARE`` / ``DECLARE ... WITH
+# HOLD`` / ``LISTEN`` leave state on the connection. A ``WITH`` that ends in a
+# write is refused by the read-only transaction and the reader's grants.
+_DEMO_STATEMENT_START_RE = re.compile(r"\A[\s(]*(?:select|with)\b", re.IGNORECASE)
 
 
 # Fragment-only forbidden set: everything ``validate_select_sql_safety`` rejects
@@ -1181,7 +1192,7 @@ def check_demo_warehouse_sql(sql: str) -> None:
     function). Comments, dollar quotes and Unicode-escape identifiers are
     refused outright: each one is a way to make text look like something else;
     so is anything after a ``;`` (a second statement, which the pins do not
-    precede).
+    precede), and any statement but a query (``SELECT`` or ``WITH``).
     Raises ``ValueError`` naming what it found.
     """
     text = _QUOTED_PLAIN_NAME_RE.sub(r"\1", sql)
@@ -1204,4 +1215,7 @@ def check_demo_warehouse_sql(sql: str) -> None:
         raise ValueError(msg)
     if _DEMO_SECOND_STATEMENT_RE.search(text):
         msg = "The demo warehouse runs one statement at a time: nothing may follow a ';'."
+        raise ValueError(msg)
+    if _DEMO_STATEMENT_START_RE.match(text) is None:
+        msg = "The demo warehouse runs queries only: a statement must start with SELECT or WITH."
         raise ValueError(msg)

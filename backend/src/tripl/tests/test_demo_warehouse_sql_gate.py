@@ -35,6 +35,13 @@ from tripl.core.adapters.measure_validator import check_demo_warehouse_sql
         ("SELECT pg_read_file('/etc/passwd')", "pg_read_file"),
         ("SELECT pg_ls_dir('.')", "pg_ls_dir"),
         ("SELECT pg_notify('c', 'x')", "pg_notify"),
+        # Writes to the WAL from a read-only transaction.
+        ("SELECT pg_logical_emit_message(false, 'p', 'x')", "pg_logical_emit_message"),
+        # Whether another session waits on a lock (pg_blocking_pids' sibling).
+        (
+            "SELECT pg_isolation_test_session_is_blocked(1, '{2}')",
+            "pg_isolation_test_session_is_blocked",
+        ),
         # A quoted name names the same function, qualified or not.
         ('SELECT "pg_sleep"(1)', "pg_sleep"),
         ("SELECT pg_catalog.\"set_config\"('work_mem', '2GB', false)", "set_config"),
@@ -91,6 +98,8 @@ def test_a_session_reaching_call_is_refused(statement: str, named: str) -> None:
         # PostgreSQL, whatever a scanner that reads it as one decides.
         ("SELECT E'\\'' AS a; SET work_mem = '4GB'", "one statement at a time"),
         ("SELECT count(*) FROM events WHERE event_name = 'a;b'", "one statement at a time"),
+        ("SELECT 1 /* /* nested */ */", "comments"),
+        ("SELECT 1 /* unterminated", "comments"),
     ],
 )
 def test_text_that_hides_text_is_refused(statement: str, refused: str) -> None:
@@ -113,7 +122,99 @@ def test_text_that_hides_text_is_refused(statement: str, refused: str) -> None:
         # A trailing ``;`` ends the one statement.
         "SELECT count(*) FROM events;",
         "SELECT count(*) FROM events ;\n  ",
+        # Queries in their other shapes.
+        "  (SELECT count(*) FROM events)",
+        "with e AS (SELECT * FROM events) SELECT count(*) FROM e",
+        "SELECT * FROM (VALUES (1), (2)) AS v(x)",
+        "SELECT * FROM events e, LATERAL (SELECT e.amount) AS l",
     ],
 )
 def test_ordinary_sql_passes(statement: str) -> None:
+    check_demo_warehouse_sql(statement)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # Each one reaches other sessions or leaves state on the shared
+        # connection, and no privilege refuses it: NOTIFY needs no pg_notify,
+        # DO builds names out of pieces, SET / PREPARE / DECLARE outlive the
+        # statement.
+        "NOTIFY chan, 'x'",
+        "LISTEN chan",
+        "UNLISTEN *",
+        "DO 'begin end'",
+        "SET statement_timeout = 0",
+        "RESET ALL",
+        "PREPARE p AS SELECT 1",
+        "EXECUTE p",
+        "DEALLOCATE ALL",
+        "DECLARE c CURSOR WITH HOLD FOR SELECT 1",
+        "COPY (SELECT 1) TO STDOUT",
+        "CALL p()",
+        "LOCK TABLE events IN ACCESS SHARE MODE",
+        "BEGIN",
+        "SHOW work_mem",
+        "EXPLAIN ANALYZE SELECT 1",
+        "VALUES (1)",
+        "TABLE events",
+        "select_x",
+    ],
+)
+def test_a_statement_that_is_not_a_query_is_refused(statement: str) -> None:
+    with pytest.raises(ValueError, match="runs queries only"):
+        check_demo_warehouse_sql(statement)
+
+
+@pytest.mark.parametrize(
+    ("statement", "refused"),
+    [
+        # Every way to name a refused function: qualified, spaced, quoted,
+        # upper case, in FROM, behind LATERAL or a CTE, cast from a literal.
+        ("SELECT pg_catalog . pg_sleep (1)", "pg_sleep"),
+        ('SELECT "PG_SLEEP"(1)', "pg_sleep"),
+        ("SELECT * FROM pg_sleep(1)", "pg_sleep"),
+        ("SELECT * FROM events, LATERAL pg_sleep(1) AS s", "pg_sleep"),
+        ("WITH RECURSIVE r AS (SELECT pg_sleep(1)) SELECT * FROM r", "pg_sleep"),
+        ("SELECT * FROM (VALUES (set_config('a', 'b', false))) AS v", "set_config"),
+        ("SELECT 'pg_sleep'::regproc", "pg_sleep"),
+        ("SELECT 'pg_sleep(double precision)'::regprocedure::oid", "pg_sleep"),
+        ("SELECT 'pg_stat_activity'::regclass", "pg_stat_activity"),
+        ("SELECT x.pg_sleep(1) FROM events AS x", "pg_sleep"),
+        ("TABLE pg_locks", "pg_locks"),
+        # An escape string's \' keeps the literal open, so the ';' is inside
+        # it for PostgreSQL; refused all the same.
+        ("SELECT E'\\';' AS a", "one statement"),
+    ],
+)
+def test_bypass_attempts_the_gate_refuses(statement: str, refused: str) -> None:
+    with pytest.raises(ValueError, match=refused):
+        check_demo_warehouse_sql(statement)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # Passed by the gate, refused by the server: the read-only transaction
+        # (row locks, a writable CTE, SELECT INTO) or the reader's grants (a
+        # superuser-only setting). test_demo_warehouse_pg runs them.
+        "SELECT * FROM events FOR UPDATE",
+        "SELECT * FROM events FOR NO KEY UPDATE",
+        "SELECT * FROM events FOR SHARE",
+        "SELECT * FROM events FOR KEY SHARE",
+        "WITH d AS (DELETE FROM events RETURNING *) SELECT count(*) FROM d",
+        "SELECT 1 INTO mine",
+        "SELECT current_setting('data_directory')",
+        # Bounded by the statement timeout and temp_file_limit.
+        "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT count(*) FROM r",
+        "SELECT count(*) FROM generate_series(1, 1000000000)",
+        # A string spelling a refused name by escapes is only text: every
+        # function that would run text as a query is refused by name.
+        "SELECT E'pg\\x5fsleep(1)'",
+        "SELECT U&'pg\\005fsleep(1)'",
+        # PostgreSQL 15+ refuses a name glued to a number (trailing junk).
+        "SELECT 1pg_sleep(1)",
+    ],
+)
+def test_what_the_gate_leaves_to_the_server(statement: str) -> None:
     check_demo_warehouse_sql(statement)
