@@ -208,7 +208,22 @@ export const ITEM_TEMPLATE_VARIABLE_OPTIONS = [
   {
     name: 'bucket_label',
     description:
-      'The bucket as a short time in the project timezone: "03:00", "Nov 26 03:00" when the digest window covers more than one day, "Nov 26" for a daily bucket',
+      'The bucket as a short time in the project timezone: "03:00", "Nov 26 03:00" when the digest window covers more than one day, "Nov 26" for a daily bucket. On a digest line covering several buckets it is the peak bucket, the one the numbers come from',
+  },
+  {
+    name: 'span_label',
+    description:
+      'When the incident ran: in a digest, the latest unbroken run of anomalous buckets with its length, e.g. "14:00–16:00 (3h)"; for a single bucket, and outside a digest, the same text as bucket_label',
+  },
+  {
+    name: 'peak_label',
+    description:
+      'In a digest line covering more than one bucket: a leading separator and the bucket the numbers come from, e.g. ", peak 15:00"; empty otherwise',
+  },
+  {
+    name: 'episodes_label',
+    description:
+      'When the scope fired in separate runs inside one digest window: a leading separator and how many, e.g. " · 2 episodes"; empty otherwise. span_label is the latest run',
   },
   {
     name: 'scope_timeline',

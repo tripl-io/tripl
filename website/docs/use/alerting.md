@@ -145,8 +145,9 @@ changes: "daily at 09:00" stays 09:00 local as the UTC offset shifts.
 **What "collected" means, exactly.** While a destination is on a cadence, each
 scope that matches a rule occupies **one line per direction**, refreshed by
 every collection until the moment the digest is sent. A scope that has been
-dropping all day is one line carrying its *latest* numbers, not twenty-four
-lines carrying its first. A scope that **dropped in the morning and spiked in
+dropping all day is one line, not twenty-four — and that line says how long it
+lasted and where it was worst, rather than quoting one hour of it (see *Every
+line says when* below). A scope that **dropped in the morning and spiked in
 the afternoon is two lines**, one in each of the digest's two groups — two real
 movements are two incidents, and you can acknowledge them separately. Each line
 says when its reading was taken, and both carry the same short timeline
@@ -155,8 +156,8 @@ than as a contradiction. Nothing is
 dropped and nothing is sent twice: an alert that arrives while a digest is being
 assembled simply lands in the next one.
 
-So a digest is every incident that fired inside the window, each carrying its
-own last reading — not a snapshot of what is still broken at the moment it goes
+So a digest is every incident that fired inside the window, each with its own
+span and peak — not a snapshot of what is still broken at the moment it goes
 out. A scope that fired at 03:00 and recovered is still in the morning's digest,
 showing the 03:00 numbers.
 
@@ -194,13 +195,38 @@ URL takes up the line, and the items grouped.
   new moved.
 - The window the digest covers is stated in the project's timezone, because a
   digest is separated from its data by up to a whole day.
-- **Every line says when**, drift lines included. The time of the bucket the
-  line's numbers come from follows the arrow, in the same zone as the window:
-  `03:00` when the window is one calendar day, `Nov 26 03:00` when it spans more
-  than one. A scope collected daily shows its date alone (`Nov 26`), the UTC day
-  the bucket counts; a digest of daily buckets only names those UTC days as its
-  window (`Nov 26 UTC`). On the night the clocks go back, the hour that happens
-  twice carries its offset (`02:00 UTC+2`, then `02:00 UTC+1`).
+- **Every line says when**, drift lines included. The time follows the arrow,
+  in the same zone as the window: `03:00` when the window is one calendar day,
+  `Nov 26 03:00` when it spans more than one. A scope collected daily shows its
+  date alone (`Nov 26`), the UTC day the bucket counts; a digest of daily
+  buckets only names those UTC days as its window (`Nov 26 UTC`). On the night
+  the clocks go back, the hour that happens twice carries its offset
+  (`02:00 UTC+2`, then `02:00 UTC+1`).
+- **A line covers the whole incident, not its last hour.** When a scope stayed
+  anomalous for several buckets in a row, its line names the run and how long
+  it lasted, and quotes the numbers of its **peak** — the bucket that moved
+  furthest in the line's direction — saying which one that was:
+
+  ```text
+  ▲ 14:00–16:00 (3h) cart_opened 581 vs 110.4 (426.3%), peak 15:00
+  ```
+
+  A daily scope reads `▲ Nov 24–Nov 26 (3d) … , peak Nov 25`, with no time of
+  day. If the scope fired in **separate runs** inside one window — at 11:00 and
+  again at 20:00 — it is still one line, because it is one incident and one
+  Inbox card; the line says so (`· 2 episodes`), its span is the latest run and
+  its numbers are the window's peak, whichever run that was in. A run is
+  separate when more than one bucket interval passes between two anomalous
+  buckets. An incident that lasted a single bucket reads exactly as it always
+  did: `▲ 15:00 cart_opened 581 vs 110.4 (426.3%)`. The summary's "worst" is
+  ranked by these peak numbers too, so an incident that peaked hard and was
+  easing off by the time the digest went out is still named. Immediate alerts
+  are unchanged: each carries one bucket.
+
+  The Alerts API returns the same facts on each delivered item:
+  `span_from` / `span_to` (the run's first and last bucket), `anomalous_buckets`
+  and `episodes`, with `bucket` and the counts being the peak's. All four are
+  `null` on immediate deliveries and on digests sent before they existed.
 - **One scope's lines stay together.** Inside a group, a scope is ranked by its
   biggest move and its repeat lines follow it, oldest first. A scope that both
   dropped and spiked in the window keeps one line under each heading — the
@@ -1328,7 +1354,8 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   `${direction}`, `${direction_label}`, `${actual_count}`, `${expected_count}`,
   `${expected_basis}`,
   `${absolute_delta}`, `${percent_delta}`, `${percent_delta_label}`,
-  `${bucket}`, `${bucket_label}`, `${scope_timeline}`, `${recurrence}`, `${details_url}`,
+  `${bucket}`, `${bucket_label}`, `${span_label}`, `${peak_label}`, `${episodes_label}`,
+  `${scope_timeline}`, `${recurrence}`, `${details_url}`,
   `${monitoring_url}`, `${drift_field}`, `${drift_type}`, `${sample_value}`,
   `${sparkline}`, `${top_movers}`, `${attribution}`, plus pre-formatted
   `*_line` variants (`${details_line}`, `${monitoring_line}`, `${drift_line}`,
@@ -1337,13 +1364,23 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   `${bucket}` is the full UTC timestamp; `${bucket_label}` is the short form a
   digest line shows, in the project's timezone: `03:00`, `Nov 26 03:00` when the
   message covers more than one calendar day, or `Nov 26` for a daily bucket.
+  On a digest line that covers several buckets it names the **peak** bucket,
+  the one the line's numbers come from, so a template you saved that says
+  `${bucket_label}` keeps pairing a time with the numbers measured then.
+  `${span_label}` is the incident's latest run with its length,
+  `14:00–16:00 (3h)`, and the same text as `${bucket_label}` for a
+  single-bucket incident and outside a digest. `${peak_label}` is
+  `, peak 15:00` (separator included) when the line covers more than one
+  bucket, and `${episodes_label}` is ` · 2 episodes` when the scope fired in
+  separate runs inside the window; both are empty otherwise, and empty on a
+  drift line, which has no peak. The default digest templates use all three.
   `${scope_timeline}` is empty except in a digest where the scope both dropped
   and spiked in the window; there it is the scope's incidents in time order,
   with a leading space, e.g. ` ↕ dropped at 03:00, spiked at 14:00`, each part
   linked to its incident on formats that have links. `${recurrence}` is empty
   for an incident delivered for the first time; for one delivered before it is
   ` · recurring: 34 deliveries since Aug 8`, separator included, so it can close
-  a line with nothing left dangling. All three are single-line, so they are safe
+  a line with nothing left dangling. All of these are single-line, so they are safe
   in a one-line digest template, and the default digest templates use them. A
   template you saved before they existed renders exactly as it did: nothing is
   added to it.

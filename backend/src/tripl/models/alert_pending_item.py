@@ -58,8 +58,9 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
     __table_args__ = (
         # One row per scope per DIRECTION per rule per destination: a scope that
         # re-fires the SAME WAY on every 5-minute collection collapses into ONE
-        # digest line carrying its latest numbers, which is what "aggregate up
-        # to the moment it is sent" means. The key is `_correlation_group_id`'s
+        # digest line, which is what "aggregate up to the moment it is sent"
+        # means. That line carries the incident's span and peak (the columns
+        # at the end of this model), not only its latest reading. The key is `_correlation_group_id`'s
         # five components plus the destination partition, so the buffer's
         # identity and the inbox's incident identity are the same thing — and
         # that is where `direction` comes from, not from a wish for two lines.
@@ -198,3 +199,30 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
     # How many collections have re-offered this scope while it waited. Renders
     # as "seen N times" context and makes a stuck buffer obvious in support.
     observation_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+
+    # ── The incident's shape inside the window ────────────────────────────
+    # ``bucket`` / ``actual_count`` / ``expected_count`` above always hold the
+    # LATEST bucket's reading: they are what a re-collection overwrites, and
+    # ``bucket`` is what the ``bucket_not_rewound`` guard orders by. The columns
+    # below remember what that overwrite would otherwise lose, so a digest line
+    # about a three-hour spike says "14:00–16:00 (3h) … peak 15:00" instead of
+    # quoting only its last hour. ``dispatch._buffer_pending_items`` maintains
+    # them in the same upsert, from the existing row's values, so two
+    # collections racing on one row cannot interleave them.
+    #
+    # The first bucket of the CURRENT run: the latest unbroken sequence of
+    # anomalous buckets, one bucket interval apart. A gap of more than one
+    # interval starts a new run here (and a new episode below).
+    run_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The bucket with the largest move in the row's direction across the whole
+    # window (every episode), and its reading. The digest line's numbers and its
+    # ``bucket`` are these. ``peak_score`` is the ranking key
+    # (``dispatch._peak_score``) and is never rendered.
+    peak_bucket: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    peak_actual_count: Mapped[float | None] = mapped_column(Float, nullable=True)
+    peak_expected_count: Mapped[float | None] = mapped_column(Float, nullable=True)
+    peak_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Distinct anomalous buckets seen while the row waited, and the number of
+    # separate runs they formed. A re-collection of the same bucket counts once.
+    anomalous_bucket_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    episode_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")

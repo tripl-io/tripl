@@ -1177,6 +1177,16 @@ class AlertDeliveryItemResponse(BaseModel):
     # rows written before it was recorded.
     group_prior_deliveries: int | None = None
     group_first_delivered_at: datetime | None = None
+    # How long a digest line's incident ran inside its window. On such a row
+    # ``bucket`` and the numbers are the PEAK bucket's; ``span_from`` /
+    # ``span_to`` are the first and last bucket of the latest unbroken run,
+    # ``anomalous_buckets`` counts every anomalous bucket the window saw and
+    # ``episodes`` the separate runs they formed. NULL on immediate deliveries
+    # (one bucket each) and on rows written before they were recorded.
+    span_from: datetime | None = None
+    span_to: datetime | None = None
+    anomalous_buckets: int | None = None
+    episodes: int | None = None
     # Whether the stored anomaly series STILL flags this bucket in this
     # direction. Anomaly rows are rewritten on every collection, so a bucket
     # that was delivered can stop being flagged once late data or a longer

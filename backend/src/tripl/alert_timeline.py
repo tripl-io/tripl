@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 from tripl.alert_templates import has_baseline, scope_has_direction
 from tripl.core.alert_schedule import resolve_timezone
 from tripl.core.bucketing import to_utc
-from tripl.core.intervals import INTERVALS
+from tripl.core.intervals import INTERVALS, IntervalUnit
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType, ScanInterval
 
@@ -87,6 +87,42 @@ def spans_several_days(buckets: Iterable[datetime], zone: tzinfo) -> bool:
     date exactly when the window above it does.
     """
     return len({to_utc(bucket).astimezone(zone).date() for bucket in buckets}) > 1
+
+
+def item_moments(item: AlertDeliveryItem) -> list[datetime]:
+    """Every bucket a line names: its own, and its run's ends when it has a span.
+
+    What the window line and the "carry a date" decision are computed over, so
+    a run that started yesterday evening makes the message print dates even
+    when every line's peak fell today.
+    """
+    start, end = item_span(item)
+    return [to_utc(moment) for moment in (item.bucket, start, end) if moment is not None]
+
+
+def item_span(item: AlertDeliveryItem) -> tuple[datetime | None, datetime | None]:
+    """``(span_from, span_to)``, read so that a stand-in without them has none.
+
+    Read through ``getattr`` because the renderers also take light stand-ins
+    for items (tests, previews) that predate the span.
+    """
+    return getattr(item, "span_from", None), getattr(item, "span_to", None)
+
+
+def duration_label(length: timedelta, unit: IntervalUnit) -> str:
+    """ "3h", "45m", "2d", "3w": a run's length in its own interval's unit.
+
+    Minutes become hours once they make whole hours, so four 15-minute buckets
+    read "1h" rather than "60m".
+    """
+    minutes = int(length.total_seconds() // 60)
+    if unit is IntervalUnit.week:
+        return f"{minutes // (7 * 24 * 60)}w"
+    if unit is IntervalUnit.day:
+        return f"{minutes // (24 * 60)}d"
+    if unit is IntervalUnit.hour or minutes % 60 == 0:
+        return f"{minutes // 60}h"
+    return f"{minutes}m"
 
 
 def _offset_label(offset: timedelta | None) -> str:
@@ -173,6 +209,70 @@ class BucketClock:
             return _wall_time(to_utc(item.bucket).astimezone(self.zone))
         return self.label(item.bucket, date_only=date_only)
 
+    def run_label(self, item: AlertDeliveryItem, interval: str | None) -> str:
+        """The incident's latest run: "14:00–16:00 (3h)", or one bucket's label.
+
+        A digest line used to name only its latest bucket, so a three-hour spike
+        read as one hour. The run is ``span_from``..``span_to`` (both bucket
+        starts, as every other label here), written in this clock: a date on
+        each end when the message carries dates and the ends fall on different
+        days, the UTC dates alone for a daily or weekly bucket. The duration in
+        brackets counts the last bucket whole, and is left out when the
+        interval is not known.
+
+        A run of one bucket is that bucket's label — for a one-hour incident,
+        exactly ``item_label`` — and so is an item without a span (every
+        immediate delivery, and digests minted before spans were recorded).
+        """
+        if item.bucket is None:
+            return ""
+        start, end = item_span(item)
+        if start is None or end is None:
+            return self.item_label(item)
+        date_only = item.id in self.date_only_items
+        if to_utc(start) == to_utc(end):
+            if to_utc(end) == to_utc(item.bucket):
+                return self.item_label(item)
+            return self.label(end, date_only=date_only)
+        first = self.label(start, date_only=date_only)
+        if not date_only and self.with_date and self._local_day(start) == self._local_day(end):
+            last = _wall_time(to_utc(end).astimezone(self.zone))
+        else:
+            last = self.label(end, date_only=date_only)
+        text = f"{first}–{last}"
+        spec = INTERVALS.get(interval or "")
+        if spec is not None:
+            text += f" ({duration_label(to_utc(end) - to_utc(start) + spec.delta, spec.unit)})"
+        return text
+
+    def peak_label(self, item: AlertDeliveryItem) -> str:
+        """ ", peak 15:00" when the line covers more than one bucket; "" otherwise.
+
+        A line's numbers are its peak bucket's (``alert_flush._rehydrate``), so
+        a reader of "14:00–16:00 (3h) … 581 vs 110" has to be told which hour
+        581 was. The date is left out when the run's last bucket already names
+        the same day. Empty for a single-bucket line, an item without a span and
+        a drift, which has no peak.
+        """
+        start, end = item_span(item)
+        if (
+            item.bucket is None
+            or start is None
+            or end is None
+            or not scope_has_direction(item.scope_type)
+        ):
+            return ""
+        peak = to_utc(item.bucket)
+        if to_utc(start) == peak and to_utc(end) == peak:
+            return ""
+        if (
+            self.with_date
+            and item.id not in self.date_only_items
+            and self._local_day(end) == self._local_day(peak)
+        ):
+            return f", peak {_wall_time(peak.astimezone(self.zone))}"
+        return f", peak {self.item_label(item)}"
+
     def window_label(self, items: Iterable[AlertDeliveryItem]) -> str:
         """The period ``items`` cover, written the way their lines are.
 
@@ -184,8 +284,7 @@ class BucketClock:
         timed: list[datetime] = []
         dated: list[datetime] = []
         for item in items:
-            if item.bucket is not None:
-                (dated if item.id in self.date_only_items else timed).append(to_utc(item.bucket))
+            (dated if item.id in self.date_only_items else timed).extend(item_moments(item))
         if timed:
             start = min(timed).astimezone(self.zone)
             end = max(timed).astimezone(self.zone)
@@ -227,9 +326,10 @@ def bucket_clock(
         zone=zone,
         with_date=spans_several_days(
             (
-                item.bucket
+                moment
                 for item in items
-                if item.bucket is not None and item.id not in date_only_items
+                if item.id not in date_only_items
+                for moment in item_moments(item)
             ),
             zone,
         ),

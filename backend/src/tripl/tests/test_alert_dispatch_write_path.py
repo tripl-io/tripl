@@ -2700,6 +2700,13 @@ def test_a_scope_that_keeps_firing_the_same_way_still_collapses_onto_one_line(
         assert rows[0].actual_count == 5.0
         assert to_utc(rows[0].bucket) == _FLIP_SPIKE_BUCKET
         assert rows[0].observation_count == 2
+        # Eight hours apart on an hourly scan: two separate runs on the one line,
+        # the span being the latest, and the deeper drop as its peak.
+        assert rows[0].episode_count == 2
+        assert rows[0].anomalous_bucket_count == 2
+        assert rows[0].run_started_at is not None
+        assert to_utc(rows[0].run_started_at) == _FLIP_SPIKE_BUCKET
+        assert rows[0].peak_actual_count == 5.0
 
 
 def test_nothing_prunes_a_buffered_row_when_its_scope_falls_quiet(

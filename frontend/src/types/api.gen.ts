@@ -6537,6 +6537,8 @@ export interface components {
             absolute_delta: number;
             /** Actual Count */
             actual_count: number;
+            /** Anomalous Buckets */
+            anomalous_buckets?: number | null;
             /**
              * Bucket
              * Format: date-time
@@ -6557,6 +6559,8 @@ export interface components {
             /** Drift Field */
             drift_field: string | null;
             drift_type: components["schemas"]["AlertDriftType"] | null;
+            /** Episodes */
+            episodes?: number | null;
             /** Event Id */
             event_id: string | null;
             /** Event Type Id */
@@ -6583,6 +6587,10 @@ export interface components {
             /** Scope Ref */
             scope_ref: string;
             scope_type: components["schemas"]["MetricScopeType"];
+            /** Span From */
+            span_from?: string | null;
+            /** Span To */
+            span_to?: string | null;
             /** Still Flagged */
             still_flagged?: boolean | null;
         };

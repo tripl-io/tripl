@@ -112,6 +112,14 @@ class DriftAlertCandidate:
     # that quotes an adoption-adjusted expectation has to be able to say which
     # window produced it. Everything else leaves it None and renders unchanged.
     window_from: datetime | None = None
+    # A buffered digest line's span (``AlertPendingItem``): the latest run's
+    # first and last bucket, the anomalous buckets the window saw and the runs
+    # they formed. Only ``alert_flush._rehydrate`` sets them; ``bucket`` and the
+    # numbers are then the peak. None everywhere else.
+    span_from: datetime | None = None
+    span_to: datetime | None = None
+    anomalous_buckets: int | None = None
+    episodes: int | None = None
 
 
 # Same shape, distinct domain names kept for call-site readability.

@@ -3,13 +3,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, case, delete, func, select, true
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from tripl.alert_templates import percent_delta_of
+from tripl.alert_templates import has_baseline, percent_delta_of, scope_has_direction
 from tripl.alerting_matching import (
     PROJECT_GLOBAL_SCOPE_TYPES,
     AlertMatchCandidate,
@@ -18,6 +19,7 @@ from tripl.alerting_matching import (
 )
 from tripl.core.analyzers.anomaly_detector import SCOPE_METRIC
 from tripl.core.bucketing import optional_to_utc, to_utc
+from tripl.core.intervals import INTERVALS
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -26,6 +28,7 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import AnomalyDirection
+from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.services import app_settings_service
 from tripl.services._id_chunks import chunked
@@ -1363,6 +1366,12 @@ def _create_deliveries(
                     detected_at=detected_at_of.get(id(anomaly), minted_at),
                     group_prior_deliveries=prior_deliveries,
                     group_first_delivered_at=first_delivered_at,
+                    # A digest line's span (``alert_flush._rehydrate``); None
+                    # on the immediate path, whose candidates are one bucket.
+                    span_from=getattr(anomaly, "span_from", None),
+                    span_to=getattr(anomaly, "span_to", None),
+                    anomalous_buckets=getattr(anomaly, "anomalous_buckets", None),
+                    episodes=getattr(anomaly, "episodes", None),
                 )
             )
             if item_group_id is not None:
@@ -1370,7 +1379,9 @@ def _create_deliveries(
                     session,
                     project_id=config.project_id,
                     correlation_group_id=item_group_id,
-                    seen_at=anomaly.bucket,
+                    # A digest line's ``bucket`` is its PEAK; the incident was
+                    # last seen at the end of its span.
+                    seen_at=getattr(anomaly, "span_to", None) or anomaly.bucket,
                 )
         delivery_ids.append(delivery.id)
 
@@ -1403,6 +1414,130 @@ _PENDING_ITEM_METRIC_CONFLICT_KEYS = (
     "scope_ref",
     "direction",
 )
+
+
+def _incident_shape_updates(
+    excluded: Any,
+    bucket: datetime,
+    step: timedelta | None,
+    score: float | None,
+) -> dict[str, ColumnElement[Any]]:
+    """The SET clauses that fold one more reading into a buffered row's shape.
+
+    Every column reference is the row's OLD value (ON CONFLICT DO UPDATE reads
+    them all before any is written); ``bucket``, ``step`` and ``score`` are the
+    new reading's, bound as parameters. The upsert's ``bucket_not_rewound``
+    guard has already ruled out a bucket older than the row's latest, so the
+    new bucket is either the same one re-collected or a later one.
+
+    * Same bucket: no new bucket, no new run; the reading may still grow, so
+      a peak AT that bucket takes the newer numbers.
+    * The next bucket (at most ``step`` later): the run continues.
+    * Further on: a new run starts at this bucket and the episode count grows.
+      With ``step`` unknown nothing is called a gap — a run is never split on a
+      guess.
+
+    The peak moves when the new reading ranks above it (``_peak_score``), when
+    it re-reads the peak's own bucket, when the row has no peak yet, or always
+    for a drift, whose ``score`` is None.
+    """
+    row = AlertPendingItem
+    same_bucket = row.bucket == bucket
+    contiguous: ColumnElement[bool] = true() if step is None else row.bucket >= bucket - step
+    take_new = (
+        true()
+        if score is None
+        else (row.peak_bucket.is_(None))
+        | (row.peak_score.is_(None))
+        | (row.peak_bucket == bucket)
+        | (row.peak_score < score)
+    )
+    return {
+        "run_started_at": case(
+            (contiguous, func.coalesce(row.run_started_at, row.bucket)),
+            else_=excluded.bucket,
+        ),
+        "anomalous_bucket_count": case(
+            (same_bucket, row.anomalous_bucket_count),
+            else_=row.anomalous_bucket_count + 1,
+        ),
+        "episode_count": case(
+            (contiguous, row.episode_count),
+            else_=row.episode_count + 1,
+        ),
+        "peak_bucket": case((take_new, excluded.bucket), else_=row.peak_bucket),
+        "peak_actual_count": case((take_new, excluded.actual_count), else_=row.peak_actual_count),
+        "peak_expected_count": case(
+            (take_new, excluded.expected_count), else_=row.peak_expected_count
+        ),
+        "peak_score": case((take_new, excluded.peak_score), else_=row.peak_score),
+    }
+
+
+def _peak_score(scope_type: str, actual: float, expected: float) -> float | None:
+    """How far one bucket moved, for picking a buffered row's peak; None for a drift.
+
+    The relative move ``|actual - expected| / |expected|`` — the measure the
+    percent gate and the digest's "worst" both rank by — so the peak a line
+    quotes is the bucket its percent is largest at. A bucket with NO baseline
+    has no ratio (``has_baseline``) and ranks below every bucket that has one,
+    by its absolute move among its own kind: ``-1 / (1 + move)`` stays inside
+    ``(-1, 0)`` and grows with the move. Ranked the other way, one
+    zero-baseline hour would make the whole line "new" and drop it out of the
+    up/down groups and the headline.
+
+    A drift (``scope_has_direction`` false) went neither up nor down and its
+    counts are row counts, so it has no peak: None makes every newer reading
+    win, which keeps a drift line's bucket the latest one, as before.
+    """
+    if not scope_has_direction(scope_type):
+        return None
+    move = abs(actual - expected)
+    if has_baseline(expected):
+        return move / abs(expected)
+    return -1.0 / (1.0 + move)
+
+
+def _bucket_steps(
+    session: Session,
+    config: ScanConfig,
+    anomalies: list[AlertMatchCandidate],
+) -> dict[str, timedelta | None]:
+    """The bucket width of each anomaly's series, keyed by ``scope_ref`` for metrics.
+
+    The scan's interval, except for a catalog metric that collects on its own
+    (a daily ``fact`` metric alerting through an hourly scan) — the same rule
+    ``alerts_messages.resolve_bucket_intervals`` applies when it labels the
+    line. Returned under the key ``""`` for every non-metric scope. One batched
+    query, only when a metric scope is in the batch.
+    """
+    scan_step = INTERVALS[config.interval].delta if config.interval in INTERVALS else None
+    steps: dict[str, timedelta | None] = {"": scan_step}
+    metric_ids: set[uuid.UUID] = set()
+    for anomaly in anomalies:
+        if anomaly.scope_type != SCOPE_METRIC:
+            continue
+        try:
+            metric_ids.add(uuid.UUID(anomaly.scope_ref))
+        except ValueError:
+            continue
+    if metric_ids:
+        for metric_id, interval in session.execute(
+            select(MetricDefinition.id, MetricDefinition.interval).where(
+                MetricDefinition.id.in_(metric_ids)
+            )
+        ).all():
+            if interval in INTERVALS:
+                steps[str(metric_id)] = INTERVALS[interval].delta
+    return steps
+
+
+def _bucket_step_of(
+    anomaly: AlertMatchCandidate, steps: dict[str, timedelta | None]
+) -> timedelta | None:
+    if anomaly.scope_type == SCOPE_METRIC and anomaly.scope_ref in steps:
+        return steps[anomaly.scope_ref]
+    return steps[""]
 
 
 def _buffer_pending_items(
@@ -1461,12 +1596,29 @@ def _buffer_pending_items(
     and rewrites the anomaly rows on every collection, so by flush time the row
     this was built from is gone; ``AlertDeliveryItem.window_from`` carries the
     same warning for the same reason.
+
+    ONE ROW, BUT NOT ONE HOUR. Overwriting the numbers alone made a 14:00–16:00
+    spike ship as "16:00" with the 16:00 reading, and two separate spikes of one
+    scope at 11:00 and 20:00 ship as 20:00 only. The same upsert therefore also
+    keeps the incident's shape (``AlertPendingItem.run_started_at`` and below):
+    the first bucket of the current run, the peak bucket and its reading, how
+    many distinct anomalous buckets were seen and how many separate runs they
+    formed. A bucket more than one bucket interval after the last one starts a
+    new run. Every one of those is computed in SQL from the row's OLD values,
+    which ON CONFLICT DO UPDATE reads for every SET expression alike, so it
+    needs no read-modify-write and two collections cannot interleave it.
+
+    The key is unchanged, deliberately: the incident is still one line and one
+    Inbox card; it now says how long it lasted and where it peaked.
     """
     dialect = session.bind.dialect.name if session.bind is not None else "postgresql"
     insert = sqlite_insert if dialect == "sqlite" else postgresql_insert
+    steps = _bucket_steps(session, config, anomalies)
 
     for anomaly in anomalies:
         group_id = correlation_by_anomaly[id(anomaly)]
+        score = _peak_score(anomaly.scope_type, anomaly.actual_count, anomaly.expected_count)
+        step = _bucket_step_of(anomaly, steps)
         # Mirror AlertRuleState's key exactly — one helper answers for both, and
         # for the incident handle the caller minted: a metric scope is
         # project-global and carries no config, everything else carries the
@@ -1505,7 +1657,15 @@ def _buffer_pending_items(
             window_from=getattr(anomaly, "window_from", None),
             correlation_group_id=group_id,
             observation_count=1,
+            run_started_at=anomaly.bucket,
+            peak_bucket=anomaly.bucket,
+            peak_actual_count=anomaly.actual_count,
+            peak_expected_count=anomaly.expected_count,
+            peak_score=score,
+            anomalous_bucket_count=1,
+            episode_count=1,
         )
+        shape = _incident_shape_updates(statement.excluded, anomaly.bucket, step, score)
         update_values = {
             "scan_job_id": statement.excluded.scan_job_id,
             "source_anomaly_id": statement.excluded.source_anomaly_id,
@@ -1523,6 +1683,7 @@ def _buffer_pending_items(
             # sweep's column is advanced by hand.
             "updated_at": now,
             "observation_count": AlertPendingItem.observation_count + 1,
+            **shape,
         }
         # Never let a late collection of an OLDER bucket rewind the numbers a
         # newer one already wrote — the same stance ``last_anomaly_bucket =

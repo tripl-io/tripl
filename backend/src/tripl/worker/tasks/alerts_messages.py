@@ -496,6 +496,16 @@ def _build_item_template_context(
     scope_label = alert_scope_label(item.scope_type)
     item_clock = clock or bucket_clock([item], None)
     bucket_label = item_clock.item_label(item)
+    # A digest line covers a run of buckets, not one: its numbers and
+    # ``bucket_label`` are the PEAK bucket's, the span is the latest run's and
+    # the episode count says the scope fired in separate runs inside the window
+    # (``alert_flush._rehydrate``). All three collapse to ``bucket_label`` and
+    # two empty strings for a single-bucket line, so a one-hour incident reads
+    # exactly as it did before spans existed.
+    span_label = item_clock.run_label(item, bucket_interval)
+    peak_label = item_clock.peak_label(item)
+    episodes = getattr(item, "episodes", None) or 1
+    episodes_label = f" · {episodes} episodes" if episodes > 1 else ""
     recurrence = recurrence_text(item, item_clock.zone)
     # An event's catalog entry and its charts are one page: `/events/detail/<id>`
     # redirects to `/monitoring/event/<id>`, and that view carries the field
@@ -609,6 +619,9 @@ def _build_item_template_context(
         ),
         "bucket": escape_alert_value(item.bucket, message_format),
         "bucket_label": escape_alert_value(bucket_label, message_format),
+        "span_label": escape_alert_value(span_label, message_format),
+        "peak_label": escape_alert_value(peak_label, message_format),
+        "episodes_label": escape_alert_value(episodes_label, message_format),
         # Already-escaped markup carrying its own links, like ``scope_link``.
         "scope_timeline": scope_timeline,
         # The separator rides inside the variable, so a first delivery leaves
