@@ -11,8 +11,8 @@ or in the `tripl-mcp` tool list. Full documentation: the
 |---------|---------|
 | `TRIPL_BASE_URL` | The tripl instance, such as `https://tripl.example.com`. Read by the CLI and the MCP server alike. |
 | `TRIPL_API_KEY` | `tk_r_…` (read-only, enough for this skill) or `tk_w_…` (also writes). |
-| `TRIPL_PLAN_BRANCH` | Plan branch for `tripl check` and `tripl codegen` when `--branch-if-exists` is not given. |
-| `TRIPL_PLAN_BRANCH_PATTERN` | Regular expression that finds the plan branch name inside that name. Overrides `plan_branch_pattern` in the config. |
+| `TRIPL_PLAN_BRANCH` | Plan branch for `tripl check` and `tripl codegen` when neither `--branch` nor `--branch-if-exists` is given. It behaves like `--branch-if-exists` (falls back to main when there is no such open branch) and overrides `branch` and `branch_if_exists` in the config. |
+| `TRIPL_PLAN_BRANCH_PATTERN` | Regular expression that finds the plan branch name inside the `--branch-if-exists` or `TRIPL_PLAN_BRANCH` name. Overrides `plan_branch_pattern` in the config. |
 | `TRIPL_MCP_ALLOW_MAIN` | MCP server only. `1` lets plan writes run without a branch. Leave it unset. |
 
 ## CLI: reading the plan

@@ -101,22 +101,24 @@ Start from what the branch changed, then subtract what the code already sends.
    events with status `ready_for_dev`, `implemented` or `live`.
 2. If the team records the ticket in a meta field,
    `tripl events list --project SLUG --branch PLAN_BRANCH --meta-value ABC-123`
-   finds the task's events whatever their status. `--status draft` (repeatable)
-   finds drafts, which coverage leaves out.
+   finds the task's events whatever their status.
+   `--status draft --status in_review` finds events still in draft or in
+   review, which coverage leaves out.
 3. `tripl events show EVENT_ID --project SLUG --branch PLAN_BRANCH` for one
    event; `tripl plan fields EVENT_TYPE --project SLUG --branch PLAN_BRANCH` for
    its type's fields; `tripl plan search QUERY --project SLUG --branch PLAN_BRANCH`
    when you only have a phrase.
 4. Team notes: `tripl docs ls --project SLUG --audience agent`, then
-   `tripl docs cat PATH --project SLUG`.
+   `tripl docs cat PATH --project SLUG --scope SCOPE`, with SCOPE
+   (`project` or `organization`) taken from the note's row in the listing.
 
 Then:
 
 - An event whose type has no entry under `event_types` in the check config is
   sent from another repository, or the config is incomplete. Ask before you
   instrument it here.
-- An event still in `draft` may not be final. Implement it only if the user
-  says so, and note it.
+- An event still in `draft` or `in_review` may not be final. Implement it
+  only if the user says so, and note it.
 - Changed events matter too: a new allowed value, a renamed field or a new
   required field can mean existing calls must change.
 
