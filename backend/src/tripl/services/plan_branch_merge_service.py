@@ -502,13 +502,17 @@ async def _check_plan_policies(
     """Block the merge on an installed extension's blocking plan policy.
 
     Asked after the project's own gates passed, with who approved the branch's
-    CURRENT content (a stale approval clears nothing here either). Without an
+    CURRENT content (a stale approval clears nothing here either), less anyone
+    who has since lost editor access, as in the other two gates. Without an
     extension nothing is asked and nothing is loaded.
     """
     if not extensions.extensions():
         return
-    approver_ids, _stale = await _load_fresh_approver_ids(
+    fresh_ids, _stale = await _load_fresh_approver_ids(
         session, branch_id=branch.id, current_plan_hash=current_plan_hash
+    )
+    approver_ids = (
+        await project_access.editors_among(session, project.id, fresh_ids) if fresh_ids else set()
     )
     violations = await extensions.plan_policy_violations(
         session,

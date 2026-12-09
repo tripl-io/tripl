@@ -18,7 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.plan_policy import PlanPolicyContext, PolicyViolation, refusal_detail
 from tripl.extensions import Extension, override_extensions
+from tripl.models.plan_branch import PlanBranch
+from tripl.models.plan_branch_approval import PlanBranchApproval
+from tripl.models.user import User
+from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
 from tripl.tests._members import add_member_by_slug
+from tripl.tests.conftest import TestSessionLocal
 
 
 class _Policy(Extension):
@@ -200,6 +205,43 @@ async def test_a_blocking_policy_refuses_the_merge(client: AsyncClient) -> None:
         merged = await client.post(f"/api/v1/projects/pol-merge/branches/{branch_id}/merge")
     assert merged.status_code == 200, merged.text
     assert merged.json()["status"] == "merged"
+
+
+@pytest.mark.asyncio
+async def test_the_policy_is_not_told_of_an_approver_who_lost_editor_access(
+    client: AsyncClient,
+) -> None:
+    """The merge gates drop an approval whose holder was since demoted to viewer;
+    the policy context must not count it either."""
+    slug = "pol-lost"
+    await _seed(client, slug)
+    branch_id = await _branch(client, slug)
+    await _approve(client, slug, branch_id)
+    email = "pol-lost-approver@example.com"
+    demoted = uuid.uuid4()
+    async with TestSessionLocal() as session:
+        session.add(User(id=demoted, email=email, password_hash="!seed"))
+        await session.commit()
+    await add_member_by_slug(slug, email, "editor")
+    async with TestSessionLocal() as session:
+        branch = await session.get(PlanBranch, uuid.UUID(branch_id))
+        assert branch is not None
+        payload = await build_plan_snapshot(session, branch.project_id, branch_id=branch.id)
+        session.add(
+            PlanBranchApproval(
+                branch_id=branch.id, user_id=demoted, plan_hash=plan_snapshot_hash(payload)
+            )
+        )
+        await session.commit()
+    await add_member_by_slug(slug, email, "viewer")
+
+    recorder = _Policy()
+    with override_extensions([recorder]):
+        merged = await client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge")
+    assert merged.status_code == 200, merged.text
+    (context,) = recorder.contexts
+    assert context.author_id in context.approver_ids
+    assert demoted not in context.approver_ids
 
 
 @pytest.mark.asyncio
