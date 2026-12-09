@@ -192,15 +192,17 @@ async def _bind_request_org(
 
 STEP_IN_READ_ONLY = "Step-in is read-only"
 
-#: The two read-shaped POSTs a step-in may send (F20 PR14, owner decision):
-#: the signal and window-metric batches carry their ids in a body because they
-#: outgrow a query string, and write nothing. Every other non-GET/HEAD/OPTIONS
-#: request in a stepped-in organization is refused. Named by handler for the
-#: reason given at ``_DERIVED_DATA_HANDLERS``; test_platform_step_in fails if a
-#: name stops matching a route.
+#: The read-shaped POSTs a step-in may send (F20 PR14, owner decision): the
+#: signal, signal-series and window-metric batches carry their ids in a body
+#: because they outgrow a query string, and write nothing. The series batch
+#: draws the Anomalies page's row sparklines, which a step-in can open. Every
+#: other non-GET/HEAD/OPTIONS request in a stepped-in organization is refused.
+#: Named by handler for the reason given at ``_DERIVED_DATA_HANDLERS``;
+#: test_platform_step_in fails if a name stops matching a route.
 STEP_IN_READ_HANDLERS = frozenset(
     {
         "tripl.api.v1.metrics.query_active_signals",
+        "tripl.api.v1.metrics.query_signal_series",
         "tripl.api.v1.metrics.get_events_window_metrics",
     }
 )
