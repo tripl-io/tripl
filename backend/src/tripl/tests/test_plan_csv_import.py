@@ -328,3 +328,45 @@ async def test_branch_import_leaves_main_alone(client: AsyncClient) -> None:
     assert rows["events"]["branch_event"][2] == uuid.UUID(branch_id)  # type: ignore[index]
     main = await client.get("/api/v1/projects/csv-branch/events")
     assert all(item["name"] != "branch_event" for item in main.json()["items"])
+
+
+@pytest.mark.asyncio
+async def test_a_new_property_may_not_take_another_propertys_token(client: AsyncClient) -> None:
+    """A name another property claims as its scan identity or a binding is refused,
+    as creating it in the app is: the scan would hand that token to whichever
+    property sorts first."""
+    project_id = await _project(client, "csv-token")
+    renamed = await client.post(
+        "/api/v1/projects/csv-token/variables", json={"name": "page_identifier"}
+    )
+    assert renamed.status_code == 201, renamed.text
+    # A scan-minted property renamed in the app keeps its scan identity.
+    async with TestSessionLocal() as session:
+        variable = await session.get(Variable, uuid.UUID(renamed.json()["id"]))
+        assert variable is not None
+        variable.source_name = "page_id"
+        await session.commit()
+    bound = await client.post(
+        "/api/v1/projects/csv-token/variables",
+        json={"name": "zz_ref", "bindings": ["page_ref"]},
+    )
+    assert bound.status_code == 201, bound.text
+
+    csv_text = "\n".join(
+        [
+            HEADER,
+            "opened,Screen,,,page_id,string,false",
+            "opened,Screen,,,page_ref,string,false",
+        ]
+    )
+    preview = await client.post(_url("csv-token", preview=True), json={"csv": csv_text})
+    assert preview.status_code == 200, preview.text
+    by_line = {error["line"]: error["message"] for error in preview.json()["errors"]}
+    assert "page_identifier" in by_line[2]
+    assert "zz_ref" in by_line[3]
+    assert preview.json()["can_apply"] is False
+
+    applied = await client.post(_url("csv-token"), json={"csv": csv_text})
+    assert applied.status_code == 422, applied.text
+    rows = await _plan_rows(project_id)
+    assert set(rows["variables"]) == {"page_identifier", "zz_ref"}  # type: ignore[arg-type]
