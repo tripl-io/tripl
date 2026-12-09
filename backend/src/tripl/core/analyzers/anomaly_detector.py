@@ -1305,6 +1305,52 @@ def _emission_end(
     return expanded[-settling_buckets].bucket
 
 
+def _excursion_free_counts(
+    counts: list[float],
+    direction: str,
+    level_indices: range,
+    raw_anomaly_at: Callable[[int], DetectedAnomaly | None],
+    expected_at: Callable[[list[float], int], float | None],
+) -> list[float] | None:
+    """``counts`` with the level window's opposite-direction excursions replaced
+    by what was expected of them, or ``None`` when the window holds none.
+
+    The per-bucket expectation scales with a trailing MEAN level, so a
+    multi-hour spike inflates the level of every bucket scored in the cycle
+    after it, and an ordinary return to normal then reads as a drop: replayed at
+    production geometry (hourly, sigma 4, min_expected_count 50, 504 buckets of
+    history, a 30-bucket window sliding one bucket per collection, 2 settling
+    buckets), a six-hour spike at 3x was followed by a "drop" row nearly every
+    hour of the next day. An outage deflates the level the same way and makes a
+    false spike of the recovery.
+
+    Only excursions in the direction OPPOSITE to the bucket being judged are
+    replaced, and only in the buckets that set its level. A bucket that keeps
+    moving the same way is a sustained shift the mean is meant to absorb within
+    one short cycle (``_phase_level_window``); replacing those would stop it ever
+    re-leveling. A genuine drop after a spike still clears the bar against the
+    pre-spike level, so it is still reported.
+
+    Excursions are read from the series as observed (``raw_anomaly_at``),
+    including buckets before the evaluation window: the last pass to rewrite a
+    bucket is the one where it is the OLDEST in the window, with the spike that
+    preceded it already outside. They are replaced oldest first, each by its
+    expectation on the series cleaned so far (``expected_at``), so the late
+    hours of a long spike are not replaced by an expectation its early hours had
+    already inflated.
+    """
+    cleaned: list[float] | None = None
+    for position in level_indices:
+        excursion = raw_anomaly_at(position)
+        if excursion is None or excursion.direction == direction:
+            continue
+        if cleaned is None:
+            cleaned = list(counts)
+        expected = expected_at(cleaned, position)
+        cleaned[position] = excursion.expected_count if expected is None else expected
+    return cleaned
+
+
 def detect_anomalies(
     points: list[SeriesPoint],
     *,
@@ -1401,6 +1447,61 @@ def detect_anomalies(
     # exempts sustained monotonic ramps below.
     per_bucket_kind = "phase" if is_count_shaped else "fractional"
     rolling_kind = "rolling" if is_count_shaped else "fractional"
+
+    def per_bucket_baseline(series: list[float], idx: int) -> tuple[_Baseline | None, str]:
+        period = _select_phase_period(interval, slots[idx])
+        if period is not None:
+            phase = _phase_baseline_at(
+                series,
+                slots,
+                idx,
+                period,
+                settings,
+                level_window=_phase_level_window(interval, period),
+                stddev_absolute_floor=stddev_absolute_floor,
+                poisson=is_count_shaped,
+                signed=signed,
+            )
+            return phase, per_bucket_kind
+        rolling = _rolling_baseline_at(
+            series,
+            idx,
+            settings,
+            stddev_absolute_floor=stddev_absolute_floor,
+            poisson=is_count_shaped,
+            signed=signed,
+        )
+        return rolling, rolling_kind
+
+    def per_bucket_level_indices(idx: int) -> range:
+        """The buckets whose values set the level ``idx`` is judged against."""
+        period = _select_phase_period(interval, slots[idx])
+        if period is None:
+            return range(max(0, idx - settings.baseline_window_buckets), idx)
+        level_window = _phase_level_window(interval, period)
+        return range(bisect_left(slots, slots[idx] - level_window), idx)
+
+    def expected_at(series: list[float], idx: int) -> float | None:
+        baseline, _kind = per_bucket_baseline(series, idx)
+        return None if baseline is None else baseline.expected_count
+
+    raw_anomalies: dict[int, DetectedAnomaly | None] = {}
+
+    def raw_anomaly_at(idx: int) -> DetectedAnomaly | None:
+        """How the per-bucket path scores ``idx`` on the series as observed,
+        whether or not ``idx`` is in this pass's window. Memoized: only the
+        level windows of flagged buckets are ever asked about."""
+        if idx not in raw_anomalies:
+            point = expanded[idx]
+            baseline, kind = per_bucket_baseline(counts, idx)
+            raw_anomalies[idx] = (
+                None
+                if baseline is None
+                or (not is_count_shaped and _continues_monotonic_trend(counts, idx))
+                else _score_against_baseline(point, baseline, settings, kind=kind)
+            )
+        return raw_anomalies[idx]
+
     primary: list[DetectedAnomaly] = []
     baselines: list[BaselinePoint] = []
     has_phase_period = False
@@ -1418,33 +1519,29 @@ def detect_anomalies(
             )
             continue
 
-        period = _select_phase_period(interval, slots[idx])
-        if period is not None:
+        if _select_phase_period(interval, slots[idx]) is not None:
             has_phase_period = True
-            baseline = _phase_baseline_at(
-                counts,
-                slots,
-                idx,
-                period,
-                settings,
-                level_window=_phase_level_window(interval, period),
-                stddev_absolute_floor=stddev_absolute_floor,
-                poisson=is_count_shaped,
-                signed=signed,
-            )
-            kind = per_bucket_kind
-        else:
-            baseline = _rolling_baseline_at(
-                counts,
-                idx,
-                settings,
-                stddev_absolute_floor=stddev_absolute_floor,
-                poisson=is_count_shaped,
-                signed=signed,
-            )
-            kind = rolling_kind
+        baseline, kind = per_bucket_baseline(counts, idx)
         if baseline is None:
             continue
+        anomaly = _score_against_baseline(point, baseline, settings, kind=kind)
+        if anomaly is not None:
+            # A bucket judged against a level that a recent excursion the OTHER
+            # way pulled is judged again against the level without it; see
+            # ``_excursion_free_counts``.
+            cleaned = _excursion_free_counts(
+                counts,
+                anomaly.direction,
+                per_bucket_level_indices(idx),
+                raw_anomaly_at,
+                expected_at,
+            )
+            if cleaned is not None:
+                rescored, kind = per_bucket_baseline(cleaned, idx)
+                if rescored is None:
+                    continue
+                baseline = rescored
+                anomaly = _score_against_baseline(point, baseline, settings, kind=kind)
 
         # Kept for every scored bucket, flagged or not. A NaN
         # or infinite band cannot be drawn and is not stored.
@@ -1456,7 +1553,6 @@ def detect_anomalies(
                     effective_stddev=baseline.effective_stddev,
                 )
             )
-        anomaly = _score_against_baseline(point, baseline, settings, kind=kind)
         if anomaly is not None:
             primary.append(anomaly)
 
