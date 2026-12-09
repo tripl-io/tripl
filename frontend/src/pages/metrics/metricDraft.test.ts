@@ -3,7 +3,6 @@ import {
   METRIC_NAME_MAX_LENGTH,
   METRIC_UNIT_MAX_LENGTH,
   draftFromMetric,
-  metricNameFromDisplayName,
   operandErrors,
   validateDraft,
   type FactOperandState,
@@ -74,15 +73,5 @@ describe('metric name and unit length', () => {
     // An emoji is two UTF-16 units but one character to the backend.
     expect(validateDraft(draft({ unit: '\u{1F600}'.repeat(50) }), true)).toEqual({})
     expect(validateDraft(draft({ unit: ` ${'u'.repeat(50)} ` }), true)).toEqual({})
-  })
-
-  it('derives an internal name within the limit from a display name that is not', () => {
-    // Transliteration lengthens Cyrillic: 100 characters of щ are 400 of shch.
-    const name = metricNameFromDisplayName('щ'.repeat(100), 'metric_x')
-    expect(name.length).toBeLessThanOrEqual(METRIC_NAME_MAX_LENGTH)
-    expect(name.startsWith('shch')).toBe(true)
-    // A cut that lands on a word gap leaves no trailing underscore.
-    const gapped = metricNameFromDisplayName(`${'a'.repeat(254)} b`, 'metric_x')
-    expect(gapped).toBe('a'.repeat(254))
   })
 })

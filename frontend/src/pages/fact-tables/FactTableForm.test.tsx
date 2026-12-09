@@ -162,6 +162,35 @@ describe('FactTableForm', () => {
     expect(factTablesApi.preview).not.toHaveBeenCalled()
   })
 
+  it('names a display or internal name over the backend limit instead of saving it', async () => {
+    renderForm()
+    fillRequired()
+    fireEvent.change(screen.getByLabelText('Display name', { exact: false }), {
+      target: { value: 'd'.repeat(256) },
+    })
+    fireEvent.change(screen.getByLabelText('Internal name', { exact: false }), {
+      target: { value: 'n'.repeat(256) },
+    })
+
+    submit()
+
+    await screen.findByRole('alert')
+    expect(summary().getByText('Display name must be at most 255 characters.')).toBeInTheDocument()
+    expect(summary().getByText('Internal name must be at most 255 characters.')).toBeInTheDocument()
+    expect(factTablesApi.create).not.toHaveBeenCalled()
+  })
+
+  it('derives an internal name within the limit from a long Cyrillic display name', () => {
+    renderForm()
+    // 100 characters of щ transliterate to 400 of shch.
+    fireEvent.change(screen.getByLabelText('Display name', { exact: false }), {
+      target: { value: 'щ'.repeat(100) },
+    })
+    const name = (screen.getByLabelText('Internal name', { exact: false }) as HTMLInputElement).value
+    expect(name.startsWith('shch')).toBe(true)
+    expect(name.length).toBeLessThanOrEqual(255)
+  })
+
   it('previews columns and persists them on create', async () => {
     vi.mocked(factTablesApi.preview).mockResolvedValue({
       columns: [

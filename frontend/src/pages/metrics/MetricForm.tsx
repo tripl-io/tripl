@@ -87,9 +87,9 @@ import {
   NEW_METRIC_KIND,
   columnsOfReferencedTables,
   draftFromMetric,
-  metricNameFromDisplayName,
   nextMetricColor,
   savedDimensions,
+  toIdentifier,
   validateDraft,
   type FactComposition,
   type MetricDraft,
@@ -541,7 +541,7 @@ export function MetricForm({
     // directly (creation only — the internal name is immutable afterwards).
     patch(
       isNew && !nameEdited
-        ? { displayName: value, name: metricNameFromDisplayName(value, fallbackName) }
+        ? { displayName: value, name: toIdentifier(value, fallbackName) }
         : { displayName: value },
     )
   }
