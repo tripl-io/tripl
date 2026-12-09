@@ -3311,6 +3311,43 @@ async def test_merge_blocked_until_min_approvals_met(client: AsyncClient) -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lose_access", ["removed", "demoted"])
+async def test_approval_of_a_user_who_lost_edit_access_does_not_count(
+    client: AsyncClient, lose_access: str
+) -> None:
+    """Approving takes editor access, so once an approver is removed from the
+    project or demoted to viewer their approval stops counting toward
+    ``min_approvals`` — they could not give it now."""
+    slug = f"branch-minappr-{lose_access}"
+    await _seed_plan(client, slug)
+    patched = await client.patch(
+        f"/api/v1/projects/{slug}/branch-settings", json={"min_approvals": 2}
+    )
+    assert patched.status_code == 200
+
+    branch_id = await _create_branch(client, slug)
+    await _transition(client, slug, branch_id, "submit")
+    await _transition(client, slug, branch_id, "approve")
+    email = f"gone-{lose_access}@example.com"
+    second_user = await _seed_second_user(email, slug)
+    await _add_approval(branch_id, second_user)
+
+    if lose_access == "removed":
+        removed = await client.delete(f"/api/v1/projects/{slug}/members/{second_user}")
+        assert removed.status_code == 204, removed.text
+    else:
+        await add_member_by_slug(slug, email, "viewer")
+
+    blocked = await client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge")
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["insufficient_approvals"] == {
+        "required": 2,
+        "current": 1,
+        "stale": 0,
+    }
+
+
+@pytest.mark.asyncio
 async def test_merge_allows_zero_min_approvals(client: AsyncClient) -> None:
     """min_approvals=0 disables the quota — approved status alone gates merge."""
     await _seed_plan(client, "branch-zeroappr")

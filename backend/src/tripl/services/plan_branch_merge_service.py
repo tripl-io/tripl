@@ -132,6 +132,9 @@ async def _check_min_approvals(
     )
     if policy.block_self_approval and branch.created_by is not None:
         approver_ids.discard(branch.created_by)
+    # Approval rows outlive their holder's access (removal, demotion to viewer);
+    # only someone who could approve today counts toward the quota.
+    approver_ids = await project_access.editors_among(session, project_id, approver_ids)
 
     if len(approver_ids) < policy.min_approvals:
         raise HTTPException(
@@ -398,20 +401,21 @@ async def _owners_still_members(
     project_id: uuid.UUID,
     owners_by_et: dict[uuid.UUID, set[uuid.UUID]],
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
-    """Drop owners who no longer have a role in the project.
+    """Drop owners who cannot approve a branch: no role, or a viewer's.
 
     Removing a member deletes their ownership rows, but a row that predates
     that cleanup (or slipped past it) must neither block a merge on an approval
     its holder can no longer give nor put them on the reviewer list of a
-    project they cannot see. An event type left with no member owner counts as
-    unowned.
+    project they cannot see. The same holds for a viewer — made owner as one, or
+    demoted since — as approving takes editor access. An event type left with no
+    such owner counts as unowned.
     """
     all_owner_ids: set[uuid.UUID] = set()
     for ids in owners_by_et.values():
         all_owner_ids |= ids
     if not all_owner_ids:
         return {}
-    members = await project_access.members_among(session, project_id, all_owner_ids)
+    members = await project_access.editors_among(session, project_id, all_owner_ids)
     kept = {et_id: ids & members for et_id, ids in owners_by_et.items()}
     return {et_id: ids for et_id, ids in kept.items() if ids}
 
