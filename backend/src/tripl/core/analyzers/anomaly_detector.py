@@ -740,28 +740,141 @@ def _phase_anomaly_at(
 
 
 class LevelShift(NamedTuple):
-    """How far a trend run moved the level, measured two ways.
+    """How far a trend run had moved one bucket's level, and how much of that
+    move the bucket's own expectation already carries.
 
     A level change can scale every bucket alike (a product growing) or add a
     flat amount to each (a bot, a new integration, a backfill). On a seasonal
     series the two disagree most in the quiet hours, where a flat addition is
-    many times the scaled share.
+    many times the scaled share. ``ratio`` is the scaled shape and ``delta`` the
+    added one, in the series' own units; ``None`` is a shape that has nothing to
+    say about this bucket.
 
-    ``ratio`` is the trend over the trend one cycle earlier. ``delta`` is the
-    added amount, in the series' own units: the trend's own move, or the
-    median raw move of the run's buckets against the same buckets one cycle
-    earlier if that is further. The raw median is there because STL's trend is
-    smooth and the seasonal layer soaks up part of a step: on a flat +80/h, the
-    trend moved by about 35 while the buckets moved by 80. It counts only for a
-    run that covers a whole shortest cycle (a day, for hourly data), quiet hours
-    and busy ones alike, which is what a flat addition looks like. A shorter
-    run is an incident of a few hours, and its median is that incident: a
-    three-hour x3 spike raised its own three-bucket run, and measured there it
-    explained itself away.
+    Once nearly the whole shortest cycle (a day, for hourly data) before the
+    bucket has moved the run's way, the size and the one shape that fits come
+    from those buckets' raw moves (``_raw_level_shift``), and ``level`` is that
+    cycle's mean. The per-bucket expectation is re-levelled to that same
+    trailing cycle (``_phase_level_window``), so it already carries the change:
+    a scaled one in full, an added one in proportion to the bucket's own share
+    of the level (``_explained_by_shift``). Moving the expectation by the whole
+    shift again counted it twice: three days after a x2 step, a x3 spike at
+    night read as the step raised once more by the run's median move.
+    ``scatter`` is how far those moves scatter around the shape, in units of
+    their noise.
+
+    Before that, ``level`` is 0: the raw moves of a change's first hours look
+    exactly like an incident of a few hours, and measured there a three-hour x3
+    spike explained itself away. The size comes from the trend's own move
+    (``_trend_level_shifts``) under both shapes, and it is applied in full: STL's
+    smooth trend registers only part of a sharp step and the trailing cycle has
+    taken in only part of it, so the two are added together and the more
+    lenient shape is taken.
     """
 
-    ratio: float
-    delta: float
+    ratio: float | None
+    delta: float | None
+    level: float = 0.0
+    scatter: float = 0.0
+
+
+class _RunMember(NamedTuple):
+    """One bucket of a trend run: its index, its point, the trend one period
+    earlier, the residual spread and band it was judged with, and its z-score."""
+
+    idx: int
+    point: SeriesPoint
+    pre_shift_level: float
+    scale: float
+    effective_stddev: float
+    z_score: float
+
+
+def _trend_level_shifts(
+    side: Sequence[_RunMember],
+    trend: Sequence[float],
+    *,
+    rising: bool,
+    min_level: float,
+) -> dict[int, LevelShift]:
+    """For each bucket of one direction of a run, the trend's move at the run's
+    furthest point in that direction among its OTHER buckets; see
+    ``LevelShift``.
+
+    The bucket under test is left out: STL's trend at the series' newest edge is
+    lifted by a spike there, and measured with it a spike explains part of
+    itself. A ratio means nothing over a pre-shift level below the volume
+    floor (a trickle before a launch read as a x200 move and widened the band
+    by as much), so only levels at or above it give one.
+    """
+    ratios = sorted(
+        (
+            (trend[member.idx] / member.pre_shift_level, member.idx)
+            for member in side
+            if member.pre_shift_level > 0
+            and member.pre_shift_level >= min_level
+            and trend[member.idx] > 0
+        ),
+        reverse=rising,
+    )
+    deltas = sorted(
+        ((trend[member.idx] - member.pre_shift_level, member.idx) for member in side),
+        reverse=rising,
+    )
+    # Sorted furthest first, so leaving one bucket out costs at most one step.
+    return {
+        member.idx: LevelShift(
+            ratio=next((ratio for ratio, at in ratios if at != member.idx), None),
+            delta=next((delta for delta, at in deltas if at != member.idx), None),
+        )
+        for member in side
+    }
+
+
+def _raw_level_shift(
+    moves: Sequence[tuple[float, float]], *, min_level: float, level: float
+) -> LevelShift:
+    """The one shape of shift that fits a run's raw moves.
+
+    ``moves`` pairs each bucket of the cycle before the one under test with its
+    own count one period earlier, which is what the run measured against. A x2
+    step doubles every pair, a flat +80/h adds 80 to each: whichever shape
+    leaves the smaller median residual over that cycle, quiet hours and busy
+    ones alike, is the run's shape, and the other one is not used. Taking the
+    more lenient of the two for each bucket let a x2 step explain a x3 spike at
+    night, where the added shape (the median move, mostly busy hours) is several
+    times the night's own level.
+
+    Each residual is taken in units of its own noise, which grows about with
+    the square root of the count and is the sum of both counts' noise. In plain
+    units the busy hours' residuals outweigh the quiet ones, and the scatter of
+    a pair of counts is wider than a bucket's own, so either would widen a
+    quiet hour's band enough to hold an outage there. A ratio comes only from
+    pairs whose earlier count clears the volume floor (a trickle before a
+    launch reads as a x100 move), and from at least half the cycle.
+    """
+
+    def scatter(
+        residual: Callable[[float, float], float], noise: Callable[[float], float]
+    ) -> float:
+        return median(
+            abs(residual(count, before)) / sqrt(max(noise(before), 1.0)) for count, before in moves
+        )
+
+    delta = median(count - before for count, before in moves)
+    added = scatter(
+        lambda count, before: count - before - delta,
+        lambda before: max(before + delta, 0.0) + before,
+    )
+    scalable = [count / before for count, before in moves if before > 0 and before >= min_level]
+    if len(scalable) * 2 >= len(moves):
+        ratio = median(scalable)
+        scaled = scatter(
+            lambda count, before: count - before * ratio,
+            lambda before: before * ratio * (1 + ratio),
+        )
+        if scaled <= added:
+            return LevelShift(ratio=ratio, delta=None, level=level, scatter=scaled)
+    return LevelShift(ratio=None, delta=delta, level=level, scatter=added)
 
 
 @dataclass(frozen=True)
@@ -780,12 +893,12 @@ class TrendShiftResult:
     the same way re-announces the shift. A row moving AGAINST it is another
     incident inside the run, and keeps its row.
 
-    ``shift_sizes`` says, for each of those buckets, how far its run moved the
-    level (``LevelShift``), at the run's furthest point in that bucket's
-    direction. A per-bucket row only re-announces the shift when that move
-    explains it (``_explained_by_shift``). A bucket has no size where one means
-    nothing (a signed series, a level at or below zero), and its same-direction
-    row is taken as the shift, as before.
+    ``shift_sizes`` says, for each of those buckets inside the evaluation
+    window, how far its run had moved its level (``LevelShift``). A per-bucket
+    row only re-announces the shift when that move explains it
+    (``_explained_by_shift``). A bucket of a signed series has no size, since
+    neither shape means anything across zero, and its same-direction row is
+    taken as the shift, as before.
     """
 
     anomalies: list[DetectedAnomaly]
@@ -800,34 +913,53 @@ def _explained_by_shift(
     """Whether a per-bucket row inside a same-direction trend run is that run's
     level change re-announced, rather than another incident riding on it.
 
-    The row is scored again with its expectation moved by the run's whole shift
-    (``shift``, see ``TrendShiftResult.shift_sizes``), against a band that is
-    never narrowed, and it is explained if either shape of that shift accounts
-    for it: scaled (``expected * ratio``) or added (``expected + delta``).
-    Scored against the scaled shape alone, a flat +80/h on a series that runs
-    40 at night and 200 by day left nights three and four days after the step
-    reading as new incidents, and the dispatcher alerted on them. A bucket the
-    per-bucket path flags only because its level has not caught up with the
-    shift no longer clears the bar; a spike to three times its expectation, on
-    a level that rose a fifth, still does. Without
-    this, a gentle week-on-week rise claimed every bucket of its run, a fresh
-    spike at the series' newest edge among them, and the spike was left with no
-    row at all: the run's one trend row is dated where the rise began, a day or
-    more earlier, and the dispatcher alerts only on a series' newest bucket.
+    The row is scored again with its expectation moved by the part of the run's
+    shift it does not carry yet (``shift``, see ``LevelShift``), and it is
+    explained if that accounts for it. A bucket the per-bucket path flags only
+    because its level has not caught up with the shift no longer clears the
+    bar; a spike to three times its expectation, on a level that rose a fifth,
+    still does. Without this, a gentle week-on-week rise claimed every bucket of
+    its run, a fresh spike at the series' newest edge among them, and the spike
+    was left with no row at all: the run's one trend row is dated where the
+    rise began, a day or more earlier, and the dispatcher alerts only on a
+    series' newest bucket.
 
-    The run's whole shift, not the trend at the bucket itself: STL's trend is
-    centred and smooth, so at a sharp step's first hours it is still bending,
-    and measured there it left those hours reading as incidents of their own.
+    The band is never narrowed. A scaled shift widens it by as much as it lifts
+    the expectation, since noise grows with the level; an added one does not,
+    since a flat amount on top does not scale the noise of what was there. It
+    is also never narrower than the run's own moves scatter around the shift: a
+    bucket inside that scatter is the shift, whatever its own band says.
+
+    A flat drop cannot take away more than a bucket had, and what it leaves is
+    whatever the bucket had beyond that amount, so the added shape never
+    explains a bucket left with nothing. With ``max(expected + delta, 0)`` a
+    quiet-hour outage inside a run that fell by more than that hour's level
+    read as the drop itself and never reached ``_collapse_outage_runs``; and in
+    a run's first day, when the lenient trend-based shift is used, a fall from
+    26 to 0 read as a flat drop of 15 inside a band of 5.
     """
     if shift is None or anomaly.effective_stddev <= 0:
         return True
-    band = anomaly.effective_stddev * max(shift.ratio, 1.0)
+    expected = anomaly.expected_count
+    judged: list[tuple[float, float]] = []
+    if shift.ratio is not None:
+        # Measured on the raw moves, the expectation already carries a scaled
+        # change in full; only the band's floor (``scatter``) is left to apply.
+        ratio = 1.0 if shift.level > 0 else shift.ratio
+        judged.append((expected * ratio, anomaly.effective_stddev * max(ratio, 1.0)))
+    if shift.delta is not None and anomaly.actual_count > 0:
+        # Measured on the raw moves, the expectation already took in the
+        # bucket's own share of the added amount (its seasonal factor,
+        # expected / level), not all of it.
+        carried = expected / shift.level if shift.level > 0 else 0.0
+        moved = expected + shift.delta * (1.0 - carried)
+        if moved > 0:
+            judged.append((moved, anomaly.effective_stddev))
+    if not judged:
+        judged.append((expected, anomaly.effective_stddev))
     z_scores = [
-        (anomaly.actual_count - expected) / band
-        for expected in (
-            anomaly.expected_count * shift.ratio,
-            max(anomaly.expected_count + shift.delta, 0.0),
-        )
+        (anomaly.actual_count - moved) / max(band, 1.4826 * shift.scatter * sqrt(max(moved, 1.0)))
+        for moved, band in judged
     ]
     if anomaly.direction == "spike":
         return min(z_scores) < settings.sigma_threshold
@@ -877,35 +1009,50 @@ def _detect_trend_shift(
     shift_sizes: dict[datetime, LevelShift] = {}
     cycle = _phase_level_window(interval, period)
 
-    def claim(run: list[tuple[int, SeriesPoint, float, float, float, float]]) -> None:
-        # How far the run moved the level each way; see ``LevelShift``. Every
-        # member has a partner one cycle earlier: the loop below skips a
-        # bucket without one before it can join a run.
-        measured = [
-            member for member in run if not signed and member[2] > 0 and trend[member[0]] > 0
-        ]
-        peak: dict[bool, LevelShift] = {}
-        for rising in {member[5] > 0 for member in measured}:
-            furthest = max if rising else min
-            side = [member for member in measured if (member[5] > 0) == rising]
-            delta = furthest(trend[idx] - level for idx, _point, level, *_rest in side)
-            if len(side) >= cycle:
-                delta = furthest(
-                    delta,
-                    median(
-                        point.count - expanded[index_by_slot[slots[idx] - period]].count
-                        for idx, point, *_rest in side
-                    ),
+    min_level = settings.min_expected_count
+
+    def claim(run: list[_RunMember]) -> None:
+        for member in run:
+            shifted_buckets.add(member.point.bucket)
+            shift_directions[member.point.bucket] = "spike" if member.z_score > 0 else "drop"
+        if signed:
+            return
+        for rising in {member.z_score > 0 for member in run}:
+            side = [member for member in run if (member.z_score > 0) == rising]
+            by_trend = _trend_level_shifts(side, trend, rising=rising, min_level=min_level)
+            for member in side:
+                if member.point.bucket < evaluation_start:
+                    continue  # no per-bucket row to judge there
+                # Only the cycle BEFORE the bucket, the same trailing window
+                # ``_seasonal_factors`` re-levels to: it leaves the bucket
+                # itself out, and a bucket's size does not change as the run
+                # grows past it in later scans, so a row the dispatcher alerted
+                # on is not folded away afterwards.
+                start = bisect_left(slots, slots[member.idx] - cycle)
+                prior = [
+                    (expanded[other].count, expanded[partner].count)
+                    for other in range(start, member.idx)
+                    if (partner := index_by_slot.get(slots[other] - period)) is not None
+                ]
+                # Read off the raw moves only once nearly that whole cycle has
+                # moved this way, quiet hours and busy ones alike. Before that,
+                # the raw moves of a change's first hours look exactly like an
+                # incident of a few hours. Counted on the raw buckets, not run
+                # membership: STL's trend dips under the bar for a few hours on
+                # a flat step, and measured from the resumed run alone a +50/h
+                # step's night three days on read as a new incident.
+                departed = sum(
+                    (count > before) == rising and _departs_from_pre_shift(count, before)
+                    for count, before in prior
                 )
-            peak[rising] = LevelShift(
-                ratio=furthest(trend[idx] / level for idx, _point, level, *_rest in side),
-                delta=delta,
-            )
-        for member_idx, member, level, _scale, _stddev, member_z in run:
-            shifted_buckets.add(member.bucket)
-            shift_directions[member.bucket] = "spike" if member_z > 0 else "drop"
-            if not signed and level > 0 and trend[member_idx] > 0:
-                shift_sizes[member.bucket] = peak[member_z > 0]
+                if len(prior) < cycle or departed * 4 < len(prior) * 3:
+                    shift_sizes[member.point.bucket] = by_trend[member.idx]
+                    continue
+                shift_sizes[member.point.bucket] = _raw_level_shift(
+                    prior,
+                    min_level=min_level,
+                    level=fmean(point.count for point in expanded[start : member.idx]),
+                )
 
     # A sustained shift spans many buckets; we collapse each contiguous shifted
     # run into a SINGLE row, and a run whose anchor lies before
@@ -930,8 +1077,8 @@ def _detect_trend_shift(
     # will). A run whose anchor is gated out, or which never
     # departs at all, leaves its per-bucket rows alone instead of silencing the
     # incident with nothing written in its place.
-    runs: list[list[tuple[int, SeriesPoint, float, float, float, float]]] = []
-    current_run: list[tuple[int, SeriesPoint, float, float, float, float]] = []
+    runs: list[list[_RunMember]] = []
+    current_run: list[_RunMember] = []
     for idx, point in enumerate(expanded):
         # "One period ago" is a position on the GRID, not ``idx - period``: with
         # a bucket missing, the list offset lands on a neighbouring hour and the
@@ -972,7 +1119,9 @@ def _detect_trend_shift(
                 runs.append(current_run)
                 current_run = []
             continue
-        current_run.append((idx, point, pre_shift_level, scale, effective_stddev, z_score))
+        current_run.append(
+            _RunMember(idx, point, pre_shift_level, scale, effective_stddev, z_score)
+        )
     if current_run:
         runs.append(current_run)
 
@@ -981,7 +1130,9 @@ def _detect_trend_shift(
             (
                 member
                 for member in run
-                if _departs_from_pre_shift(member[1].count, member[2] + seasonal[member[0]])
+                if _departs_from_pre_shift(
+                    member.point.count, member.pre_shift_level + seasonal[member.idx]
+                )
             ),
             None,
         )

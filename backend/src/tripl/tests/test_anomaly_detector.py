@@ -1216,6 +1216,104 @@ def test_flat_addition_on_a_seasonal_series_stays_inside_its_trend_run() -> None
     assert late_rows == []
 
 
+def _quiet_night_busy_day(hour: int) -> float:
+    """40 an hour at night, rising to 200 by mid-afternoon, 30% lower at weekends."""
+    hour_of_day, day = hour % 24, hour // 24
+    daytime = max(0.0, sin((hour_of_day - 6) / 18 * pi)) if hour_of_day >= 6 else 0.0
+    return (40 + 160 * daytime) * (0.7 if day % 7 >= 5 else 1.0)
+
+
+def _newest_bucket_rows(rates: list[float], *, seed: int) -> list[DetectedAnomaly]:
+    """Poisson-like counts drawn around ``rates``, scored the way a production
+    scan scores them (the newest 30 buckets), and the rows on the newest one."""
+    rng = random.Random(seed)
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    newest = len(counts) - 1
+    return [
+        anomaly
+        for anomaly in detect_anomalies(
+            [SeriesPoint(bucket=_bucket(hour), count=count) for hour, count in enumerate(counts)],
+            interval=timedelta(hours=1),
+            evaluation_start=_bucket(newest - 29),
+            evaluation_end=_bucket(newest + 1),
+            settings=SETTINGS,
+        ).anomalies
+        if anomaly.bucket == _bucket(newest)
+    ]
+
+
+def test_a_night_spike_days_after_a_doubling_keeps_its_row() -> None:
+    """Three days after the series doubled, a x3 spike at 03:00 (157 against
+    an expectation of 52.5) sat inside the doubling's trend run. The per-bucket
+    expectation is re-levelled to the trailing day, so it already carried the
+    doubling, and raised once more by the run's median move (+131 an hour,
+    mostly busy hours) it read the spike as the doubling itself. The spike had
+    no row, and it was the series' newest bucket."""
+    newest = 24 * 26 + 3
+    rates = [
+        _quiet_night_busy_day(hour) * (2.0 if hour >= newest - 72 else 1.0)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] *= 3
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
+
+
+def test_a_spike_days_after_a_launch_keeps_its_row() -> None:
+    """An event that went from a trickle to full volume four and a half days
+    ago, with a x4 spike at 14:00 now (541 against 169.5). The launch's trend
+    run moved the level by a ratio of 3.6, and the spike, scored
+    against an expectation that already carried the launch moved by that ratio
+    again, under a band widened by it too, read as the launch."""
+    newest = 24 * 26 + 14
+    rates = [
+        _quiet_night_busy_day(hour) * (1.0 if hour >= newest - 108 else 0.005)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] *= 4
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
+
+
+def test_a_spike_after_a_rise_from_near_zero_keeps_its_row() -> None:
+    """A series idling at 2 an hour, below the volume floor, that took off 16
+    hours ago, with a x3 spike at noon now. Over a pre-shift level that small
+    the run's ratio came out at 59, and the band widened by it held anything;
+    a ratio over a level under the floor now means nothing."""
+    newest = 24 * 26 + 12
+    rates = [
+        _quiet_night_busy_day(hour) if hour >= newest - 16 else 2.0 for hour in range(newest + 1)
+    ]
+    rates[newest] *= 3
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
+
+
+def test_an_outage_inside_a_drop_run_keeps_its_row() -> None:
+    """Three days after the series fell by 30%, it went to zero at 03:00
+    (against an expectation of 18.4, z = -4.3). The run's added shape, the
+    median move of -31 an hour, was more than that hour's whole level, so
+    ``max(expected + delta, 0)`` explained a fall to nothing, and the outage
+    never reached ``_collapse_outage_runs``. The run's moves fit the scaled
+    shape, which the expectation already carries in full."""
+    newest = 24 * 26 + 3
+    rates = [
+        _quiet_night_busy_day(hour) * (0.7 if hour >= newest - 72 else 1.0)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] = 0.0
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.direction, row.actual_count) for row in rows] == [("drop", 0.0)]
+
+
 def test_phase_expectation_relevels_within_one_short_cycle() -> None:
     """with the level averaged over the FULL phase period, an
     hour-of-week baseline anchors ``median(factors) * current_level`` to a 7-day
