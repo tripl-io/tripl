@@ -677,7 +677,15 @@ def test_a_config_nested_too_deeply_is_a_config_error(
     (tmp_path / ".tripl" / name).write_text(body, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert main(["check", "--list", "--check-config", f".tripl/{name}"]) == 2
-    assert "nested too deeply" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    if name.endswith(".json"):
+        # Whether the C JSON decoder reaches the recursion limit depends on the
+        # platform's stack (x86 CI parses 100k levels, arm64 does not): either
+        # way it is a config error, never a traceback.
+        assert "nested too deeply" in err or "expected a mapping, got list" in err
+    else:
+        assert "nested too deeply" in err
     assert not validator.called
 
 
