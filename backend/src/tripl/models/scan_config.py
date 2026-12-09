@@ -87,6 +87,12 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     interval: Mapped[str | None] = mapped_column(
         db_enum(ScanInterval, "scan_interval"), nullable=True
     )
+    # When ``interval`` last changed. Editing the interval purges no stored
+    # bucket, and ``EventMetric`` has no interval column, so the old grid's rows
+    # stay in the table; the anomaly detector starts its history at this instant
+    # (floored to the new grid) so it never builds a baseline from the old
+    # grid's counts. NULL means "never changed": every stored row is on the grid.
+    interval_changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     # Splits the metrics collection window into interval-aligned chunks so a long
     # replay runs several bounded warehouse queries instead of one that times out.
     # Must be >= ``interval``; NULL means "scan the whole window in one query".

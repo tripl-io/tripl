@@ -29,7 +29,7 @@ from tripl.core.analyzers.anomaly_detector import (
     required_history_buckets,
     settling_buckets_for,
 )
-from tripl.core.bucketing import to_utc
+from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.intervals import get_interval
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import monitored_metric_criteria
@@ -1572,6 +1572,22 @@ def coverage_history_start(
     return history_from - COVERAGE_HORIZON_SLACK
 
 
+def _current_grid_history_from(config: ScanConfig, history_from: datetime) -> datetime:
+    """Start a scan's volume history no earlier than its current interval grid.
+
+    Editing the interval purges no stored ``EventMetric`` row and the rows carry
+    no interval, so without this the old grid's buckets were read as the new
+    grid's: after 1h -> 1d the baseline was one-hour counts and every full-day
+    bucket scored a spike for weeks; after 1d -> 1h each daily count sat among
+    zero-filled hours. Floored to the new grid, so the first bucket the new
+    interval rewrote (the window resumes from a grid boundary) is kept.
+    """
+    if config.interval_changed_at is None or not config.interval:
+        return history_from
+    grid_start = floor_to_bucket(to_utc(config.interval_changed_at), config.interval)
+    return max(to_utc(history_from), grid_start)
+
+
 def _recalculate_metric_anomalies(
     session: Session,
     config: ScanConfig,
@@ -1627,6 +1643,7 @@ def _recalculate_metric_anomalies(
     history_from = evaluation_start - interval_spec.delta * required_history_buckets(
         interval_spec.delta, settings
     )
+    history_from = _current_grid_history_from(config, history_from)
     anomalies_detected = 0
 
     if project_settings.detect_project_total:
@@ -1932,6 +1949,7 @@ def _recalculate_platform_parity_anomalies(
     history_from = evaluation_start - interval_spec.delta * required_history_buckets(
         interval_spec.delta, ratio_settings
     )
+    history_from = _current_grid_history_from(config, history_from)
     detected = 0
 
     scope_settings = (
@@ -2112,6 +2130,7 @@ def _recalculate_metric_breakdown_anomalies(
     history_from = evaluation_start - interval_spec.delta * required_history_buckets(
         interval_spec.delta, settings
     )
+    history_from = _current_grid_history_from(config, history_from)
     anomalies_detected = 0
 
     if project_settings.detect_project_total:

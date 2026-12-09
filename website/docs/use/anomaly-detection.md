@@ -53,6 +53,8 @@ When a series is too young to have three full seasonal cycles (a brand-new scan,
 
 Both are counted in **buckets**, not hours, and the settings page says so under them: *a bucket is one collection interval of the series being scored*. So 14 buckets of baseline is 14 hours on an hourly scan and 14 days on a daily catalog metric.
 
+Changing a scan's **interval** starts its history over. The buckets collected on the old interval stay stored (charts keep them), but the detector reads history only from the edit onward, so an hourly count is never used as the baseline for a daily one. Until the new grid has **Min history** buckets, the scan's volume series are not scored.
+
 **Min history (buckets)** cannot exceed **Baseline window (buckets)**: a longer minimum would prevent the rolling baseline from ever scoring. When updating monitoring settings through the API, an explicit `null` leaves that setting unchanged; send a concrete value to change it.
 
 ### Seasonal decomposition and the trend-shift detector
