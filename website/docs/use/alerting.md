@@ -873,7 +873,8 @@ has not completed a collection on schedule. The exact bounds are in
   15 minutes, since an overdue scan is not running to raise it.
 - **One delay, one alert.** The candidate goes through the same correlation and
   cooldown as every other alert. A delay or outage that lasts several scans is
-  therefore delivered once, not once per scan run.
+  therefore delivered once, not once per scan run or sweep, and a sweep does not
+  send it again while its first delivery is still queued.
 - **The rule needs drops.** The candidate's direction is `drop`, so the rule
   must have *notify on drop* on.
 - **The volume drops stay quiet.** While the scan is late or overdue, the
