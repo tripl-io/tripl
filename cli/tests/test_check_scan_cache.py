@@ -11,6 +11,7 @@ broken cache file does (nothing but cost a run), and the CLI's flags.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import textwrap
 import threading
@@ -321,6 +322,78 @@ def test_a_corrupt_cache_file_is_replaced_and_the_run_is_unchanged(tmp_path: Pat
     cache.close()
     with sqlite3.connect(directory / cache_mod.FILE_NAME) as db:
         assert db.execute("SELECT count(*) FROM entries").fetchone()[0] > 0
+
+
+def test_a_cache_another_run_is_writing_is_opened_without_waiting_and_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(_repo(tmp_path / "repo"))
+    directory = tmp_path / "cache"
+    first = ScanCache.open(directory)
+    scan(config, cache=first)
+    first.close()
+    path = directory / cache_mod.FILE_NAME
+    inode = path.stat().st_ino
+    # Another run, mid-write: it holds the write lock until it commits.
+    monkeypatch.setattr(cache_mod, "_BUSY_SECONDS", 0.2)
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    holder.execute("INSERT INTO entries (key, value, used) VALUES (x'00ff', x'00', 0)")
+    try:
+        cache = ScanCache.open(directory)
+        assert cache.persistent
+        assert path.stat().st_ino == inode  # not taken for corrupt and replaced
+        assert scan(config, cache=cache) == scan(config)
+    finally:
+        holder.execute("COMMIT")
+        holder.close()
+    cache.close()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM entries WHERE key = x'00ff'").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM entries").fetchone()[0] > 1
+
+
+def test_a_locked_cache_is_never_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / cache_mod.FILE_NAME
+    store = cache_mod._Store(path)
+    store.put({b"k": b"v"}, [])
+    store.close()
+
+    def busy(self: cache_mod._Store) -> sqlite3.Connection:
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY  # type: ignore[attr-defined]
+        raise error
+
+    monkeypatch.setattr(cache_mod._Store, "_open", busy)
+    assert not ScanCache.open(tmp_path).persistent
+    monkeypatch.undo()
+    assert cache_mod._Store(path).get([b"k"]) == {b"k": (b"v", store.today)}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file regardless")
+def test_a_read_only_cache_file_is_kept_and_the_run_is_unchanged(tmp_path: Path) -> None:
+    config = _config(_repo(tmp_path / "repo"))
+    directory = tmp_path / "cache"
+    first = ScanCache.open(directory)
+    scan(config, cache=first)
+    first.close()
+    path = directory / cache_mod.FILE_NAME
+    with sqlite3.connect(path) as db:
+        rows = db.execute("SELECT count(*) FROM entries").fetchone()[0]
+    inode = path.stat().st_ino
+    path.chmod(0o444)
+    try:
+        cache = ScanCache.open(directory)
+        edited = tmp_path / "repo" / "Feature/Quiet.swift"
+        edited.write_text('func f() { Tracker.logEvent("ro") }\n', encoding="utf-8")
+        assert scan(config, cache=cache) == scan(config)
+        cache.close()  # the new rows cannot be written: quietly dropped
+        assert path.stat().st_ino == inode
+        assert path.stat().st_mode & 0o777 == 0o444
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+            assert db.execute("SELECT count(*) FROM entries").fetchone()[0] == rows
+    finally:
+        path.chmod(0o644)
 
 
 def test_rows_that_are_not_what_tripl_writes_are_not_used(tmp_path: Path) -> None:

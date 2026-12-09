@@ -2034,9 +2034,12 @@ A directory tripl creates is readable only by you. One file serves every
 repository; once it passes 256 MiB, the rows used longest ago are deleted.
 Runs at the same time share it, each waiting up to five seconds for the
 other's write. Values are stored as JSON and checked as they are read; tripl
-never unpickles anything from it. When the directory cannot be created or
-written, the file is locked for longer than that, or the file is corrupt (it
-is then replaced), the run goes on without the cache rather than failing.
+never unpickles anything from it. Opening the file only reads it, so a run
+never waits there for another's write. When the directory cannot be created
+or written, or the file is read-only or locked for longer than that, the run
+goes on without the cache, or without saving to it, rather than failing. Only
+a file that is not a database is deleted and replaced; a busy, locked or
+read-only one is kept.
 
 `--no-cache`, or `TRIPL_NO_CACHE=1`, turns the cache off for a run: nothing
 is read from it or written to it. To clear it, delete the file.

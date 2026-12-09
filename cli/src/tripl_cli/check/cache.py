@@ -66,6 +66,8 @@ MAX_BYTES = 256 * 1024 * 1024
 _PRUNE_TO = 0.75
 # How long a writer waits for another run holding the file, in seconds.
 _BUSY_SECONDS = 5.0
+# Primary result codes that mean the file is not a usable database: it is replaced.
+_CORRUPT = frozenset({sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT})
 # SQLite's own limit on parameters in one statement is 999 in old builds.
 _CHUNK = 500
 
@@ -251,8 +253,11 @@ class _Store:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
                 self._db = self._open()
-            except sqlite3.DatabaseError:
-                # Not a database (truncated, overwritten): it holds nothing worth keeping.
+            except sqlite3.DatabaseError as error:
+                # Busy, locked, read-only: the file is someone's live cache, so this
+                # run goes uncached. Only a file that is not a database is replaced.
+                if error.sqlite_errorcode & 0xFF not in _CORRUPT:
+                    raise
                 self._remove()
                 self._db = self._open()
         return self._db
@@ -260,15 +265,25 @@ class _Store:
     def _open(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
         try:
-            # Before the table exists: deleted rows give their pages back.
-            db.execute("PRAGMA auto_vacuum = FULL")
-            db.execute("PRAGMA journal_mode = WAL")
+            # Opening a cache that exists only reads it: setting these pragmas or
+            # creating the table takes the write lock, so behind another run's write
+            # it would wait, and a reader in WAL mode never has to.
+            [(pages,)] = db.execute("PRAGMA page_count").fetchall()
+            if pages == 0:
+                # Before the table exists: deleted rows give their pages back.
+                db.execute("PRAGMA auto_vacuum = FULL")
+            [(mode,)] = db.execute("PRAGMA journal_mode").fetchall()
+            if str(mode).lower() != "wal":
+                db.execute("PRAGMA journal_mode = WAL")
             db.execute("PRAGMA synchronous = NORMAL")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS entries ("
-                "key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL"
-                ") WITHOUT ROWID"
-            )
+            if not db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'entries'"
+            ).fetchall():
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS entries ("
+                    "key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL"
+                    ") WITHOUT ROWID"
+                )
             db.execute("SELECT count(*) FROM entries LIMIT 1").fetchall()
         except BaseException:
             db.close()
