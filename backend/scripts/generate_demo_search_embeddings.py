@@ -143,8 +143,11 @@ async def _collect_demo_embed_texts(session: AsyncSession) -> CollectedTexts:
     when one is, a mixed sample having no type. Such releases alternate every
     fortnight, and the share of one drains for days after the next ships, so
     both states come round every fortnight. Built once, in a ``string`` hour
-    as the shipped archive was, the fixture had no vector for the variable of
-    a demo built in a ``number`` one.
+    as the shipped archive once was, the fixture had no vector for the
+    variable of a demo built in a ``number`` one. A variable's identity no
+    longer holds its type (see ``search_embeddings.identity_key``), so that
+    fallback now holds whatever type a build infers; both builds still run so
+    either state's text has its own vector rather than the other's.
     """
     from tripl.core.demo_warehouse import calendar, rows
     from tripl.services import demo_history_service, demo_service
@@ -314,13 +317,7 @@ async def generate_fixture(
     )
     # Content-independent fallback index, written beside the archive so the demo
     # keeps its vectors after a scan rewrites document text. Every identity maps
-    # to a text this run embedded. Until the archive is next embedded, the
-    # shipped sidecar also has one entry written by hand: that archive came from
-    # one build, in which ``${results_count}`` stayed a ``string``, so the
-    # variable's ``number`` identity maps to that text. The two differ in the
-    # type word and in what the scan observed, which differs between any two
-    # builds anyway, so the vector is still that variable's. A run of this
-    # script maps the identity to its own text.
+    # to a text this run embedded.
     sidecar = identity_sidecar_path(output_path)
     sidecar.write_text(
         json.dumps(dict(sorted(collected.identity_keys.items())), indent=1, ensure_ascii=False)

@@ -24,7 +24,8 @@ re-embed it, so semantic search died permanently on the demo's own showcase
 query.
 
 So each vector also carries a CONTENT-INDEPENDENT identity key,
-``entity_type \x1f title \x1f subtitle``, in the JSON sidecar next to the
+``entity_type \x1f title \x1f subtitle`` (a variable's subtitle, its inferred
+type, left empty), in the JSON sidecar next to the
 archive. A document whose descriptive text a scan has changed still resolves to
 the vector generated for that same entity. The sidecar is derived, not embedded:
 regenerate it by rebuilding a pristine demo, computing
@@ -70,6 +71,10 @@ IDENTITY_SIDECAR_SUFFIX = ".identity.json"
 # title/subtitle, so the joined key is unambiguous.
 _IDENTITY_SEP = "\x1f"
 
+# Entity types whose search-document subtitle a scan rewrites, so it cannot be
+# part of their identity (see :func:`identity_key`).
+_SUBTITLE_INFERRED_BY_SCAN = frozenset({"variable"})
+
 
 def normalize_demo_query(query: str) -> str:
     """Canonical form for canned-query lookup: casefold + collapsed whitespace."""
@@ -91,7 +96,19 @@ def identity_key(entity_type: str, title: str, subtitle: str) -> str:
 
     Built from what the document *is* rather than what it currently says, so a
     scan that rewrites a document's body/keywords cannot orphan its vector.
+
+    A variable's subtitle is left out. It is the variable's type, and that is
+    something a scan says, not what the variable is: type inference rewrites
+    it from a sample of rows, so the type a demo indexes depends on the hour it
+    was built (``${results_count}`` is ``number`` or ``string`` with the
+    calendar's type change, and others flip as their samples do). Keyed on
+    the type, every such flip orphaned the variable's vector. Its title is
+    ``${name}``, and a variable's name is unique on its branch, so the title
+    alone still names one variable. The type stays in the embed text, so an
+    exact embed-text hit still wins; this key is only the fallback.
     """
+    if entity_type in _SUBTITLE_INFERRED_BY_SCAN:
+        subtitle = ""
     return _IDENTITY_SEP.join((entity_type, title, subtitle or ""))
 
 
