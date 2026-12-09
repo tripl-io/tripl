@@ -312,6 +312,8 @@ The corrected result is bucketed into interpretive bands:
 
 Only the **significant** band (PSI ≥ 0.25) is surfaced as a drift signal that alert rules can subscribe to. Alongside the score, the detector reports the handful of category values that moved the most (their before/after shares), so you can see *what* shifted, not just *that* it shifted. The sparse-window correction has no dial of its own — it is derived from the two window sizes and the number of distinct values — so the false-positive ratchet and `min_expected_count` still tune nothing on a drift scope.
 
+An alert rule judges the newest **settled** bucket, not the newest collected one: the same ingestion-settling allowance that holds back volume anomalies holds back drift alerts, so a bucket whose late rows have not all arrived (mobile batches trailing web traffic, say) cannot page on a half-delivered mix. On an hourly scan with the default 120-minute allowance, a drift alert arrives about two buckets after the bucket it describes.
+
 ## Property value drift
 
 Property value drift compares observed values for one event with that property's
