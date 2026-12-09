@@ -5,6 +5,7 @@
  * without rendering a form.
  */
 
+import { toIdentifier } from '@/lib/identifier'
 import {
   METRIC_AGGREGATIONS,
   type MetricAggregation,
@@ -297,13 +298,48 @@ export function validateDraft(draft: MetricDraft, isNew: boolean): Record<string
   }
   // The name card sits below the definition, so its errors come last.
   if (!draft.displayName.trim()) errs['metric-display-name'] = 'Display name is required.'
+  else if (tooLong(draft.displayName, METRIC_NAME_MAX_LENGTH)) {
+    errs['metric-display-name'] = `Display name must be at most ${METRIC_NAME_MAX_LENGTH} characters.`
+  }
   if (isNew && !draft.name.trim()) errs['metric-name'] = 'Internal name is required.'
+  else if (isNew && tooLong(draft.name, METRIC_NAME_MAX_LENGTH)) {
+    errs['metric-name'] = `Internal name must be at most ${METRIC_NAME_MAX_LENGTH} characters.`
+  }
+  if (tooLong(draft.unit, METRIC_UNIT_MAX_LENGTH)) {
+    errs['metric-unit'] = `Unit must be at most ${METRIC_UNIT_MAX_LENGTH} characters.`
+  }
   return errs
 }
 
-// Lives in lib/ since the fact-table form derives its internal name the same
-// way; re-exported so the metric form's imports stay in one place.
-export { toIdentifier } from '@/lib/identifier'
+/**
+ * The backend's caps on a metric's name and display name, and on its unit
+ * (`_MetricDefinitionBase` in schemas/metric_definition.py). Checked here so
+ * an over-long value is named on its field instead of failing the save with a
+ * bare 422.
+ */
+export const METRIC_NAME_MAX_LENGTH = 255
+export const METRIC_UNIT_MAX_LENGTH = 50
+
+/**
+ * Over `max` characters as the backend counts them: code points, not UTF-16
+ * units, and after the trim the payload applies (metricPayload.ts).
+ */
+function tooLong(value: string, max: number): boolean {
+  return Array.from(value.trim()).length > max
+}
+
+/**
+ * The internal name derived from a display name, cut to the backend's limit.
+ * Transliteration lengthens Cyrillic (`щ` is `shch`), so a display name well
+ * within its limit could derive a name four times over it, in a field the form
+ * keeps folded away.
+ */
+export function metricNameFromDisplayName(displayName: string, fallback: string): string {
+  return toIdentifier(displayName, fallback)
+    .slice(0, METRIC_NAME_MAX_LENGTH)
+    .replace(/_+$/, '')
+}
+
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

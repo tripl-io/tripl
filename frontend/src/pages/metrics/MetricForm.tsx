@@ -87,9 +87,9 @@ import {
   NEW_METRIC_KIND,
   columnsOfReferencedTables,
   draftFromMetric,
+  metricNameFromDisplayName,
   nextMetricColor,
   savedDimensions,
-  toIdentifier,
   validateDraft,
   type FactComposition,
   type MetricDraft,
@@ -541,7 +541,7 @@ export function MetricForm({
     // directly (creation only — the internal name is immutable afterwards).
     patch(
       isNew && !nameEdited
-        ? { displayName: value, name: toIdentifier(value, fallbackName) }
+        ? { displayName: value, name: metricNameFromDisplayName(value, fallbackName) }
         : { displayName: value },
     )
   }
@@ -813,6 +813,8 @@ export function MetricForm({
             <Field
               label="Unit"
               htmlFor="metric-unit"
+              error={fieldErrors['metric-unit']}
+              announceError={false}
               hint={
                 unitAutoSet && draft.unit === '%'
                   ? 'Set to % for a ratio. Ratios with % display as percentages (0.08 → 8%).'
@@ -829,6 +831,7 @@ export function MetricForm({
                       patch({ unit: value })
                     }}
                     placeholder={examplePlaceholder('%')}
+                    {...errorAria(fieldErrors, 'metric-unit')}
                   />
                 </div>
                 {UNIT_SUGGESTIONS.map(unit => (
