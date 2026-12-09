@@ -40,8 +40,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from tripl.config import settings
-from tripl.core.bucketing import to_utc
+from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.core.drift_activity import retention_cutoff
+from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -233,6 +234,24 @@ def cleanup_distribution_drifts() -> dict[str, object]:
         session.close()
 
 
+def _incident_groups_by_delivery(
+    session: Session, deliveries: list[AlertDelivery]
+) -> tuple[dict[uuid.UUID, set[uuid.UUID | None]], list[uuid.UUID]]:
+    """Each delivery's incident handles (``None`` for an item without one), and their union."""
+    groups_by_delivery: dict[uuid.UUID, set[uuid.UUID | None]] = {}
+    for chunk in chunked([delivery.id for delivery in deliveries]):
+        for delivery_id, group_id in session.execute(
+            select(AlertDeliveryItem.delivery_id, AlertDeliveryItem.correlation_group_id).where(
+                AlertDeliveryItem.delivery_id.in_(chunk)
+            )
+        ):
+            groups_by_delivery.setdefault(delivery_id, set()).add(group_id)
+    all_groups = sorted(
+        {group for groups in groups_by_delivery.values() for group in groups if group is not None}
+    )
+    return groups_by_delivery, all_groups
+
+
 def _superseded_delivery_ids(session: Session, deliveries: list[AlertDelivery]) -> set[uuid.UUID]:
     """Failed deliveries whose every incident a NEWER delivery to the same destination carries.
 
@@ -245,17 +264,7 @@ def _superseded_delivery_ids(session: Session, deliveries: list[AlertDelivery]) 
     """
     if not deliveries:
         return set()
-    groups_by_delivery: dict[uuid.UUID, set[uuid.UUID | None]] = {}
-    for chunk in chunked([delivery.id for delivery in deliveries]):
-        for delivery_id, group_id in session.execute(
-            select(AlertDeliveryItem.delivery_id, AlertDeliveryItem.correlation_group_id).where(
-                AlertDeliveryItem.delivery_id.in_(chunk)
-            )
-        ):
-            groups_by_delivery.setdefault(delivery_id, set()).add(group_id)
-    all_groups = sorted(
-        {group for groups in groups_by_delivery.values() for group in groups if group is not None}
-    )
+    groups_by_delivery, all_groups = _incident_groups_by_delivery(session, deliveries)
     latest: dict[tuple[uuid.UUID, uuid.UUID | None], datetime] = {}
     for group_chunk in chunked(all_groups):
         for destination_id, group_id, created_at in session.execute(
@@ -282,6 +291,53 @@ def _superseded_delivery_ids(session: Session, deliveries: list[AlertDelivery]) 
         ):
             superseded.add(delivery.id)
     return superseded
+
+
+# The Inbox statuses that stop delivery — dispatch's
+# ``_SUPPRESSING_INBOX_STATUSES``, spelled out here because the worker's dispatch
+# module is heavy to import from the beat's maintenance task.
+_INBOX_SILENCING_STATUSES = ("acknowledged", "resolved", "false_positive", "muted")
+
+
+def _inbox_silenced_delivery_ids(
+    session: Session, deliveries: list[AlertDelivery]
+) -> set[uuid.UUID]:
+    """Failed deliveries whose every incident the operator has since silenced in the Inbox.
+
+    The Inbox lists an incident whose delivery failed, so an operator can
+    acknowledge, resolve, mark false positive or mute it while that failed row
+    still qualifies for auto-retry — and the retry then sent it anyway, after
+    the operator said stop. Dispatch reads these statuses only when it MINTS a
+    delivery. A row with any item that is not silenced (or carries no incident
+    handle) is still retried: it has something the operator has not seen
+    decided.
+    """
+    if not deliveries:
+        return set()
+    groups_by_delivery, all_groups = _incident_groups_by_delivery(session, deliveries)
+    now = datetime.now(UTC)
+    silenced_groups: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for group_chunk in chunked(all_groups):
+        for state in session.execute(
+            select(AlertCorrelationState).where(
+                AlertCorrelationState.correlation_group_id.in_(group_chunk),
+                AlertCorrelationState.status.in_(_INBOX_SILENCING_STATUSES),
+            )
+        ).scalars():
+            muted_until = optional_to_utc(state.muted_until)
+            # A lapsed timed mute no longer silences anything (dispatch reopens
+            # it on its next pass); an indefinite one (NULL) still does.
+            if state.status == "muted" and muted_until is not None and muted_until <= now:
+                continue
+            silenced_groups.add((state.project_id, state.correlation_group_id))
+    silenced: set[uuid.UUID] = set()
+    for delivery in deliveries:
+        groups = groups_by_delivery.get(delivery.id)
+        if not groups or None in groups:
+            continue
+        if all((delivery.project_id, group) in silenced_groups for group in groups):
+            silenced.add(delivery.id)
+    return silenced
 
 
 @celery_app.task(  # type: ignore[untyped-decorator]
@@ -401,8 +457,9 @@ def requeue_stranded_alert_deliveries() -> dict[str, object]:
             if is_transient_send_error(delivery.error_message)
         ]
         superseded = _superseded_delivery_ids(session, transient_failed)
+        silenced = _inbox_silenced_delivery_ids(session, transient_failed)
         for delivery in transient_failed:
-            if delivery.id in superseded:
+            if delivery.id in superseded or delivery.id in silenced:
                 continue
             # Flipped to `pending` so exactly one arm owns the row at a time:
             # a row this tick enqueued no longer matches this arm's WHERE on

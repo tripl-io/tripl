@@ -1586,7 +1586,10 @@ but keeps its last error; a failed attempt returns it to **failed** with the
 fresh error, and a success flips it to **sent**. Ticket destinations (Jira,
 Linear) and destinations you have disabled are never retried automatically —
 creating a ticket twice cannot be undone by a retry, and a disabled toggle
-means silence. Every other failure — bad credentials, a rejected payload — is
+means silence. Nor is a failed delivery whose every incident you have since
+acknowledged, resolved, marked false positive or muted in the Inbox, or whose
+incidents a later collection already re-sent to the same destination — the
+alert reaches the channel once, through the newest copy. Every other failure — bad credentials, a rejected payload — is
 never retried automatically either: fix the cause and press **Retry** in the
 UI, which also resets the attempt budget, so a delivery you retry by hand
 starts with a fresh set of attempts.
