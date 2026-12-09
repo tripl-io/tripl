@@ -9,7 +9,7 @@ const CYRILLIC: Record<string, string> = {
 
 /**
  * The backend's cap on a metric's or fact table's `name` and `display_name`
- * (`_MetricDefinitionBase` in schemas/metric_definition.py, `FactTableBase` in
+ * (`_MetricDefinitionBase` in schemas/metric_definition.py, `FactTableCreate` in
  * schemas/fact_table.py).
  */
 export const NAME_MAX_LENGTH = 255
