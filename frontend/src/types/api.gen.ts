@@ -8201,13 +8201,17 @@ export interface components {
         Body_import_docs_zip_api_v1_projects__slug__docs_import_zip_post: {
             /**
              * File
+             * Format: binary
              * @description A zip of .md files.
              */
             file: string;
         };
         /** Body_upload_event_photo_api_v1_projects__slug__events__event_id__photos_post */
         Body_upload_event_photo_api_v1_projects__slug__events__event_id__photos_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** BranchApprovalResponse */
