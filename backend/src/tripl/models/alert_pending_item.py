@@ -60,8 +60,8 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
         # re-fires the SAME WAY on every 5-minute collection collapses into ONE
         # digest line, which is what "aggregate up to the moment it is sent"
         # means. That line carries the incident's span and peak (the columns
-        # at the end of this model), not only its latest reading. The key is `_correlation_group_id`'s
-        # five components plus the destination partition, so the buffer's
+        # at the end of this model), not only its latest reading. The key is
+        # `_correlation_group_id`'s five components plus the destination partition, so the buffer's
         # identity and the inbox's incident identity are the same thing — and
         # that is where `direction` comes from, not from a wish for two lines.
         #
