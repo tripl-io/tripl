@@ -187,6 +187,12 @@ def render_firing_item(
         # The simulator does not know which scan interval a replayed bucket
         # came from, so a daily bucket previews with its time of day.
         "bucket_label": escape_alert_value(item_clock.label(firing.bucket), message_format),
+        # A replayed firing is one bucket, so its span is that bucket and it has
+        # no separate peak or episodes — the same values a one-bucket digest
+        # line renders.
+        "span_label": escape_alert_value(item_clock.label(firing.bucket), message_format),
+        "peak_label": "",
+        "episodes_label": "",
         # A digest-only cross-reference between one scope's incidents, and the
         # preview renders the immediate layout.
         "scope_timeline": "",

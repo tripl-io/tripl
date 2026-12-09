@@ -162,5 +162,18 @@ class AlertDeliveryItem(UUIDMixin, Base):
     group_first_delivered_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # How long the incident lasted inside a digest window, snapshotted from the
+    # buffered row (``AlertPendingItem``) when the digest was minted. On such a
+    # row ``bucket`` and the numbers above are the PEAK — the bucket with the
+    # largest move in the row's direction — so a line's time and its numbers
+    # always belong to one bucket. ``span_from`` / ``span_to`` are the first and
+    # last bucket of the latest unbroken run, ``anomalous_buckets`` counts every
+    # anomalous bucket the window saw and ``episodes`` the separate runs they
+    # formed. All NULL on immediate deliveries, which carry one bucket each, and
+    # on rows written before they existed; a NULL span renders as ``bucket``.
+    span_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    span_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    anomalous_buckets: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    episodes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     delivery: Mapped[AlertDelivery] = relationship(back_populates="items")

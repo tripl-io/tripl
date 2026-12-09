@@ -739,6 +739,17 @@
             "title": "Actual Count",
             "type": "number"
           },
+          "anomalous_buckets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anomalous Buckets"
+          },
           "bucket": {
             "format": "date-time",
             "title": "Bucket",
@@ -807,6 +818,17 @@
                 "type": "null"
               }
             ]
+          },
+          "episodes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episodes"
           },
           "event_id": {
             "anyOf": [
@@ -907,6 +929,30 @@
           },
           "scope_type": {
             "$ref": "#/components/schemas/MetricScopeType"
+          },
+          "span_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span From"
+          },
+          "span_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span To"
           },
           "still_flagged": {
             "anyOf": [

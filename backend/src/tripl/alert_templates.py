@@ -212,7 +212,23 @@ ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
     "bucket": "Anomaly bucket timestamp",
     "bucket_label": (
         'The bucket as a short time in the project timezone: "03:00", "Nov 26 03:00" when '
-        'the digest window covers more than one day, "Nov 26" for a daily bucket'
+        'the digest window covers more than one day, "Nov 26" for a daily bucket. On a '
+        "digest line covering several buckets it is the peak bucket, the one the numbers "
+        "come from"
+    ),
+    "span_label": (
+        "When the incident ran: in a digest, the latest unbroken run of anomalous buckets "
+        'with its length, e.g. "14:00–16:00 (3h)"; for a single bucket, and outside a '
+        "digest, the same text as bucket_label"
+    ),
+    "peak_label": (
+        "In a digest line covering more than one bucket: a leading separator and the bucket "
+        'the numbers come from, e.g. ", peak 15:00"; empty otherwise. On such a line the '
+        "counts, the percent and bucket_label all describe that peak bucket"
+    ),
+    "episodes_label": (
+        "When the scope fired in separate runs inside one digest window: a leading separator "
+        'and how many, e.g. " · 2 episodes"; empty otherwise. span_label is the latest run'
     ),
     "scope_timeline": (
         "In a digest, when the scope both dropped and spiked in the window: its incidents "
@@ -296,10 +312,20 @@ DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
 # grouped, direction is otherwise carried only by the group heading, and a
 # reader who scrolls past the heading loses it entirely.
 #
-# ``${bucket_label}`` follows it. A digest is up to a day behind its data and
+# ``${span_label}`` follows it. A digest is up to a day behind its data and
 # one scope can fire more than once in it, so without a time two lines about one
 # event ("0 vs 520.8" under down, "581 vs 110.4" under up) read as a
 # contradiction rather than as a drop and the spike an hour after it.
+#
+# It is a span, not a bucket, because one line stands for one incident however
+# many hours it lasted: "14:00–16:00 (3h)". The numbers are the PEAK bucket's,
+# and ``${peak_label}`` (", peak 15:00") names it whenever the line covers more
+# than one bucket; ``${episodes_label}`` (" · 2 episodes") says the scope fired
+# in separate runs inside the window, the span being the latest one. For a
+# single-bucket incident the span IS ``${bucket_label}`` and the other two are
+# empty, so that line reads exactly as it did before. A custom template that
+# still says ``${bucket_label}`` keeps working and names the peak bucket, the
+# one its numbers belong to.
 # ``${scope_timeline}`` is the cross-reference between those two lines, which
 # sit under different headings; it is empty for every other scope.
 #
@@ -312,20 +338,22 @@ DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
 # over a single unescaped reserved character.
 DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
-        "${direction_arrow} ${bucket_label} ${scope_name} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${scope_timeline}${recurrence}${details_line}"
+        "${direction_arrow} ${span_label} ${scope_name} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}"
+        "${details_line}"
     ),
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${scope_timeline}${recurrence}"
+        "${direction_arrow} ${span_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${scope_timeline}${recurrence}"
+        "${direction_arrow} ${span_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}"
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "${direction_arrow} ${bucket_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "\\(${percent_delta_label}\\)${scope_timeline}${recurrence}"
+        "${direction_arrow} ${span_label} ${scope_link} ${actual_count} vs ${expected_count} "
+        "\\(${percent_delta_label}\\)${peak_label}${episodes_label}${scope_timeline}"
+        "${recurrence}"
     ),
 }
 

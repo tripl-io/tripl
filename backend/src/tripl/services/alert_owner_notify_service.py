@@ -251,7 +251,12 @@ async def notify_incident_owners(
                     AlertDelivery.project_id == project.id,
                     AlertDeliveryItem.correlation_group_id == correlation_group_id,
                 )
-                .order_by(AlertDeliveryItem.bucket.desc(), AlertDeliveryItem.id.desc())
+                # Newest by when each line was last seen: a digest line's
+                # ``bucket`` is its peak, its span end the latest reading.
+                .order_by(
+                    func.coalesce(AlertDeliveryItem.span_to, AlertDeliveryItem.bucket).desc(),
+                    AlertDeliveryItem.id.desc(),
+                )
                 .limit(INCIDENT_EMAIL_MAX_ITEMS)
             )
         ).scalars()

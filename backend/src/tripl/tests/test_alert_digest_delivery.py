@@ -283,6 +283,13 @@ def test_a_scope_that_keeps_firing_collapses_to_one_row_with_the_latest_numbers(
         assert len(buffered) == 1
         assert buffered[0].actual_count == 999.0
         assert buffered[0].observation_count == 2
+        # One line, but not one hour: the run it stands for started at the
+        # first bucket, and the peak is the bucket that moved most.
+        assert buffered[0].run_started_at is not None
+        assert buffered[0].run_started_at.replace(tzinfo=UTC) == _BUCKET
+        assert buffered[0].anomalous_bucket_count == 2
+        assert buffered[0].episode_count == 1
+        assert buffered[0].peak_actual_count == 999.0
 
 
 def test_a_later_collection_of_an_older_bucket_never_rewinds_the_numbers(
@@ -303,6 +310,10 @@ def test_a_later_collection_of_an_older_bucket_never_rewinds_the_numbers(
 
         buffered = session.execute(select(AlertPendingItem)).scalars().one()
         assert buffered.actual_count == 999.0
+        # The vetoed reading touches the shape no more than the numbers.
+        assert buffered.peak_actual_count == 999.0
+        assert buffered.anomalous_bucket_count == 1
+        assert buffered.episode_count == 1
 
 
 # ── flushing ──────────────────────────────────────────────────────────────

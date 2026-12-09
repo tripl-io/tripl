@@ -27,9 +27,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.alert_timeline import item_first_bucket
 from tripl.core.analyzers.attribution import attribution_headline, release_line
 from tripl.core.bucketing import to_utc
 from tripl.models.alert_delivery import AlertDelivery
@@ -323,7 +324,9 @@ async def _load_scopes(
                 AlertDeliveryItem.correlation_group_id == correlation_group_id,
             )
             .order_by(
-                AlertDeliveryItem.bucket.desc(),
+                # Newest by when each line was last seen (a digest line's
+                # ``bucket`` is its peak, ``span_to`` its latest reading).
+                func.coalesce(AlertDeliveryItem.span_to, AlertDeliveryItem.bucket).desc(),
                 AlertDeliveryItem.scope_type.asc(),
                 AlertDeliveryItem.scope_ref.asc(),
                 AlertDelivery.created_at.desc(),
@@ -336,7 +339,10 @@ async def _load_scopes(
     first_bucket: datetime | None = None
     for item, scan_config_id in rows:
         bucket = to_utc(item.bucket)
-        first_bucket = bucket if first_bucket is None else min(first_bucket, bucket)
+        # When the incident STARTED: a digest line's ``bucket`` is its peak,
+        # and its run may have begun hours before (``item_first_bucket``).
+        started = item_first_bucket(item)
+        first_bucket = started if first_bucket is None else min(first_bucket, started)
         key = (str(item.scope_type), item.scope_ref)
         if key in scopes or len(scopes) >= MAX_SCOPES:
             continue

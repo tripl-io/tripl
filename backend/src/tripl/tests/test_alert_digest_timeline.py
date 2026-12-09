@@ -542,7 +542,13 @@ def test_the_new_variables_are_newline_free_and_documented() -> None:
     assert "scope_timeline" in ALERT_ITEM_TEMPLATE_VARIABLES
     for fmt in _ALL_FORMATS:
         template = get_digest_items_template(fmt)
-        assert "${bucket_label}" in template and "${scope_timeline}" in template
+        # The digest line names its span, which is ``${bucket_label}`` for a
+        # one-bucket incident; ``${bucket_label}`` stays documented for the
+        # custom templates that still say it.
+        assert "${span_label}" in template and "${scope_timeline}" in template
+        assert "${peak_label}" in template and "${episodes_label}" in template
+    for name in ("span_label", "peak_label", "episodes_label"):
+        assert name in ALERT_ITEM_TEMPLATE_VARIABLES
 
 
 def test_the_rule_preview_resolves_the_new_variables() -> None:

@@ -61,6 +61,7 @@ from tripl.alert_timeline import (
     find_catch_ups,
     find_shared_spikes,
     is_recurring,
+    item_span,
     recurrence_text,
     reversing_scopes,
     scope_key,
@@ -496,6 +497,16 @@ def _build_item_template_context(
     scope_label = alert_scope_label(item.scope_type)
     item_clock = clock or bucket_clock([item], None)
     bucket_label = item_clock.item_label(item)
+    # A digest line covers a run of buckets, not one: its numbers and
+    # ``bucket_label`` are the PEAK bucket's, the span is the latest run's and
+    # the episode count says the scope fired in separate runs inside the window
+    # (``alert_flush._rehydrate``). All three collapse to ``bucket_label`` and
+    # two empty strings for a single-bucket line, so a one-hour incident reads
+    # exactly as it did before spans existed.
+    span_label = item_clock.run_label(item, bucket_interval)
+    peak_label = item_clock.peak_label(item)
+    episodes = getattr(item, "episodes", None) or 1
+    episodes_label = f" · {episodes} episodes" if episodes > 1 else ""
     recurrence = recurrence_text(item, item_clock.zone)
     # An event's catalog entry and its charts are one page: `/events/detail/<id>`
     # redirects to `/monitoring/event/<id>`, and that view carries the field
@@ -609,6 +620,9 @@ def _build_item_template_context(
         ),
         "bucket": escape_alert_value(item.bucket, message_format),
         "bucket_label": escape_alert_value(bucket_label, message_format),
+        "span_label": escape_alert_value(span_label, message_format),
+        "peak_label": escape_alert_value(peak_label, message_format),
+        "episodes_label": escape_alert_value(episodes_label, message_format),
         # Already-escaped markup carrying its own links, like ``scope_link``.
         "scope_timeline": scope_timeline,
         # The separator rides inside the variable, so a first delivery leaves
@@ -1828,7 +1842,16 @@ def _webhook_item_payload(item: AlertDeliveryItem) -> dict[str, object]:
     ``expected_count: 0`` still travels beside it as
     corroboration; it is no longer the only thing standing between a consumer
     and a wrong number.
+
+    On a digest item ``bucket`` and the numbers are the incident's PEAK
+    (``alert_flush._rehydrate``), so the span travels beside them: without it
+    a consumer reading ``bucket`` as the latest reading got an earlier hour
+    with nothing to say why. ``span_from`` / ``span_to`` are the latest run's
+    first and last bucket, ``anomalous_buckets`` and ``episodes`` count the
+    window's anomalous buckets and separate runs; all ``null`` on an immediate
+    delivery, which is one bucket.
     """
+    span_from, span_to = item_span(item)
     return {
         "scope_type": item.scope_type,
         "scope_ref": item.scope_ref,
@@ -1839,6 +1862,10 @@ def _webhook_item_payload(item: AlertDeliveryItem) -> dict[str, object]:
         "absolute_delta": item.absolute_delta,
         "percent_delta": percent_delta_or_none(item.percent_delta, item.expected_count),
         "bucket": item.bucket.isoformat() if item.bucket else None,
+        "span_from": span_from.isoformat() if span_from else None,
+        "span_to": span_to.isoformat() if span_to else None,
+        "anomalous_buckets": getattr(item, "anomalous_buckets", None),
+        "episodes": getattr(item, "episodes", None),
         "details_url": item.details_path,
         "monitoring_url": item.monitoring_path,
         "drift_field": item.drift_field,

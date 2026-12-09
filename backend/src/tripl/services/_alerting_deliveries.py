@@ -16,6 +16,7 @@ from sqlalchemy.orm import noload
 
 from tripl import cache
 from tripl.alert_templates import has_baseline, percent_delta_or_none
+from tripl.alert_timeline import item_covers_bucket, item_last_bucket
 from tripl.core.bucketing import to_utc
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
@@ -644,10 +645,14 @@ def _headline_item(rows: list[InboxGroupRow]) -> AlertDeliveryItem:
     name came from an alphabetical list: a card could be titled with one scope
     and link to, and measure, another. Name and ref close the remaining tie, so
     two requests pick the same item.
+
+    "Newest" by the bucket each line was last seen at (``item_last_bucket``): a
+    digest line's ``bucket`` is its peak, and ranking by it put a 14:00-16:00
+    incident peaking at 15:00 behind a 15:30 one-bucket firing.
     """
-    newest = max(row[0].bucket for row in rows)
+    newest = max(item_last_bucket(row[0]) for row in rows)
     return min(
-        (row[0] for row in rows if row[0].bucket == newest),
+        (row[0] for row in rows if item_last_bucket(row[0]) == newest),
         key=lambda item: (_loudness_order(item), item.scope_name, item.scope_ref),
     )
 
@@ -719,11 +724,15 @@ def _build_inbox_group_response(
         false_positive_count=state.false_positive_count if state else 0,
         item_count=len(rows),
         delivery_count=len(delivery_ids),
-        latest_bucket=latest_item.bucket,
+        # When the incident was last seen: a digest line's span end, not its
+        # peak (``item_last_bucket``).
+        latest_bucket=item_last_bucket(latest_item),
         latest_delivery_at=latest_delivery.created_at,
         first_delivery_at=first_delivery_at,
         direction=latest_item.direction,
-        # Size of the newest firing, from rows already in hand — no extra query.
+        # Size of the newest firing as it was delivered, from rows already in
+        # hand — no extra query. On a digest line that is its PEAK reading, the
+        # numbers the line itself quoted.
         actual_count=latest_item.actual_count,
         expected_count=latest_item.expected_count,
         # Through the shared helper, never off the column: the stored 0.0 at a
@@ -1600,6 +1609,12 @@ async def prune_disagreeing_signal_verdicts(
 
     A signal re-delivered into a different incident belongs to the newest one
     (``incident_refs_for_signals``), and only that incident's status is read.
+
+    The candidates are every verdict row on the incidents' scopes inside the
+    buckets their items cover — a digest line's peak AND its span — and
+    ``incident_refs_for_signals`` decides which of them the incident owns. Keys
+    built from ``bucket`` alone missed the verdict set on a digest incident's
+    newest signal, which is its span's end, not its peak.
     """
     group_ids = set(correlation_group_ids)
     if not group_ids:
@@ -1609,10 +1624,10 @@ async def prune_disagreeing_signal_verdicts(
     item_rows = (
         await session.execute(
             select(
-                AlertDelivery.scan_config_id,
-                AlertDeliveryItem.scope_type,
                 AlertDeliveryItem.scope_ref,
                 AlertDeliveryItem.bucket,
+                AlertDeliveryItem.span_from,
+                AlertDeliveryItem.span_to,
             )
             .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
             .where(
@@ -1621,43 +1636,48 @@ async def prune_disagreeing_signal_verdicts(
             )
         )
     ).all()
-    keys: set[SignalKey] = set()
-    for scan_config_id, scope_type, scope_ref, bucket in item_rows:
-        if bucket is None:
-            continue
-        scope = str(scope_type)
-        signal_scan = None if scope == MetricScopeType.metric.value else scan_config_id
-        keys.add((signal_scan, scope, scope_ref, to_utc(bucket)))
-    if not keys:
+    moments = [
+        to_utc(moment)
+        for _, bucket, span_from, span_to in item_rows
+        for moment in (bucket, span_from, span_to)
+        if moment is not None
+    ]
+    if not moments:
         return 0
-    refs = {
-        key: ref
-        for key, ref in (await incident_refs_for_signals(session, project_id, keys)).items()
-        if ref.correlation_group_id in group_ids
-    }
-    if not refs:
-        return 0
-    buckets = [key[3] for key in refs]
-    verdict_rows = (
-        await session.execute(
-            select(SignalTriage).where(
-                SignalTriage.project_id == project_id,
-                SignalTriage.action.in_(sorted(VERDICT_ACTIONS)),
-                SignalTriage.scope_ref.in_({key[2] for key in refs}),
-                SignalTriage.bucket >= min(buckets),
-                SignalTriage.bucket <= max(buckets),
+    candidates = list(
+        (
+            await session.execute(
+                select(SignalTriage).where(
+                    SignalTriage.project_id == project_id,
+                    SignalTriage.action.in_(sorted(VERDICT_ACTIONS)),
+                    SignalTriage.scope_ref.in_({row[0] for row in item_rows}),
+                    SignalTriage.bucket >= min(moments),
+                    SignalTriage.bucket <= max(moments),
+                )
             )
-        )
-    ).scalars()
-    stale: list[SignalTriage] = []
-    for row in verdict_rows:
+        ).scalars()
+    )
+    keyed: list[tuple[SignalKey, SignalTriage]] = []
+    for row in candidates:
         if row.bucket is None:
             continue
         scope = str(row.scope_type)
         row_scan = None if scope == MetricScopeType.metric.value else row.scan_config_id
-        ref = refs.get((row_scan, scope, row.scope_ref, to_utc(row.bucket)))
-        if ref is not None and not status_agrees(ref.status, str(row.action)):
-            stale.append(row)
+        keyed.append(((row_scan, scope, row.scope_ref, to_utc(row.bucket)), row))
+    if not keyed:
+        return 0
+    refs = {
+        key: ref
+        for key, ref in (
+            await incident_refs_for_signals(session, project_id, {key for key, _ in keyed})
+        ).items()
+        if ref.correlation_group_id in group_ids
+    }
+    stale = [
+        row
+        for key, row in keyed
+        if (ref := refs.get(key)) is not None and not status_agrees(ref.status, str(row.action))
+    ]
     return await delete_verdict_rows(session, project_id, stale)
 
 
@@ -2081,6 +2101,13 @@ async def incident_refs_for_signals(
     ``IN`` on the column: SQLite hands back naive datetimes, and the SQL bound
     is a range over the wanted buckets that keeps the scan to recent deliveries
     (``ix_alert_delivery_project_created``).
+
+    A digest line covers more than its ``bucket``: that is the PEAK of its
+    incident, and ``span_from``..``span_to`` the latest run, whose last bucket
+    is the newest anomaly the signals list shows. An item therefore claims a
+    signal at its peak or anywhere inside its span (``item_covers_bucket``);
+    matching the peak alone left a 14:00-16:00 incident's 16:00 signal with no
+    incident, so muting it no longer hid the signal.
     """
     wanted = {
         (scan_config_id, str(scope_type), scope_ref, to_utc(bucket))
@@ -2089,6 +2116,7 @@ async def incident_refs_for_signals(
     if not wanted:
         return {}
     buckets = [key[3] for key in wanted]
+    low, high = min(buckets), max(buckets)
     rows = (
         await session.execute(
             select(
@@ -2096,29 +2124,52 @@ async def incident_refs_for_signals(
                 AlertDeliveryItem.scope_type,
                 AlertDeliveryItem.scope_ref,
                 AlertDeliveryItem.bucket,
+                AlertDeliveryItem.span_from,
+                AlertDeliveryItem.span_to,
                 AlertDeliveryItem.correlation_group_id,
                 AlertDelivery.created_at,
             )
             .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
             .where(
                 AlertDelivery.project_id == project_id,
-                AlertDelivery.created_at >= min(buckets),
-                AlertDeliveryItem.bucket >= min(buckets),
-                AlertDeliveryItem.bucket <= max(buckets),
+                AlertDelivery.created_at >= low,
+                or_(
+                    and_(AlertDeliveryItem.bucket >= low, AlertDeliveryItem.bucket <= high),
+                    and_(AlertDeliveryItem.span_from <= high, AlertDeliveryItem.span_to >= low),
+                ),
                 AlertDeliveryItem.correlation_group_id.is_not(None),
             )
             .order_by(AlertDelivery.created_at.asc(), AlertDelivery.id.asc())
         )
     ).all()
 
+    wanted_buckets: dict[tuple[uuid.UUID | None, str, str], list[datetime]] = {}
+    for scan_config_id, scope_type, scope_ref, bucket in wanted:
+        wanted_buckets.setdefault((scan_config_id, scope_type, scope_ref), []).append(bucket)
+
     group_by_key: dict[SignalKey, uuid.UUID] = {}
     routed_at_by_key: dict[SignalKey, datetime | None] = {}
-    for scan_config_id, scope_type, scope_ref, bucket, group_id, delivered_at in rows:
+    for row in rows:
+        (
+            scan_config_id,
+            scope_type,
+            scope_ref,
+            bucket,
+            span_from,
+            span_to,
+            group_id,
+            delivered_at,
+        ) = row
+        if group_id is None:
+            continue
         # A catalog-metric signal carries no scan, whatever the delivery row
         # was filed under; match it on scope and bucket alone.
         signal_scan = None if scope_type == MetricScopeType.metric.value else scan_config_id
-        key = (signal_scan, str(scope_type), scope_ref, to_utc(bucket))
-        if key in wanted and group_id is not None:
+        scope = (signal_scan, str(scope_type), scope_ref)
+        for wanted_bucket in wanted_buckets.get(scope, ()):
+            if not item_covers_bucket(bucket, span_from, span_to, wanted_bucket):
+                continue
+            key = (*scope, wanted_bucket)
             # Ascending order: the newest group wins, and the first delivery
             # into that group is when the signal was routed to it.
             if group_by_key.get(key) != group_id:

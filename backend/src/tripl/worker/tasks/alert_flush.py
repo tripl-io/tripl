@@ -38,8 +38,8 @@ the immediate path would deliver nothing and discarding it would destroy an
 incident undelivered.
 
 **Everything up to the moment of sending.** The digest carries every INCIDENT
-that had committed at the instant of the flush's snapshot, each with the
-numbers from the most recent collection that committed by then, because the
+that had committed at the instant of the flush's snapshot, each with the span
+and peak of every collection that committed by then, because the
 buffer is an upsert keyed on the scope AND its direction — the five components
 ``_correlation_group_id`` hashes. A scope that dropped and later spiked inside
 one window is two incidents and ships two lines; a scope that fired once and
@@ -120,7 +120,21 @@ def _rehydrate(row: AlertPendingItem) -> DriftAlertCandidate:
     constructor is a faithful round trip. ``id`` carries the source anomaly for
     provenance only — nothing downstream dereferences it, and the row it names
     was deleted and rewritten several collections ago.
+
+    The candidate's ``bucket`` and numbers are the row's PEAK, so the line's
+    time, its "actual vs expected", its percent and the headline's "worst" all
+    describe one bucket — the one that moved most. The span carries the rest:
+    the latest run's first bucket and the row's latest bucket (``row.bucket``),
+    with the bucket and episode counts. A row buffered before the peak was
+    tracked has none, and falls back to its latest reading.
     """
+    bucket, actual, expected = row.bucket, row.actual_count, row.expected_count
+    if (
+        row.peak_bucket is not None
+        and row.peak_actual_count is not None
+        and row.peak_expected_count is not None
+    ):
+        bucket, actual, expected = row.peak_bucket, row.peak_actual_count, row.peak_expected_count
     return DriftAlertCandidate(
         id=row.source_anomaly_id or row.id,
         scan_config_id=row.scan_config_id,
@@ -128,14 +142,18 @@ def _rehydrate(row: AlertPendingItem) -> DriftAlertCandidate:
         scope_ref=row.scope_ref,
         event_id=row.event_id,
         event_type_id=row.event_type_id,
-        bucket=row.bucket,
+        bucket=bucket,
         direction=row.direction,
-        actual_count=row.actual_count,
-        expected_count=row.expected_count,
+        actual_count=actual,
+        expected_count=expected,
         drift_field=row.drift_field,
         drift_type=row.drift_type,
         sample_value=row.sample_value,
         window_from=row.window_from,
+        span_from=row.run_started_at or row.bucket,
+        span_to=row.bucket,
+        anomalous_buckets=row.anomalous_bucket_count,
+        episodes=row.episode_count,
     )
 
 
