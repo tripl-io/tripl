@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from math import ceil, isfinite, sqrt
 from statistics import fmean, median
+from typing import NamedTuple
 
 import numpy as np
 from statsmodels.tsa.seasonal import MSTL, STL
@@ -484,6 +485,16 @@ class _Baseline:
     expected_count: float
     scale: float
     effective_stddev: float
+
+
+class _Judgement(NamedTuple):
+    """The per-bucket verdict on one bucket: the baseline it was scored against
+    (``None`` when it cannot be scored), the baseline kind, and the anomaly, if
+    any."""
+
+    baseline: _Baseline | None
+    kind: str
+    anomaly: DetectedAnomaly | None
 
 
 def _score_against_baseline(
@@ -1309,7 +1320,7 @@ def _excursion_free_counts(
     counts: list[float],
     direction: str,
     level_indices: range,
-    raw_anomaly_at: Callable[[int], DetectedAnomaly | None],
+    excursion_at: Callable[[int], DetectedAnomaly | None],
     expected_at: Callable[[list[float], int], float | None],
 ) -> list[float] | None:
     """``counts`` with the level window's opposite-direction excursions replaced
@@ -1331,17 +1342,21 @@ def _excursion_free_counts(
     re-leveling. A genuine drop after a spike still clears the bar against the
     pre-spike level, so it is still reported.
 
-    Excursions are read from the series as observed (``raw_anomaly_at``),
-    including buckets before the evaluation window: the last pass to rewrite a
-    bucket is the one where it is the OLDEST in the window, with the spike that
-    preceded it already outside. They are replaced oldest first, each by its
-    expectation on the series cleaned so far (``expected_at``), so the late
-    hours of a long spike are not replaced by an expectation its early hours had
-    already inflated.
+    An excursion is what the detector itself makes of a bucket
+    (``excursion_at``), judged the same way, including buckets before the
+    evaluation window: the last pass to rewrite a bucket is the one where it is
+    the OLDEST in the window, with the spike that preceded it already outside.
+    Read from the raw scores instead, the ordinary hours after an earlier spike
+    would count as drops when a second spike that day is judged, and replacing
+    them by expectations that first spike inflated would raise the level the
+    second is judged against, hiding it. They are replaced oldest first, each
+    by its expectation on the series cleaned so far (``expected_at``), so the
+    late hours of a long spike are not replaced by an expectation its early
+    hours had already inflated.
     """
     cleaned: list[float] | None = None
     for position in level_indices:
-        excursion = raw_anomaly_at(position)
+        excursion = excursion_at(position)
         if excursion is None or excursion.direction == direction:
             continue
         if cleaned is None:
@@ -1485,22 +1500,77 @@ def detect_anomalies(
         baseline, _kind = per_bucket_baseline(series, idx)
         return None if baseline is None else baseline.expected_count
 
-    raw_anomalies: dict[int, DetectedAnomaly | None] = {}
+    def raw_judgement(idx: int) -> _Judgement:
+        """How the per-bucket path scores ``idx`` on the series as observed."""
+        baseline, kind = per_bucket_baseline(counts, idx)
+        if baseline is None or (not is_count_shaped and _continues_monotonic_trend(counts, idx)):
+            return _Judgement(baseline, kind, None)
+        point = expanded[idx]
+        return _Judgement(
+            baseline, kind, _score_against_baseline(point, baseline, settings, kind=kind)
+        )
+
+    raw_judgements: dict[int, _Judgement] = {}
+    judgements: dict[int, _Judgement] = {}
 
     def raw_anomaly_at(idx: int) -> DetectedAnomaly | None:
-        """How the per-bucket path scores ``idx`` on the series as observed,
-        whether or not ``idx`` is in this pass's window. Memoized: only the
-        level windows of flagged buckets are ever asked about."""
-        if idx not in raw_anomalies:
-            point = expanded[idx]
-            baseline, kind = per_bucket_baseline(counts, idx)
-            raw_anomalies[idx] = (
-                None
-                if baseline is None
-                or (not is_count_shaped and _continues_monotonic_trend(counts, idx))
-                else _score_against_baseline(point, baseline, settings, kind=kind)
+        if idx not in raw_judgements:
+            raw_judgements[idx] = raw_judgement(idx)
+        return raw_judgements[idx].anomaly
+
+    def excursion_at(idx: int) -> DetectedAnomaly | None:
+        judgement = judgements.get(idx)
+        return None if judgement is None else judgement.anomaly
+
+    def judged_at(target: int) -> _Judgement:
+        """The per-bucket verdict on ``target``, whether or not it is in this
+        pass's window: a bucket the series as observed flags is judged again
+        against the level without the opposite excursions, and those are read
+        from this same verdict on the buckets setting its level (see
+        ``_excursion_free_counts``). Memoized, and worked out with an explicit
+        stack, oldest dependency first, since a chain of flagged buckets can run
+        back through the whole history; buckets the series as observed does not
+        flag never need it."""
+        stack = [target]
+        while stack:
+            idx = stack[-1]
+            if idx in judgements:
+                stack.pop()
+                continue
+            raw_anomaly_at(idx)
+            judgement = raw_judgements[idx]
+            if judgement.anomaly is None:
+                judgements[idx] = judgement
+                stack.pop()
+                continue
+            level_indices = per_bucket_level_indices(idx)
+            pending = [
+                position
+                for position in level_indices
+                if position not in judgements and raw_anomaly_at(position) is not None
+            ]
+            if pending:
+                stack.extend(pending)
+                continue
+            cleaned = _excursion_free_counts(
+                counts,
+                judgement.anomaly.direction,
+                level_indices,
+                excursion_at,
+                expected_at,
             )
-        return raw_anomalies[idx]
+            if cleaned is not None:
+                rescored, kind = per_bucket_baseline(cleaned, idx)
+                judgement = _Judgement(
+                    rescored,
+                    kind,
+                    None
+                    if rescored is None
+                    else _score_against_baseline(expanded[idx], rescored, settings, kind=kind),
+                )
+            judgements[idx] = judgement
+            stack.pop()
+        return judgements[target]
 
     primary: list[DetectedAnomaly] = []
     baselines: list[BaselinePoint] = []
@@ -1521,27 +1591,12 @@ def detect_anomalies(
 
         if _select_phase_period(interval, slots[idx]) is not None:
             has_phase_period = True
-        baseline, kind = per_bucket_baseline(counts, idx)
+        # A bucket judged against a level that a recent excursion the OTHER way
+        # pulled is judged again against the level without it; see
+        # ``_excursion_free_counts``.
+        baseline, kind, anomaly = judged_at(idx)
         if baseline is None:
             continue
-        anomaly = _score_against_baseline(point, baseline, settings, kind=kind)
-        if anomaly is not None:
-            # A bucket judged against a level that a recent excursion the OTHER
-            # way pulled is judged again against the level without it; see
-            # ``_excursion_free_counts``.
-            cleaned = _excursion_free_counts(
-                counts,
-                anomaly.direction,
-                per_bucket_level_indices(idx),
-                raw_anomaly_at,
-                expected_at,
-            )
-            if cleaned is not None:
-                rescored, kind = per_bucket_baseline(cleaned, idx)
-                if rescored is None:
-                    continue
-                baseline = rescored
-                anomaly = _score_against_baseline(point, baseline, settings, kind=kind)
 
         # Kept for every scored bucket, flagged or not. A NaN
         # or infinite band cannot be drawn and is not stored.
