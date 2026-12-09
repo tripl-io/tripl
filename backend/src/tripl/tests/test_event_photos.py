@@ -242,3 +242,27 @@ async def test_a_public_demo_stores_no_uploaded_image_but_takes_a_figma_link(
     assert listed.status_code == 200, listed.text
     assert sorted(photo["kind"] for photo in listed.json()) == ["figma", "photo"]
     reset_photo_storage()
+
+
+@pytest.mark.asyncio
+async def test_attachments_per_event_and_comments_per_photo_are_capped(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tripl.services import event_photo_service
+
+    monkeypatch.setattr(event_photo_service, "MAX_ATTACHMENTS_PER_EVENT", 2)
+    monkeypatch.setattr(event_photo_service, "MAX_COMMENTS_PER_PHOTO", 2)
+    slug, event_id = await _setup_event(client, slug="ph-cap")
+    figma = f"/api/v1/projects/{slug}/events/{event_id}/photos/figma"
+    body = {"url": "https://www.figma.com/file/abc123/Flow", "title": "Flow"}
+    first = await client.post(figma, json=body)
+    assert first.status_code == 201, first.text
+    assert (await client.post(figma, json=body)).status_code == 201
+    over = await client.post(figma, json=body)
+    assert over.status_code == 409, over.text
+
+    comments = f"/api/v1/projects/{slug}/events/{event_id}/photos/{first.json()['id']}/comments"
+    for text in ("one", "two"):
+        resp = await client.post(comments, json={"body": text})
+        assert resp.status_code == 201, resp.text
+    assert (await client.post(comments, json={"body": "three"})).status_code == 409
