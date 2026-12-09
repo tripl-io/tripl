@@ -847,3 +847,33 @@ def test_core_ignorecase_is_pinned_only_where_the_filesystem_tells_case_apart(
     (repo / ".GIT").mkdir(exist_ok=True)
     assert changes._config(repo) == changes.GIT_CONFIG
     assert changes._config(tmp_path) == changes.GIT_CONFIG  # no .git: the repository's own
+
+
+FULL_HUNK = (
+    "diff --git a/Sources/Uses.swift b/Sources/Uses.swift\n"
+    "index 1111111..2222222 100644\n"
+    "--- a/Sources/Uses.swift\n"
+    "+++ b/Sources/Uses.swift\n"
+    "@@ -2,0 +3,2 @@\n"
+    "+// pay\n"
+    '+Analytics.shared.log(category: "checkout", action: "pay", label: "x")\n'
+)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        # Cut after the first added line: the header still counts two.
+        FULL_HUNK.rsplit("\n", 2)[0] + "\n",
+        # The next file's header where a line of this hunk should be.
+        FULL_HUNK.rsplit("\n", 2)[0] + "\ndiff --git a/b.txt b/b.txt\n",
+    ],
+)
+def test_a_hunk_shorter_than_its_header_is_refused(patch: str) -> None:
+    with pytest.raises(TriplConfigError, match="fewer lines than its header counts"):
+        parse_unified_diff(patch)
+
+
+def test_a_whole_hunk_is_read() -> None:
+    [change] = parse_unified_diff(FULL_HUNK)
+    assert len(change.hunks[0].lines) == 2

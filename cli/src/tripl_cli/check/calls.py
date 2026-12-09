@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from tripl_cli.check.implicit_init import generic_parameters, implied_init_type
-from tripl_cli.check.lexer import IDENT, PUNCT, Token
+from tripl_cli.check.lexer import IDENT, NUMBER, PUNCT, STRING, Token
 
 # Reserved words that read as `name(` but open a statement or an expression:
 # `if (a) track(1)` has one call, not two. Only words no language here lets
@@ -75,13 +75,19 @@ _EXPRESSION_KEYWORDS = frozenset(
     }
 )
 
-# Kotlin labelled jumps: `return@forEach log(…)` is a call, not a declaration.
+# Swift words that can stand before an implicit member `.name(…)` and are no
+# receiver of it; after the pattern ones the member is matched, not called.
+_SWIFT_PATTERN_KEYWORDS = frozenset({"case", "let", "var"})
+_SWIFT_KEYWORDS = _EXPRESSION_KEYWORDS | _SWIFT_PATTERN_KEYWORDS
+# What ends a walk back through a Swift `case` list's items to its `case`.
+_SWIFT_CASE_STOPS = frozenset({"{", "}", ";", "(", "[", "=", ":", "->"})
+
+# Kotlin labelled jumps:`return@forEach log(…)` is a call, not a declaration.
 _LABELLED_JUMPS = frozenset({"return", "break", "continue"})
 
-# Tokens that may sit between a ternary's `?` and the call it evaluates:
-# `cond ? await track(…) : …`, `cond ? !check(…) : …`, `cond ? (track(…)) : …`.
-_TERNARY_SKIP_IDENTS = frozenset({"await", "new", "typeof", "void"})
-_TERNARY_SKIP_PUNCT = ("!", "(", "-", "+", "~")
+# What ends the expression a ternary branch's call sits in, walking back to its `?`:
+# `cond ? on && track(…) : …` is a branch, `foo(): string {` after `;` or `}` is not.
+_TERNARY_STOPS = frozenset({";", ",", "{", "}", ":", "=", "=>", "[", "("})
 
 _OPENERS = {"(": ")", "[": "]", "{": "}"}
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
@@ -89,6 +95,13 @@ _CLOSERS = {")": "(", "]": "[", "}": "{"}
 # Longest builder chain read after a call; past this it is a fluent API, not a
 # tracking call, and nothing more is learned from it.
 _MAX_CHAIN = 12
+# Explicit type arguments before a call's parentheses (`track<Props>(…)`):
+# the languages that write them there, the punctuation a type there may hold
+# besides nested `<…>` and bracketed groups, and how many tokens are read
+# before the `<` is taken for a comparison.
+_TYPE_ARGUMENT_LANGUAGES = frozenset({"ts", "kotlin"})
+_TYPE_ARGUMENT_PUNCT = {"ts": (".", ",", "|", "&", "=>", "..."), "kotlin": (".", ",", "?", "*")}
+_TYPE_ARGUMENTS_MAX = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,18 +273,58 @@ def _is_labelled_jump(tokens: list[Token], label_index: int) -> bool:
     )
 
 
-def _in_ternary(tokens: list[Token], first: int) -> bool:
-    """The call starting at ``tokens[first]`` is a ternary branch (``? call(…) :``)."""
+def _in_ternary(tokens: list[Token], opens: Sequence[int], first: int) -> bool:
+    """The call starting at ``tokens[first]`` is in a ternary branch (``? … call(…) :``).
+
+    Walks back over the expression the call is part of, stepping over whole
+    bracket groups, so an operand before the call keeps it a branch:
+    ``ok ? on && track(…) : x``, ``ok ? "x" + track(…) : x``. The walk stops at
+    what ends an expression or a member (``;``, ``,``, ``{``, ``}``, ``:``, ``=``,
+    an opening bracket); a method definition ``name(params): Type {`` has
+    nothing but modifiers between it and the previous member.
+    """
     index = first - 1
     while index >= 0:
         token = tokens[index]
-        if token.kind == IDENT and token.text in _TERNARY_SKIP_IDENTS:
-            index -= 1
+        if token.is_punct("?"):
+            return True
+        if token.is_punct(")", "]") and opens[index] >= 0:
+            index = opens[index] - 1
             continue
-        if token.is_punct(*_TERNARY_SKIP_PUNCT):
-            index -= 1
+        if token.kind == PUNCT and token.text in _TERNARY_STOPS:
+            return False
+        index -= 1
+    return False
+
+
+def _swift_case_item(tokens: list[Token], opens: Sequence[int], first: int) -> bool:
+    """``tokens[first]`` starts an item of a Swift ``case`` list, not a call.
+
+    ``case event(String)`` and the ``other(Int)`` of ``case a(String), other(Int)``
+    declare enum cases; ``.b(let x)`` in ``case .a(let x), .b(let x):`` is a
+    pattern. Walks back over the list's earlier items to its ``case``.
+    """
+    index = first - 1
+    if index >= 0 and tokens[index].is_punct("."):
+        index -= 1
+    if index >= 0 and tokens[index].kind == IDENT and tokens[index].text in ("let", "var"):
+        index -= 1
+    if index < 0:
+        return False
+    if tokens[index].kind == IDENT:
+        return tokens[index].text == "case"
+    if not tokens[index].is_punct(","):
+        return False
+    while index >= 0:
+        token = tokens[index]
+        if token.is_punct(")", "]") and opens[index] >= 0:
+            index = opens[index] - 1
             continue
-        return token.is_punct("?")
+        if token.kind == IDENT and token.text == "case":
+            return True
+        if token.kind == PUNCT and token.text in _SWIFT_CASE_STOPS:
+            return False
+        index -= 1
     return False
 
 
@@ -298,6 +351,17 @@ def _callee(
         if before < 0:
             break
         token = tokens[before]
+        if (
+            language == "swift"
+            and token.kind == IDENT
+            and token.text in _SWIFT_KEYWORDS
+            and not (before >= 1 and tokens[before - 1].is_punct(".", "?."))
+        ):
+            # A keyword is no receiver: `return .event(…)` calls the implicit
+            # member, and `case .event(let n)` / `case let .event(n)` is a pattern.
+            if token.text in _SWIFT_PATTERN_KEYWORDS:
+                return None
+            break
         if token.kind == IDENT:
             pieces.append(".")
             pieces.append(token.text)
@@ -318,6 +382,10 @@ def _callee(
         # Only on the SAME line: Swift and Kotlin end statements at a newline,
         # so `x = y` followed by `log(…)` on the next line is a call.
         same_line = "\n" not in source[previous.end : tokens[index].offset]
+        # Swift `case event(String)` declares an enum case; `case` before a call
+        # only reads as an expression keyword in the other languages.
+        if language == "swift" and _swift_case_item(tokens, opens, index):
+            return None
         if (
             same_line
             and previous.kind == IDENT
@@ -357,6 +425,71 @@ def _chain(
     return tuple(chain), index
 
 
+def _after_type_arguments(
+    tokens: list[Token], less: int, language: str, closes: Sequence[int]
+) -> int | None:
+    """The index after the ``<…>`` opening at ``tokens[less]``, if it reads as type arguments.
+
+    Only types may stand inside (names, dots, commas, the language's type
+    operators, literal types, bracketed groups stepped over whole), so a
+    comparison (``a < b && c > (d)``) is not taken for one. ``None`` otherwise.
+    """
+    allowed = _TYPE_ARGUMENT_PUNCT[language]
+    depth = 0
+    index = less
+    stop = min(len(tokens), less + _TYPE_ARGUMENTS_MAX)
+    while index < stop:
+        token = tokens[index]
+        if token.is_punct("<"):
+            depth += 1
+        elif token.is_punct(">"):
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        elif token.kind == PUNCT and token.text in _OPENERS:
+            index = closes[index]
+            if index >= len(tokens):
+                return None
+        elif not (token.kind in (IDENT, STRING, NUMBER) or token.is_punct(*allowed)):
+            return None
+        index += 1
+    return None
+
+
+def _argument_list(
+    tokens: list[Token], index: int, language: str, closes: Sequence[int]
+) -> int | None:
+    """Where the argument list of a call named at ``tokens[index]`` opens, if it is one.
+
+    Right after the name, or after explicit type arguments in TypeScript and
+    Kotlin (``logEvent<Props>(…)``). An optional call opens it too: TypeScript
+    ``logEvent?.(…)`` and Swift ``track?(…)``, whose ``?`` touches the name and
+    the parenthesis (a Swift ternary's ``?`` has a space before it).
+    """
+    following = index + 1
+    if (
+        language in _TYPE_ARGUMENT_LANGUAGES
+        and following < len(tokens)
+        and tokens[following].is_punct("<")
+    ):
+        after = _after_type_arguments(tokens, following, language, closes)
+        if after is None:
+            return None
+        following = after
+    if following + 1 < len(tokens) and tokens[following + 1].is_punct("("):
+        mark = tokens[following]
+        if (language == "ts" and mark.is_punct("?.")) or (
+            language == "swift"
+            and mark.is_punct("?")
+            and tokens[following - 1].end == mark.offset
+            and mark.end == tokens[following + 1].offset
+        ):
+            following += 1
+    if following < len(tokens) and tokens[following].is_punct("("):
+        return following
+    return None
+
+
 def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     """Every function call in ``tokens``, plus every message send when ``language`` is objc.
 
@@ -377,7 +510,10 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
     opens = _openers(tokens, closes)
     for index in range(len(tokens) - 1):
         token = tokens[index]
-        if token.kind != IDENT or not tokens[index + 1].is_punct("("):
+        if token.kind != IDENT:
+            continue
+        opening = _argument_list(tokens, index, language, closes)
+        if opening is None:
             continue
         found = _callee(tokens, opens, index, source, language)
         if found is None:
@@ -387,18 +523,18 @@ def find_calls(tokens: list[Token], language: str, source: str) -> list[Call]:
             index > 0 and tokens[index - 1].is_punct(".")
         ):
             continue
-        close = closes[index + 1]
+        close = closes[opening]
         if language in ("ts", "java", "objc") and close + 1 < len(tokens):
             # `name(params) {` / `name(params): Type {` is a method DEFINITION in
             # these languages; Swift and Kotlin use that shape for a trailing closure.
             # A `:` after a call that is the middle of a ternary is not a return type.
             following = tokens[close + 1]
-            in_ternary = _in_ternary(tokens, first)
+            in_ternary = _in_ternary(tokens, opens, first)
             if following.is_punct("{") or (
                 language == "ts" and following.is_punct(":") and not in_ternary
             ):
                 continue
-        args = _args(tokens, index + 1, close, language, closes)
+        args = _args(tokens, opening, close, language, closes)
         chain, _ = _chain(tokens, close + 1, language, closes)
         end = tokens[min(close, len(tokens) - 1)].end
         implied = implied_init_type(tokens, index, generics) if language == "swift" else None
@@ -427,19 +563,30 @@ def _messages(tokens: list[Token], closes: Sequence[int]) -> list[Call]:
         close = closes[index]
         first = index + 1
         parts: list[tuple[str, int]] = []
+        # The ternaries open at the send's top level: their `:` is no part's.
+        # `log:isNew ? kA : kB` holds one part, `kA :` being a branch.
+        ternaries = 0
         position = first
         while position < close:
             item = tokens[position]
             if item.kind == PUNCT and item.text in _OPENERS:
                 position = closes[position] + 1
                 continue
-            if (
+            if item.is_punct("?"):
+                ternaries += 1
+            elif item.is_punct(":") and ternaries:
+                ternaries -= 1
+            elif (
                 position > first
                 and item.kind == IDENT
                 and position + 1 < close
                 and tokens[position + 1].is_punct(":")
                 and not tokens[position - 1].is_punct(".", "->")
             ):
+                if ternaries:
+                    ternaries -= 1
+                    position += 2
+                    continue
                 parts.append((item.text, position))
             position += 1
         if not parts:

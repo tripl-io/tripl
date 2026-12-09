@@ -212,7 +212,8 @@ the plan's content next changes.
 
 The shared transport files have the first two lines and then
 ``// Regenerate with `tripl codegen`.`` When an export has no `plan_hash`, the
-header carries a sha256 over the generated files instead. Enum cases are
+header carries a sha256 over the plan the export holds (less its revision and
+branch) instead, the same for every `--lang` and every branch. Enum cases are
 sorted by raw value and events by identity.
 
 ### Structured {#style-structured}

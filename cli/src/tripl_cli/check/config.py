@@ -305,6 +305,9 @@ class CallSpec:
     receiver: re.Pattern[str] | None = None
     args: Mapping[str, str | None] | None = None
     positional: tuple[str | None, ...] = ()
+    # Labels `name_arg: event` / `properties_arg: info` name: mapped on top of
+    # `args`, or of the default label mapping when there is no `args`.
+    shorthands: Mapping[str, str | None] = field(default_factory=dict)
     chain: Mapping[str, str | None] = field(default_factory=dict)
     object_arg: int | None = None
     languages: frozenset[str] = frozenset()
@@ -321,7 +324,12 @@ class CallSpec:
 
     def mapped_targets(self) -> frozenset[str]:
         """Every target an argument, a position or a chain method maps to, ``null`` left out."""
-        targets = [*(self.args or {}).values(), *self.positional, *self.chain.values()]
+        targets = [
+            *(self.args or {}).values(),
+            *self.shorthands.values(),
+            *self.positional,
+            *self.chain.values(),
+        ]
         return frozenset(target for target in targets if target is not None)
 
     def matches(self, call: Call, language: str) -> bool:
@@ -353,6 +361,8 @@ class CallSpec:
 
     def target_for(self, arg: Arg) -> tuple[bool, str | None]:
         """``(mapped, target)`` for one argument; ``mapped`` False means "not configured"."""
+        if arg.label is not None and arg.label in self.shorthands:
+            return True, self.shorthands[arg.label]
         if arg.label is not None and self.args is not None and arg.label in self.args:
             return True, self.args[arg.label]
         if self.objc_selector is not None:
@@ -566,15 +576,22 @@ def repository_root(start: Path) -> Path | None:
 def load(path: Path) -> CheckConfig:
     """Read and validate one config file. Every problem is a ``TriplConfigError`` (exit 2)."""
     try:
-        raw = path.read_text(encoding="utf-8")
+        # `utf-8-sig`: a byte-order mark a Windows editor writes is no part of the first key.
+        raw = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         raise TriplConfigError(f"check config {path} does not exist.") from None
     except OSError as exc:
         raise TriplConfigError(f"cannot read check config {path}: {exc}") from None
+    except UnicodeDecodeError as exc:
+        raise TriplConfigError(
+            f"{path} is not valid UTF-8 (byte {exc.start}); save it as UTF-8."
+        ) from None
     try:
         document = json.loads(raw) if path.suffix == ".json" else yamlish.loads(raw)
     except (ValueError, yamlish.YamlError) as exc:
         raise TriplConfigError(f"{path} is not valid: {exc}") from None
+    except RecursionError:
+        raise TriplConfigError(f"{path} is not valid: nested too deeply") from None
     directory = path.resolve().parent
     base = directory.parent if directory.name == CONFIG_DIR else directory
     return parse(document, path=path, base=base)
@@ -744,6 +761,7 @@ def parse_call(raw: Any, where: str) -> CallSpec:
         _target(value, f"{where}.positional[{number}]")
         for number, value in enumerate(_list(body.get("positional"), f"{where}.positional"))
     ]
+    shorthands: dict[str, str | None] = {}
     for shorthand, target in (("name_arg", NAME), ("properties_arg", PROPERTIES)):
         value = body.get(shorthand)
         if value is None:
@@ -758,8 +776,7 @@ def parse_call(raw: Any, where: str) -> CallSpec:
             positional.extend([None] * (value + 1 - len(positional)))
             positional[value] = target
         else:
-            args = dict(args or {})
-            args[value] = target
+            shorthands[value] = target
     chain = {
         str(method): _target(value, f"{where}.chain.{method}")
         for method, value in _mapping(body.get("chain") or {}, f"{where}.chain").items()
@@ -777,6 +794,7 @@ def parse_call(raw: Any, where: str) -> CallSpec:
         receiver=receiver,
         args=args,
         positional=tuple(positional),
+        shorthands=shorthands,
         chain=chain,
         object_arg=object_arg,
         languages=_languages(body.get("languages"), where),
@@ -1101,12 +1119,15 @@ def parse_transport(raw: Any, where: str, language: str, calls: list[CallSpec]) 
             raise TriplConfigError(f"{where}: needs `function:` (the call to forward to).")
         function = _text(body["function"], f"{where}.function")
         spec = parse_call(body, where)
-        if not (spec.args or spec.positional):
+        if not (spec.args or spec.shorthands or spec.positional):
             spec = _matching_call(function, language, calls) or spec
     return Transport(
         function=function,
         positional=spec.positional,
-        labelled=tuple((str(label), target) for label, target in (spec.args or {}).items()),
+        labelled=tuple(
+            (str(label), target)
+            for label, target in {**(spec.args or {}), **spec.shorthands}.items()
+        ),
         object_arg=spec.object_arg,
         import_line=import_line,
     )

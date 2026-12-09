@@ -260,7 +260,9 @@ def parse_model(payload: Any) -> CodegenModel:
             variable_types[name] = variable_type
         # Every `${token}` spelling that resolves to the variable (its source
         # name, bindings) reads the same allowed values; its own name wins.
-        for token in raw.get("tokens") or ():
+        tokens = raw.get("tokens")
+        # Not a list (a number, a string): absent, as any member of the wrong type.
+        for token in tokens if isinstance(tokens, list) else ():
             if isinstance(token, str) and token:
                 aliases.setdefault(token, allowed)
                 if variable_type:

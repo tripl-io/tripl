@@ -170,7 +170,7 @@ event_types:
 | `plan_branch_pattern` | Optional. A regular expression that finds the plan branch name inside the name `branch_if_exists`, `--branch-if-exists` or `TRIPL_PLAN_BRANCH` gives: its first match, or its group 1 (`'[A-Z]+-[0-9]+'` finds `ABC-123` in `feature/ABC-123_new-paywall`). Without it the name is matched exactly. No match checks against the live main plan and says so; never applied to `branch` or `--branch`. See [Plan branches named after the tracker task](#plan-branch-pattern). `--plan-branch-pattern` and the `TRIPL_PLAN_BRANCH_PATTERN` environment variable override it. |
 | `revision` | Optional. The id of a stored plan revision to check against instead of the live plan. See [Pin the plan](#pin). `--revision` overrides it. Not together with `branch`. |
 | `root` | Optional. The directory that `sources`, `exclude` and `enums` globs start from, relative to the base directory. The base directory is the one that holds `.tripl/` (for a config file outside a `.tripl/` directory, the file's own directory). Default: the base directory. |
-| `sources` | Glob patterns for the files to scan, relative to `root`. `**` matches any number of directories, and `{a,b}` matches either alternative. Default: `**/*`, every file in a supported language. |
+| `sources` | Glob patterns for the files to scan, relative to `root`. `**` matches any number of directories, and `{a,b}` matches either alternative, each a glob of its own (`{src/**,web/**}`, `**/{*.test,*.spec}.ts`). Default: `**/*`, every file in a supported language. |
 | `exclude` | Glob patterns for files to skip, even when a `sources` pattern matches them. They are added to the built-in excludes: `.git`, `node_modules`, `Pods`, `Carthage`, `DerivedData`, `.build`, `build` and `dist` directories, and `*.min.js` files. |
 | `enums` | Files that declare the enums your calls use: a glob string, or `{file: GLOB, languages: [...]}`. See [Enum sources](#enum-sources). |
 | `lint` | Optional. Checks of names and keys that need no plan: see [Lint names and keys without a plan](#lint). Without it nothing is linted. |
@@ -193,7 +193,7 @@ Each item under `calls` describes one way this event type is tracked:
 
 | Key | Meaning |
 |-----|---------|
-| `function` | A dotted callee, for example `Analytics.shared.log`. It matches whole segments from the right, so `Analytics.shared.log` also matches `app.Analytics.shared.log`, but not `MyAnalytics.shared.log`. The match is case-sensitive. Whitespace, `()` and `[]` in the callee are ignored. In Swift, a type's initializer called by name matches as the type: `ScreenView` also matches `ScreenView.init(screen: name)`, `ScreenView.self.init(screen: name)` and `Outer.ScreenView.init(…)`, the same call as `ScreenView(screen: name)`. So does an implicit `.init(screen: name)` whose type is written right before it: `let view: ScreenView = .init(…)` (or `var`, or an optional `ScreenView?`), a parameter's default value `view: ScreenView = .init(…)`, and the whole body of `var view: ScreenView { .init(…) }` or `func make() -> ScreenView { .init(…) }`. That takes a type name with a capital first letter, as Swift writes them; `self.init`, `super.init` and `Self.init` are matched only by a spec that names them, and an implicit `.init(…)` with no type written there (an argument `track(.init(…))`, `return .init(…)`, an assignment `view = .init(…)`, a generic type, or a generic placeholder or associated type the file declares, as in `func log<Event: Trackable>(e: Event = .init(…))`) by one for `init`. |
+| `function` | A dotted callee, for example `Analytics.shared.log`. It matches whole segments from the right, so `Analytics.shared.log` also matches `app.Analytics.shared.log`, but not `MyAnalytics.shared.log`. The match is case-sensitive. Whitespace, `()` and `[]` in the callee are ignored. So are type arguments written before a call's parentheses in TypeScript and Kotlin: `analytics.logEvent<Props>(…)` is a call of `analytics.logEvent`. An optional call is a call too: TypeScript `analytics.logEvent?.(…)` and Swift `analytics.track?(…)`. In Swift, a type's initializer called by name matches as the type: `ScreenView` also matches `ScreenView.init(screen: name)`, `ScreenView.self.init(screen: name)` and `Outer.ScreenView.init(…)`, the same call as `ScreenView(screen: name)`. So does an implicit `.init(screen: name)` whose type is written right before it: `let view: ScreenView = .init(…)` (or `var`, or an optional `ScreenView?`), a parameter's default value `view: ScreenView = .init(…)`, and the whole body of `var view: ScreenView { .init(…) }` or `func make() -> ScreenView { .init(…) }`. That takes a type name with a capital first letter, as Swift writes them; `self.init`, `super.init` and `Self.init` are matched only by a spec that names them, and an implicit `.init(…)` with no type written there (an argument `track(.init(…))`, `return .init(…)`, an assignment `view = .init(…)`, a generic type, or a generic placeholder or associated type the file declares, as in `func log<Event: Trackable>(e: Event = .init(…))`) by one for `init`. |
 | `pattern` | A regular expression (Python syntax) that must match the **whole** normalised callee. The callee is normalised by dropping whitespace, `?` and `!`, and the arguments of intermediate calls, so `Amplitude.instance().logEvent` reads `Amplitude.instance.logEvent`. Use it when the receiver varies (`tracker.track`, `this.tracker.track`). In Swift, a type's initializer called by name also matches when the type alone does: a pattern that matches `ScreenView` matches `ScreenView.init(…)`, `ScreenView.self.init(…)` and an implicit `.init(…)` whose type is written right before it (`let view: ScreenView = .init(…)`) too, as [`function`](#config-keys) does. |
 | `objc_selector` | An Objective-C selector, for example `trackWithCategory:action:label:`. It matches a message send with exactly these selector parts. |
 | `receiver` | Only with `objc_selector`: a regular expression the receiver must contain (`re.search`), for example `(?i)tracker`. |
@@ -201,7 +201,7 @@ Each item under `calls` describes one way this event type is tracked:
 | `positional` | Targets for unlabelled arguments, in order. For `objc_selector`, targets for the selector's arguments, in order. |
 | `chain` | Builder method to target, for calls followed by a chain such as `.label("x")`. |
 | `object_arg` | The position of an argument that is an object literal of labelled values, as in `trackStructEvent({category, action})`. Nested keys read as `a.b`. |
-| `name_arg` | Shorthand for the target `name`: an argument position (`0` is the first argument) or a label. |
+| `name_arg` | Shorthand for the target `name`: an argument position (`0` is the first argument) or a label. It maps that one argument on top of `args`, or of the default label mapping when there is no `args`, so the call's other labels are still read. |
 | `properties_arg` | Shorthand for the target `properties`, the same way. |
 | `languages` | Optional. Limit the call to these languages, for example `[swift, objc]`. |
 | `labels` | Optional. Argument labels the call must carry, for example `[eventName]`: a Swift label, a Kotlin named argument or an Objective-C selector part, written as in the code without the `:` or `=`. Use it when one callee has overloads that send different events. See [Overloads of one callee](#overloads). |
@@ -499,6 +499,21 @@ written like a constant is looked up that way (`PLAY_START`, `PlayStart`,
 local declared before it in that function, has the same name. In Swift, write `Self.playStart` for a member
 of the type around the call; a bare `playStart` is not read.
 
+A parameter or a local hides a constant of its name, in any language and
+whatever the case of the name: in `func show(name: String) { log(name) }` the
+call sends what the caller passed, not the file-scope `name` of any file, so
+the value is dynamic. So do a lambda's or a closure's parameter (`(name) =>`,
+`{ name -> }`, `{ name in }`), a loop variable (`for name in …`, `for (const
+name of …)`), a `catch` clause's name, a destructured name, and a local the
+scan does not read (`val name = compute()`, a TypeScript `let`, Swift's `if
+let` and `guard let`), up to the end of the block that declares it. A
+parameter hides the constant inside its own function only: a function with no
+body (a TypeScript overload signature, an interface's or a protocol's
+requirement) or with an expression body (`fun pick(name: String) = …`) hides
+nothing in the code after it. A local set
+once to a constant is read as that constant, as described under
+[Conditionals and locals](#conditionals).
+
 Only declarations that cannot be reassigned are read: a stored `var` (Swift or
 Kotlin), a TypeScript `let`, `var` or `static` that is not `readonly`, a Java
 `String` field that is not `final`, and an Objective-C pointer without `const`
@@ -660,8 +675,16 @@ constant, a filled-in format, a function that returns one string):
 `Events.PREFIX + id` stays dynamic, since `+` over a value the scan cannot read
 may be a sum, and so does one with a number or a boolean among its parts (a
 number literal, or a local set to one). Two numbers before the first string
-literal are a sum too (`1 + 2 + "x"` is `3x` in Java and TypeScript), so that
-concatenation stays dynamic. Objective-C strings have no `+`.
+literal are a sum too (`1 + 2 + "x"` is `3x` in Java and TypeScript), and so
+is a number next to a part there the scan cannot read (`count + 1 + "_items"`),
+so that concatenation stays dynamic; after a string constant a number is joined
+(`PREFIX + 1 + "_done"` is `step1_done`). Only a decimal integer or a short
+fraction (`1.5`, `0.25`) is joined as it is written: a number literal the
+runtime prints otherwise (`0x10`, `010`, `1.50`, `2.0`, `1e3`, `0.0001`), or a
+local set to one, leaves a concatenation dynamic and an interpolation
+(`${0x10}`) a hole; a format's `%s` joins a decimal integer only. A string constant that only looks like
+a number (`VERSION = "2.0"`) is joined as it is.
+Objective-C strings have no `+`.
 
 A call the scan reads this way, or through a [conditional or a
 local](#conditionals) or a `Bundle().apply { … }` [properties
@@ -1077,10 +1100,17 @@ as untouched, and a `Gate:` line (and the JSON `gate`) says so.
   with its base like any other.)
 - A file the diff deletes whose base cannot be rebuilt may have defined
   constants other calls read: every call counts as changed.
+- A path the diff names that is not a regular file (a link to a FIFO or a
+  device) is not read: it cannot be rebuilt.
+- A hunk with fewer lines than its `@@` header counts (a patch cut short, or
+  edited by hand) is refused, as `git apply` refuses it: the run stops with a
+  usage error (exit 2) rather than treat the lines cut off as old.
 - A scanned file that is a symlink changes with the file it points at,
   wherever that file sits, under `exclude:` or outside `sources:`. When the
   change moves any symlink, every scanned file read through a link counts as
-  changed, because where a chain of links led at the base is not known.
+  changed, because where a chain of links led at the base is not known. A
+  link's hunks are checked against where the link points, not what it
+  reads: pointing a link the scan does not read elsewhere changes nothing else.
 - A submodule the change moves (a new commit, or tracked edits in it) counts
   as changed as a whole, every call in it (it is listed with a trailing `/`):
   the diff names its commit, not its files. An untracked file in it does not

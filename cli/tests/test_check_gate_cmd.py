@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -1126,6 +1128,148 @@ def test_a_patch_series_is_undone_commit_by_commit(
     assert main(["check", "--new-from-patch", str(patch)]) == 1
     out = capsys.readouterr().out
     assert "Sources/Uses.swift:2:5  error  se  map:open:card" in out
+    assert "cannot rebuild" not in out
+
+
+@needs_git
+def test_a_series_that_renames_a_file_away_and_adds_it_back_checks_the_new_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``git mv a b``, then a new ``a``: the new ``a`` is all new, ``b`` is the old one."""
+    root = tmp_path / "recreate"
+    base = _real_repo(
+        root,
+        {".tripl/check.yml": CONFIG, "Sources/Legacy.swift": f"func old() {{ {LEGACY_CALL} }}\n"},
+    )
+    git(root, "mv", "Sources/Legacy.swift", "Sources/Old.swift")
+    git(root, "commit", "-q", "-m", "move")
+    (root / "Sources/Legacy.swift").write_text(NEW_CALL, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "add back")
+    series = git(root, "format-patch", "-M", "--stdout", base)
+    assert "rename from Sources/Legacy.swift" in series
+    monkeypatch.chdir(root)
+    patch = root / "series.patch"
+    patch.write_text(series + "\n", encoding="utf-8")
+    assert main(["check", "--new-from-patch", str(patch)]) == 1
+    out = capsys.readouterr().out
+    assert "Sources/Legacy.swift:1:14  error  se  checkout:pay:x" in out
+    # The moved file keeps its legacy error as it was: not new.
+    assert "1 call site fails the run; 1 error is not new in this change" in out
+
+
+@needs_git
+def test_a_link_the_diff_adds_is_not_followed_into_a_fifo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A link to a FIFO hung the gate (one to `/dev/zero` ran it out of memory)."""
+    root = tmp_path / "links"
+    _real_repo(root, {".tripl/check.yml": CONFIG, "Sources/Main.swift": GOOD_CALL})
+    fifo = tmp_path / "outside"
+    os.mkfifo(fifo)
+    (root / "docs_link").symlink_to(fifo)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "link")
+    monkeypatch.chdir(root)
+    finished: list[int] = []
+    reading = threading.Thread(
+        target=lambda: finished.append(main(["check", "--new-from-rev", "HEAD~1"])),
+        daemon=True,
+    )
+    reading.start()
+    reading.join(timeout=20)
+    hung = reading.is_alive()
+    if hung:
+        # Let the blocked reader through before failing.
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        reading.join(timeout=5)
+    assert not hung
+    assert finished == [0]
+
+
+@pytest.mark.parametrize(("today", "fits"), [("v2.md", True), ("v3.md", False)])
+def test_a_link_the_patch_points_elsewhere_is_checked_against_the_link(
+    repo: Path,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    today: str,
+    fits: bool,
+) -> None:
+    """Retargeting a docs link the scan never reads leaves every other call as it was."""
+    (repo / "docs").mkdir()
+    for name in ("v1.md", "v2.md", "v3.md"):
+        (repo / "docs" / name).write_text(f"{name}\n", encoding="utf-8")
+    (repo / "docs/current").symlink_to(today)
+    patch = (
+        "diff --git a/docs/current b/docs/current\n"
+        "index 1111111..2222222 120000\n"
+        "--- a/docs/current\n"
+        "+++ b/docs/current\n"
+        "@@ -1 +1 @@\n"
+        "-v1.md\n"
+        "\\ No newline at end of file\n"
+        "+v2.md\n"
+        "\\ No newline at end of file\n"
+    )
+    code = main(["check", "--new-from-patch", save(repo, patch)])
+    out = capsys.readouterr().out
+    if fits:
+        assert code == 0, out
+        assert "cannot rebuild" not in out
+    else:
+        # A link the patch does not fit: not a patch of this checkout.
+        assert code == 1, out
+        assert "the diff cannot rebuild docs/current as it was" in out
+
+
+@needs_git
+@pytest.mark.parametrize("move", ["edit", "out_of_sources"])
+def test_a_file_over_the_size_cap_the_change_touches_keeps_the_gate_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_git: None,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    move: str,
+) -> None:
+    """A source over the scan's size cap, edited or moved out of the sources, is rebuilt.
+
+    Read as unrebuildable, moving it away left every call unknown and failed
+    an error the change did not touch as new.
+    """
+    root = tmp_path / "big"
+    big = "// padding line\n" * 140_000  # over the scan's 2 MB cap
+    _real_repo(
+        root,
+        {
+            ".tripl/check.yml": CONFIG,
+            "Sources/Huge.swift": big,
+            "Sources/Legacy.swift": f"func old() {{ {LEGACY_CALL} }}\n",
+        },
+    )
+    if move == "edit":
+        (root / "Sources/Huge.swift").write_text(big + "// one more\n")
+    else:
+        (root / "vendor").mkdir()
+        git(root, "mv", "Sources/Huge.swift", "vendor/Huge.swift")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", move)
+    monkeypatch.chdir(root)
+    assert main(["check", "--new-from-rev", "HEAD~1"]) == 0
+    out = capsys.readouterr().out
+    assert "1 error is not new in this change" in out
     assert "cannot rebuild" not in out
 
 

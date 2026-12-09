@@ -202,6 +202,24 @@ def test_an_event_type_the_plan_lacks_is_exit_1(
     assert "the plan has no event type named 'sd'" in capsys.readouterr().err
 
 
+def test_without_a_plan_hash_a_part_or_another_branch_checks_clean(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The fallback hash is the plan's: not the run's languages, nor its branch."""
+    unhashed = {key: value for key, value in MODEL.items() if key != "plan_hash"}
+    (repo / "main.json").write_text(json.dumps(dict(unhashed, branch="main")), "utf-8")
+    (repo / "feature.json").write_text(json.dumps(dict(unhashed, branch="feature-x")), "utf-8")
+    assert main(["codegen", "--model", "main.json"]) == 0
+    assert main(["codegen", "--model", "main.json", "--check"]) == 0
+    assert main(["codegen", "--model", "main.json", "--lang", "swift", "--check"]) == 0
+    assert main(["codegen", "--model", "feature.json"]) == 0
+    capsys.readouterr()
+    assert main(["codegen", "--model", "main.json", "--check"]) == 0, capsys.readouterr().out
+    changed = dict(unhashed, branch="main", revision="other")
+    (repo / "revised.json").write_text(json.dumps(changed), "utf-8")
+    assert main(["codegen", "--model", "revised.json", "--check"]) == 0
+
+
 # --- codegen: from the instance --------------------------------------------------------
 def test_codegen_reads_the_codegen_model_export(
     repo: Path,
@@ -505,6 +523,24 @@ def test_safe_names_never_leave_the_output_directory() -> None:
     ]
 
 
+def test_an_event_type_with_a_slash_in_its_name_keeps_its_own_folder() -> None:
+    """The schema's ``x-tripl.event_type`` says where the type ends in its key."""
+    web_app = {"x-tripl": {"event_type": "web/app", "identity": "open"}}
+    web = {"x-tripl": {"event_type": "web", "identity": "app_open"}}
+    nested = {"x-tripl": {"event_type": "se", "identity": "a/b"}}
+    plain = {"type": "object"}
+    bundle = {
+        "schemas": {"web/app/open": web_app, "web/app_open": web, "se/a/b": nested, "old/x": plain}
+    }
+    files = {path.as_posix(): schema for path, schema in schema_files(bundle, Path("p")).items()}
+    assert files == {
+        "p/web_app/open.schema.json": web_app,
+        "p/web/app_open.schema.json": web,
+        "p/se/a_b.schema.json": nested,
+        "p/old/x.schema.json": plain,
+    }
+
+
 def test_export_writes_the_bundle_and_one_schema_per_event(
     repo: Path,
     tripl_api: FakeInstance,
@@ -524,6 +560,89 @@ def test_export_writes_the_bundle_and_one_schema_per_event(
     schema = json.loads((repo / "schemas/se/home_open_card.schema.json").read_text("utf-8"))
     assert schema["required"] == ["category"]
     assert not (repo.parent / "escape.schema.json").exists()
+
+
+def test_export_removes_the_schemas_of_events_that_left_the_plan(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    served = {"schemas": {"se/a": {"a": 1}, "se/b": {"b": 1}, "old/x": {"x": 1}}}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bundle = {"format": "jsonschema", "revision": REVISION, "branch": "main", **served}
+        return httpx.Response(200, json=bundle)
+
+    tripl_api.handler(EXPORT_URL, respond)
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    (repo / "plan/se/notes.md").write_text("mine\n", encoding="utf-8")
+    served["schemas"] = {"se/a": {"a": 2}}
+    capsys.readouterr()
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    assert "Removed 2 schema file(s)" in capsys.readouterr().out
+    left = sorted(path.relative_to(repo / "plan").as_posix() for path in (repo / "plan").rglob("*"))
+    # The event type with no schema left goes; a file no export wrote stays.
+    assert left == ["bundle.json", "se", "se/a.schema.json", "se/notes.md"]
+
+
+def test_export_into_another_branchs_export_removes_none_of_its_schemas(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Another project's or branch's ``bundle.json`` in DIR: its schemas are not this export's."""
+    branch_id = "00000000-0000-0000-0000-00000000000a"
+    other = {"branch": "main", "branch_id": "00000000-0000-0000-0000-00000000000b"}
+    (repo / "plan/page").mkdir(parents=True)
+    (repo / "plan/bundle.json").write_text(
+        json.dumps({**other, "format": "jsonschema", "schemas": {"page/home": {"h": 1}}}),
+        encoding="utf-8",
+    )
+    (repo / "plan/page/home.schema.json").write_text('{"h": 1}\n', encoding="utf-8")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bundle = {"format": "jsonschema", "revision": REVISION, "branch": "main"}
+        return httpx.Response(
+            200, json={**bundle, "branch_id": branch_id, "schemas": {"screen/open": {"o": 1}}}
+        )
+
+    tripl_api.handler(EXPORT_URL, respond)
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    assert "Removed" not in capsys.readouterr().out
+    left = sorted(path.relative_to(repo / "plan").as_posix() for path in (repo / "plan").rglob("*"))
+    assert left == [
+        "bundle.json",
+        "page",
+        "page/home.schema.json",
+        "screen",
+        "screen/open.schema.json",
+    ]
+
+
+def test_export_removes_the_file_an_older_export_placed_by_the_first_slash(
+    repo: Path,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``web/app/signup`` of event type ``web/app`` once went to ``web/app_signup``.
+
+    Exported again into that DIR, it moves to ``web_app/signup``: the older
+    file goes, or the event's schema would be there twice.
+    """
+    schema = {"x-tripl": {"event_type": "web/app", "identity": "signup"}}
+    bundle = {"format": "jsonschema", "revision": REVISION, "branch": "main"}
+    served = {**bundle, "schemas": {"web/app/signup": schema}}
+    (repo / "plan/web").mkdir(parents=True)
+    (repo / "plan/bundle.json").write_text(json.dumps(served), encoding="utf-8")
+    (repo / "plan/web/app_signup.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    tripl_api.handler(EXPORT_URL, lambda request: httpx.Response(200, json=served))
+    assert main(["export", "--format", "jsonschema", "--out", "plan"]) == 0
+    capsys.readouterr()
+    left = sorted(path.relative_to(repo / "plan").as_posix() for path in (repo / "plan").rglob("*"))
+    assert left == ["bundle.json", "web_app", "web_app/signup.schema.json"]
 
 
 def test_export_prints_to_stdout_without_out(

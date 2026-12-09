@@ -88,7 +88,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from tripl_cli.check import switches
@@ -169,6 +169,12 @@ _NUMBER = re.compile(
     r"-?(?:0[xXbBoO][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9]+(?:[eE][-+]?[0-9]+)?)"
 )
 _PRINTED_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]*)")
+# A number every runtime here prints as written: a decimal integer, or a short
+# decimal fraction with no trailing zero, from 0.001 to below 10^7 (Java and
+# Kotlin print a double outside that range in exponent form: `1.0E-4`).
+_PRINTED_AS_WRITTEN = re.compile(
+    r"-?(?:0|[1-9][0-9]*|[1-9][0-9]{0,6}\.[0-9]{0,8}[1-9]|0\.(?!000)[0-9]{0,8}[1-9])"
+)
 # Binary operators, assignment and a lambda's arrow: each binds looser than a
 # member call. A comparison `<` / `>` does too, but the same tokens also open
 # and close a type-argument list (`listOf<String>()`), so `_has_operator`
@@ -227,6 +233,9 @@ class Value:
     # (``lint.py``) reads them to find two constants holding one value.
     constants: tuple[Entry, ...] = field(default=(), compare=False)
     key_constants: tuple[tuple[str, tuple[Entry, ...]], ...] = field(default=(), compare=False)
+    # Read from a number literal (``1.50``, ``-0x10``, a local or a branch set
+    # to one), not from a string: a runtime may print it otherwise than written.
+    numeral: bool = field(default=False, compare=False)
 
     @property
     def is_known(self) -> bool:
@@ -328,7 +337,7 @@ class Evaluator:
         if span[0].is_punct("-") and len(span) == 2 and span[1].kind == NUMBER:
             number = number_text(span[1])
             if number is not None:
-                return text(f"-{number}")
+                return replace(text(f"-{number}"), numeral=True)
             if not self.explain:
                 return DYNAMIC
             return self._unread(span, field, "value")
@@ -360,7 +369,7 @@ class Evaluator:
         if token.kind == NUMBER:
             number = number_text(token)
             if number is not None:
-                return text(number)
+                return replace(text(number), numeral=True)
             if not self.explain:
                 return DYNAMIC
             return self._unread([token], field, "value")
@@ -382,11 +391,13 @@ class Evaluator:
                 resolved = self.symbols.member(owner, hint=field)
             else:
                 resolved = self.symbols.lookup([token.text], hint=field, language=self.language)
-            if resolved is not None:
+            # A parameter or a local of that name hides any constant of it.
+            hidden = resolved is not None and self._hidden(token)
+            if resolved is not None and not hidden:
                 return text(resolved[0], constants=resolved[1])
             if not self.explain:
                 return dynamic(token.text)
-            reason = _path_reason(token.text, shorthand=False)
+            reason = REASON_VARIABLE if hidden else _path_reason(token.text, shorthand=False)
             if reason == REASON_UNKNOWN_CONSTANT and self._ambiguous_name(token, field):
                 reason = REASON_AMBIGUOUS_CONSTANT
             return dynamic(
@@ -431,7 +442,11 @@ class Evaluator:
             value = self.evaluate(tokens, field=field)
         finally:
             self._anchor = anchor
-        return value if value.kind == "text" and not value.interpolated else None
+        if value.kind != "text" or value.interpolated:
+            return None
+        if value.numeral and _misprinted((value.text or "",)):
+            return None  # `${0x10}` is `16`: not inlined as written
+        return value
 
     def _offset(self, token: Token) -> int:
         """Where ``token`` is written in the file: its string's offset inside an interpolation."""
@@ -467,6 +482,14 @@ class Evaluator:
         except RecursionError:
             return None
         return value if _constant_options(value) is not None else None
+
+    def _hidden(self, token: Token) -> bool:
+        """Whether a parameter or a local, not a constant, is what the bare ``token`` names.
+
+        ``places.FilePlaces.hides``; never inside an interpolation read on
+        its own, whose tokens are not the file's.
+        """
+        return self.places is not None and self.places.hides(self._offset(token), token.text)
 
     def _member_path(self, token: Token) -> tuple[str, ...] | None:
         """The path of the Kotlin or Java constant ``token`` names without its type, if any.
@@ -543,13 +566,15 @@ class Evaluator:
         if branches is None:
             return None
         options: list[str] = []
+        numeral = False
         reader = self._reader()
         try:
             for branch in branches:
-                if _statements(branch, self.language):
-                    found = None
-                else:
-                    found = _constant_options(reader.evaluate(branch, field=field))
+                found = None
+                if not _statements(branch, self.language):
+                    value = reader.evaluate(branch, field=field)
+                    found = _constant_options(value)
+                    numeral = numeral or value.numeral
                 if found is None:
                     options = []
                     break
@@ -558,8 +583,8 @@ class Evaluator:
             options = []
         if options and len(options) <= MAX_CHOICES:
             if len(options) == 1:
-                return text(options[0])
-            return Value("choices", choices=tuple(options))
+                return replace(text(options[0]), numeral=numeral)
+            return Value("choices", choices=tuple(options), numeral=numeral)
         if not self.explain:
             return dynamic(_hint_of(span))
         return dynamic(_hint_of(span), reason=REASON_CONDITIONAL, expression=expression_text(span))
@@ -582,8 +607,13 @@ class Evaluator:
         a local set to one) may be added rather than joined, so it is never
         joined where that is possible: anywhere when no string literal is an
         operand (``a + b`` with ``val a = 1``), and in front of the first
-        literal when it is not alone there (``a + b + "x"`` is ``3x`` in Java
-        and TypeScript). Either leaves the value dynamic.
+        literal when another operand there may be a number too, read as one
+        or not read (``a + b + "x"`` is ``3x`` in Java and TypeScript, and so
+        is ``count + 1 + "x"`` when count is 2). Either leaves the value
+        dynamic; ``PREFIX + 1 + "x"`` over a string ``PREFIX`` is joined.
+        Only a number read from a number literal (``Value.numeral``)
+        and printed otherwise than written (``1.50``) leaves it dynamic too;
+        a string constant ``"2.0"`` is joined as it is.
         """
         operands: list[list[Token]] = [[]]
         depth = 0
@@ -602,7 +632,7 @@ class Evaluator:
                 operands = [[token] for token in span]
             else:
                 return None
-        literal = any(len(op) == 1 and op[0].kind == STRING for op in operands)
+        literal = any(_is_literal(op) for op in operands)
         if not literal and (
             self.language == "objc" or not all(_may_be_text(operand) for operand in operands)
         ):
@@ -610,19 +640,24 @@ class Evaluator:
         pieces: list[tuple[str, ...]] = []
         constants: list[Entry] = []
         interpolated = False
-        numbers = 0  # operands read as a number, before the first string literal
-        seen_literal = False
-        for operand in operands:
-            seen_literal = seen_literal or (len(operand) == 1 and operand[0].kind == STRING)
-            value = self.evaluate(operand, field=field)
+        values = [self.evaluate(operand, field=field) for operand in operands]
+        # Before the first string literal, the operands that may be numbers:
+        # one not read, or one that reads as a number. A number among two of
+        # them may be added to the other (`count + 1 + "x"`, `1 + 2 + "x"`);
+        # after a string (`PREFIX + 1 + "x"`) it is joined.
+        leading = next((at for at, op in enumerate(operands) if _is_literal(op)), len(operands))
+        numbers = sum(
+            1
+            for value in values[:leading]
+            if _text_options(value) is None or _numeric(_text_options(value) or ())
+        )
+        for at, value in enumerate(values):
             options = _text_options(value)
+            if options is not None and value.numeral and _misprinted(options):
+                return None  # `"v" + 1.50` is `v1.5`: not joined as written
             if options is not None:
-                if not seen_literal and any(
-                    _NUMBER.fullmatch(option) for option in options if "${" not in option
-                ):
-                    numbers += 1
-                    if not literal or numbers > 1:
-                        return None  # a sum, or may be one
+                if at < leading and (not literal or numbers > 1) and _numeric(options):
+                    return None  # a sum, or may be one
                 pieces.append(options)
                 constants.extend(value.constants)
                 interpolated = interpolated or value.interpolated
@@ -1114,6 +1149,31 @@ def _conversions(
     if explicit and implicit:
         return None
     return found if max(explicit, implicit) == arguments else None
+
+
+def _is_literal(operand: Sequence[Token]) -> bool:
+    """``operand`` is one string literal: its text is joined as written."""
+    return len(operand) == 1 and operand[0].kind == STRING
+
+
+def _numeric(options: Sequence[str]) -> bool:
+    """An option reads as a number: it may be added rather than joined."""
+    return any(_NUMBER.fullmatch(option) for option in options if "${" not in option)
+
+
+def _misprinted(options: Sequence[str]) -> bool:
+    """An option is a number printed otherwise than written: ``0x10``, ``010``, ``1.50``, ``2.0``.
+
+    A runtime prints these as ``16``, ``8``, ``1.5`` and ``2`` or ``2.0``, by
+    language; a decimal integer and a short fraction such as ``1.5`` are
+    joined as they are written (``_PRINTED_AS_WRITTEN``).
+    """
+    return any(
+        "${" not in option
+        and _NUMBER.fullmatch(option)
+        and not _PRINTED_AS_WRITTEN.fullmatch(option)
+        for option in options
+    )
 
 
 def _filled(

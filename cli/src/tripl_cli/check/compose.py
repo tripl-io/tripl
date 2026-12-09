@@ -129,7 +129,9 @@ def _split(raw: str) -> list[str | Placeholder]:
 
 
 def _placeholder(name: str) -> Placeholder:
-    return Placeholder(position=int(name)) if name.isdigit() else Placeholder(label=name)
+    # `isdecimal`, as `\d` matches: `²` is a digit to `isdigit` but no number
+    # `int` reads, and `_PLACEHOLDER` took it for a label.
+    return Placeholder(position=int(name)) if name.isdecimal() else Placeholder(label=name)
 
 
 def _check_placeholder(

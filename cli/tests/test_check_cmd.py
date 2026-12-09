@@ -607,6 +607,88 @@ def test_config_and_payload_problems_exit_2_before_any_request(
     assert not validator.called
 
 
+def test_a_config_that_is_not_utf8_is_a_config_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A Latin-1 config exits 2 with a message, not 1 (findings) with a traceback."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".tripl").mkdir()
+    (tmp_path / ".tripl" / "check.yml").write_bytes(
+        b"project: d\xe9mo\nevent_types:\n  track: {preset: segment_track}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", "--list"]) == 2
+    assert "is not valid UTF-8 (byte 10)" in capsys.readouterr().err
+    assert not validator.called
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("check.yml", b"project: demo\nevent_types:\n  track: {preset: segment_track}\n"),
+        (
+            "check.json",
+            b'{"project": "demo", "event_types": {"track": {"preset": "segment_track"}}}',
+        ),
+    ],
+)
+def test_a_config_with_a_byte_order_mark_loads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    body: bytes,
+) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".tripl").mkdir()
+    (tmp_path / ".tripl" / name).write_bytes(b"\xef\xbb\xbf" + body)
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", "--list", "--check-config", f".tripl/{name}"]) == 0, (
+        capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("check.yml", "project: demo\nsources: " + "[" * 1200 + "]" * 1200 + "\n"),
+        ("check.yml", "".join(" " * level + f"k{level}:\n" for level in range(1500))),
+        ("check.json", "[" * 100_000 + "]" * 100_000),
+    ],
+)
+def test_a_config_nested_too_deeply_is_a_config_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    body: str,
+) -> None:
+    """Exit 2 with a message, not a RecursionError traceback and exit 1."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".tripl").mkdir()
+    (tmp_path / ".tripl" / name).write_text(body, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["check", "--list", "--check-config", f".tripl/{name}"]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    if name.endswith(".json"):
+        # Whether the C JSON decoder reaches the recursion limit depends on the
+        # platform's stack (x86 CI parses 100k levels, arm64 does not): either
+        # way it is a config error, never a traceback.
+        assert "nested too deeply" in err or "expected a mapping, got list" in err
+    else:
+        assert "nested too deeply" in err
+    assert not validator.called
+
+
 # --- output formats -------------------------------------------------------------------
 def test_the_json_document_carries_every_result_and_the_summary(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]

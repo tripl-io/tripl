@@ -216,3 +216,38 @@ def test_functions_whose_returns_are_not_all_literals_stay_dynamic(
     source: str, argument: str
 ) -> None:
     assert _read(source, argument).kind == "dynamic"
+
+
+@pytest.mark.parametrize(
+    "returns", ["string | undefined", "string[]", "String | null", "string & {}"]
+)
+def test_a_const_arrow_returning_more_than_a_string_hides_another_function(returns: str) -> None:
+    """A call of ``eventName`` may be the arrow's: not the method's strings."""
+    source = (
+        'class Paywall {\n  eventName(): string {\n    return "paywall_shown";\n  }\n}\n'
+        f"const eventName = (): {returns} => currentScreen?.event;\n"
+    )
+    value = _read(source, "eventName()")
+    assert value.kind == "dynamic"
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        'steps.forEach(function (step) { if (!step) { return "skip"; } });',
+        'const g = () => { return "skip"; };',
+        'const g = (s: string): string => { return "skip"; };',
+        'const o = { m() { return "skip"; }, n(): string { return "skip"; } };',
+        'class Inner { m<T>(x: T): string { return "skip"; } }',
+    ],
+)
+def test_an_annotated_function_reads_only_its_own_returns(inner: str) -> None:
+    source = (
+        "export function onboardingEvent(steps: string[]): string {\n"
+        f"  {inner}\n"
+        '  if (steps.length === 0) { return "empty"; }\n'
+        '  return "onboarding_done";\n'
+        "}\n"
+    )
+    value = _read(source, "onboardingEvent(steps)")
+    assert value.choices == ("empty", "onboarding_done")

@@ -16,7 +16,7 @@ Output is a function of the config and the plan alone — sorted inputs, no
 timestamps — so ``tripl codegen --check`` can compare bytes. The header names
 the plan's content hash (``plan_hash``), never its revision id, so a revision
 that changes nothing the files depend on does not make them drift; an export
-without a ``plan_hash`` gets a sha256 over the generated files instead.
+without a ``plan_hash`` gets a sha256 over the plan the export holds instead.
 """
 
 from __future__ import annotations
@@ -301,7 +301,7 @@ def generate(
                 "give one of them `type_names: {namespace: …}` or another `files` name."
             )
         seen[key] = item.event_type or "shared"
-    return sorted(_with_plan_hash(files), key=lambda item: str(item.path))
+    return sorted(_with_plan_hash(files, model), key=lambda item: str(item.path))
 
 
 def validate_type_names(
@@ -324,17 +324,18 @@ def validate_type_names(
                 )
 
 
-def _with_plan_hash(files: list[GeneratedFile]) -> list[GeneratedFile]:
-    """Fill the header's plan hash when the export had none: a sha256 over the
-    generated files (name and content), so it still changes exactly when they do."""
+def _with_plan_hash(files: list[GeneratedFile], model: CodegenModel) -> list[GeneratedFile]:
+    """Fill the header's plan hash when the export had none: a sha256 over the plan.
+
+    Over the model the export holds, less its revision and branch: like a
+    ``plan_hash``, it is the same whatever the run writes (``--lang``, one
+    event type) and whichever branch the plan was read from, so ``--check`` of
+    a part, or from another branch, finds no drift the plan did not make.
+    """
     if not any(PLAN_HASH_PLACEHOLDER in item.content for item in files):
         return files
-    digest = hashlib.sha256()
-    for item in sorted(files, key=lambda item: (item.language, item.path.name)):
-        digest.update(f"{item.language}/{item.path.name}\n".encode())
-        digest.update(item.content.encode("utf-8"))
-        digest.update(b"\x00")
-    value = digest.hexdigest()
+    plan = replace(model, revision=None, branch=None)
+    value = hashlib.sha256(repr(plan).encode("utf-8")).hexdigest()
     return [
         replace(item, content=item.content.replace(PLAN_HASH_PLACEHOLDER, value)) for item in files
     ]

@@ -280,6 +280,38 @@ def test_globs_understand_double_star_and_alternation() -> None:
     assert glob_regex("src/**/*.{ts,tsx}").fullmatch("src/x/y.tsx")
 
 
+@pytest.mark.parametrize(
+    ("pattern", "path", "matched"),
+    [
+        ("{web/**,lib/**}", "web/b.ts", True),
+        ("{web/**,lib/**}", "lib/x/c.ts", True),
+        ("{web/**,lib/**}", "src/a.ts", False),
+        ("{src/**,web/**}", "src/a.ts", True),
+        ("**/{*.test,*.spec}.ts", "a/x.test.ts", True),
+        ("**/{*.test,*.spec}.ts", "x.spec.ts", True),
+        ("**/{*.test,*.spec}.ts", "a/x.ts", False),
+        ("{a,{b,c}/d}/x", "c/d/x", True),
+        ("{a,b", "{a,b", True),
+    ],
+)
+def test_a_glob_inside_braces_is_a_glob(pattern: str, path: str, matched: bool) -> None:
+    assert bool(glob_regex(pattern).fullmatch(path)) is matched
+
+
+def test_sources_and_excludes_take_globs_inside_braces(tmp_path: Path) -> None:
+    for relative in ("src/a.ts", "web/b.ts", "lib/c.ts"):
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text('analytics.track("x")\n', encoding="utf-8")
+
+    def files(extra: str) -> set[str]:
+        text = f"project: demo\n{extra}event_types:\n  track: {{preset: segment_track}}\n"
+        config = parse(yamlish.loads(text), path=None, base=tmp_path)
+        return {item.origin.path for item in scan(config).items}
+
+    assert files('exclude: ["{web/**,lib/**}"]\n') == {"src/a.ts"}
+    assert files('sources: ["{src/**,web/**}"]\n') == {"src/a.ts", "web/b.ts"}
+
+
 # --- a project's own wrapper: Swift, multi-line, enum shorthand -----------------------
 SWIFT_ENUMS = """
 enum AppEvents {
@@ -814,6 +846,43 @@ def test_the_yaml_subset_reads_the_documented_config_shape() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # An apostrophe inside a plain scalar opens no quote: the comment still ends it.
+        ("set:\n  label: Rock 'n roll   # the genre\n", {"set": {"label": "Rock 'n roll"}}),
+        ("a: it's # note\n", {"a": "it's"}),
+        ("set: {label: Don't track}\n", {"set": {"label": "Don't track"}}),
+        ("a: [x'y, 'q # r']\n", {"a": ["x'y", "q # r"]}),
+        ("a: {b: \"c\", d: 'it''s'}  # c\n", {"a": {"b": "c", "d": "it's"}}),
+        ("- 'x # y'  # z\n", ["x # y"]),
+        ("'k # 1': v\n", {"k # 1": "v"}),
+    ],
+)
+def test_the_yaml_subset_reads_apostrophes_in_plain_scalars(text: str, expected: object) -> None:
+    assert yamlish.loads(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A flow collection over several lines: a quote after a line's `,` or at
+        # its start opens a scalar, whose ` #` is no comment.
+        ("names: [\n  \"a\", 'b # c'\n]\n", {"names": ["a", "b # c"]}),
+        ("names: [\n  'b # c',  # note\n  d\n]\n", {"names": ["b # c", "d"]}),
+        (
+            "a: {k: 'v # w',\n  m: \"n # o\"}  # end\nb: 1\n",
+            {"a": {"k": "v # w", "m": "n # o"}, "b": 1},
+        ),
+        ("a: [x,  # one\n  y]\n", {"a": ["x", "y"]}),
+    ],
+)
+def test_the_yaml_subset_reads_quotes_on_a_flow_collections_later_lines(
+    text: str, expected: object
+) -> None:
+    assert yamlish.loads(text) == expected
+
+
 @pytest.mark.parametrize("text", ["a: &anchor 1", "a:\n\tb: 1", "a: 1\na: 2", "a: {b: 1"])
 def test_the_yaml_subset_refuses_what_it_does_not_support(text: str) -> None:
     with pytest.raises(yamlish.YamlError):
@@ -1180,6 +1249,12 @@ def test_constants_joined_with_plus_are_read(language: str, argument: str, name:
         # "3x" in Java and TypeScript.
         ("java", '1 + 2 + "x"'),
         ("ts", '1 + 2 + "x"'),
+        # So is one number next to a part not read: `count + 1 + "_items"` is
+        # "6_items" when count is 5.
+        ("ts", 'count + 1 + "_items"'),
+        ("java", 'count + 1 + "_items"'),
+        ("ts", '1 + count + "_items"'),
+        ("kotlin", 'Events.Prefix + count + 1 + "_x"'),
         # Objective-C has no `+` for strings.
         ("objc", "Events.Prefix + Events.Shown"),
     ],
@@ -1187,6 +1262,76 @@ def test_constants_joined_with_plus_are_read(language: str, argument: str, name:
 def test_a_concatenation_that_may_be_a_sum_stays_dynamic(language: str, argument: str) -> None:
     value = _read_both_ways(language, argument, _CONSTANTS)
     assert (value.kind, value.reason) == ("dynamic", "concatenation")
+
+
+@pytest.mark.parametrize(
+    ("language", "argument"),
+    [
+        ("ts", '"level_" + 2.0'),
+        ("ts", '"retry_" + 0x10'),
+        ("ts", '"v" + 1e3'),
+        ("java", '"v" + 1.50'),
+        ("java", '"v" + 010'),
+        ("ts", "`retry_${0x10}`"),
+        ("kotlin", '"v${1.50}"'),
+        ("swift", '"v\\(1.50)"'),
+        # A number a conditional's branch reads as is still a number.
+        ("kotlin", '"v" + (if (beta) 1.50 else 2.50)'),
+    ],
+)
+def test_a_number_printed_otherwise_than_written_is_not_joined(
+    language: str, argument: str
+) -> None:
+    """``"v" + 1.50`` is ``v1.5`` at runtime, ``${0x10}`` is ``16``: not read as written."""
+    value = _read_both_ways(language, argument, _CONSTANTS)
+    assert value.text not in ("level_2.0", "retry_0x10", "v1e3", "v1.50", "v010")
+    assert value.kind == "dynamic" or value.interpolated
+
+
+@pytest.mark.parametrize(
+    ("language", "argument", "name"),
+    [
+        ("ts", '"level_" + 2', "level_2"),
+        ("java", '"v" + -1', "v-1"),
+        ("ts", "`retry_${10}`", "retry_10"),
+        ("ts", '"v" + "1.50"', "v1.50"),
+    ],
+)
+def test_a_decimal_integer_or_a_string_literal_is_joined(
+    language: str, argument: str, name: str
+) -> None:
+    value = _read_both_ways(language, argument, _CONSTANTS)
+    assert (value.kind, value.text) == ("text", name)
+
+
+_NUMBER_LIKE = """
+object Build {
+    const val Version = "2.0"
+    const val Code = "007"
+    const val Step = "step"
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("language", "argument", "name"),
+    [
+        # A string constant that only looks like a number is joined as written.
+        ("kotlin", '"checkout_v" + Build.Version', "checkout_v2.0"),
+        ("java", '"agent_" + Build.Code', "agent_007"),
+        ("kotlin", '"checkout_v${Build.Version}"', "checkout_v2.0"),
+        ("swift", '"agent_\\(Build.Code)"', "agent_007"),
+        # A number after a string is joined to it, not added: `"step" + 1` is `step1`.
+        ("java", 'Build.Step + 1 + "_done"', "step1_done"),
+        ("ts", 'Build.Step + 1 + "_done"', "step1_done"),
+        ("ts", '1 + Build.Step + "_done"', "1step_done"),
+    ],
+)
+def test_a_string_constant_next_to_a_number_is_joined(
+    language: str, argument: str, name: str
+) -> None:
+    value = _read_both_ways(language, argument, _NUMBER_LIKE)
+    assert (value.kind, value.text) == ("text", name)
 
 
 def _index(language: str, source: str) -> SymbolIndex:
@@ -4937,3 +5082,27 @@ def test_an_object_forwarder_in_each_language_carries_the_label_its_callers_writ
     for function in ("plain", "sendJ", "cfun"):
         assert "as the object argument  " in rows[function]
         assert "labelled" not in rows[function]
+
+
+@pytest.mark.parametrize(
+    ("language", "argument", "name"),
+    [
+        ("ts", '"rate_" + 0.25', "rate_0.25"),
+        ("java", '"v" + 1.5', "v1.5"),
+        ("kotlin", '"v" + 1.5', "v1.5"),
+        ("ts", "`v${1.5}`", "v1.5"),
+        ("swift", '"v\\(2.75)"', "v2.75"),
+    ],
+)
+def test_a_short_decimal_fraction_is_joined_as_written(
+    language: str, argument: str, name: str
+) -> None:
+    """``1.5`` prints as ``1.5`` everywhere: only a trailing zero or an exponent form differs."""
+    value = _read_both_ways(language, argument, _CONSTANTS)
+    assert (value.kind, value.text) == ("text", name)
+
+
+@pytest.mark.parametrize("number", ["0.0001", "12345678.5", "1.50", "0.1234567890123"])
+def test_a_fraction_a_runtime_may_print_otherwise_is_not_joined(number: str) -> None:
+    value = _read_both_ways("java", f'"v" + {number}', _CONSTANTS)
+    assert value.kind == "dynamic" or value.interpolated

@@ -778,7 +778,7 @@ def _scope(
     close = closes[opening]
     if close >= len(tokens):
         return None
-    body = _body_after(tokens, closes, source, language, close + 1)
+    body = body_after(tokens, closes, source, language, close + 1)
     if body is None:
         if declaring or declares(tokens, source, language, name, opening, close, closes):
             return tokens[close].end
@@ -792,7 +792,7 @@ def _scope(
     )
 
 
-def _body_after(
+def body_after(
     tokens: list[Token], closes: list[int], source: str, language: str, position: int
 ) -> tuple[int, int] | None:
     """The body after a signature tail starting at ``position``, or None (no body here).

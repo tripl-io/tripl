@@ -50,6 +50,7 @@ import json
 import os
 import posixpath
 import re
+import stat
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -379,6 +380,9 @@ def _fold(changes: Sequence[FileChange], root: Path) -> tuple[list[_Net], list[s
     not have, maps onto nothing.
     """
     state: dict[str, _Net] = {}
+    # Nets no path leads back to any more: a file a later change added at a
+    # path an earlier one renamed away (`git mv a b`, then a new `a`).
+    finished: list[_Net] = []
     submodules: list[str] = []
     missing: list[str] = []
     for change in reversed(changes):
@@ -415,8 +419,24 @@ def _fold(changes: Sequence[FileChange], root: Path) -> tuple[list[_Net], list[s
             continue
         before = None
         tried = not (after.broken or change.binary or change.hidden) and current is not None
+        if tried and change.symlink and new is not None and os.path.islink(root / new):
+            # The hunks are where the link points, not what it reads: they are
+            # checked against the link, and what it read at the base is unknown.
+            try:
+                fits = reverse_apply(os.readlink(root / new), change) is not None
+            except OSError:
+                fits = False
+            state[old] = replace(
+                after, base_path=old, text=None, broken=True, mismatch=after.mismatch or not fits
+            )
+            continue
         if current is not None and tried:
             before = reverse_apply(current, change)
+        earlier = state.pop(old, None) if old != new else None
+        if earlier is not None:
+            # A later change made a file at `old` after this one moved it away:
+            # added then, or, when it has a text, a series that does not fold.
+            finished.append(earlier if earlier.text is None else replace(earlier, broken=True))
         state[old] = replace(
             after,
             base_path=old,
@@ -426,7 +446,11 @@ def _fold(changes: Sequence[FileChange], root: Path) -> tuple[list[_Net], list[s
         )
     # The base text as its bytes were, line ends included: the scan reads it
     # (and counts its size) as it reads a file on disk (``Snapshot.read``).
-    nets = [net for net in state.values() if net.final is not None or net.base_path is not None]
+    nets = [
+        net
+        for net in [*finished, *state.values()]
+        if net.final is not None or net.base_path is not None
+    ]
     return nets, submodules, missing
 
 
@@ -446,6 +470,12 @@ def _today(root: Path, path: str, change: FileChange) -> _Net | None:
     if not os.path.lexists(target):
         return None
     try:
+        # Only a regular file is read: a link the diff adds may lead to
+        # `/dev/zero` or a FIFO, which never ends. One over the scan's size cap
+        # is read too: its base may be under it, and a file moved out of the
+        # scan's sources with no base would leave every call unknown.
+        if not stat.S_ISREG(target.stat().st_mode):
+            return _Net(path, path, None, broken=True, lines=lines)
         text = target.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         return _Net(path, path, None, broken=True, lines=lines)

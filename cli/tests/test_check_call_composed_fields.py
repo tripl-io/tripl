@@ -417,6 +417,17 @@ def test_a_bad_compose_is_a_config_error(tmp_path: Path, call: str, message: str
     assert "event_types.pv.calls[0]" in str(raised.value)
 
 
+@pytest.mark.parametrize("name", ["\u00b2", "\u2460"])
+def test_a_digit_that_is_no_number_is_a_label_not_a_crash(tmp_path: Path, name: str) -> None:
+    """``{²}`` passes as a label (``\\w`` but not ``\\d``); ``int('²')`` would raise."""
+    config = _config(
+        tmp_path,
+        "project: demo\nevent_types:\n  pv:\n    calls:\n"
+        f'      - {{function: "f", compose: {{page: "{{{name}}}/x"}}}}\n',
+    )
+    assert config is not None
+
+
 def test_an_argument_a_template_reads_may_also_go_to_its_own_field(tmp_path: Path) -> None:
     config = _config(tmp_path, SCREEN_CONFIG)
     [spec] = config.event_types[0].calls
