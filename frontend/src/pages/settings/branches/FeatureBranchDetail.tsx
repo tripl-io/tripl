@@ -457,13 +457,23 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
   // outdated approval rendered a green "Approvals 1/1" and then failed to merge
   // reporting current=0. Anyone reading the chip concluded the Approve button
   // was broken, because from the outside it was indistinguishable from one.
+  //
+  // `lost_access` is the same story for people: an approval whose holder was
+  // removed from the project or demoted to viewer does not count either
+  // (plan_branch_merge_service._check_min_approvals).
   const countedApprovals = (detail?.approvals ?? []).filter(
     (a): a is PlanBranchApproval & { user_id: string } =>
       a.user_id !== null && !(policy?.block_self_approval && a.user_id === branch.created_by),
   )
-  const approvalsCount = new Set(countedApprovals.filter((a) => !a.stale).map((a) => a.user_id))
-    .size
-  const staleApprovals = new Set(countedApprovals.filter((a) => a.stale).map((a) => a.user_id)).size
+  const approvalsCount = new Set(
+    countedApprovals.filter((a) => !a.stale && !a.lost_access).map((a) => a.user_id),
+  ).size
+  const staleApprovals = new Set(
+    countedApprovals.filter((a) => a.stale && !a.lost_access).map((a) => a.user_id),
+  ).size
+  const lostAccessApprovals = new Set(
+    countedApprovals.filter((a) => a.lost_access).map((a) => a.user_id),
+  ).size
   const requiredApprovals = policy?.min_approvals ?? 0
   // The author's own Approve is refused by the backend under this policy, so
   // it is not offered as a live button.
@@ -570,19 +580,28 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
                 tone={
                   approvalsCount >= requiredApprovals
                     ? 'success'
-                    : staleApprovals > 0
+                    : staleApprovals > 0 || lostAccessApprovals > 0
                       ? 'warning'
                       : 'neutral'
                 }
                 size="xs"
                 title={
-                  staleApprovals > 0
-                    ? `${countOf(staleApprovals, 'approval no longer matches', 'approvals no longer match')} this branch's contents and ${pluralize(staleApprovals, 'does', 'do')} not count. Approve again to refresh the review.`
-                    : `${countOf(requiredApprovals, 'approval', 'approvals')} required by the merge policy`
+                  [
+                    staleApprovals > 0
+                      ? `${countOf(staleApprovals, 'approval no longer matches', 'approvals no longer match')} this branch's contents and ${pluralize(staleApprovals, 'does', 'do')} not count. Approve again to refresh the review.`
+                      : null,
+                    lostAccessApprovals > 0
+                      ? `${countOf(lostAccessApprovals, 'approval comes', 'approvals come')} from someone who can no longer edit this project and ${pluralize(lostAccessApprovals, 'does', 'do')} not count.`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ') ||
+                  `${countOf(requiredApprovals, 'approval', 'approvals')} required by the merge policy`
                 }
               >
                 Approvals {approvalsCount}/{requiredApprovals}
                 {staleApprovals > 0 ? ` · ${staleApprovals} stale` : ''}
+                {lostAccessApprovals > 0 ? ` · ${lostAccessApprovals} without access` : ''}
               </Chip>
             ) : null}
             <Chip tone={STATUS_TONE[branch.status]} size="xs">

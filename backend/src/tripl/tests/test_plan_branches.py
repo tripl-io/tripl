@@ -3300,6 +3300,7 @@ async def test_merge_blocked_until_min_approvals_met(client: AsyncClient) -> Non
         "required": 2,
         "current": 1,
         "stale": 0,
+        "lost_access": 0,
     }
 
     second_user = await _seed_second_user("approver2@example.com", "branch-minappr")
@@ -3338,12 +3339,21 @@ async def test_approval_of_a_user_who_lost_edit_access_does_not_count(
     else:
         await add_member_by_slug(slug, email, "viewer")
 
+    # The branch detail flags the approval, so the quota chip agrees with the
+    # gate instead of showing a green 2/2 the merge then refuses.
+    detail = await client.get(f"/api/v1/projects/{slug}/branches/{branch_id}")
+    assert detail.status_code == 200, detail.text
+    flags = {a["user_id"]: (a["stale"], a["lost_access"]) for a in detail.json()["approvals"]}
+    assert flags[str(second_user)] == (False, True)
+    assert sorted(flags.values()) == [(False, False), (False, True)]
+
     blocked = await client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge")
     assert blocked.status_code == 409, blocked.text
     assert blocked.json()["detail"]["insufficient_approvals"] == {
         "required": 2,
         "current": 1,
         "stale": 0,
+        "lost_access": 1,
     }
 
 
@@ -3401,6 +3411,7 @@ async def test_stale_approval_blocks_merge_until_reapproved(client: AsyncClient)
         "required": 1,
         "current": 0,
         "stale": 1,
+        "lost_access": 0,
     }
 
     # A fresh approve restamps the content hash and unblocks the merge.
@@ -3551,6 +3562,7 @@ async def test_merge_discards_author_approval_when_self_approval_blocked(
         "required": 1,
         "current": 0,
         "stale": 0,
+        "lost_access": 0,
     }
 
     reviewer = await _seed_second_user("approver3@example.com", "branch-selfappr-merge")

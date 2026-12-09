@@ -8221,6 +8221,8 @@ export interface components {
              * Format: date-time
              */
             approved_at: string;
+            /** Lost Access */
+            lost_access: boolean;
             /** Stale */
             stale: boolean;
             /** User Id */

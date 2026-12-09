@@ -134,16 +134,21 @@ async def _check_min_approvals(
         approver_ids.discard(branch.created_by)
     # Approval rows outlive their holder's access (removal, demotion to viewer);
     # only someone who could approve today counts toward the quota.
-    approver_ids = await project_access.editors_among(session, project_id, approver_ids)
+    editor_ids = await project_access.editors_among(session, project_id, approver_ids)
+    lost_access_count = len(approver_ids - editor_ids)
 
-    if len(approver_ids) < policy.min_approvals:
+    if len(editor_ids) < policy.min_approvals:
         raise HTTPException(
             status_code=409,
             detail={
                 "insufficient_approvals": {
                     "required": policy.min_approvals,
-                    "current": len(approver_ids),
+                    "current": len(editor_ids),
                     "stale": stale_count,
+                    # Fresh approvals that stopped counting because their
+                    # holder can no longer edit the project, so the merge
+                    # error can say why the quota fell short.
+                    "lost_access": lost_access_count,
                 }
             },
         )

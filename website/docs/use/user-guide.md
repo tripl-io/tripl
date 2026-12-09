@@ -512,7 +512,8 @@ require several distinct approvals and block authors from approving their own
 branch. Approvals are tied to the reviewed plan hash, so any later content edit
 makes them stale and requires review again. An approval also stops counting
 once its author loses editor access to the project (removed, or demoted to
-viewer). **Settings → Project → Plan rules**
+viewer); the branch marks it "(no access)" and leaves it out of the approvals
+count. **Settings → Project → Plan rules**
 lists these gates in one place. Organization-wide rules (naming, forbidden
 properties, sensitive fields, a protected main) are [plan
 governance](../enterprise/governance.md), an Enterprise feature.

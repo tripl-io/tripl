@@ -5337,6 +5337,10 @@
             "title": "Approved At",
             "type": "string"
           },
+          "lost_access": {
+            "title": "Lost Access",
+            "type": "boolean"
+          },
           "stale": {
             "title": "Stale",
             "type": "boolean"
@@ -5357,7 +5361,8 @@
         "required": [
           "user_id",
           "approved_at",
-          "stale"
+          "stale",
+          "lost_access"
         ],
         "title": "BranchApprovalResponse",
         "type": "object"

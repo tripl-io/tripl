@@ -1342,7 +1342,7 @@ describe('BranchesTab', () => {
     vi.mocked(planBranchesApi.get).mockResolvedValue({
       ...FEATURE,
       reviewers: [],
-      approvals: [{ user_id: 'u-1', approved_at: '2026-01-01T00:00:00Z', stale: false }],
+      approvals: [{ user_id: 'u-1', approved_at: '2026-01-01T00:00:00Z', stale: false, lost_access: false }],
     })
     vi.mocked(branchSettingsApi.get).mockResolvedValue(makeSettings({ min_approvals: 2 }))
 
@@ -1368,7 +1368,7 @@ describe('BranchesTab', () => {
     vi.mocked(planBranchesApi.get).mockResolvedValue({
       ...FEATURE,
       reviewers: [],
-      approvals: [{ user_id: 'u-1', approved_at: '2026-01-01T00:00:00Z', stale: true }],
+      approvals: [{ user_id: 'u-1', approved_at: '2026-01-01T00:00:00Z', stale: true, lost_access: false }],
     })
     vi.mocked(branchSettingsApi.get).mockResolvedValue(makeSettings({ min_approvals: 1 }))
 
@@ -1377,6 +1377,35 @@ describe('BranchesTab', () => {
     fireEvent.click(await screen.findByText('checkout-v2'))
     expect(await screen.findByText(/Approvals 0\/1/)).toBeInTheDocument()
     expect(screen.getByText(/1 stale/)).toBeInTheDocument()
+  })
+
+  // An approval whose holder was removed or demoted to viewer no longer counts
+  // at the merge gate; the chip must not show a green 2/2 the merge refuses.
+  it('excludes an approval whose holder lost access from the quota', async () => {
+    vi.mocked(planBranchesApi.list).mockResolvedValue({ items: [MAIN, FEATURE], total: 2 })
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue({ entities: [], unresolved_count: 0 })
+    vi.mocked(planBranchesApi.listComments).mockResolvedValue([])
+    vi.mocked(planBranchesApi.diff).mockResolvedValue({
+      behind_base: false,
+      summary: { added: 0, removed: 0, changed: 0 },
+      entries: [],
+    })
+    vi.mocked(planBranchesApi.get).mockResolvedValue({
+      ...FEATURE,
+      reviewers: [],
+      approvals: [
+        { user_id: 'u-1', approved_at: '2026-01-01T00:00:00Z', stale: false, lost_access: false },
+        { user_id: 'u-2', approved_at: '2026-01-01T00:00:00Z', stale: false, lost_access: true },
+      ],
+    })
+    vi.mocked(branchSettingsApi.get).mockResolvedValue(makeSettings({ min_approvals: 2 }))
+
+    renderTab()
+
+    fireEvent.click(await screen.findByText('checkout-v2'))
+    expect(await screen.findByText(/Approvals 1\/2/)).toBeInTheDocument()
+    expect(screen.getByText(/1 without access/)).toBeInTheDocument()
+    expect(screen.getByText(/\(no access\)/)).toBeInTheDocument()
   })
 
   it('explains an insufficient-approvals merge rejection', async () => {
@@ -2483,7 +2512,7 @@ describe('BranchesTab review flows', () => {
     vi.mocked(planBranchesApi.get).mockResolvedValue({
       ...described,
       reviewers: [{ id: 'r-1', user_id: 'u-priya', created_at: '2026-01-01T00:00:00Z' }],
-      approvals: [{ user_id: 'u-maya', approved_at: '2026-01-02T00:00:00Z', stale: true }],
+      approvals: [{ user_id: 'u-maya', approved_at: '2026-01-02T00:00:00Z', stale: true, lost_access: false }],
     })
     vi.mocked(planBranchesApi.addReviewer).mockResolvedValue({
       id: 'r-2',
@@ -2687,7 +2716,7 @@ describe('BranchesTab review flows', () => {
     vi.mocked(planBranchesApi.get).mockResolvedValue({
       ...ready,
       reviewers: [],
-      approvals: [{ user_id: 'owner-1', approved_at: '2026-01-02T00:00:00Z', stale: false }],
+      approvals: [{ user_id: 'owner-1', approved_at: '2026-01-02T00:00:00Z', stale: false, lost_access: false }],
     })
 
     renderTab('feat-r')
