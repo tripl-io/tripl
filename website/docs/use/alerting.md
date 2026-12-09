@@ -1372,8 +1372,10 @@ property is rejected, so a typo fails fast rather than sending a broken message)
   single-bucket incident and outside a digest. `${peak_label}` is
   `, peak 15:00` (separator included) when the line covers more than one
   bucket, and `${episodes_label}` is ` · 2 episodes` when the scope fired in
-  separate runs inside the window; both are empty otherwise, and empty on a
-  drift line, which has no peak. The default digest templates use all three.
+  separate runs inside the window; both are empty otherwise. A drift line has
+  no peak, so `${peak_label}` is always empty there, but a drift that recurred
+  in separate runs still fills `${episodes_label}`. The default digest
+  templates for drops and spikes use all three.
   `${scope_timeline}` is empty except in a digest where the scope both dropped
   and spiked in the window; there it is the scope's incidents in time order,
   with a leading space, e.g. ` ↕ dropped at 03:00, spiked at 14:00`, each part

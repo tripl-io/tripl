@@ -520,6 +520,16 @@ def test_a_saved_custom_template_keeps_bucket_label_as_the_peak() -> None:
     assert "15:00 cart_opened 581" in lines
 
 
+def test_a_drift_line_has_no_peak_but_counts_its_episodes() -> None:
+    """A drift went neither up nor down, so it has no peak to name; it can still
+    recur in separate runs inside one window, and ``${episodes_label}`` says so.
+    The docs once claimed both were empty on a drift line."""
+    item = _item(bucket=_hour(20), span=(_hour(19), _hour(20)), episodes=2)
+    item.scope_type = "distribution"
+    lines = _render([item], items_template="${span_label}|${peak_label}|${episodes_label}")
+    assert "19:00–20:00 (2h)|| · 2 episodes" in lines
+
+
 def test_the_span_variables_render_on_a_link_format() -> None:
     item = _item(bucket=_hour(15), span=(_hour(14), _hour(16)), episodes=3)
     lines = _render([item], message_format=ALERT_MESSAGE_FORMAT_SLACK_MRKDWN)
