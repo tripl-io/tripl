@@ -185,6 +185,18 @@ def test_a_statement_that_is_not_a_query_is_refused(statement: str) -> None:
         # An escape string's \' keeps the literal open, so the ';' is inside
         # it for PostgreSQL; refused all the same.
         ("SELECT E'\\';' AS a", "one statement"),
+        # A MERGE whose branches all DO NOTHING writes nothing, so the
+        # read-only transaction lets it hold its row-exclusive lock.
+        (
+            "WITH x AS (SELECT 1 AS id) MERGE INTO events e USING x ON e.id = x.id "
+            "WHEN MATCHED THEN DO NOTHING WHEN NOT MATCHED THEN DO NOTHING",
+            "MERGE",
+        ),
+        (
+            "WITH m AS (MERGE INTO events e USING (SELECT 1 AS id) x ON e.id = x.id "
+            "WHEN MATCHED THEN DO NOTHING RETURNING 1) SELECT count(*) FROM m",
+            "MERGE",
+        ),
     ],
 )
 def test_bypass_attempts_the_gate_refuses(statement: str, refused: str) -> None:
@@ -197,7 +209,8 @@ def test_bypass_attempts_the_gate_refuses(statement: str, refused: str) -> None:
     [
         # Passed by the gate, refused by the server: the read-only transaction
         # (row locks, a writable CTE, SELECT INTO) or the reader's grants (a
-        # superuser-only setting). test_demo_warehouse_pg runs them.
+        # superuser-only setting). test_demo_warehouse_pg runs these seven on
+        # a server; the cases below them are checked by hand only.
         "SELECT * FROM events FOR UPDATE",
         "SELECT * FROM events FOR NO KEY UPDATE",
         "SELECT * FROM events FOR SHARE",

@@ -189,8 +189,13 @@ _DEMO_SECOND_STATEMENT_RE = re.compile(r";\s*\S")
 # sessions without ``pg_notify``, ``DO`` runs PL/pgSQL that builds a name out
 # of pieces this scan cannot join, ``SET`` / ``PREPARE`` / ``DECLARE ... WITH
 # HOLD`` / ``LISTEN`` leave state on the connection. A ``WITH`` that ends in a
-# write is refused by the read-only transaction and the reader's grants.
+# write is refused by the read-only transaction and the reader's grants, except
+# a ``MERGE`` whose every branch is ``DO NOTHING``: it writes nothing, so both
+# pass it, yet it holds a row-exclusive lock on the table for its whole run.
+# :data:`_DEMO_MERGE_RE` refuses it.
 _DEMO_STATEMENT_START_RE = re.compile(r"\A[\s(]*(?:select|with)\b", re.IGNORECASE)
+# ``MERGE INTO``, anywhere (top level after a ``WITH``, or in a CTE).
+_DEMO_MERGE_RE = re.compile(r"\bmerge\s+into\b", re.IGNORECASE)
 
 
 # Fragment-only forbidden set: everything ``validate_select_sql_safety`` rejects
@@ -1218,4 +1223,7 @@ def check_demo_warehouse_sql(sql: str) -> None:
         raise ValueError(msg)
     if _DEMO_STATEMENT_START_RE.match(text) is None:
         msg = "The demo warehouse runs queries only: a statement must start with SELECT or WITH."
+        raise ValueError(msg)
+    if _DEMO_MERGE_RE.search(text):
+        msg = "The demo warehouse runs queries only: MERGE is not allowed."
         raise ValueError(msg)
