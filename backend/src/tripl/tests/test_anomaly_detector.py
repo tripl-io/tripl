@@ -1,3 +1,4 @@
+import random
 from datetime import UTC, datetime, timedelta
 from math import isclose, pi, sin, sqrt
 
@@ -1171,6 +1172,48 @@ def test_sustained_level_change_is_one_row_not_one_per_scan() -> None:
     # an ongoing condition stops re-entering the list as new.
     assert max(sizes) <= 6
     assert sizes[-20:] == [sizes[-1]] * 20
+
+
+def test_flat_addition_on_a_seasonal_series_stays_inside_its_trend_run() -> None:
+    """A level change that ADDS a flat amount each hour (a bot, a new
+    integration, a backfill) lifts a seasonal series' quiet hours by many times
+    the ratio its trend moved. Scored only against the scaled shift, the night
+    three days after a +80/h step (hours +72 to +78) read as new incidents and
+    left the run, and the newest of them alerted. Scored against the added shift
+    too, they stay folded into the run's one trend row. The first two days'
+    rows are the per-bucket baseline catching up, with or without the run, so
+    the test looks from hour +60 on."""
+    rng = random.Random(3)
+    total_hours = 24 * 28
+    step_hour = total_hours - 24 * 5
+
+    def rate(hour: int) -> float:
+        hour_of_day, day = hour % 24, hour // 24
+        daytime = max(0.0, sin((hour_of_day - 6) / 18 * pi)) if hour_of_day >= 6 else 0.0
+        weekday = 0.7 if day % 7 >= 5 else 1.0
+        return (40 + 160 * daytime) * weekday + (80 if hour >= step_hour else 0)
+
+    counts = [
+        float(max(0, round(rng.gauss(rate(hour), sqrt(rate(hour)))))) for hour in range(total_hours)
+    ]
+
+    # Back-to-back production windows over everything a day after the step.
+    from_hour_60 = _bucket(step_hour + 60)
+    late_rows: list[DetectedAnomaly] = []
+    for end_hour in range(step_hour + 24 + 30, total_hours + 1, 30):
+        late_rows += [
+            anomaly
+            for anomaly in detect_anomalies(
+                [SeriesPoint(bucket=_bucket(hour), count=counts[hour]) for hour in range(end_hour)],
+                interval=timedelta(hours=1),
+                evaluation_start=_bucket(end_hour - 30),
+                evaluation_end=_bucket(end_hour),
+                settings=SETTINGS,
+            ).anomalies
+            if anomaly.direction == "spike" and anomaly.bucket >= from_hour_60
+        ]
+
+    assert late_rows == []
 
 
 def test_phase_expectation_relevels_within_one_short_cycle() -> None:

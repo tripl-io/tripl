@@ -561,7 +561,9 @@ def test_a_demo_built_in_any_hour_of_the_calendar_flags_its_head(
     scoring pass had not flagged. Over a whole period, because which series
     carries such a rise depends on the release, the rotation and the promo
     together. One rotation a test; a scoring pass for each distinct (series,
-    history start, head), the cost of the test, about 1.5 s apiece.
+    history start, head), about 1.5 s apiece, so a rotation takes about 30 s
+    in CI and over a minute on a slow host. The 14 rotations are the file's
+    largest cost; ``-n auto --dist worksteal`` spreads them across workers.
     """
     settling = settling_buckets_for(HOUR, timedelta(minutes=noise.DEMO_INGESTION_SETTLING_MINUTES))
     flagged_heads: dict[tuple[str, str, datetime, datetime], bool] = {}
