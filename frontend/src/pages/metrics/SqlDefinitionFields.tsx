@@ -346,7 +346,12 @@ export function SqlDefinitionFields({
             </div>
           )}
           {compare && (
-            <SqlComparePanel saved={compare.saved} draft={compare.draft} unit={draft.unit} />
+            <SqlComparePanel
+              saved={compare.saved}
+              draft={compare.draft}
+              unit={draft.unit}
+              interval={draft.interval}
+            />
           )}
         </Field>
         <Field
