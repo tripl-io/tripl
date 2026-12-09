@@ -212,6 +212,11 @@ finds the plan branch name inside the name `TRIPL_PLAN_BRANCH`,
 over `plan_branch_pattern` in the check configuration. Empty counts as absent.
 See [Plan branches named after the tracker task](../integrate/tripl-check.md#plan-branch-pattern).
 
+`tripl check` also reads two variables of its [scan cache](../integrate/tripl-check.md#cache):
+`TRIPL_CACHE_DIR` is `--cache-dir` given by the environment (the flag wins), and
+`TRIPL_NO_CACHE=1` is `--no-cache`. Empty, `0`, `false`, `no` and `off` count as
+absent.
+
 :::note There is no `TRIPL_URL`
 Only `TRIPL_BASE_URL` is read — the same variable the
 [MCP server](../integrate/mcp-server.md#configuration) uses. `TRIPL_URL` is
@@ -2378,8 +2383,8 @@ usage: tripl check [-h] [--url URL] [--api-key KEY] [--config PATH]
                    [--strict-suppressions]
                    [--format {text,json,sarif,codequality,junit,markdown}]
                    [--report FORMAT=PATH] [--allow-empty] [--coverage]
-                   [--upload] [--default-branch NAME] [--json]
-                   [--timeout SECONDS]
+                   [--upload] [--default-branch NAME] [--no-cache |
+                   --cache-dir DIR] [--json] [--timeout SECONDS]
 ```
 
 | Flag | Meaning |
@@ -2406,6 +2411,8 @@ usage: tripl check [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--coverage` | Also report [plan coverage](#tripl-check-coverage): the planned events (status `ready_for_dev`, `implemented` or `live`) that no scanned call sends. It adds two reads to the run and never changes the exit code. Refused with `--payloads` and `--list`. |
 | `--upload` | Also record the run in tripl, once the check has finished and before its reports are written: every call with its location, event and findings, under the commit, ref, repository and pipeline that GitLab CI or GitHub Actions variables name (`CI_COMMIT_SHA`, `CI_COMMIT_REF_NAME`, `CI_PROJECT_PATH`, `CI_PIPELINE_URL`; `GITHUB_SHA`, `GITHUB_HEAD_REF` or `GITHUB_REF_NAME`, `GITHUB_REPOSITORY`, the run's URL), and the check directory: the check configuration's `root` relative to the repository root (`.` for the root), or the configuration file's own path when it is not that directory's `.tripl/check.yml`. A run on the repository's default branch becomes what "used in code" shows on each event, one snapshot per repository and check directory, unless it is older than the one tripl holds (by `CI_PIPELINE_CREATED_AT`, else by the commit's timestamp); a run on any other ref, and every merge request or pull request run, goes to the check history only. One line on stderr, after the run's output (or before the error, when a report then cannot be written), says which, or why nothing was recorded, and with `--json` so does the document's [`upload` key](#check-document): a failed upload is a warning and never changes the exit code. Outside those two CI systems, with `--payloads`, `--list`, a plan branch (`--branch-if-exists` included) or a pinned plan revision (from a flag or the check configuration; `--revision live` is fine), it is refused before anything is sent (exit 2); a `TRIPL_PLAN_BRANCH` from the environment is ignored, with a line on stderr. Needs a [`check_upload` or `write` key](../integrate/tripl-check.md#send-results-to-tripl); a run of more than 5,000 calls is not uploaded. |
 | `--default-branch NAME` | With `--upload`: the repository's default branch, instead of the one the CI names (`CI_DEFAULT_BRANCH`, or `repository.default_branch` of the GitHub Actions event). Without either, the run goes to the history only. Refused without `--upload` (exit 2). |
+| `--no-cache` | Neither read nor write the [scan cache](../integrate/tripl-check.md#cache), which keeps what a scan learned of each file for the next run. `TRIPL_NO_CACHE=1` does the same. A run finds the same calls and values with the cache and without it; the gate's scan of the base still reuses, within the run, what the scan learned of each file the change left alone. Refused with `--payloads`, which scans no source (exit 2); the parser refuses it together with `--cache-dir`. |
+| `--cache-dir DIR` | Keep the scan cache in `DIR`, one file there, `check-v1.sqlite`. Default: `TRIPL_CACHE_DIR`, else `$XDG_CACHE_HOME/tripl` (when absolute), else `~/.cache/tripl`, macOS included; on Windows `%LOCALAPPDATA%\tripl\Cache`. In CI, save and restore `DIR` between pipelines: see [Cache the scan in CI](../integrate/tripl-check.md#cache-ci). A directory that cannot be created or written, or a cache file that is corrupt, leaves the run uncached rather than failing it. Refused with `--payloads` (exit 2). |
 | `--json` | One JSON document on stdout, every human line on stderr. The same as `--format json`. With `--list`, the [`check --list` document](#check---list-document). |
 | `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. `--list` ignores it: it sends no request. |
 

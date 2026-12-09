@@ -157,6 +157,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -512,8 +513,14 @@ def selector_field(part: str) -> str:
     return default_target(tail[:1].lower() + tail[1:] if tail else part)
 
 
+# Asked for once per call spec of every call the scan finds: the same few
+# thousand callees, over and over.
+@lru_cache(maxsize=8192)
 def _plain_callee(callee: str) -> str:
-    return re.sub(r"\(\)|\[\]|\s", "", callee)
+    return _CALLEE_NOISE.sub("", callee)
+
+
+_CALLEE_NOISE = re.compile(r"\(\)|\[\]|\s")
 
 
 # A Swift initializer called by name: a capitalised segment, then `.init`, or
@@ -524,6 +531,7 @@ def _plain_callee(callee: str) -> str:
 _SWIFT_INIT_CALL = re.compile(r"((?:.*\.)?([A-Z][A-Za-z0-9_]*))(?:\.self)?\.init")
 
 
+@lru_cache(maxsize=8192)
 def initialized_type(callee: str, language: str) -> str | None:
     """The type a Swift ``Type.init(…)`` call builds, as written before ``.init``; else None.
 

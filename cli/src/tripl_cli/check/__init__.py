@@ -12,6 +12,7 @@ Layers, each importable without the ones after it:
 ``scopes``     named functions, their parameters and bodies (``--list``'s hints).
 ``values``     an argument's tokens -> a known string, a choice, a dict, or dynamic.
 ``lint``       the opt-in checks of names and keys that need no plan (``lint:``).
+``cache``      what a scan learned of each file, by content, for the next run.
 ``scan``     files -> call sites -> validation items (static mode).
 ``inventory``  the same scan, kept in full for ``--list``: what was read, and why not.
 ``payloads``   captured events -> validation items (payload mode).
