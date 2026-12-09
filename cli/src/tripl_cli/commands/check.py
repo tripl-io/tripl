@@ -1002,7 +1002,9 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         if gated is not None:
             info, changed = gated
             causes: dict[int, tuple[bool, ...]] = {}
-            if branch.id is not None:
+            # `requested` too: a strict --branch naming main resolves to main's
+            # own id, and main compared with itself is no plan branch.
+            if branch.id is not None and branch.requested is not None:
                 # A plan branch can fail a call the change left alone: ask main
                 # about those, in this same run_gate, so an outage is still exit 4.
                 picked = gate_mod.candidates(results, changed, args.strict)
@@ -1127,7 +1129,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         # the run and removes its reports, as the text summary does.
         try:
             with _writing(sys.stdout):
-                sys.stdout.write(_render(output, report, scan_root))
+                sys.stdout.write(_encodable(_render(output, report, scan_root), sys.stdout))
         except TriplError:
             # tripl has the run already: say so before the error that ends it.
             if uploaded is not None:
@@ -1422,7 +1424,7 @@ def _with_baseline(
         action=BASELINE_PRUNE if args.prune_baseline else BASELINE_CHECK,
         entries=len(baseline.entries),
         findings=baseline.findings,
-        stale=matching.stale(baseline.entries),
+        stale=matching.stale(baseline.entries, strict=report.strict),
     )
     written: tuple[str, str] | None = None  # unless the prune changes the file
     if args.prune_baseline:
@@ -1430,7 +1432,7 @@ def _with_baseline(
         if unseen is not None:
             info = replace(info, not_pruned=unseen)
         else:
-            kept = baseline_mod.pruned(baseline.entries, matching)
+            kept = baseline_mod.pruned(baseline.entries, matching, strict=report.strict)
             info = replace(info, pruned=baseline.findings - sum(entry.count for entry in kept))
             if kept != tuple(sorted(baseline.entries, key=baseline_mod.entry_order)):
                 text = baseline_mod.render_file(kept, project=report.project, mode=report.mode)
@@ -1492,8 +1494,17 @@ def _say(text: str, stream: TextIO) -> None:
     arrives from os.walk as lone surrogates, which no stream encodes. Both
     print as backslash escapes, the way stderr already prints them.
     """
+    print(_encodable(text, stream), file=stream)
+
+
+def _encodable(text: str, stream: TextIO) -> str:
+    """``text`` with what ``stream`` cannot encode as backslash escapes (see ``_say``).
+
+    The Markdown summary needs it as much as the text one: it quotes file
+    names and values too, and JSON, SARIF, JUnit and Code Quality are ASCII.
+    """
     encoding = stream.encoding or "utf-8"
-    print(text.encode(encoding, "backslashreplace").decode(encoding), file=stream)
+    return text.encode(encoding, "backslashreplace").decode(encoding)
 
 
 def _write(path: Path, text: str, *, what: str = "report") -> None:

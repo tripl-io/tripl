@@ -21,6 +21,8 @@ With no gate there is no base, and the summary holds the findings alone.
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -75,7 +77,8 @@ class EventChange:
 @dataclass(frozen=True)
 class ChangeSummary:
     changes: tuple[EventChange, ...] = ()
-    # Calls whose event the scan could not read, on either side: not compared.
+    # Calls whose event the scan could not read: not compared. Each is counted
+    # once, the tree's own and those of the base the change took away.
     unread: int = 0
 
     def count(self, kind: str) -> int:
@@ -101,13 +104,22 @@ def _keys(result: CheckResult) -> set[str]:
     return {*result.item.fields, *(properties if isinstance(properties, Mapping) else ())}
 
 
-def _sides(results: Sequence[CheckResult]) -> tuple[dict[tuple[str, str], _Side], int]:
+def _sides(
+    results: Sequence[CheckResult],
+) -> tuple[dict[tuple[str, str], _Side], Counter[str]]:
+    """The events ``results`` send, and the calls they could not read, by file and wire.
+
+    An unread call's wire is often the same for unrelated calls (no name, no
+    fields), so its file is part of the key: a call removed from one file and
+    a different one added in another count as two, not as one that stayed.
+    """
     sides: dict[tuple[str, str], _Side] = {}
-    unread = 0
+    unread: Counter[str] = Counter()
     for result in results:
         event = _event(result)
         if event is None:
-            unread += 1
+            key = [result.item.origin.path, result.item.wire()]
+            unread[json.dumps(key, sort_keys=True, default=str)] += 1
             continue
         side = sides.setdefault(event, _Side())
         side.planned = side.planned or result.event_id is not None
@@ -136,7 +148,9 @@ def compare(base: Sequence[CheckResult], head: Sequence[CheckResult]) -> ChangeS
             changes.append(EventChange(REMOVED, *event, side.planned, tuple(side.places)))
     order = {ADDED: 0, CHANGED: 1, REMOVED: 2}
     changes.sort(key=lambda change: (order[change.kind], change.event_type, change.event))
-    return ChangeSummary(tuple(changes), unread_before + unread_after)
+    # A call both trees send is one call, not one per tree.
+    unread = unread_after.total() + (unread_before - unread_after).total()
+    return ChangeSummary(tuple(changes), unread)
 
 
 def _code(text: str) -> str:
@@ -230,11 +244,17 @@ def _finding_lines(report: CheckReport) -> list[str]:
     what = "call site" if report.mode == MODE_STATIC else "event"
     failing = [result for result in report.results if report.fails(result)]
     verdict = "failed" if report.exit_code else "passed"
-    lines = [
+    head = (
         f"**Check {verdict}:** {plural(counts['checked'], what)}, {counts['ok']} ok, "
         f"{plural(counts['warnings'], 'warning')}, {plural(counts['errors'], 'error')}"
-        + (f", {plural(len(failing), 'call')} failing the run." if failing else "."),
-    ]
+    )
+    # As the text summary says it: a call nothing was read from is never
+    # checked, and the numbers must add up to the calls the run found.
+    if counts["dynamic"]:
+        head += f", {counts['dynamic']} only known at runtime"
+        if not report.strict:
+            head += " (listed with `--strict`)"
+    lines = [head + (f", {plural(len(failing), 'call')} failing the run." if failing else ".")]
     shown = 0
     for result in failing:
         for finding in result.findings:

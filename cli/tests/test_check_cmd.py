@@ -454,6 +454,22 @@ def test_branch_is_resolved_by_name_and_sent_as_its_id(
     assert document["branch"] == {"id": "b-9f21", "name": "checkout-redesign"}
 
 
+@pytest.mark.parametrize("slug", ["", " "])
+def test_an_empty_project_flag_is_a_usage_error_before_any_request(
+    repo: Path,
+    validator: Any,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+    slug: str,
+) -> None:
+    # `--project "$VAR"` with VAR unset: never POST /projects//plan/validate,
+    # whose 404 is exit 1, the code a CI job may be told to allow.
+    assert main(["check", "--project", slug]) == 2
+    assert "--project is empty" in capsys.readouterr().err
+    assert not validator.called
+    assert main(["check", "--list", "--project", slug]) == 2
+
+
 # --- payload mode ------------------------------------------------------------------
 def test_payloads_report_a_missing_required_field_with_a_non_zero_exit(
     repo: Path, validator: Any, configured_env: None, capsys: pytest.CaptureFixture[str]
@@ -1076,6 +1092,37 @@ def test_a_listing_the_console_cannot_encode_is_escaped_and_the_reports_kept(
     assert report.is_file()
 
 
+def test_a_markdown_summary_the_console_cannot_encode_is_escaped_and_the_reports_kept(
+    repo: Path, validator: Any, configured_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The Markdown summary is not ASCII: on a cp1252 pipe a Cyrillic file name
+    # crashed the run after its reports were written, and so lost them.
+    _write(repo, {"Sources/Экран.swift": BAD_CALL})
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    report = repo / "tripl-check.xml"
+    argv = ["check", "--format", "markdown", "--report", f"junit={report}"]
+    assert main(argv) == 1
+    console.flush()
+    assert "\\u042d\\u043a\\u0440\\u0430\\u043d.swift" in raw.getvalue().decode("cp1252")
+    assert report.is_file()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a file name that is not UTF-8 is Linux-only")
+def test_a_markdown_summary_names_a_file_that_is_not_utf8(
+    repo: Path, validator: Any, configured_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # os.walk hands the name over as lone surrogates, which no stream encodes.
+    (repo / "Sources" / os.fsdecode(b"Bad\xff.swift")).write_text(BAD_CALL, encoding="utf-8")
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    assert main(["check", "--format", "markdown"]) == 1
+    console.flush()
+    assert "Bad\\udcff.swift" in raw.getvalue().decode("utf-8")
+
+
 def test_a_run_that_crashes_leaves_no_report_behind(
     repo: Path, tripl_api: FakeInstance, configured_env: None
 ) -> None:
@@ -1165,6 +1212,80 @@ def test_the_route_cap_is_enforced_by_the_builder() -> None:
     }
     batches = plan_validation.batches(list(range(12001)))
     assert [len(batch) for batch in batches] == [5000, 5000, 2001]
+
+
+def test_batches_are_cut_by_body_size_as_well_as_by_item_count() -> None:
+    items = [{"ref": f"i{n:02d}", "name": "x" * 100} for n in range(30)]
+    one = len(json.dumps(items[0])) + 2
+    runs = plan_validation.batches(items, 5000, max_bytes=one * 10)
+    assert [len(run) for run in runs] == [10, 10, 10]
+    assert [entry for run in runs for entry in run] == items
+    assert [len(run) for run in plan_validation.batches(items, 4, max_bytes=one * 10)] == [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        2,
+    ]
+    # An item over the budget on its own is still sent, alone.
+    big = [{"name": "y" * 50}, {"name": "z" * 500}, {"name": "w"}]
+    assert [len(run) for run in plan_validation.batches(big, 10, max_bytes=100)] == [1, 1, 1]
+    assert plan_validation.batches([], 10, max_bytes=100) == []
+
+
+def test_a_batch_stays_under_the_cap_however_httpx_encodes_it() -> None:
+    # httpx 0.27 (still allowed) sends json.dumps defaults: non-ASCII escaped
+    # as \uXXXX and spaced; 0.28 sends compact UTF-8. A batch must fit both.
+    items = [
+        {"ref": f"i{n}", "name": "событие_оплаты", "fields": {"экран": "главный \U0001f600" * 4}}
+        for n in range(3000)
+    ]
+    runs = plan_validation.batches(items, 5000, max_bytes=100_000)
+    assert len(runs) > 1
+    for run in runs:
+        body = {"items": list(run)}
+        spaced = json.dumps(body).encode("utf-8")
+        compact = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        assert len(spaced) <= 100_000 + len('{"items": []}')
+        assert len(compact) <= len(spaced)
+
+
+def test_a_run_over_the_instance_s_body_limit_is_sent_in_several_requests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tripl_api: FakeInstance,
+    configured_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The instance refuses a body over max_request_body_mb (2 MiB by default)
+    # with a 413 before the route sees it, whatever the number of items.
+    limit = 2 * 1024 * 1024
+    sizes: list[int] = []
+
+    def _limited(request: httpx.Request) -> httpx.Response:
+        sizes.append(len(request.content))
+        if len(request.content) > limit:
+            return httpx.Response(413, json={"detail": "Request body too large"})
+        return _respond(request)
+
+    tripl_api.handler(VALIDATE_URL, _limited, method="POST")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    capture = tmp_path / "events.ndjson"
+    with capture.open("w", encoding="utf-8") as out:
+        for n in range(2500):
+            properties = {f"p{k}": f"{n:06d}-" + "v" * 33 for k in range(20)}
+            event = {"event_type": "legacy", "name": "trial_started", "properties": properties}
+            out.write(json.dumps(event) + "\n")
+    assert main(["check", "--payloads", str(capture), "--project", "demo", "--json"]) == 0
+    assert len(sizes) > 1
+    assert max(sizes) <= plan_validation.MAX_BODY_BYTES < 1024 * 1024
+    document = json.loads(capsys.readouterr().out)
+    assert len(document["results"]) == 2500
+    assert {result["status"] for result in document["results"]} == {"ok"}
 
 
 def test_a_verdict_the_route_dropped_is_an_error_not_a_pass() -> None:

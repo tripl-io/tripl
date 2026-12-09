@@ -2385,7 +2385,7 @@ usage: tripl check [-h] [--url URL] [--api-key KEY] [--config PATH]
 | Flag | Meaning |
 |------|---------|
 | `--check-config PATH` | The check configuration to read. Default: the nearest `.tripl/check.yml` (or `.yaml`, or `.json`) in the current directory or a parent, up to the repository root. (`--config` is the connection config file, as on every other command.) |
-| `--project SLUG` | The project to check against. Overrides `project` in the check configuration. One of the two is required. |
+| `--project SLUG` | The project to check against. Overrides `project` in the check configuration. One of the two is required; an empty or blank one is refused (exit 2). |
 | `--branch REF` | Check against a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` in the check configuration. A branch nobody made is exit 2. An open branch is checked merged with current main ([how](../integrate/tripl-check.md#plan-branch-merged)), each validate request then waiting at least 60 seconds. A merged or closed branch is still read, from the copy it held when it ended, and the run says so in a `Warning:` line. |
 | `--branch-if-exists REF` | Check against the plan branch `REF` while it exists and is open (any status but merged or closed), and against the live main plan when no branch has that name or id, or the branch is merged or closed. Matched exactly, like `--branch`. For CI, where the job passes the git branch name without knowing whether a plan branch is named like it: see [Plan branches in CI](../integrate/tripl-check.md#plan-branch-ci). A run that read main instead says so in a `Plan branch …` line; the exit code is the main run's. Overrides `TRIPL_PLAN_BRANCH` and `branch_if_exists` in the check configuration. Refused with `--branch`, with `--list`, with a pinned `--revision` and with `--upload` (exit 2). An empty `REF` names no branch, as an empty `TRIPL_PLAN_BRANCH` does: it is what `--branch-if-exists "$VARIABLE"` passes when the pipeline did not set the variable. |
 | `--plan-branch-pattern REGEX` | A regular expression that finds the plan branch name inside the `--branch-if-exists` name (or `TRIPL_PLAN_BRANCH`, or `branch_if_exists`): its first match, or its group 1 when it has one. `'[A-Z]+-[0-9]+'` checks git branch `feature/ABC-123_new-paywall` against plan branch `ABC-123`. No match checks against the live main plan; a name it found is looked up exactly, then regardless of case when one plan branch matches that way. The run then always prints a `Plan branch pattern …` line, and `plan_branch` in the JSON carries `pattern`. Overrides `TRIPL_PLAN_BRANCH_PATTERN` and `plan_branch_pattern` in the check configuration. Never applied to `--branch`; refused with it and with `--list`, and an invalid expression is exit 2. See [Plan branches named after the tracker task](../integrate/tripl-check.md#plan-branch-pattern). |
@@ -2410,7 +2410,8 @@ usage: tripl check [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. `--list` ignores it: it sends no request. |
 
 **Read-only, unless `--upload`. A `tk_r_` key is enough.** The request is a
-`POST` only because it carries the calls it found, up to 5,000 per request, to
+`POST` only because it carries the calls it found, up to 5,000 and about 1 MB
+per request (under the instance's smallest body limit), to
 [`POST /projects/{slug}/plan/validate`](../integrate/agent-api-guide.md#plan-validation).
 It changes nothing. `--upload` adds one write,
 [`POST /projects/{slug}/check-runs`](../integrate/agent-api-guide.md#check-runs),
@@ -2797,7 +2798,8 @@ seen: write it again, or prune it. See the guide's
 [Formats and concatenations](../integrate/tripl-check.md#formats) and
 [Enum sources](../integrate/tripl-check.md#enum-sources).
 
-**Cost:** one request per 5,000 calls or payloads, plus one to resolve
+**Cost:** one request per 5,000 distinct calls or payloads, or per 1 MB of
+them when that comes first, plus one to resolve
 `--branch` or `--branch-if-exists` when you pass it. Under a gate with a plan
 branch that was read, one more batch:
 the unchanged calls that would fail, validated against main.
@@ -2830,7 +2832,7 @@ usage: tripl codegen [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--lang LANG` | Only this language: `swift`, `kotlin` or `ts`. Repeat it for more than one. Default: each event type's own `languages` (the top-level `codegen.languages`, else all three). |
 | `--out DIR` | Write into DIR instead of the `codegen.out` directories. DIR itself when the run writes one language, `DIR/<lang>` when it writes several. Created when missing. Without `--out` and without `codegen.out`, the run is a configuration error. |
 | `--check-config PATH` | The configuration to read, as for [`tripl check`](#tripl-check). Default: the nearest `.tripl/check.yml` (or `.yaml`, or `.json`) at or above the current directory, up to the repository root. Only event types with a `codegen` block are generated. |
-| `--project SLUG` | The project to read the plan from. Overrides `project` in the configuration. One of the two is required. |
+| `--project SLUG` | The project to read the plan from. Overrides `project` in the configuration. One of the two is required; an empty or blank one is refused (exit 2). |
 | `--branch REF` | Generate from a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` in the configuration. Not allowed with `--model`. An open branch is read merged with current main, as `tripl check` reads it ([below](#tripl-codegen-merged)), the request then waiting at least 60 seconds. A merged or closed branch is still read, from the copy it held when it ended, with a `Warning:` line. |
 | `--branch-if-exists REF` | Generate from the plan branch `REF` while it exists and is open, and from the live main plan when no branch has that name or id, or the branch is merged or closed; the run then prints `Plan branch REF not found: used the main plan.` (or `is merged`, `is closed`). The same flag as on [`tripl check`](#tripl-check), with the same `TRIPL_PLAN_BRANCH` variable and `branch_if_exists` configuration key. `--json` carries `plan_branch`, the object [the check document](#check-document) has. Not allowed with `--branch` or `--model`. An empty `REF` names no branch, as an empty `TRIPL_PLAN_BRANCH` does: it is what `--branch-if-exists "$VARIABLE"` passes when the pipeline did not set the variable. |
 | `--plan-branch-pattern REGEX` | The plan branch name inside the `--branch-if-exists` name, as on [`tripl check`](#tripl-check), with the same `TRIPL_PLAN_BRANCH_PATTERN` variable and `plan_branch_pattern` configuration key. Not allowed with `--branch` or `--model`. |
@@ -2980,7 +2982,7 @@ usage: tripl export [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--format FORMAT` | `jsonschema` or `codegen_model`. Required, so that a future format is never picked by default. |
 | `--out DIR` | Write into DIR (created when missing). Without it, the export is printed to stdout as JSON and nothing else is printed. |
 | `--check-config PATH` | Read `project`, and `branch` or `branch_if_exists`, from this configuration. Default: the nearest `.tripl/check.yml` (or `.yaml`, or `.json`), as for [`tripl check`](#tripl-check). Optional: without one, pass `--project`. |
-| `--project SLUG` | The project to export. Overrides `project` in the configuration. One of the two is required. |
+| `--project SLUG` | The project to export. Overrides `project` in the configuration. One of the two is required; an empty or blank one is refused (exit 2). |
 | `--branch REF` | Export a plan branch instead of the live main plan. Name or id, matched exactly, like [`tripl plan --branch`](#the---branch-flag). Overrides `branch` and `branch_if_exists` in the configuration. An open branch is exported merged with current main, as [`tripl codegen`](#tripl-codegen-merged) reads it. A merged or closed branch is still read, from the copy it held when it ended, and a `Warning:` line on stderr says so. |
 | `--json` | One JSON document on stdout, every human line on stderr. Needs `--out`, because without it stdout holds the export. |
 | `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. |
@@ -4926,7 +4928,7 @@ a baseline even with no marker and no gate.
 
 | Key | Meaning |
 |-----|---------|
-| `baseline` | What the baseline held and this run matched: `path` (the file as given), `action` (`"check"`, `"prune"` or `"write"`), `entries` and `findings` (the file's entries and the findings they hold, counts summed: as read, or as written), `baselined` (this run's findings the file holds), `stale` (the file's findings this run did not have), `pruned` (under `--prune-baseline`, the findings dropped from the file, `0` when none, else `null`) and `not_pruned` (why `--prune-baseline` left the file alone, else `null`). |
+| `baseline` | What the baseline held and this run matched: `path` (the file as given), `action` (`"check"`, `"prune"` or `"write"`), `entries` and `findings` (the file's entries and the findings they hold, counts summed: as read, or as written), `baselined` (this run's findings the file holds), `stale` (the file's findings this run did not have; without `--strict`, its `dynamic_value` entries are left out, as only `--strict` reports them), `pruned` (under `--prune-baseline`, the findings dropped from the file, `0` when none, else `null`) and `not_pruned` (why `--prune-baseline` left the file alone, else `null`). |
 | `results[].findings[].baselined` | Whether the baseline holds the finding, so it does not fail the run. Always `false` for a suppressed finding and for `no_verdict`. |
 | `results[].findings[].fails` | With a baseline: severe, not suppressed, not baselined, and, under a gate too, new in the change. |
 

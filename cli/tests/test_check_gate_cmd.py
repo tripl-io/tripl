@@ -655,6 +655,23 @@ def test_a_finding_the_plan_branch_brought_in_fails_an_unchanged_call(
     assert all(f["cause"] is None for f in legacy["findings"])
 
 
+def test_a_gate_on_main_named_by_branch_compares_no_plan_branch(
+    repo: Path, tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # --branch main resolves to main's own id: one request, and no plan
+    # branch in the gate document, as without --branch.
+    tripl_api.branches(
+        "demo", [make_branch("b-main", name="main", kind="main", status="merged"), make_branch()]
+    )
+    route = tripl_api.handler(VALIDATE_URL, _respond, method="POST")
+    argv = ["check", "--branch", "main", "--json", "--new-from-patch", save(repo, "")]
+    assert main(argv) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert route.call_count == 1
+    assert route.calls[0].request.url.params["branch"] == "b-main"
+    assert document["gate"]["plan_branch"] is None
+
+
 def test_an_outage_during_the_main_comparison_is_exit_4(
     repo: Path, tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
