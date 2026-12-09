@@ -607,6 +607,10 @@ read individual fields instead of scraping the rendered `message`:
       "absolute_delta": 10,
       "percent_delta": 50.0,
       "bucket": "2026-04-11T09:00:00+00:00",
+      "span_from": "2026-04-11T08:00:00+00:00",
+      "span_to": "2026-04-11T10:00:00+00:00",
+      "anomalous_buckets": 3,
+      "episodes": 1,
       "details_url": "…",
       "monitoring_url": "…",
       "drift_field": null,
@@ -616,6 +620,15 @@ read individual fields instead of scraping the rendered `message`:
   ]
 }
 ```
+
+On a **digest** item, `bucket` and the numbers beside it are the incident's
+**peak** — the bucket that moved most — not its latest reading, the same pairing
+the digest line prints. `span_from` and `span_to` are the first and last bucket
+of the incident's latest unbroken run (`span_to` is when it was last seen),
+`anomalous_buckets` counts every anomalous bucket the window saw and `episodes`
+the separate runs they formed. All four are `null` on an **immediate** delivery,
+whose item is one bucket, and on deliveries recorded before they existed; read
+`bucket` there.
 
 :::warning `percent_delta` is `null` when there is no baseline
 `"percent_delta"` is **`null`**, not `0`, whenever `"expected_count"` is

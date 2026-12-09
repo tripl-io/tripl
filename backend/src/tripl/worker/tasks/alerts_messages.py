@@ -61,6 +61,7 @@ from tripl.alert_timeline import (
     find_catch_ups,
     find_shared_spikes,
     is_recurring,
+    item_span,
     recurrence_text,
     reversing_scopes,
     scope_key,
@@ -1841,7 +1842,16 @@ def _webhook_item_payload(item: AlertDeliveryItem) -> dict[str, object]:
     ``expected_count: 0`` still travels beside it as
     corroboration; it is no longer the only thing standing between a consumer
     and a wrong number.
+
+    On a digest item ``bucket`` and the numbers are the incident's PEAK
+    (``alert_flush._rehydrate``), so the span travels beside them: without it
+    a consumer reading ``bucket`` as the latest reading got an earlier hour
+    with nothing to say why. ``span_from`` / ``span_to`` are the latest run's
+    first and last bucket, ``anomalous_buckets`` and ``episodes`` count the
+    window's anomalous buckets and separate runs; all ``null`` on an immediate
+    delivery, which is one bucket.
     """
+    span_from, span_to = item_span(item)
     return {
         "scope_type": item.scope_type,
         "scope_ref": item.scope_ref,
@@ -1852,6 +1862,10 @@ def _webhook_item_payload(item: AlertDeliveryItem) -> dict[str, object]:
         "absolute_delta": item.absolute_delta,
         "percent_delta": percent_delta_or_none(item.percent_delta, item.expected_count),
         "bucket": item.bucket.isoformat() if item.bucket else None,
+        "span_from": span_from.isoformat() if span_from else None,
+        "span_to": span_to.isoformat() if span_to else None,
+        "anomalous_buckets": getattr(item, "anomalous_buckets", None),
+        "episodes": getattr(item, "episodes", None),
         "details_url": item.details_path,
         "monitoring_url": item.monitoring_path,
         "drift_field": item.drift_field,

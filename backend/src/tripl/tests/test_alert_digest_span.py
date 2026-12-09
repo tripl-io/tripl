@@ -530,6 +530,31 @@ def test_a_drift_line_has_no_peak_but_counts_its_episodes() -> None:
     assert "19:00–20:00 (2h)|| · 2 episodes" in lines
 
 
+def test_the_webhook_item_carries_the_span_beside_the_peak() -> None:
+    """``bucket`` on a digest item is the peak, so the webhook body must say
+    which run it belongs to; it used to drop the span and leave a consumer
+    reading ``bucket`` as the latest hour with nothing to explain it."""
+    item = _item(bucket=_hour(15), span=(_hour(14), _hour(16)), episodes=2)
+    item.anomalous_buckets = 4
+    payload = am._webhook_item_payload(item)
+    assert payload["bucket"] == _hour(15).isoformat()
+    assert payload["actual_count"] == 581.0
+    assert payload["span_from"] == _hour(14).isoformat()
+    assert payload["span_to"] == _hour(16).isoformat()
+    assert (payload["anomalous_buckets"], payload["episodes"]) == (4, 2)
+
+
+def test_an_immediate_webhook_item_has_no_span() -> None:
+    payload = am._webhook_item_payload(_item(bucket=_hour(15)))
+    assert payload["bucket"] == _hour(15).isoformat()
+    assert [payload[key] for key in ("span_from", "span_to", "anomalous_buckets", "episodes")] == [
+        None,
+        None,
+        None,
+        None,
+    ]
+
+
 def test_the_span_variables_render_on_a_link_format() -> None:
     item = _item(bucket=_hour(15), span=(_hour(14), _hour(16)), episodes=3)
     lines = _render([item], message_format=ALERT_MESSAGE_FORMAT_SLACK_MRKDWN)
