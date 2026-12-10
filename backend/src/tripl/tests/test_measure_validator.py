@@ -788,3 +788,86 @@ def test_select_gate_refuses_functions_that_leave_the_warehouse(sql: str) -> Non
 def test_a_column_named_like_a_refused_function_still_passes() -> None:
     assert validate_select_sql_safety("SELECT read_files FROM t") == "SELECT read_files FROM t"
     assert validate_sql_fragment("reflect = 1") == "reflect = 1"
+
+
+# A dollar-quoted string (PostgreSQL, Greenplum, Redshift, Snowflake) and a
+# triple-quoted one (BigQuery) are quotes the masker did not know. A lone `'`
+# inside one opened a mask span that ran to the next `'`, so a `;` and the DML
+# between two such strings were blanked and a stacked statement passed. The
+# adapters wrap the text in `SELECT * FROM (<sql>) AS _src` and send it without
+# parameters, which runs every statement in it.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT $$'$$ AS v) AS a; DELETE FROM t; SELECT * FROM (SELECT $$'$$ AS v",
+        "SELECT $q$'$q$ AS v) AS a; DROP TABLE t; SELECT * FROM (SELECT $q$'$q$ AS v",
+        "SELECT ''' a ' b ''' AS v) ; DELETE FROM d.t WHERE TRUE; SELECT * FROM (SELECT ' ' AS v",
+        'SELECT """ a " b """ AS v) ; DELETE FROM d.t WHERE TRUE; SELECT * FROM (SELECT " " AS v',
+        "SELECT 'a'''' x ' ; DELETE FROM t ; SELECT ' y ''' AS v",
+    ],
+)
+def test_select_gate_refuses_a_statement_stacked_between_unknown_quotes(sql: str) -> None:
+    with pytest.raises(ValueError):
+        validate_select_sql_safety(sql)
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        "a = $$'$$; DELETE FROM t; SELECT $$'$$",
+        "a = ''' ' '''; DELETE FROM t; SELECT ' '",
+    ],
+)
+def test_fragment_gate_refuses_a_statement_stacked_between_unknown_quotes(fragment: str) -> None:
+    with pytest.raises(ValueError):
+        validate_sql_fragment(fragment)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT name FROM t WHERE name = 'O''Brien'",
+        "SELECT name FROM t WHERE label = '$$ Delete Account; $$'",
+        "SELECT \"select\" AS v, `delete` AS w FROM t WHERE x = ''",
+    ],
+)
+def test_select_gate_still_masks_ordinary_literals(sql: str) -> None:
+    assert validate_select_sql_safety(sql) == sql
+
+
+# A quoted function name is the same function: Databricks resolves
+# `ai_query`(...) to ai_query, Snowflake "SYSTEM$CANCEL_ALL_QUERIES"(...) to the
+# system function. The masker blanks the inside of every quoted span, so the
+# denylist never saw the name.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT `ai_query`('m','x') AS v",
+        "SELECT * FROM `read_files`('s3://b/p')",
+        "SELECT `http_request`(conn => 'c', method => 'GET', path => '/') AS r",
+        "SELECT `reflect`('java.lang.Thread','sleep',1000L) AS r",
+        'SELECT "SYSTEM$CANCEL_ALL_QUERIES"(1) AS r',
+        'SELECT "SNOWFLAKE"."CORTEX"."COMPLETE"(\'m\', \'x\') AS r',
+        "SELECT `ai_query` ('m','x') AS v",
+    ],
+)
+def test_select_gate_refuses_a_quoted_refused_function(sql: str) -> None:
+    with pytest.raises(ValueError, match="disallowed keyword"):
+        validate_select_sql_safety(sql)
+
+
+def test_fragment_gate_refuses_a_quoted_refused_function() -> None:
+    with pytest.raises(ValueError, match="disallowed keyword"):
+        validate_sql_fragment("`ai_query`('m','x') IS NOT NULL")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT "reflect" AS r FROM t',
+        "SELECT `read_files` FROM t",
+        "SELECT x FROM t WHERE note = 'call `reflect`(1)'",
+    ],
+)
+def test_a_quoted_column_named_like_a_refused_function_still_passes(sql: str) -> None:
+    assert validate_select_sql_safety(sql) == sql

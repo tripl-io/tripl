@@ -115,6 +115,10 @@ _FORBIDDEN_FUNCTION_RE = re.compile(
     r"\b(" + "|".join((*_FORBIDDEN_SQL_FUNCTIONS, *_FORBIDDEN_SQL_FUNCTION_PATTERNS)) + r")\s*\(",
     re.IGNORECASE,
 )
+# A quoted plain name in code (`` `ai_query` ``, ``"SYSTEM$CANCEL_ALL_QUERIES"``)
+# names the same function, but the masker blanks the inside of every quoted span,
+# so ``_forbidden_function`` puts these names back before the denylist is matched.
+_QUOTED_NAME_SPAN_RE = re.compile(r'([`"])([A-Za-z_][A-Za-z0-9_$]*)\1')
 
 # Functions the DEMO WAREHOUSE's reader may not call, on top of the list above.
 # Every visitor of a public demo shares one reader role on a database that sits
@@ -669,15 +673,32 @@ def _mask_quoted_spans(sql: str) -> str:
     too — only WHICH literal it belongs to differs. So text this masks is literal
     content on every one of the three engines and cannot be code on any of them;
     the engines differ only in whether they see one literal or two adjacent ones.
+
+    Two more quotes stop the masking the same way, because the doubling rule
+    does not know them: a DOLLAR QUOTE outside a span (``$$...$$``,
+    ``$tag$...$tag$`` on PostgreSQL, Greenplum, Redshift and Snowflake) and a
+    run of THREE OR MORE of one delimiter (BigQuery's triple-quoted strings,
+    ``'''...'''`` and the double-quote form). Inside either, a lone ``'``
+    opened a mask span that ran to the next ``'``, so ``SELECT $$'$$ AS v) AS a;
+    DELETE FROM t; SELECT * FROM (SELECT $$'$$ AS v`` was masked across the ``;``
+    and the ``DELETE`` while the engine ran three statements.
     """
     chars = list(sql)
     length = len(sql)
     i = 0
     while i < length:
         if sql[i] not in _QUOTE_CHARS:
+            if sql[i] == "$" and _DOLLAR_QUOTE_RE.match(sql, i):
+                # A dollar quote: where it ends is a rule this scan does not
+                # follow, so the rest is scanned raw.
+                break
             i += 1
             continue
         quote = sql[i]
+        if sql.startswith(quote * 3, i):
+            # BigQuery opens a triple-quoted string here; the doubling rule
+            # reads an empty literal and a new span.
+            break
         start = i
         i += 1
         closed = False
@@ -690,6 +711,11 @@ def _mask_quoted_spans(sql: str) -> str:
                 i += 1
                 continue
             if i + 1 < length and sql[i + 1] == quote:
+                if sql.startswith(quote * 3, i):
+                    # Three or more in a row: BigQuery can close this literal
+                    # and open a triple-quoted one, which ends elsewhere.
+                    ambiguous = True
+                    break
                 i += 2
                 continue
             closed = True
@@ -703,6 +729,27 @@ def _mask_quoted_spans(sql: str) -> str:
             for index in range(start + 1, i - 1):
                 chars[index] = " "
     return "".join(chars)
+
+
+def _forbidden_function(sql: str, masked: str) -> re.Match[str] | None:
+    """The first denylisted function call in ``sql``, quoted names included.
+
+    ``masked`` is ``_mask_quoted_spans(sql)`` (same length). A quoted plain name
+    whose opening delimiter survived the mask is code, not text inside a string
+    literal, so it is unquoted before the match: Databricks resolves
+    `` `ai_query`(...) `` and Snowflake ``"SYSTEM$CANCEL_ALL_QUERIES"(...)`` to the
+    functions the list refuses.
+    """
+    pieces: list[str] = []
+    last = 0
+    for match in _QUOTED_NAME_SPAN_RE.finditer(sql):
+        if masked[match.start()] != match.group(1):
+            continue  # inside a string literal: data, not a name
+        pieces.append(masked[last : match.start()])
+        pieces.append(match.group(2))
+        last = match.end()
+    pieces.append(masked[last:])
+    return _FORBIDDEN_FUNCTION_RE.search("".join(pieces))
 
 
 def _read_only_select_start(sql: str) -> int | None:
@@ -1018,7 +1065,7 @@ def validate_sql_fragment(text: str) -> str:
     if ";" in masked:
         msg = "Filter must not contain ';' separators"
         raise ValueError(msg)
-    forbidden = _FORBIDDEN_FRAGMENT_RE.search(masked) or _FORBIDDEN_FUNCTION_RE.search(masked)
+    forbidden = _FORBIDDEN_FRAGMENT_RE.search(masked) or _forbidden_function(text, masked)
     if forbidden is not None:
         msg = f"Filter must be read-only; disallowed keyword: {forbidden.group(1).upper()}"
         raise ValueError(msg)
@@ -1142,7 +1189,7 @@ def validate_select_sql_safety(sql: str) -> str:
         raise ValueError(msg)
 
     forbidden = _FORBIDDEN_SQL_RE.search(masked_without_trailing) or (
-        _FORBIDDEN_FUNCTION_RE.search(masked_without_trailing)
+        _forbidden_function(without_trailing, masked_without_trailing)
     )
     if forbidden is not None:
         msg = f"Metric SQL must be read-only; disallowed keyword: {forbidden.group(1).upper()}"
