@@ -87,4 +87,6 @@ it writes is live at once.
 
 **More detail:** [MCP server](../integrate/mcp-server.md) lists every tool, and
 the [Agent API guide](../integrate/agent-api-guide.md) covers the HTTP API behind
-it, including scripts and CI.
+it, including scripts and CI. To have a coding agent implement a task's planned
+events and prove them with `tripl check`, add the
+[agent skill](../integrate/agent-skill.md).
