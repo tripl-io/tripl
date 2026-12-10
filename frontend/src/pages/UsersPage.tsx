@@ -536,10 +536,14 @@ export default function UsersPage() {
     queryFn: () => (org ? orgsApi.members(org) : usersApi.list()),
   })
   // The roster changed: refresh it, and the Groups page's copies of it (its
-  // member picker and the groups a removed member has just left).
+  // member picker and the groups a removed member has just left). Pending
+  // invitations too: a removal drops the ones the member sent and the ones
+  // addressed to them, a demotion the ones above their new role, and a stale
+  // row's Revoke would answer 404.
   const invalidateMembers = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: usersKey() }),
+      qc.invalidateQueries({ queryKey: invitationsKey() }),
       ...(org
         ? [
             qc.invalidateQueries({ queryKey: orgGroupsKey(org) }),
