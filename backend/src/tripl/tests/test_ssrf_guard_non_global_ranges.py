@@ -6,7 +6,8 @@ address space (RFC 6598) used by carrier-grade NAT, Tailscale peers and cloud
 metadata (Alibaba Cloud's at 100.100.100.200). A tenant could aim a webhook,
 Jira, SSO issuer or warehouse host there on a hosted instance. The guard now
 refuses anything not globally routable, an IPv4 address written as IPv6
-included, and IPv6 site-local fec0::/10, which Python counts as global.
+included, and IPv6 site-local fec0::/10 and reserved space (::/8, 4000::/2),
+which Python counts as global.
 """
 
 from __future__ import annotations
@@ -32,6 +33,12 @@ BLOCKED = [
     "169.254.169.254",
     "127.0.0.1",
     "::1",
+    # IPv6 reserved space Python counts as global; refused as on main
+    "::127.0.0.1",  # IPv4-compatible loopback
+    "::a9fe:a9fe",  # IPv4-compatible 169.254.169.254
+    "::10.0.0.1",
+    "4000::1",
+    "5f00::1",
 ]
 
 ALLOWED = ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:1.1.1.1", "100.128.0.1"]

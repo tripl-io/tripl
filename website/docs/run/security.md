@@ -745,7 +745,7 @@ each such host must resolve to public addresses only: globally routable ones.
 Private, loopback, link-local and reserved ranges are refused, and so are
 shared address space `100.64.0.0/10` (carrier-grade NAT, Tailscale, some cloud
 metadata endpoints), IPv6 site-local `fec0::/10`, and an IPv6 address that
-carries an internal IPv4 one (`::ffff:10.0.0.1`, NAT64 or 6to4). The name is resolved
+carries an internal IPv4 one (`::ffff:10.0.0.1`, `::10.0.0.1`, NAT64 or 6to4). The name is resolved
 right before every connection, and the connection goes to the address that was
 checked, so a name that answers publicly for the check and privately for the
 connection (DNS rebinding) is refused too. Redirects are refused (search
