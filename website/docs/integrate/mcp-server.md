@@ -187,6 +187,13 @@ locally, before any request — so a misspelled filter costs no round trip and
 surfaces as a schema error the agent can correct, rather than as the route's
 `422`.
 
+A tool error quotes the API's answer, but not back to the agent at any length:
+a validation error leaves out the `input` it would echo (for a body-level
+failure, the whole request the agent sent), and the quoted detail is cut at
+2,000 characters. An id or slug argument holding anything but letters, digits,
+`-`, `_`, `.` and `~` (a `/`, `..`, `?`, a space or a control character) is
+refused before any request is sent, rather than retargeting the request.
+
 | Argument | Tools | Accepted values |
 |----------|-------|-----------------|
 | `status` | `list_events` (repeatable), `create_event` | `draft`, `in_review`, `ready_for_dev`, `implemented`, `live`, `deprecated`, `archived` |
