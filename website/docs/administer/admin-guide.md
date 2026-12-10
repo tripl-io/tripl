@@ -330,7 +330,9 @@ once, to give to that person yourself. It expires after an hour and replaces
 any earlier link. Their password keeps working until they use it, and using it
 signs them out everywhere and revokes their API keys. It is refused for an
 account that also belongs to an organization you do not manage, for a platform
-admin unless you are one, and for an unverified address. If nobody who could
+admin unless you are one, and for an unverified address. The link stops
+working if, before it is used, you are removed or lose the right to create it
+for them (for example they become an owner and you are an admin). If nobody who could
 create one can sign in, the server operator runs
 [`tripl-admin password-reset-link`](../run/configuration.md#tripl-admin).
 

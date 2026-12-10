@@ -390,7 +390,11 @@ above. The rules live in `services/password_reset_links.py`.
   an account that also belongs to another organization where the caller could
   not manage it; for a platform admin unless the caller is one; and for an
   address that is not verified (`409`), because a confirmed reset records the
-  address as verified.
+  address as verified. The token records who minted it, and the confirm
+  applies the same rules again: if the minter has been removed or demoted, or
+  the account has since become an owner, a platform admin or a member of an
+  organization the minter does not manage, the link is refused like an expired
+  one.
 - [`tripl-admin password-reset-link EMAIL`](./configuration.md#tripl-admin),
   for any account: whoever can run it on the server already controls the
   instance, and vouches for the address.

@@ -493,7 +493,9 @@ def password_reset_path(raw_token: str) -> str:
     return f"/auth?reset_token={raw_token}"
 
 
-def stage_password_reset_token(session: Session, user_id: uuid.UUID) -> tuple[str, datetime]:
+def stage_password_reset_token(
+    session: Session, user_id: uuid.UUID, *, issued_by_id: uuid.UUID | None = None
+) -> tuple[str, datetime]:
     """Stage a new single-use reset token for ``user_id``. No commit.
 
     Returns the raw token and when it expires. Every reset token is minted
@@ -512,6 +514,7 @@ def stage_password_reset_token(session: Session, user_id: uuid.UUID) -> tuple[st
             user_id=user_id,
             token_hash=_hash_reset_token(raw_token),
             expires_at=expires_at,
+            issued_by_id=issued_by_id,
         )
     )
     return raw_token, expires_at
@@ -572,6 +575,21 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=_PASSWORD_RESET_INVALID_MESSAGE,
         )
+
+    if row.issued_by_id is not None:
+        # A link handed over by an owner or admin was vouched for when minted;
+        # their say over the account can have ended since (removed, demoted,
+        # the account promoted or in an organization they don't manage), so
+        # vouch again. Imported here: ``password_reset_links`` imports this module.
+        from tripl.services import password_reset_links
+
+        if not await password_reset_links.still_vouched_for(
+            session, issued_by_id=row.issued_by_id, user_id=user.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_PASSWORD_RESET_INVALID_MESSAGE,
+            )
 
     user.password_hash = await asyncio.to_thread(hash_password, new_password)
     # The address is proven or vouched for (see the docstring). No

@@ -18,6 +18,12 @@ class PasswordResetToken(UUIDMixin, TimestampMixin, Base):
     without ``SECRET_KEY``. ``used_at`` enforces single use and doubles as an
     audit marker; cleanup of a user's other outstanding tokens relies on the
     ``ON DELETE CASCADE`` foreign key plus explicit deletes in the service.
+
+    ``issued_by_id`` is the owner or admin who handed the link over from the
+    Members page, NULL for an emailed link or a ``tripl-admin`` one. The
+    confirm vouches for the account again on their word
+    (``password_reset_links.still_vouched_for``), so a link does not outlive
+    its minter's say over the account.
     """
 
     __tablename__ = "password_reset_tokens"
@@ -28,3 +34,6 @@ class PasswordResetToken(UUIDMixin, TimestampMixin, Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
     used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    issued_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
