@@ -641,10 +641,18 @@ checked **outside** string and quoted-identifier literals, so a value such as
 a literal that closed is still caught, and an unterminated literal is scanned as
 if it were code. So is everything after a literal that holds a backslash:
 ClickHouse, BigQuery and Databricks read `\'` as an escaped quote and PostgreSQL
-and Trino do not, so where such a literal ends depends on the engine. Calls that leave
+and Trino do not, so where such a literal ends depends on the engine. The same
+holds after a dollar-quoted string (`$$...$$`, `$tag$...$tag$`, a tag of any
+letters, non-ASCII ones included, as PostgreSQL reads it) and after three
+or more quotes in a row (BigQuery's triple-quoted strings): the gate does not
+follow where those end, so the text after them is checked as code. Calls that leave
 the warehouse from inside a `SELECT` — Databricks' `http_request`,
 `read_files`, `ai_query` and `remote_query`, the streaming readers, and
-`java_method` / `reflect` — are refused as well.
+`java_method` / `reflect` — are refused as well, also when the name is quoted
+(`` `ai_query`(...) ``) or spaced around a dot (`SNOWFLAKE.CORTEX . COMPLETE(...)`).
+A called Databricks `IDENTIFIER(...)` (`IDENTIFIER('ai_' || 'query')(...)`) is
+refused too, since its name is a string the gate cannot read; `IDENTIFIER`
+naming a table or a column still passes.
 
 The gate is an accident guard, not the write barrier. It is a keyword blocklist,
 so it stops only writes spelled with one of those words — not a write reached

@@ -15,6 +15,7 @@ from tripl.core.analyzers._event_generator_variables import (
 )
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.bucketing import to_utc
+from tripl.core.intervals import get_interval
 from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -787,6 +788,21 @@ def test_failure_backoff_delay_grows_then_holds_at_a_bounded_ceiling() -> None:
     # out to 8 weeks, so a fixed weekly config is not left looking dead.
     week = timedelta(weeks=1)
     assert metrics_schedule._failure_backoff_delay(20, week) == week
+
+
+@pytest.mark.parametrize("interval", ["15m", "1h", "6h", "1d", "1w"])
+def test_failure_backoff_delay_holds_for_a_long_streak(interval: str) -> None:
+    """A long failure streak stays at the ceiling instead of overflowing.
+
+    ``_consecutive_failure_streak`` counts up to 40 failed collections. The
+    delay used to be ``interval * 2 ** (streak - 3)`` before the clamp, and a
+    timedelta that large raises ``OverflowError`` (from streak 31 for 1w, 40
+    for 15m), which aborted ``check_metrics_due`` for every config each tick.
+    """
+    delta = get_interval(interval).delta
+    ceiling = metrics_schedule._failure_backoff_delay(20, delta)
+    for streak in range(20, 200):
+        assert metrics_schedule._failure_backoff_delay(streak, delta) == ceiling
 
 
 def test_replace_scope_anomalies_upserts_on_conflict(

@@ -221,7 +221,11 @@ def _failure_backoff_delay(streak: int, interval_delta: timedelta) -> timedelta 
     )
     # Pinned to int because ``int.__pow__`` is typed as returning Any (it yields a
     # float for a negative exponent); this exponent is >= 0 by the guard above.
-    multiplier: int = 2 ** (streak - FAILURE_BACKOFF_AFTER)
+    # The multiplier is capped BEFORE it touches the timedelta: the ceiling is
+    # never more than ``FAILURE_BACKOFF_MAX_INTERVALS`` intervals, so a larger
+    # multiple changes nothing, and ``interval * 2**37`` raises OverflowError,
+    # which aborted the whole due check for every config.
+    multiplier: int = min(2 ** (streak - FAILURE_BACKOFF_AFTER), FAILURE_BACKOFF_MAX_INTERVALS)
     return min(interval_delta * multiplier, ceiling)
 
 
