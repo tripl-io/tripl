@@ -69,10 +69,38 @@ def _detail_of(response: httpx.Response) -> Any:
     return body
 
 
-def _as_text(detail: Any) -> str:
-    if isinstance(detail, str):
+# The most of an API error's detail that goes into the error's text. tripl-mcp
+# hands that text to an agent as the tool's answer; ``TriplAPIError.detail``
+# keeps the whole of it for a caller that wants more.
+MAX_DETAIL_CHARS = 2000
+
+
+def _without_echoed_input(detail: Any) -> Any:
+    """``detail`` without FastAPI's ``input`` on each validation error.
+
+    A 422 echoes the failing value, and for a body-level failure (an explicit
+    null in a PATCH) that is the whole request body: the caller's own payload
+    back, which can be megabytes. ``loc`` and ``msg`` say what is wrong.
+    """
+    if not isinstance(detail, list):
         return detail
-    return json.dumps(detail, ensure_ascii=False)
+    return [
+        {key: value for key, value in item.items() if key != "input"}
+        if isinstance(item, dict)
+        else item
+        for item in detail
+    ]
+
+
+def _as_text(detail: Any) -> str:
+    text = (
+        detail
+        if isinstance(detail, str)
+        else json.dumps(_without_echoed_input(detail), ensure_ascii=False)
+    )
+    if len(text) <= MAX_DETAIL_CHARS:
+        return text
+    return f"{text[:MAX_DETAIL_CHARS]}... ({len(text) - MAX_DETAIL_CHARS} characters cut)"
 
 
 def raise_for_status(response: httpx.Response) -> None:
