@@ -9,7 +9,7 @@ from typing import cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import Delete, delete, func, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, selectinload
 
 from tripl import tenancy
@@ -438,6 +438,36 @@ async def get_session_by_token(session: AsyncSession, session_token: str) -> Use
         return None
 
     return db_session
+
+
+async def credential_still_live(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    user_session_id: uuid.UUID | None = None,
+    api_key_id: uuid.UUID | None = None,
+) -> bool:
+    """Whether the session or API key a request authenticated with still signs it in.
+
+    For a response that outlives its request (the project event stream): a
+    sign-out or a password reset deletes the session, a revocation or a reset
+    revokes the key, and either may run out. Opens (and closes) its own
+    short-lived session. Checks only the credentials given.
+    """
+    now = datetime.now(UTC)
+    async with session_factory() as session:
+        if user_session_id is not None:
+            expires_at = await session.scalar(
+                select(UserSession.expires_at).where(UserSession.id == user_session_id)
+            )
+            if expires_at is None or expires_at <= now:
+                return False
+        if api_key_id is not None:
+            key = await session.get(ApiKey, api_key_id)
+            if key is None or key.revoked_at is not None:
+                return False
+            if key.expires_at is not None and key.expires_at <= now:
+                return False
+    return True
 
 
 async def get_user_by_session_token(session: AsyncSession, session_token: str) -> User | None:

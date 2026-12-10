@@ -569,7 +569,8 @@ was removed from the project gets `404` like any other non-member.
 - **Removal takes effect at once.** Removing a member also removes their
   event-type ownerships and their pending branch-reviewer assignments in that
   project, and a live-updates stream (`/projects/{slug}/events/stream`) they
-  have open is closed within one heartbeat.
+  have open is closed within one heartbeat. So is a stream whose session or
+  API key is gone: signed out, ended by a password reset, revoked or expired.
 - **Collaborators must be members.** Adding an event-type owner or a branch
   reviewer who is not a member of the project answers `422` with
   `"User is not a member of this project"`, and adding a project member who is
