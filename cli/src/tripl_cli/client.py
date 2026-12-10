@@ -96,17 +96,29 @@ def _detail_of(response: httpx.Response) -> Any:
 MAX_DETAIL_CHARS = 2000
 
 
+# An echoed ``input`` up to this long stays: a bad id or value is worth seeing.
+MAX_ECHOED_INPUT_CHARS = 200
+
+
+def _short_enough(value: Any) -> bool:
+    try:
+        return len(json.dumps(value, ensure_ascii=False)) <= MAX_ECHOED_INPUT_CHARS
+    except (TypeError, ValueError):
+        return False
+
+
 def _without_echoed_input(detail: Any) -> Any:
-    """``detail`` without FastAPI's ``input`` on each validation error.
+    """``detail`` without a long FastAPI ``input`` on each validation error.
 
     A 422 echoes the failing value, and for a body-level failure (an explicit
     null in a PATCH) that is the whole request body: the caller's own payload
-    back, which can be megabytes. ``loc`` and ``msg`` say what is wrong.
+    back, which can be megabytes. A short value (a malformed id) stays, since it
+    shows what was wrong; a long one goes, as ``loc`` and ``msg`` say enough.
     """
     if not isinstance(detail, list):
         return detail
     return [
-        {key: value for key, value in item.items() if key != "input"}
+        {key: value for key, value in item.items() if key != "input" or _short_enough(value)}
         if isinstance(item, dict)
         else item
         for item in detail

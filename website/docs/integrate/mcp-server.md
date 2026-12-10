@@ -188,8 +188,9 @@ surfaces as a schema error the agent can correct, rather than as the route's
 `422`.
 
 A tool error quotes the API's answer, but not back to the agent at any length:
-a validation error leaves out the `input` it would echo (for a body-level
-failure, the whole request the agent sent), and the quoted detail is cut at
+a validation error leaves out an echoed `input` over 200 characters (for a
+body-level failure, the whole request the agent sent) while a short one, such as
+a malformed id, stays; and the quoted detail is cut at
 2,000 characters. An id or slug argument holding anything but letters, digits,
 `-`, `_`, `.` and `~` (a `/`, `..`, `?`, a space or a control character) is
 refused before any request is sent, rather than retargeting the request.
