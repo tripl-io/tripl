@@ -110,11 +110,26 @@ _FORBIDDEN_SQL_FUNCTIONS: tuple[str, ...] = (
 )
 #: Whole families, as patterns: ``SYSTEM$CANCEL_ALL_QUERIES``,
 #: ``SNOWFLAKE.CORTEX.COMPLETE``, ``AI_COMPLETE``.
-_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (r"system\$\w+", r"cortex\.\w+", r"ai_\w+")
+#: Space around the dot still names the function (``SNOWFLAKE.CORTEX . COMPLETE``).
+_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
+    r"system\$\w+",
+    r"cortex\s*\.\s*\w+",
+    r"ai_\w+",
+)
 _FORBIDDEN_FUNCTION_RE = re.compile(
     r"\b(" + "|".join((*_FORBIDDEN_SQL_FUNCTIONS, *_FORBIDDEN_SQL_FUNCTION_PATTERNS)) + r")\s*\(",
     re.IGNORECASE,
 )
+# Databricks' ``IDENTIFIER(<string expression>)`` names a function too:
+# ``IDENTIFIER('ai_query')('m', 'x')`` or ``IDENTIFIER('ai_' || 'query')(...)``
+# calls ``ai_query``, and the name lives in literals the masker blanks (and can
+# be built from pieces no pattern sees). So an ``IDENTIFIER(`` with a call
+# opening after it (``)`` then ``(``, anywhere later) is refused. Matching the
+# exact closing parenthesis is not attempted: past a backslash the text is
+# scanned raw, where a ``)`` inside a literal would end the match early. Naming
+# a table or a column, ``FROM IDENTIFIER('cat.sch.t')``, passes. Comments are
+# refused before this runs, so none can sit between ``)`` and ``(``.
+_IDENTIFIER_CALL_RE = re.compile(r"\b(identifier)\s*\((?=.*\)\s*\()", re.IGNORECASE | re.DOTALL)
 # A quoted plain name in code (`` `ai_query` ``, ``"SYSTEM$CANCEL_ALL_QUERIES"``)
 # names the same function, but the masker blanks the inside of every quoted span,
 # so ``_forbidden_function`` puts these names back before the denylist is matched.
@@ -176,7 +191,10 @@ _QUOTED_PLAIN_NAME_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_$]*)"')
 _UNICODE_IDENTIFIER_RE = re.compile(r'u&"', re.IGNORECASE)
 # A dollar-quoted string (``$$...$$``, ``$tag$...$tag$``): a quote no other
 # scanner here knows, so the text around it cannot be told from code.
-_DOLLAR_QUOTE_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+# A tag may hold any non-ASCII character, as in PostgreSQL's lexer (``scan.l``:
+# ``dolq_start [A-Za-z\200-\377_]``), which Redshift and Greenplum share:
+# ``$é$...$é$`` and ``$тег$...$тег$`` are dollar quotes too.
+_DOLLAR_QUOTE_RE = re.compile(r"\$(?:[A-Za-z_\u0080-\U0010FFFF][A-Za-z0-9_\u0080-\U0010FFFF]*)?\$")
 # Comment markers a demo statement may not carry (``#`` is not one in PostgreSQL).
 _DEMO_COMMENT_MARKERS: tuple[str, ...] = ("--", "/*", "*/")
 # Anything after a ``;``. A statement sent without parameters runs in the
@@ -738,7 +756,8 @@ def _forbidden_function(sql: str, masked: str) -> re.Match[str] | None:
     whose opening delimiter survived the mask is code, not text inside a string
     literal, so it is unquoted before the match: Databricks resolves
     `` `ai_query`(...) `` and Snowflake ``"SYSTEM$CANCEL_ALL_QUERIES"(...)`` to the
-    functions the list refuses.
+    functions the list refuses. A called ``IDENTIFIER(...)`` is refused as well
+    (see ``_IDENTIFIER_CALL_RE``).
     """
     pieces: list[str] = []
     last = 0
@@ -749,7 +768,8 @@ def _forbidden_function(sql: str, masked: str) -> re.Match[str] | None:
         pieces.append(match.group(2))
         last = match.end()
     pieces.append(masked[last:])
-    return _FORBIDDEN_FUNCTION_RE.search("".join(pieces))
+    code = "".join(pieces)
+    return _FORBIDDEN_FUNCTION_RE.search(code) or _IDENTIFIER_CALL_RE.search(code)
 
 
 def _read_only_select_start(sql: str) -> int | None:

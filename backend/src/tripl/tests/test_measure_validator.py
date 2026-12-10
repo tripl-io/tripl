@@ -804,6 +804,10 @@ def test_a_column_named_like_a_refused_function_still_passes() -> None:
         "SELECT ''' a ' b ''' AS v) ; DELETE FROM d.t WHERE TRUE; SELECT * FROM (SELECT ' ' AS v",
         'SELECT """ a " b """ AS v) ; DELETE FROM d.t WHERE TRUE; SELECT * FROM (SELECT " " AS v',
         "SELECT 'a'''' x ' ; DELETE FROM t ; SELECT ' y ''' AS v",
+        # A tag may hold any non-ASCII character in PostgreSQL's lexer.
+        "SELECT * FROM (SELECT $é$'$é$ AS v) AS a; DELETE FROM t; "
+        "SELECT * FROM (SELECT $é$'$é$ AS v) AS b",
+        "SELECT $тег$'$тег$ AS v) AS a; DELETE FROM t; SELECT * FROM (SELECT $тег$'$тег$ AS v",
     ],
 )
 def test_select_gate_refuses_a_statement_stacked_between_unknown_quotes(sql: str) -> None:
@@ -816,6 +820,8 @@ def test_select_gate_refuses_a_statement_stacked_between_unknown_quotes(sql: str
     [
         "a = $$'$$; DELETE FROM t; SELECT $$'$$",
         "a = ''' ' '''; DELETE FROM t; SELECT ' '",
+        "x = $é$'$é$ OR 1=1; DELETE FROM t WHERE $é$'$é$ = ''",
+        "x = $тег$'$тег$ OR 1=1; DELETE FROM t WHERE $тег$'$тег$ = ''",
     ],
 )
 def test_fragment_gate_refuses_a_statement_stacked_between_unknown_quotes(fragment: str) -> None:
@@ -849,6 +855,15 @@ def test_select_gate_still_masks_ordinary_literals(sql: str) -> None:
         'SELECT "SYSTEM$CANCEL_ALL_QUERIES"(1) AS r',
         'SELECT "SNOWFLAKE"."CORTEX"."COMPLETE"(\'m\', \'x\') AS r',
         "SELECT `ai_query` ('m','x') AS v",
+        # Space around the dot still names the Cortex function.
+        'SELECT "SNOWFLAKE"."CORTEX" . "COMPLETE"(\'m\', \'x\') AS r',
+        "SELECT SNOWFLAKE.CORTEX . COMPLETE('m', 'x') AS r",
+        # Databricks' IDENTIFIER clause names the function through a string,
+        # which the masker blanks and which can be built from pieces.
+        "SELECT IDENTIFIER('ai_query')('m','x') AS v",
+        "SELECT IDENTIFIER('ai_' || 'query')('m','x') AS v",
+        "SELECT identifier ( 'reflect' ) ( 'java.lang.Thread', 'sleep', 1000L ) AS v",
+        "SELECT x FROM t WHERE IDENTIFIER(concat('read_', 'files'))('s3://b/p') IS NOT NULL",
     ],
 )
 def test_select_gate_refuses_a_quoted_refused_function(sql: str) -> None:
@@ -856,9 +871,29 @@ def test_select_gate_refuses_a_quoted_refused_function(sql: str) -> None:
         validate_select_sql_safety(sql)
 
 
-def test_fragment_gate_refuses_a_quoted_refused_function() -> None:
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        "`ai_query`('m','x') IS NOT NULL",
+        "IDENTIFIER('ai_' || 'query')('m','x') IS NOT NULL",
+        "SNOWFLAKE.CORTEX . COMPLETE('m', 'x') IS NOT NULL",
+    ],
+)
+def test_fragment_gate_refuses_a_quoted_refused_function(fragment: str) -> None:
     with pytest.raises(ValueError, match="disallowed keyword"):
-        validate_sql_fragment("`ai_query`('m','x') IS NOT NULL")
+        validate_sql_fragment(fragment)
+
+
+# IDENTIFIER naming a table or a column is not a call and still passes.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT IDENTIFIER('col') AS v FROM IDENTIFIER('cat.sch.t')",
+        "SELECT x FROM IDENTIFIER('cat.sch.t') WHERE y IN (SELECT y FROM u)",
+    ],
+)
+def test_identifier_naming_a_relation_or_column_still_passes(sql: str) -> None:
+    assert validate_select_sql_safety(sql) == sql
 
 
 @pytest.mark.parametrize(
