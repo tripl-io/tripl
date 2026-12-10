@@ -198,11 +198,14 @@ for the same hour, whoever reads them.
   PUBLIC loses CONNECT, TEMPORARY and its privileges on every schema, and SELECT
   on `pg_stat_activity` and EXECUTE on the functions a shared role must not
   have: those that reach other sessions (cancelling or terminating a backend,
-  `pg_stat_get_activity`, `pg_stat_get_backend*`, the advisory locks,
-  `pg_sleep*`, `pg_notify`) — every visitor shares the one role, and sessions of
-  one role may see and cancel each other's queries — `set_config`, the
-  functions that run a query given as text (`query_to_xml` and the rest of the
-  `*_to_xml` family, `ts_stat`, `ts_rewrite`) and the large-object functions.
+  `pg_stat_get_activity`, `pg_stat_get_backend*`, `pg_blocking_pids` and
+  `pg_isolation_test_session_is_blocked`, the advisory locks, `pg_sleep*`,
+  `pg_notify`) — every visitor shares the one role, and sessions of one role
+  may see and cancel each other's queries — `set_config`, the functions that
+  run a query given as text (`query_to_xml` and the rest of the `*_to_xml`
+  family, `ts_stat`, `ts_rewrite`), the large-object functions and
+  `pg_logical_emit_message`, which writes to the server's WAL from a read-only
+  transaction.
   `migrate` checks afterwards what the reader can still use, because a REVOKE
   without a superuser only warns: anything left is a warning naming it and is
   listed in the warehouse status (see [managed
@@ -242,12 +245,15 @@ for the same hour, whoever reads them.
   (`lo_*`, `loread`, `lowrite`), the functions that run a query given as text
   (the `*_to_xml` family, `ts_stat`, `ts_rewrite`), `dblink*`, the server-file
   functions (`pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`),
-  `pg_reload_conf`, `pg_rotate_logfile`, `pg_notify` or `pg_stat_activity` —
-  anywhere in the statement, string literals included, since `query_to_xml`
-  runs a string as a query — and it may not carry a comment, a dollar-quoted
+  `pg_reload_conf`, `pg_rotate_logfile`, `pg_notify`, `pg_logical_emit_message`,
+  `pg_isolation_test_session_is_blocked` or `pg_stat_activity` — anywhere in
+  the statement, string literals included, since `query_to_xml` runs a string
+  as a query — and it may not carry a comment, a dollar-quoted
   string (`$$…$$`) or a Unicode-escape identifier (`U&"…"`), each a way to make
-  text read as something else. A literal that merely contains one of those
-  names is refused too; on the demo's own data that costs nothing. Reading a
+  text read as something else. It must be one query, starting with `SELECT` or
+  `WITH`: `NOTIFY`, `DO`, `SET`, `PREPARE` and the other statements are
+  refused, since no privilege stops them. A literal that merely contains one
+  of those names is refused too; on the demo's own data that costs nothing. Reading a
   setting with `current_setting` is allowed.
 
 ### Two engines

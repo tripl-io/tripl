@@ -34,7 +34,8 @@ What it takes, and why:
   inside the demo database only: every visitor shares the one reader role, and
   sessions of one role may see and cancel each other's queries. PUBLIC loses
   EXECUTE on ``set_config``, ``pg_sleep*``, the functions that run a query
-  given as text and the large-object functions there too
+  given as text, the large-object functions and ``pg_logical_emit_message``
+  (it writes WAL from a read-only transaction) there too
   (:data:`REVOKED_FUNCTION_PATTERNS`). That needs a superuser (the functions
   belong to the bootstrap superuser), and a REVOKE without one only warns, so
   the reader's privileges are checked
@@ -85,9 +86,11 @@ READER_CONNECTION_LIMIT = 10
 #: ``pg_locks`` and the ``pg_stat_*`` family, call them as the reader and are
 #: refused with them), changes the session's settings (``set_config``),
 #: runs a query given as text, which no check of the statement's own text can
-#: see into (the ``*_to_xml`` family, ``ts_stat``, ``ts_rewrite``), or reaches
-#: large objects. The adapter's SQL check refuses the same names; this is the
-#: layer that holds for whatever text reaches the server. The adapter's ``SET``
+#: see into (the ``*_to_xml`` family, ``ts_stat``, ``ts_rewrite``), reaches
+#: large objects, or writes to the server despite the read-only transaction
+#: (``pg_logical_emit_message`` puts up to a gigabyte a call into the WAL).
+#: The adapter's SQL check refuses the same names; this is the layer that
+#: holds for whatever text reaches the server. The adapter's ``SET``
 #: pins need none of these: ``SET`` is a statement, not a call.
 REVOKED_FUNCTION_PATTERNS: tuple[str, ...] = (
     "set_config",
@@ -97,9 +100,11 @@ REVOKED_FUNCTION_PATTERNS: tuple[str, ...] = (
     "pg_lock_status",
     "pg_blocking_pids",
     "pg_safe_snapshot_blocking_pids",
+    "pg_isolation_test_session_is_blocked",
     "pg_(try_)?advisory_.*",
     "pg_sleep.*",
     "pg_notify",
+    "pg_logical_emit_message",
     "(query|cursor|table|schema|database)_to_xml.*",
     "ts_stat",
     "ts_rewrite",
