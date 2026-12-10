@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import lru_cache
-from math import ceil, isfinite, sqrt
+from math import ceil, isfinite, log, sqrt
 from statistics import fmean, median
 from typing import NamedTuple
 
@@ -75,13 +75,19 @@ _TREND_MIN_RELATIVE_SHIFT = 0.15
 # it by no more than this many units of their own noise. A clean step scatters
 # by under one; a launch from a trickle, read as a flat addition because no
 # pre-launch count clears the volume floor, scatters by 14, since its seasonal
-# profile itself is left over. Past this the bucket's own hour judges it
-# (``PhaseShift``) once that hour has kept its move for a day: the misfit's
+# profile itself is left over. Past this the shape gives no size: the misfit's
 # scatter, as the band's floor, widened a x3 spike's band past the spike.
 _SHAPE_FIT_MAX_SCATTER = 3.0
 # How many days back a bucket's own hour is read for the move it has kept
-# (``PhaseShift``): enough for a median, few enough to follow a ramp.
+# (``PhaseShift``): three consecutive days always hold a weekday, and few
+# enough follow a ramp.
 _PHASE_SHIFT_MAX_DAYS = 3
+# How far past its nearest prediction, as a factor, a bucket can sit and still
+# be the run's own change (``_explained_by_phase``), unless the prediction's
+# own noise at the sigma bar is wider. It holds a ramp's next day, a weekday's
+# own weight against the other weekdays, and week-on-week noise on an
+# overdispersed series; a x2 spike or an outage clears it.
+_PHASE_SHIFT_ALLOWANCE = 1.5
 # Fractional series derive their absolute stddev floor from the series' own
 # robust magnitude instead of the count-shaped 1.0: a ratio living around 0.5
 # gets a ~0.02 floor, so a 0.5 -> 0.8 movement scores as the multi-sigma event
@@ -789,26 +795,15 @@ class LevelShift(NamedTuple):
 
 
 class PhaseShift(NamedTuple):
-    """The move a bucket's own hour has already kept up for a day or more.
+    """Where a bucket's own raw counts say the run's change put it.
 
-    A change that hits only part of the day (busy hours down 60%, nights up by
-    a bot) never moves nearly the whole trailing day, so no ``LevelShift`` is
-    read off raw moves, and the trend's move, an average over the whole day,
-    is far smaller than the move in the hours it hit. Scored against it, a busy
-    hour of a sustained 60% drop read as another incident on every day of the
-    run. The bucket's own hour on the days before says what the change did
-    there: ``moves`` pairs that hour on each of those days with its count one
-    period earlier, for as many days back as it moved the run's way.
-    ``partner`` is the bucket's own count one period earlier, and the bucket is
-    explained if it sits where that hour's move takes its partner
-    (``_explained_by_phase``).
-
-    Every count it uses is at or before the bucket, and none comes from the
-    STL fit, so a later scan, a longer run or a refit gives the same verdict.
+    Each prediction is ``(value, noise)`` in the series' own units: the
+    bucket's partner one period earlier (the same hour of the week), moved by
+    what a reference pair in the same regime of the change moved by (see
+    ``_phase_shift``), and the counting noise of the counts it was read from.
     """
 
-    partner: float
-    moves: tuple[tuple[float, float], ...]
+    predictions: tuple[tuple[float, float], ...]
 
 
 class _RunMember(NamedTuple):
@@ -836,13 +831,15 @@ def _trend_level_shifts(
 
     The bucket under test is left out: STL's trend at the series' newest edge is
     lifted by a spike there, and measured with it a spike explains part of
-    itself. So is every bucket after it, except at the run's first bucket: when
-    the bucket was the series' newest, the scan that alerted on it saw none of
-    them, and taking them in later let the run's growth fold a row it had
-    alerted on. A ratio means nothing over a
-    pre-shift level below the volume floor (a trickle before a launch read as a
-    x200 move and widened the band by as much), so only levels at or above it
-    give one.
+    itself. So is every bucket after it, except at the run's first bucket:
+    taking in the run's growth past a bucket let a later scan fold a row an
+    earlier one had alerted on. This narrows that drift, it does not remove it:
+    the run's first bucket still takes in the rest of the run, and a refit
+    moves the trend, the run's bounds and its first bucket. It is the size of
+    last resort for that reason (``PhaseShift`` reads raw counts alone). A
+    ratio means nothing over a pre-shift level below the volume floor (a
+    trickle before a launch read as a x200 move and widened the band by as
+    much), so only levels at or above it give one.
     """
     ratios = sorted(
         (
@@ -922,6 +919,13 @@ def _raw_level_shift(
     return LevelShift(ratio=None, delta=delta, level=level, scatter=added)
 
 
+def _log_move(count: float, before: float, floor: float) -> float:
+    """How far ``count`` sits from ``before``, as a log ratio kept finite at 0
+    by the series' own absolute noise floor (1 on counts, a few percent of the
+    level on a fractional series)."""
+    return log((max(count, 0.0) + floor) / (max(before, 0.0) + floor))
+
+
 def _phase_shift(
     expanded: Sequence[SeriesPoint],
     slots: Sequence[int],
@@ -932,37 +936,119 @@ def _phase_shift(
     period: int,
     rising: bool,
     min_level: float,
+    noise_floor: float,
+    poisson: bool,
 ) -> PhaseShift | None:
-    """The move the bucket's own hour kept on the days before it, if it kept
-    one the day before; see ``PhaseShift``.
+    """What the run's change predicts for one bucket, from raw counts at or
+    before it alone; see ``PhaseShift``.
 
-    Reads back one cycle at a time, as long as that day's hour left its count
-    one period earlier the run's way (``_departs_from_pre_shift``) at a volume
-    that clears the floor, at most ``_PHASE_SHIFT_MAX_DAYS`` days: before a
-    launch, a trickle's 12 against 10 departs as well, and its move of 2 is
-    no part of the launch's. A series whose shortest cycle is its period
-    has no earlier day inside it to read, and gets none.
+    A bucket's move is taken against its partner one period earlier, the same
+    hour of the same weekday, and so is every reference's. A pair (a bucket
+    and its partner) is in the change's FIRST period when the bucket has moved
+    and its partner has not (a launch three days ago: today's hour against
+    the same hour last week). It is SETTLED when the partner had already moved
+    the run's way against its own partner, by at least half as far, in log
+    terms, as the bucket moves from it: the change is more than a period old.
+    A reference is only read from the bucket's own regime: a first-period move
+    applied to a settled partner counted the change twice, and a x2 spike a
+    week after a x2 step read as the step. A partner that moved, but by less
+    than half the bucket's own move, is either a first-period pair whose
+    partner was noisy or a settled one carrying another incident: both
+    readings are taken, and the bucket is explained by either.
+
+    A first-period bucket is read against its own hour on each of the days
+    before, back to where that hour stops moving the run's way (a part-day
+    change moves only its hours; a settled pair has stopped moving too). A
+    settled one is read against every settled pair of the trailing cycle and
+    of its own hour on the days before: what the change still does a period
+    on, which a finished step puts at nothing. A ratio is only read over
+    counts that clear the volume floor. A launch from a trickle gives added
+    amounts alone, from neighbouring days whose weekday weight may differ from
+    the bucket's: all ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one
+    is a weekday.
     """
-    partner = index_by_slot.get(slots[idx] - period)
-    if cycle >= period or partner is None:
+    partner_idx = index_by_slot.get(slots[idx] - period)
+    if cycle >= period or partner_idx is None:
         return None
-    moves: list[tuple[float, float]] = []
-    for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
-        earlier = index_by_slot.get(slots[idx] - day * cycle)
-        its_partner = index_by_slot.get(slots[idx] - day * cycle - period)
-        if earlier is None or its_partner is None:
-            break
-        count, before = expanded[earlier].count, expanded[its_partner].count
-        if (
-            (count > before) != rising
-            or max(count, before) < min_level
-            or not _departs_from_pre_shift(count, before)
-        ):
-            break
-        moves.append((count, before))
-    if not moves:
+
+    def count_at(slot: int) -> float | None:
+        at = index_by_slot.get(slot)
+        return None if at is None else expanded[at].count
+
+    def moved(count: float, before: float) -> bool:
+        return (
+            (count > before) == rising
+            and max(count, before) >= min_level
+            and _departs_from_pre_shift(count, before)
+        )
+
+    def regime(slot: int, count: float) -> tuple[bool, bool]:
+        """(may be first-period, may be settled) for the pair ending at ``slot``."""
+        partner, partners_partner = count_at(slot - period), count_at(slot - 2 * period)
+        if partner is None or partners_partner is None or not moved(partner, partners_partner):
+            return True, False
+        dominant = 2 * abs(_log_move(partner, partners_partner, noise_floor)) >= abs(
+            _log_move(count, partner, noise_floor)
+        )
+        return not dominant, True
+
+    def variance(value: float) -> float:
+        return (max(value, 0.0) if poisson else 0.0) + noise_floor * noise_floor
+
+    here = slots[idx]
+    partner = expanded[partner_idx].count
+    scalable = partner > 0 and partner >= min_level
+
+    def scaled(earlier: float, before: float) -> tuple[float, float] | None:
+        if not scalable or before <= 0 or before < min_level:
+            return None
+        value = partner * earlier / before
+        relative = variance(partner) / partner**2 + variance(before) / before**2
+        relative += variance(earlier) / max(earlier, 1.0) ** 2
+        return value, sqrt(value * value * relative + variance(value))
+
+    may_be_first, may_be_settled = regime(here, expanded[idx].count)
+    predictions: list[tuple[float, float]] = []
+    if may_be_first:
+        references: list[tuple[float, float]] = []
+        for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
+            slot = here - day * cycle
+            earlier, before = count_at(slot), count_at(slot - period)
+            if earlier is None or before is None or not moved(earlier, before):
+                break
+            references.append((earlier, before))
+        by_ratio = [p for p in (scaled(e, b) for e, b in references) if p is not None]
+        if by_ratio:
+            predictions += by_ratio
+        elif len(references) == _PHASE_SHIFT_MAX_DAYS:
+            for earlier, before in references:
+                value = partner + earlier - before
+                noise = sqrt(
+                    variance(partner) + variance(earlier) + variance(before) + variance(value)
+                )
+                predictions.append((value, noise))
+    if may_be_settled:
+        start = bisect_left(slots, here - cycle)
+        candidates = [slots[other] for other in range(start, idx)] + [
+            here - day * cycle for day in range(2, _PHASE_SHIFT_MAX_DAYS + 1)
+        ]
+        settled: list[tuple[float, float, float]] = []
+        for slot in candidates:
+            earlier, before = count_at(slot), count_at(slot - period)
+            if (
+                earlier is not None
+                and before is not None
+                and regime(slot, earlier)[1]
+                and (prediction := scaled(earlier, before)) is not None
+            ):
+                settled.append((earlier / before, *prediction))
+        if settled:
+            middle = median(ratio for ratio, _, _ in settled)
+            _, value, noise = min(settled, key=lambda item: abs(item[0] - middle))
+            predictions.append((value, noise))
+    if not predictions:
         return None
-    return PhaseShift(partner=expanded[partner].count, moves=tuple(moves))
+    return PhaseShift(tuple(predictions))
 
 
 @dataclass(frozen=True)
@@ -982,11 +1068,13 @@ class TrendShiftResult:
     incident inside the run, and keeps its row.
 
     ``shift_sizes`` says, for each of those buckets inside the evaluation
-    window, how far its run had moved its level (``LevelShift``). A per-bucket
-    row only re-announces the shift when that move explains it
-    (``_explained_by_shift``). A bucket of a signed series has no size, since
-    neither shape means anything across zero, and its same-direction row is
-    taken as the shift, as before.
+    window, where its run's change puts it: from its own raw counts
+    (``PhaseShift``) when they say, else from the run's raw moves over the day
+    before or the trend's move (``LevelShift``). A per-bucket row only
+    re-announces the shift when that explains it (``_explained_by_shift``). A
+    bucket with no size (a signed series, since neither shape means anything
+    across zero; or a bucket nothing trustworthy sizes) has its same-direction
+    row taken as the shift, as before.
     """
 
     anomalies: list[DetectedAnomaly]
@@ -998,46 +1086,27 @@ class TrendShiftResult:
 def _explained_by_phase(
     anomaly: DetectedAnomaly, phase: PhaseShift, settings: AnomalyDetectionSettings
 ) -> bool:
-    """Whether a bucket sits where its own hour's kept move takes its partner.
+    """Whether a bucket sits where one of its predictions puts it (``PhaseShift``).
 
-    The hour's move is read as a ratio (when every count it is read from clears
-    the volume floor) and as an added amount; per hour the two are close, so
-    the more lenient one is taken. The bucket is judged against that prediction
-    at its own noise per unit of level, taken at the larger of the prediction
-    and its expectation and widened by the partner's noise carried through the
-    move. That unit is capped at the effect-size bar: past it, a band is wide
-    from what its history did (a launch inside the baseline), not from noise,
-    and taken as noise it held a x3 spike four days after a launch.
-
-    A bucket off the prediction by less than the trend path's own effect-size
-    bar is the move too: a ramp's hour keeps moving a little further every day.
-    The added shape never explains a bucket left with nothing, as in
-    ``_explained_by_shift``.
+    It does when it is within the prediction's own counting noise at the sigma
+    bar, or within ``_PHASE_SHIFT_ALLOWANCE`` of it as a factor, whichever is
+    wider. Nothing here comes from the per-bucket baseline, which moves as the
+    history slides, so a later scan reads the same counts and the same verdict.
+    A bucket left with nothing is explained only by a prediction under the
+    volume floor.
     """
     actual = anomaly.actual_count
-    expected = max(anomaly.expected_count, 1.0)
-    per_unit = min(anomaly.effective_stddev / expected, _TREND_MIN_RELATIVE_SHIFT)
-    partner = phase.partner
-    predictions: list[tuple[float, float]] = []
-    if partner >= settings.min_expected_count and all(
-        earlier > 0 and earlier >= settings.min_expected_count for _, earlier in phase.moves
-    ):
-        ratio = median(count / earlier for count, earlier in phase.moves)
-        predictions.append((partner * ratio, ratio))
-    if actual > 0:
-        predicted = partner + median(count - earlier for count, earlier in phase.moves)
-        if predicted > 0:
-            predictions.append((predicted, 1.0))
-    for predicted, carried in predictions:
-        band = per_unit * sqrt(max(predicted, expected) ** 2 + (carried * partner) ** 2)
-        z_score = (actual - predicted) / band
-        within = (
-            z_score < settings.sigma_threshold
-            if anomaly.direction == "spike"
-            else z_score > -settings.sigma_threshold
-        )
-        if within or not _departs_from_pre_shift(actual, predicted):
-            return True
+    if actual <= 0:
+        return any(value < settings.min_expected_count for value, _ in phase.predictions)
+    for value, noise in phase.predictions:
+        if anomaly.direction == "spike":
+            reach = max(value * _PHASE_SHIFT_ALLOWANCE, value + settings.sigma_threshold * noise)
+            if actual <= reach:
+                return True
+        else:
+            reach = min(value / _PHASE_SHIFT_ALLOWANCE, value - settings.sigma_threshold * noise)
+            if actual >= reach:
+                return True
     return False
 
 
@@ -1067,8 +1136,9 @@ def _explained_by_shift(
     bucket inside that scatter is the shift, whatever its own band says.
 
     A flat drop cannot take away more than a bucket had, and what it leaves is
-    whatever the bucket had beyond that amount, so the added shape never
-    explains a bucket left with nothing. With ``max(expected + delta, 0)`` a
+    whatever the bucket had beyond that amount, so a bucket left with nothing is
+    explained only by an expectation moved under the volume floor. With
+    ``max(expected + delta, 0)`` a
     quiet-hour outage inside a run that fell by more than that hour's level
     read as the drop itself and never reached ``_collapse_outage_runs``; and in
     a run's first day, when the lenient trend-based shift is used, a fall from
@@ -1095,6 +1165,8 @@ def _explained_by_shift(
             judged.append((moved, anomaly.effective_stddev))
     if not judged:
         judged.append((expected, anomaly.effective_stddev))
+    if anomaly.actual_count <= 0:
+        return any(moved < settings.min_expected_count for moved, _ in judged)
     z_scores = [
         (anomaly.actual_count - moved) / max(band, 1.4826 * shift.scatter * sqrt(max(moved, 1.0)))
         for moved, band in judged
@@ -1126,6 +1198,7 @@ def _detect_trend_shift(
     interval: timedelta,
     stddev_absolute_floor: float = 1.0,
     signed: bool = False,
+    poisson: bool = True,
     emission_end: datetime | None = None,
 ) -> TrendShiftResult:
     """Catch slow/sustained level drifts the per-bucket phase baseline absorbs.
@@ -1161,11 +1234,28 @@ def _detect_trend_shift(
             for member in side:
                 if member.point.bucket < evaluation_start:
                     continue  # no per-bucket row to judge there
+                # The bucket's own raw counts first: they are the same in
+                # every scan, and they compare a weekday with itself.
+                phase = _phase_shift(
+                    expanded,
+                    slots,
+                    index_by_slot,
+                    member.idx,
+                    cycle=cycle,
+                    period=period,
+                    rising=rising,
+                    min_level=min_level,
+                    noise_floor=stddev_absolute_floor,
+                    poisson=poisson,
+                )
+                if phase is not None:
+                    shift_sizes[member.point.bucket] = phase
+                    continue
+                partner_idx = index_by_slot.get(slots[member.idx] - period)
+                own_partner = 0.0 if partner_idx is None else expanded[partner_idx].count
                 # Only the cycle BEFORE the bucket, the same trailing window
                 # ``_seasonal_factors`` re-levels to: it leaves the bucket
-                # itself out, and a bucket's size does not change as the run
-                # grows past it in later scans, so a row the dispatcher alerted
-                # on is not folded away afterwards.
+                # itself out.
                 start = bisect_left(slots, slots[member.idx] - cycle)
                 prior = [
                     (expanded[other].count, expanded[partner].count)
@@ -1195,25 +1285,13 @@ def _detect_trend_shift(
                 )
                 if raw is not None and raw.scatter <= _SHAPE_FIT_MAX_SCATTER:
                     shift_sizes[member.point.bucket] = raw
-                    continue
-                # Not the whole day moved (a change that hit only some hours,
-                # busy hours down 60%; or a run's first day), or it moved in a
-                # shape neither scaling nor adding fits (a launch from a
-                # trickle). The trend's move averages the whole day and a
-                # misfit's scatter is no band, so once the bucket's own hour
-                # has kept a move for a day, that move judges it.
-                phase = _phase_shift(
-                    expanded,
-                    slots,
-                    index_by_slot,
-                    member.idx,
-                    cycle=cycle,
-                    period=period,
-                    rising=rising,
-                    min_level=min_level,
-                )
-                fallback = by_trend[member.idx] if raw is None else raw
-                shift_sizes[member.point.bucket] = fallback if phase is None else phase
+                elif by_trend[member.idx].ratio is not None and own_partner >= min_level:
+                    shift_sizes[member.point.bucket] = by_trend[member.idx]
+                # Otherwise no size is trusted, and the row folds, as every
+                # same-way row did before: the trend gave no ratio over a level
+                # that clears the volume floor, or the bucket's own partner is
+                # under it (a launch's first day). The trend's added amount lags
+                # a launch by hours, and a normal launch hour read as a spike.
 
     # A sustained shift spans many buckets; we collapse each contiguous shifted
     # run into a SINGLE row, and a run whose anchor lies before
@@ -2058,6 +2136,7 @@ def detect_anomalies(
             interval=interval,
             stddev_absolute_floor=stddev_absolute_floor,
             signed=signed,
+            poisson=is_count_shaped,
             emission_end=emission_end,
         )
         # Every bucket inside a shifted run describes the SAME incident as the
