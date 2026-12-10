@@ -393,11 +393,17 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
               onCopied={() => setEverCopied(true)}
             />
             {/* The public demo's invitee only signs in to look around: no
-                channel, no messages, so the first-contact text would mislead. */}
+                channel, no messages, so the first-contact text would mislead.
+                The text follows the minted invitation's role, not the form's:
+                the Role select stays live for the next invite. */}
             {!publicDemo && (
               <InviteMessageField
                 key={`message-${acceptUrl}`}
-                value={inviteMessage({ organizationName: membership?.name, link: acceptUrl, role })}
+                value={inviteMessage({
+                  organizationName: membership?.name,
+                  link: acceptUrl,
+                  role: minted.invitation.role,
+                })}
                 onCopied={() => setEverCopied(true)}
               />
             )}
