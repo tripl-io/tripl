@@ -36,6 +36,11 @@ describe('the active organization', () => {
     expect(orgFromPathname('/o/acme')).toBe('acme')
     expect(orgFromPathname('/p/web/events')).toBeNull()
     expect(orgFromPathname('/settings/members')).toBeNull()
+    // A malformed escape in a pasted link must not throw: the provider reads
+    // this while it renders, above every route.
+    expect(orgFromPathname('/o/%FF/p/web')).toBe('%FF')
+    expect(orgFromPathname('/o/%E0%A4%A/p/web')).toBe('%E0%A4%A')
+    expect(orgFromPathname('/o/acme%2Dco/p/web')).toBe('acme-co')
   })
 
   it('prefers the URL, then the last organization still held, then the first', () => {
