@@ -62,18 +62,41 @@ def _require_clean(value: str | None, *, field: str) -> str:
     return normalized
 
 
+# IPv6 prefixes that carry an IPv4 address a gateway may forward to: NAT64's
+# well-known prefix (RFC 6052) holds it in the last 32 bits.
+_NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 one stands for (mapped, 6to4 or NAT64), if any."""
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip in _NAT64_PREFIX:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
 def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """True for addresses an SSRF attacker would use to reach internal services:
-    loopback (127.0.0.1/::1), RFC1918 private ranges, link-local (incl. the
-    169.254.169.254 cloud-metadata endpoint), reserved, multicast, unspecified."""
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    )
+    """True for any address not on the public internet, where an SSRF attacker
+    would reach internal services: loopback, RFC1918 private ranges, link-local
+    (incl. the 169.254.169.254 cloud-metadata endpoint), reserved, multicast,
+    unspecified, and shared address space 100.64.0.0/10 (carrier-grade NAT,
+    Tailscale, Alibaba Cloud's metadata at 100.100.100.200).
+
+    An allow-list (``is_global``) rather than a list of what to block, which
+    missed 100.64.0.0/10: it is neither private nor global. An IPv6 address
+    carrying an IPv4 one is judged by that IPv4 address too, and IPv6
+    site-local fec0::/10 is refused although Python counts it global.
+    """
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4(ip)
+        if embedded is not None and _is_blocked_ip(embedded):
+            return True
+        if ip.is_site_local:
+            return True
+    return not ip.is_global or ip.is_multicast
 
 
 def reject_private_host(hostname: str, *, field: str) -> None:
