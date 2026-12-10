@@ -89,7 +89,13 @@ export function SqlDefinitionFields({
   // Last dry-run result, for the inputs it ran against.
   const [preview, setPreview] = useState<MetricPreviewResponse | null>(null)
   // Saved vs draft over the same window; null until "Compare with saved" runs.
-  const [compare, setCompare] = useState<{ saved: CompareSide; draft: CompareSide } | null>(null)
+  // The interval is the one the run used: an edit made while it was in flight
+  // must not relabel its buckets.
+  const [compare, setCompare] = useState<{
+    saved: CompareSide
+    draft: CompareSide
+    interval: string
+  } | null>(null)
   const [comparing, setComparing] = useState(false)
 
   // Stateless dry-run of the current SQL config against the warehouse. User
@@ -200,7 +206,7 @@ export function SqlDefinitionFields({
         'Draft',
       ),
     ])
-    setCompare({ saved, draft: draftSide })
+    setCompare({ saved, draft: draftSide, interval: timing.interval })
     setComparing(false)
   }
 
@@ -346,7 +352,12 @@ export function SqlDefinitionFields({
             </div>
           )}
           {compare && (
-            <SqlComparePanel saved={compare.saved} draft={compare.draft} unit={draft.unit} />
+            <SqlComparePanel
+              saved={compare.saved}
+              draft={compare.draft}
+              unit={draft.unit}
+              interval={compare.interval}
+            />
           )}
         </Field>
         <Field

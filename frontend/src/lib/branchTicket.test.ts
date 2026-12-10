@@ -56,3 +56,31 @@ describe('branchTicket', () => {
     expect(branchTicket(null, [field({})])).toBeNull()
   })
 })
+
+describe('branchTicket link scheme', () => {
+  // The backend only checks the template holds the placeholder, so a template
+  // such as `javascript:` or `file:` reaches here; the meta-field links refuse
+  // it (resolveMetaFieldHref), and the branch page must not make it a link either.
+  it('builds no link from a template whose scheme the meta-field links refuse', () => {
+    for (const template of [
+      'javascript:alert(1)//${value}',
+      'data:text/html,${value}',
+      'file:///share/${value}',
+      ' JavaScript:void(0)//${value}',
+    ]) {
+      expect(branchTicket('PROJ-1', [field({ link_template: template })])).toBeNull()
+    }
+  })
+
+  it('keeps http(s), mailto and relative templates', () => {
+    for (const template of [
+      'https://tracker.example/browse/${value}',
+      'mailto:team@example.com?subject=${value}',
+      '/wiki/${value}',
+    ]) {
+      expect(branchTicket('PROJ-1', [field({ link_template: template })])?.href).toBe(
+        template.replace('${value}', 'PROJ-1'),
+      )
+    }
+  })
+})

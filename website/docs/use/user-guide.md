@@ -1064,6 +1064,9 @@ that window.
 
 How to read it:
 
+- Bucket times follow the rest of the app: an hourly or finer bucket is shown
+  in your local time, with the offset in the column header, and a daily or
+  weekly bucket is the UTC day it covers, labelled UTC.
 - **—** in a cell means no value, not zero. A bucket present on only one side
   is counted as missing and excluded from the totals.
 - A **zero saved baseline** has no percentage (the change is still shown in
