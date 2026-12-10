@@ -4102,6 +4102,14 @@ def test_distribution_drifts_queue_alert_deliveries(
 ) -> None:
     with sync_session_factory() as session:
         config, event_type, _event = _seed_anomaly_scan_state(session)
+        # The lone drift row is the newest bucket; with no settling allowance it
+        # is the one judged (the hold is tested in test_distribution_drift_settling).
+        anomaly_settings = session.execute(
+            select(ProjectAnomalySettings).where(
+                ProjectAnomalySettings.project_id == config.project_id
+            )
+        ).scalar_one()
+        anomaly_settings.anomaly_ingestion_settling_minutes = 0
         destination = AlertDestination(
             id=uuid.uuid4(),
             project_id=config.project_id,

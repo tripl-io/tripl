@@ -873,7 +873,8 @@ has not completed a collection on schedule. The exact bounds are in
   15 minutes, since an overdue scan is not running to raise it.
 - **One delay, one alert.** The candidate goes through the same correlation and
   cooldown as every other alert. A delay or outage that lasts several scans is
-  therefore delivered once, not once per scan run.
+  therefore delivered once, not once per scan run or sweep, and a sweep does not
+  send it again while its first delivery is still queued.
 - **The rule needs drops.** The candidate's direction is `drop`, so the rule
   must have *notify on drop* on.
 - **The volume drops stay quiet.** While the scan is late or overdue, the
@@ -1586,7 +1587,10 @@ but keeps its last error; a failed attempt returns it to **failed** with the
 fresh error, and a success flips it to **sent**. Ticket destinations (Jira,
 Linear) and destinations you have disabled are never retried automatically —
 creating a ticket twice cannot be undone by a retry, and a disabled toggle
-means silence. Every other failure — bad credentials, a rejected payload — is
+means silence. Nor is a failed delivery whose every incident you have since
+acknowledged, resolved, marked false positive or muted in the Inbox, or whose
+incidents a later collection already re-sent to the same destination — the
+alert reaches the channel once, through the newest copy. Every other failure — bad credentials, a rejected payload — is
 never retried automatically either: fix the cause and press **Retry** in the
 UI, which also resets the attempt budget, so a delivery you retry by hand
 starts with a fresh set of attempts.

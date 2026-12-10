@@ -319,6 +319,9 @@ async def update_scan_config(
     # A non-null column: an explicit null means "leave it", not "clear it".
     if "auto_create_events" in update_dict and update_dict["auto_create_events"] is None:
         del update_dict["auto_create_events"]
+    if "interval" in update_dict and update_dict["interval"] != config.interval:
+        # The old grid's buckets stay stored; the detector reads history from here.
+        config.interval_changed_at = datetime.now(UTC)
     for key, value in update_dict.items():
         setattr(config, key, value)
     await session.commit()

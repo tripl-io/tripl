@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,12 +24,13 @@ from tripl.alerting_validation import (
 from tripl.core.alert_schedule import next_fire_at
 from tripl.core.event_references import plan_alert_filter_change
 from tripl.crypto import encrypt_value
+from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_filter import AlertRuleFilter
 from tripl.models.alert_rule_state import AlertRuleState
-from tripl.models.domain_enums import AlertRuleFilterField
+from tripl.models.domain_enums import AlertRuleFilterField, AnomalyDirection
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.metric_definition import MetricDefinition
@@ -52,6 +53,7 @@ from tripl.services._alerting_health import (
     load_destination_health,
 )
 from tripl.services._alerting_monitors import is_rule_muted
+from tripl.services._id_chunks import chunked
 from tripl.services.project_lookup import resolve_project as _get_project
 
 
@@ -565,7 +567,59 @@ async def disable_rules_bound_to_scan(session: AsyncSession, scan_id: uuid.UUID)
 async def clear_rule_states(session: AsyncSession, rule_ids: list[uuid.UUID]) -> None:
     if not rule_ids:
         return
+    await _release_inbox_decisions_of_cleared_states(session, rule_ids)
     await session.execute(delete(AlertRuleState).where(AlertRuleState.rule_id.in_(rule_ids)))
+
+
+async def _release_inbox_decisions_of_cleared_states(
+    session: AsyncSession, rule_ids: list[uuid.UUID]
+) -> None:
+    """Reopen the acknowledged/resolved/false-positive incidents of the states about to go.
+
+    Dispatch releases such a decision only through ``_reopen_closed_incidents``,
+    which runs for a CLOSED ``AlertRuleState`` of an enabled rule. Deleting the
+    states here removes that handle: a scope that went quiet while the rule was
+    off kept its acknowledgement forever, and after re-enabling, its next,
+    genuinely new incident hashed to the same group and was silently dropped.
+    Clearing a state ends its incident, so its decision ends with it — the same
+    rule ``_reopen_closed_incidents`` applies, mutes excluded for the same reason
+    (a mute is "not before T", not "this incident").
+    """
+    # Lazy: the worker's dispatch module imports this services package.
+    from tripl.worker.tasks.metrics.dispatch import _correlation_group_id
+
+    states = (
+        await session.execute(
+            select(
+                AlertRuleState.rule_id,
+                AlertRuleState.scan_config_id,
+                AlertRuleState.scope_type,
+                AlertRuleState.scope_ref,
+            ).where(AlertRuleState.rule_id.in_(rule_ids))
+        )
+    ).all()
+    group_ids = [
+        _correlation_group_id(
+            # The state row stores the scope's partition (NULL for a
+            # project-global scope), which is exactly what the id hashes.
+            scan_config_id=state.scan_config_id,
+            rule_id=state.rule_id,
+            scope_type=state.scope_type,
+            scope_ref=state.scope_ref,
+            direction=direction.value,
+        )
+        for state in states
+        for direction in AnomalyDirection
+    ]
+    for chunk in chunked(group_ids):
+        await session.execute(
+            update(AlertCorrelationState)
+            .where(
+                AlertCorrelationState.correlation_group_id.in_(chunk),
+                AlertCorrelationState.status.in_(("acknowledged", "resolved", "false_positive")),
+            )
+            .values(status="open", muted_until=None)
+        )
 
 
 async def drop_deleted_metric_from_rule_filters(

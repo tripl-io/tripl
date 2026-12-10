@@ -670,7 +670,7 @@ def _get_active_distribution_drift_candidates(
     session: Session,
     config: ScanConfig,
 ) -> dict[tuple[str, str], DistributionDriftAlertCandidate]:
-    """This scan's newest collected distribution drifts, significant band only.
+    """This scan's newest settled distribution drifts, significant band only.
 
     Both filters are load-bearing and neither is a tidy-up. Every scored bucket
     is persisted, not just the alarming ones (``metric_rows`` bands each PSI and
@@ -688,9 +688,28 @@ def _get_active_distribution_drift_candidates(
     that do alert; narrow it and the probe starts promising a scope nothing will
     feed.
     """
+    newest_collected = session.execute(
+        select(sa_func.max(DistributionDrift.bucket)).where(
+            DistributionDrift.scan_config_id == config.id,
+        )
+    ).scalar_one_or_none()
+    if newest_collected is None:
+        return {}
+    # The newest SETTLED bucket, not the newest collected one. The collector
+    # scores every bucket of the window, including the head the warehouse is
+    # still filling, and late rows rarely arrive evenly across values (mobile
+    # batches trail web traffic), so a partial bucket's mix can read
+    # "significant" and page on data the next run corrects. Held back exactly
+    # as the volume detector holds its head (``_emission_lag``); with no
+    # allowance this is the newest bucket, as before.
+    settled_until = newest_collected - _emission_lag(
+        scan_interval_to_timedelta(config.interval),
+        _ingestion_settling_delay(session, config.project_id),
+    )
     latest_bucket = session.execute(
         select(sa_func.max(DistributionDrift.bucket)).where(
             DistributionDrift.scan_config_id == config.id,
+            DistributionDrift.bucket <= settled_until,
         )
     ).scalar_one_or_none()
     if latest_bucket is None:
