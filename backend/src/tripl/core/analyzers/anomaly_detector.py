@@ -800,10 +800,12 @@ class PhaseShift(NamedTuple):
     Each prediction is ``(value, noise)`` in the series' own units: the
     bucket's partner one period earlier (the same hour of the week), moved by
     what a reference pair in the same regime of the change moved by (see
-    ``_phase_shift``), and the counting noise of the counts it was read from.
+    ``_phase_shift``), with the counting noise of the counts it was read from.
+    ``scaled`` applies the reference's ratio and ``added`` its added amount.
     """
 
-    predictions: tuple[tuple[float, float], ...]
+    scaled: tuple[tuple[float, float], ...]
+    added: tuple[tuple[float, float], ...] = ()
 
 
 class _RunMember(NamedTuple):
@@ -943,29 +945,34 @@ def _phase_shift(
     before it alone; see ``PhaseShift``.
 
     A bucket's move is taken against its partner one period earlier, the same
-    hour of the same weekday, and so is every reference's. A pair (a bucket
-    and its partner) is in the change's FIRST period when the bucket has moved
-    and its partner has not (a launch three days ago: today's hour against
-    the same hour last week). It is SETTLED when the partner had already moved
-    the run's way against its own partner, by at least half as far, in log
-    terms, as the bucket moves from it: the change is more than a period old.
-    A reference is only read from the bucket's own regime: a first-period move
-    applied to a settled partner counted the change twice, and a x2 spike a
-    week after a x2 step read as the step. A partner that moved, but by less
-    than half the bucket's own move, is either a first-period pair whose
-    partner was noisy or a settled one carrying another incident: both
-    readings are taken, and the bucket is explained by either.
+    hour of the same weekday, and so is every reference's. The references for
+    the change's FIRST period (the bucket has moved and its partner has not:
+    a launch three days ago, today's hour against the same hour last week)
+    are the bucket's own hour on each of the days before, back to where that
+    hour stops moving the run's way: a part-day change moves only its hours,
+    and once a pair's partner carries the change it stops moving too. On a
+    rise each is read both as a ratio and as an added amount, and a bucket
+    either one explains is the change: a flat +400/h lifts a weekend night,
+    whose level is lower, by a larger ratio than the weekday nights it is read
+    from. On a fall only the ratio is read where there is one: an added amount
+    carries the partner's whole noise, at the pre-change level, and at the
+    sigma bar it held a second 60% drop riding a busy-hours drop.
 
-    A first-period bucket is read against its own hour on each of the days
-    before, back to where that hour stops moving the run's way (a part-day
-    change moves only its hours; a settled pair has stopped moving too). A
-    settled one is read against every settled pair of the trailing cycle and
-    of its own hour on the days before: what the change still does a period
-    on, which a finished step puts at nothing. A ratio is only read over
-    counts that clear the volume floor. A launch from a trickle gives added
-    amounts alone, from neighbouring days whose weekday weight may differ from
-    the bucket's: all ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one
-    is a weekday.
+    The bucket is SETTLED instead when its partner had already moved the
+    run's way against its own partner, by at least half as far, in log terms,
+    as those references moved (as the bucket itself moved, when there are
+    none): the change is more than a period old, and applying a first-period
+    move to a partner that carries it counted the change twice (a x2 spike a
+    week after a x2 step read as the step). A settled bucket is read against
+    the settled pairs of the trailing cycle and of its own hour on the days
+    before: what the change still does a period on, which a finished step
+    puts at nothing. A partner that moved by less is a first-period partner's
+    noise.
+
+    A ratio is only read over counts that clear the volume floor. A launch
+    from a trickle gives added amounts alone, from neighbouring days whose
+    weekday weight may differ from the bucket's: all
+    ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one is a weekday.
     """
     partner_idx = index_by_slot.get(slots[idx] - period)
     if cycle >= period or partner_idx is None:
@@ -982,15 +989,12 @@ def _phase_shift(
             and _departs_from_pre_shift(count, before)
         )
 
-    def regime(slot: int, count: float) -> tuple[bool, bool]:
-        """(may be first-period, may be settled) for the pair ending at ``slot``."""
+    def partner_move(slot: int) -> float | None:
+        """The log move of the pair ending at ``slot``'s partner, if it moved."""
         partner, partners_partner = count_at(slot - period), count_at(slot - 2 * period)
         if partner is None or partners_partner is None or not moved(partner, partners_partner):
-            return True, False
-        dominant = 2 * abs(_log_move(partner, partners_partner, noise_floor)) >= abs(
-            _log_move(count, partner, noise_floor)
-        )
-        return not dominant, True
+            return None
+        return _log_move(partner, partners_partner, noise_floor)
 
     def variance(value: float) -> float:
         return (max(value, 0.0) if poisson else 0.0) + noise_floor * noise_floor
@@ -1007,48 +1011,55 @@ def _phase_shift(
         relative += variance(earlier) / max(earlier, 1.0) ** 2
         return value, sqrt(value * value * relative + variance(value))
 
-    may_be_first, may_be_settled = regime(here, expanded[idx].count)
-    predictions: list[tuple[float, float]] = []
-    if may_be_first:
-        references: list[tuple[float, float]] = []
-        for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
-            slot = here - day * cycle
-            earlier, before = count_at(slot), count_at(slot - period)
-            if earlier is None or before is None or not moved(earlier, before):
-                break
-            references.append((earlier, before))
-        by_ratio = [p for p in (scaled(e, b) for e, b in references) if p is not None]
-        if by_ratio:
-            predictions += by_ratio
-        elif len(references) == _PHASE_SHIFT_MAX_DAYS:
-            for earlier, before in references:
-                value = partner + earlier - before
-                noise = sqrt(
-                    variance(partner) + variance(earlier) + variance(before) + variance(value)
-                )
-                predictions.append((value, noise))
-    if may_be_settled:
-        start = bisect_left(slots, here - cycle)
-        candidates = [slots[other] for other in range(start, idx)] + [
-            here - day * cycle for day in range(2, _PHASE_SHIFT_MAX_DAYS + 1)
-        ]
-        settled: list[tuple[float, float, float]] = []
-        for slot in candidates:
-            earlier, before = count_at(slot), count_at(slot - period)
-            if (
-                earlier is not None
-                and before is not None
-                and regime(slot, earlier)[1]
-                and (prediction := scaled(earlier, before)) is not None
-            ):
-                settled.append((earlier / before, *prediction))
-        if settled:
-            middle = median(ratio for ratio, _, _ in settled)
-            _, value, noise = min(settled, key=lambda item: abs(item[0] - middle))
-            predictions.append((value, noise))
-    if not predictions:
-        return None
-    return PhaseShift(tuple(predictions))
+    references: list[tuple[float, float]] = []
+    for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
+        slot = here - day * cycle
+        earlier, before = count_at(slot), count_at(slot - period)
+        if earlier is None or before is None or not moved(earlier, before):
+            break
+        references.append((earlier, before))
+    own_partner_move = partner_move(here)
+    change = (
+        median(_log_move(earlier, before, noise_floor) for earlier, before in references)
+        if references
+        else _log_move(expanded[idx].count, partner, noise_floor)
+    )
+    settled = own_partner_move is not None and 2 * abs(own_partner_move) >= abs(change)
+
+    if not settled:
+        by_ratio = [p for p in (scaled(earlier, before) for earlier, before in references) if p]
+        if not by_ratio and len(references) < _PHASE_SHIFT_MAX_DAYS:
+            return None
+        added = []
+        for earlier, before in references if rising or not by_ratio else ():
+            value = partner + earlier - before
+            noise = sqrt(variance(partner) + variance(earlier) + variance(before) + variance(value))
+            added.append((value, noise))
+        return PhaseShift(tuple(by_ratio), tuple(added))
+
+    start = bisect_left(slots, here - cycle)
+    candidates = [slots[other] for other in range(start, idx)] + [
+        here - day * cycle for day in range(2, _PHASE_SHIFT_MAX_DAYS + 1)
+    ]
+    kept: list[tuple[float, float, float]] = []
+    for slot in candidates:
+        earlier, before = count_at(slot), count_at(slot - period)
+        if (
+            earlier is not None
+            and before is not None
+            and partner_move(slot) is not None
+            and (prediction := scaled(earlier, before)) is not None
+        ):
+            kept.append((earlier / before, *prediction))
+    if not kept:
+        # Settled, but nothing settled to read the change off yet (the first
+        # hours a period after it): no size can be trusted, and the trend's
+        # move would read a second change exactly a period after the first as
+        # a new incident. The row folds.
+        return PhaseShift(())
+    middle = median(ratio for ratio, _, _ in kept)
+    _, value, noise = min(kept, key=lambda item: abs(item[0] - middle))
+    return PhaseShift(((value, noise),))
 
 
 @dataclass(frozen=True)
@@ -1092,13 +1103,17 @@ def _explained_by_phase(
     bar, or within ``_PHASE_SHIFT_ALLOWANCE`` of it as a factor, whichever is
     wider. Nothing here comes from the per-bucket baseline, which moves as the
     history slides, so a later scan reads the same counts and the same verdict.
-    A bucket left with nothing is explained only by a prediction under the
-    volume floor.
+    A bucket left with nothing is explained only by a scaled prediction under
+    the volume floor: an added amount cannot take away more than the bucket
+    had. With no prediction at all the bucket folds, as every same-way row
+    did before.
     """
     actual = anomaly.actual_count
+    if not phase.scaled and not phase.added:
+        return True
     if actual <= 0:
-        return any(value < settings.min_expected_count for value, _ in phase.predictions)
-    for value, noise in phase.predictions:
+        return any(value < settings.min_expected_count for value, _ in phase.scaled)
+    for value, noise in (*phase.scaled, *phase.added):
         if anomaly.direction == "spike":
             reach = max(value * _PHASE_SHIFT_ALLOWANCE, value + settings.sigma_threshold * noise)
             if actual <= reach:

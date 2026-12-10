@@ -1887,3 +1887,24 @@ def test_an_incident_a_week_after_a_step_keeps_its_row_in_every_scan(
     for age in (3, 12):
         rows, _verdicts = _production_scan(counts, head + age)
         assert head in rows, age
+
+
+def test_a_second_drop_riding_a_busy_hours_drop_keeps_its_row() -> None:
+    """Busy hours fell to 40% for good; three and a half days on, noon fell
+    by 60% again (156 against an expected 302 for that hour). Judged with a
+    band from the per-bucket baseline, widened by the partner's full
+    pre-change level, the second drop read as the first one and was folded
+    once the run reached it (from the twelfth hour on). Now the row stays."""
+    step_hour = 24 * 22
+    head = step_hour + 24 * 3 + 12
+    rng = random.Random(1)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (0.4 if hour >= step_hour and 9 <= hour % 24 < 17 else 1)
+        for hour in range(head + 13)
+    ]
+    rates[head] *= 0.4
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+    for age in (3, 12):
+        rows, _verdicts = _production_scan(counts, head + age)
+        assert head in rows, age
