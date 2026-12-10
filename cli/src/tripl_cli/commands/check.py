@@ -101,6 +101,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
@@ -111,6 +112,7 @@ from tripl_cli.api import check_runs as check_runs_api
 from tripl_cli.api import event_types as event_types_api
 from tripl_cli.api import events as events_api
 from tripl_cli.check import baseline as baseline_mod
+from tripl_cli.check import cache as cache_mod
 from tripl_cli.check import changes as changes_mod
 from tripl_cli.check import coverage as coverage_mod
 from tripl_cli.check import gate as gate_mod
@@ -119,8 +121,9 @@ from tripl_cli.check import payloads as payloads_mod
 from tripl_cli.check import scan as scan_mod
 from tripl_cli.check import summary as summary_mod
 from tripl_cli.check import upload as upload_mod
+from tripl_cli.check.cache import ScanCache
 from tripl_cli.check.config import DEFAULT_EXCLUDES, DEFAULT_SOURCES, CheckConfig, repository_root
-from tripl_cli.check.inventory import inventory
+from tripl_cli.check.inventory import inventory, inventory_inputs
 from tripl_cli.check.lint import lint_items
 from tripl_cli.check.listing import render_listing
 from tripl_cli.check.model import (
@@ -422,6 +425,29 @@ def register(
             "names (CI_DEFAULT_BRANCH, or the GitHub event's repository)"
         ),
     )
+    # One answer per run: argparse refuses the pair before any command runs.
+    caching = parser.add_mutually_exclusive_group()
+    caching.add_argument(
+        "--no-cache",
+        dest="no_cache",
+        action="store_true",
+        help=(
+            "neither read nor write the scan cache, which keeps what a scan learned of each "
+            f"file for the next run (also: {cache_mod.ENV_DISABLE}=1); the findings are the "
+            "same either way"
+        ),
+    )
+    caching.add_argument(
+        "--cache-dir",
+        dest="cache_dir",
+        metavar="DIR",
+        type=Path,
+        help=(
+            f"keep the scan cache in DIR (default: {cache_mod.ENV_DIR}, else "
+            "$XDG_CACHE_HOME/tripl or ~/.cache/tripl; %%LOCALAPPDATA%%\\tripl\\Cache on "
+            "Windows); a CI job can save and restore DIR between pipelines"
+        ),
+    )
     add_json(parser)
     add_timeout(parser)
     parser.set_defaults(handler=run, abandon=abandon, offline=sends_nothing)
@@ -563,22 +589,100 @@ def _list(args: argparse.Namespace) -> int:
         check_config = _discovery_config()
     elif project is None:
         project = check_config.project
-    found = inventory(check_config, discovery=discovery)
     config_path = None if check_config.path is None else str(check_config.path)
+    cache = _scan_cache(args)
+    try:
+        listed = _listed(cache, check_config, discovery, project, config_path, output)
+    finally:
+        cache.close()
+    if cache_mod.flag(cache_mod.ENV_VERIFY):
+        fresh = _listing(None, check_config, discovery, project, config_path, output)
+        _verify("--list output", _comparable(listed), _comparable(fresh))
+    text, document = listed
     # Each stream on its own: a reader that left stderr early, or a stderr that
     # cannot be written at all, still lets the JSON through.
     human = sys.stdout if output == FORMAT_TEXT else sys.stderr
-    _emit(render_listing(found, config=config_path), human, primary=output == FORMAT_TEXT)
-    if output == FORMAT_JSON:
-        document = check_list_document(
-            found,
-            generated_at=to_rfc3339(generated_at),
-            duration_ms=int((time.monotonic() - started) * 1000),
-            project=project,
-            config=config_path,
-        )
+    _emit(text, human, primary=output == FORMAT_TEXT)
+    if document is not None:
+        # The run's own time and duration, in the places the document keeps for them.
+        document["generated_at"] = to_rfc3339(generated_at)
+        document["duration_ms"] = int((time.monotonic() - started) * 1000)
         _emit(json.dumps(document), sys.stdout)
     return 0
+
+
+_Listed = tuple[str, dict[str, Any] | None]
+
+
+def _listed(
+    cache: ScanCache,
+    check_config: CheckConfig,
+    discovery: bool,
+    project: str | None,
+    config_path: str | None,
+    output: str,
+) -> _Listed:
+    """``--list``'s text, and its document for JSON: from the cache when an equal run made them.
+
+    Equal is every input the output is made of (``inventory_inputs``) and the
+    flags it shows, so a run that changed nothing prints what the last one did.
+    """
+    key: bytes | None = None
+    if cache.persistent:
+        inputs = inventory_inputs(check_config, discovery=discovery, cache=cache)
+        if inputs is not None:
+            key = cache_mod.run_digest([inputs, project, config_path, output])
+            stored = cache.listing(key)
+            if stored is not None:
+                return stored["text"], stored["document"]
+    listed = _listing(cache, check_config, discovery, project, config_path, output)
+    if key is not None:
+        cache.store_listing(key, *listed)
+    return listed
+
+
+def _listing(
+    cache: ScanCache | None,
+    check_config: CheckConfig,
+    discovery: bool,
+    project: str | None,
+    config_path: str | None,
+    output: str,
+) -> _Listed:
+    """``--list``'s output, worked out; the document's time and duration are filled in later."""
+    found = inventory(check_config, discovery=discovery, cache=cache)
+    text = render_listing(found, config=config_path)
+    if output != FORMAT_JSON:
+        return text, None
+    document = check_list_document(
+        found, generated_at="", duration_ms=0, project=project, config=config_path
+    )
+    return text, document
+
+
+def _comparable(listed: _Listed) -> tuple[str, str]:
+    text, document = listed
+    return text, json.dumps(document)
+
+
+def _scan_cache(args: argparse.Namespace) -> ScanCache:
+    """The run's scan cache: on disk unless ``--no-cache`` or ``TRIPL_NO_CACHE`` says no.
+
+    Without the disk the cache still serves the run itself: the gate's base
+    scan reuses what the scan learned of each file the change left alone.
+    """
+    if getattr(args, "no_cache", False) or cache_mod.flag(cache_mod.ENV_DISABLE):
+        return ScanCache.memory()
+    return ScanCache.open(cache_mod.directory_from(getattr(args, "cache_dir", None)))
+
+
+def _verify(what: str, cached: object, fresh: object) -> None:
+    """``TRIPL_CHECK_CACHE_VERIFY``: the cached result must be the one worked out without it."""
+    if cached != fresh:
+        raise RuntimeError(
+            f"the scan cache changed the {what}; run with --no-cache, and report this "
+            "with the check config at https://github.com/tripl-io/tripl/issues"
+        )
 
 
 def _list_refusal(args: argparse.Namespace) -> str | None:
@@ -791,6 +895,8 @@ def _change(
     check_config: CheckConfig,
     items: Sequence[CheckItem],
     skipped: Sequence[SkippedFile] = (),
+    *,
+    cache: ScanCache | None = None,
 ) -> tuple[GateInfo, tuple[bool, ...], tuple[CheckItem, ...] | None] | None:
     """The gate: what the change is, which items it made new or changed, and the base's items.
 
@@ -829,7 +935,8 @@ def _change(
     if git is not None:
         # What git diff did not look at: files marked assume-unchanged or skip-worktree.
         found = git.changes(found)
-    marking = gate_mod.mark(
+    marked = partial(
+        gate_mod.mark,
         check_config,
         items,
         found,
@@ -839,6 +946,9 @@ def _change(
         # What today's scan did not read: its calls at the base are not compared.
         unread=frozenset(entry.path for entry in skipped),
     )
+    marking = marked(cache=cache)
+    if cache is not None and cache_mod.flag(cache_mod.ENV_VERIFY):
+        _verify("gate's base scan", marking, marked())
     if git is not None:
         # Only the marked files the scan reads: a local config file marked
         # skip-worktree and edited elsewhere in the repository changes no call.
@@ -870,6 +980,7 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
         or _coverage_refusal(args)
         or _upload_refusal(args)
         or _suppressions_refusal(args)
+        or _cache_refusal(args)
     )
     if refusal is not None:
         raise TriplConfigError(refusal)
@@ -951,20 +1062,29 @@ def _check(args: argparse.Namespace, config: Config, targets: list[tuple[str, Pa
             # The captured names and keys get the same lint as a static scan's.
             items = tuple(lint_items(items, check_config.lint))
     else:
-        assert check_config is not None  # raised above when missing
-        outcome = scan_mod.scan(check_config)
-        items, files, skipped = outcome.items, outcome.files, outcome.skipped
-        markers = outcome.markers
-        if not items and not args.allow_empty:
-            # A gate that checked nothing must not read as one that passed: a
-            # renamed wrapper or a moved directory would otherwise turn CI green.
-            raise TriplConfigError(_nothing_matched(check_config, files))
+        items = ()
     gated: tuple[GateInfo, tuple[bool, ...]] | None = None
     base_items: tuple[CheckItem, ...] | None = None
-    if check_config is not None and _gate_flag(args) is not None:
-        change = _change(args, check_config, items, skipped)
-        if change is not None:
-            gated, base_items = change[:2], change[2]
+    cache = None if args.payloads is not None else _scan_cache(args)
+    try:
+        if args.payloads is None:
+            assert check_config is not None and cache is not None  # raised above when missing
+            outcome = scan_mod.scan(check_config, cache=cache)
+            if cache_mod.flag(cache_mod.ENV_VERIFY):
+                _verify("scan", outcome, scan_mod.scan(check_config))
+            items, files, skipped = outcome.items, outcome.files, outcome.skipped
+            markers = outcome.markers
+            if not items and not args.allow_empty:
+                # A gate that checked nothing must not read as one that passed: a
+                # renamed wrapper or a moved directory would otherwise turn CI green.
+                raise TriplConfigError(_nothing_matched(check_config, files))
+        if check_config is not None and _gate_flag(args) is not None:
+            change = _change(args, check_config, items, skipped, cache=cache)
+            if change is not None:
+                gated, base_items = change[:2], change[2]
+    finally:
+        if cache is not None:
+            cache.close()
     summarised = FORMAT_MARKDOWN in (output, *(report_format for report_format, _ in targets))
     compared: summary_mod.ChangeSummary | None = None
 
@@ -1336,6 +1456,16 @@ async def _merged_with_main(
     if not isinstance(behind, bool) or (not behind and branch.base_revision_id is None):
         return merged_mod.server_too_old(None)
     return merged_mod.server_too_old(behind)
+
+
+def _cache_refusal(args: argparse.Namespace) -> str | None:
+    if args.payloads is not None and (args.no_cache or args.cache_dir is not None):
+        chosen = "--no-cache" if args.no_cache else "--cache-dir"
+        return (
+            f"{chosen} is about the cache of the source scan, and --payloads scans no "
+            f"source; drop {chosen}."
+        )
+    return None
 
 
 def _coverage_refusal(args: argparse.Namespace) -> str | None:

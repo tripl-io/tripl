@@ -117,17 +117,36 @@ class Token:
 
 
 class LineIndex:
-    """Offset -> (1-based line, 1-based column), by binary search over line starts."""
+    """Offset -> (1-based line, 1-based column), by binary search over line starts.
+
+    The line starts are found on the first lookup, not before: the scan makes
+    one for every file it reads, and most files never ask for a position.
+    """
+
+    __slots__ = ("_source", "_starts_found")
 
     def __init__(self, source: str) -> None:
-        self._starts = [0]
-        for index, char in enumerate(source):
-            if char == "\n":
-                self._starts.append(index + 1)
+        self._source = source
+        self._starts_found: list[int] | None = None
+
+    @property
+    def _starts(self) -> list[int]:
+        starts = self._starts_found
+        if starts is None:
+            starts = [0]
+            source = self._source
+            find = source.find
+            at = find("\n")
+            while at >= 0:
+                starts.append(at + 1)
+                at = find("\n", at + 1)
+            self._starts_found = starts
+        return starts
 
     def position(self, offset: int) -> tuple[int, int]:
-        line = bisect.bisect_right(self._starts, offset) - 1
-        return line + 1, offset - self._starts[line] + 1
+        starts = self._starts
+        line = bisect.bisect_right(starts, offset) - 1
+        return line + 1, offset - starts[line] + 1
 
 
 def tokenize(source: str, language: str) -> list[Token]:

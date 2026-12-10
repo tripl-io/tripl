@@ -58,8 +58,9 @@ name the type (Kotlin and Java ``X``, Swift ``Self.x``).
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
 from tripl_cli.check import ts_functions
 from tripl_cli.check.calls import matching, split_top_level
@@ -172,6 +173,19 @@ def number_text(token: Token) -> str | None:
     return text.rstrip("fFlLuUdDn")
 
 
+# One call ``index_tokens`` makes on the index, so a file's indexing can be kept
+# and made again without tokenizing it (``SymbolRecorder``, ``SymbolIndex.replay``):
+# ``(OP_ADD, path, value, member)``, ``(OP_CASE, path)`` or
+# ``(OP_FUNCTION, name, values, language)``.
+OP_ADD = "a"
+OP_CASE = "c"
+OP_FUNCTION = "f"
+AddOp = tuple[str, tuple[str, ...], str, bool]
+CaseOp = tuple[str, tuple[str, ...]]
+FunctionOp = tuple[str, str, tuple[str, ...] | None, str]
+SymbolOp = AddOp | CaseOp | FunctionOp
+
+
 @dataclass
 class SymbolIndex:
     """Built once per run from every configured enum file and scanned source."""
@@ -226,6 +240,23 @@ class SymbolIndex:
         elif language == "objc":
             _index_objc(self, tokens)
         _index_functions(self, tokens, language)
+
+    def replay(self, ops: Iterable[SymbolOp], *, source: str = "") -> None:
+        """Make the calls ``ops`` records (``SymbolRecorder``), as ``index_tokens`` made them.
+
+        One file's ops, in the order its indexing added them, so the index
+        ends up as if that file had been tokenized and indexed here.
+        """
+        self._source = source
+        for op in ops:
+            if op[0] == OP_ADD:
+                _, path, value, member = cast(AddOp, op)
+                self.add(path, value, member=member)
+            elif op[0] == OP_CASE:
+                self.add_case(cast(CaseOp, op)[1])
+            else:
+                _, name, values, language = cast(FunctionOp, op)
+                self.add_function(name, values, language=language)
 
     # --- lookup --------------------------------------------------------------
     def resolve(
@@ -443,6 +474,28 @@ def _body_start(tokens: list[Token], position: int) -> int | None:
             return None
         position += 1
     return None
+
+
+class SymbolRecorder(SymbolIndex):
+    """An index that keeps the calls indexing makes, in order, and answers no lookup.
+
+    What one file adds to the index depends on its tokens alone (indexing only
+    adds), so ``ops`` replayed into any index adds exactly what indexing the
+    file there would have: the scan's cache keeps them in place of tokens.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ops: list[SymbolOp] = []
+
+    def add(self, path: tuple[str, ...], value: str, *, member: bool) -> None:
+        self.ops.append((OP_ADD, path, value, member))
+
+    def add_case(self, path: tuple[str, ...]) -> None:
+        self.ops.append((OP_CASE, path))
+
+    def add_function(self, name: str, values: tuple[str, ...] | None, *, language: str) -> None:
+        self.ops.append((OP_FUNCTION, name, values, language))
 
 
 def _index_scoped(

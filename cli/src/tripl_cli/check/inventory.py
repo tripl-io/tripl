@@ -27,7 +27,9 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
+from tripl_cli.check.cache import ScanCache, code_digest, text_digest
 from tripl_cli.check.calls import Call
 from tripl_cli.check.compose import Placeholder
 from tripl_cli.check.config import (
@@ -68,10 +70,13 @@ from tripl_cli.check.model import (
 )
 from tripl_cli.check.scan import (
     FileCalls,
+    SourceFile,
     call_items,
     call_origin,
     collect_call,
     discover,
+    disk_read,
+    enum_files,
     first_pass,
     second_pass,
 )
@@ -337,20 +342,17 @@ class Inventory:
 
 
 # --- the inventory ------------------------------------------------------------------
-def inventory(config: CheckConfig, *, discovery: bool = False) -> Inventory:
+def inventory(
+    config: CheckConfig, *, discovery: bool = False, cache: ScanCache | None = None
+) -> Inventory:
     """Everything ``tripl check --list`` shows for ``config``, from ``scan``'s own passes.
 
     ``discovery`` is a run with no check config, scanning a whole repository:
     it reads at most ``MAX_DISCOVERY_FILES`` source files. With a config there
-    is no cap; the user chose ``sources:``.
+    is no cap; the user chose ``sources:``. ``cache`` is ``scan``'s.
     """
-    if discovery:
-        files = discover(config, limit=MAX_DISCOVERY_FILES + 1)
-        truncated = len(files) > MAX_DISCOVERY_FILES
-        files = files[:MAX_DISCOVERY_FILES]
-    else:
-        files, truncated = discover(config), False
-    tree = first_pass(config, files)
+    files, truncated = _inventoried(config, discovery=discovery, cache=cache)
+    tree = first_pass(config, files, cache=cache)
     listed: list[ListedCall] = []
     groups: dict[str, _Group] = {}
     tallies: dict[str, dict[str, _Tally]] = {}
@@ -426,6 +428,54 @@ def inventory(config: CheckConfig, *, discovery: bool = False) -> Inventory:
         matching=bool(config.event_types),
         linted=config.lint is not None,
     )
+
+
+def _inventoried(
+    config: CheckConfig, *, discovery: bool, cache: ScanCache | None
+) -> tuple[list[SourceFile], bool]:
+    """The sources ``inventory`` reads, and whether discovery's cap left some out."""
+    if discovery:
+        files = discover(config, limit=MAX_DISCOVERY_FILES + 1)
+        return files[:MAX_DISCOVERY_FILES], len(files) > MAX_DISCOVERY_FILES
+    return discover(config, cache=cache), False
+
+
+def inventory_inputs(
+    config: CheckConfig, *, discovery: bool = False, cache: ScanCache
+) -> list[Any] | None:
+    """Everything ``inventory`` is made of, as canonical data; None when it cannot be told.
+
+    The config, every file it reads (each by path, language and its text's
+    hash, or why it was not read) and the code (``cache.code_digest``): equal
+    inputs, equal inventory. ``cache`` reads each file once for this and for
+    the ``inventory`` that may follow.
+    """
+    configured = cache.config_digest(config)
+    if configured is None:
+        return None
+    files, truncated = _inventoried(config, discovery=discovery, cache=cache)
+    read = cache.read(disk_read)
+    sources: list[Any] = []
+    for source in files:
+        text, why = read(source.path)
+        sources.append([source.relative, source.language, _hashed(text, why)])
+    enums: list[Any] = []
+    for path, relative, languages in enum_files(config, cache=cache):
+        text, why = read(path)
+        enums.append([relative, sorted(languages), _hashed(text, why)])
+    return [
+        code_digest().hex(),
+        configured.hex(),
+        discovery,
+        truncated,
+        str(config.root),
+        sources,
+        enums,
+    ]
+
+
+def _hashed(text: str | None, why: str | None) -> str:
+    return text_digest(text).hex() if text is not None else f"skipped:{why}"
 
 
 def _linted(listed: Sequence[ListedCall], lint: LintConfig | None) -> tuple[ListedCall, ...]:
