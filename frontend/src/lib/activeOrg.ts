@@ -109,7 +109,16 @@ const ORG_PATH = /^\/o\/([^/?#]+)/
 /** The `:org` of an `/o/:org/…` pathname, or `null` for any other address. */
 export function orgFromPathname(pathname: string): string | null {
   const match = ORG_PATH.exec(pathname)
-  return match?.[1] ? decodeURIComponent(match[1]) : null
+  if (!match?.[1]) return null
+  // A malformed escape (`/o/%FF/…`) would throw URIError here, during the
+  // provider's render above every route, and replace the app with the error
+  // screen. Keep the raw segment instead, as React Router does for `:org`: it
+  // names no organization of the user's, so the usual not-found path handles it.
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
 }
 
 /** The query parameter that names the organization of an org-less route. */
