@@ -755,7 +755,9 @@ branch merges: a type **with** owners is "gated" (the branch needs a fresh appro
 one of those owners before an authorized editor can merge a branch that adds,
 removes, or edits the type itself — its display name, description, color, or
 order; a branch that changes only the type's fields or events does not ask for
-one); a type with no owners has no owner-approval gate.
+one); a type with no owners has no owner-approval gate. Owners who cannot edit
+the project (viewers) do not count, as approving takes editor access: a type
+whose owners are all viewers is not gated, and they get no reviewer seat.
 The gate is a review convention for the branch workflow, not an access control:
 any editor can add or remove a type's owners, and an editor can still change the
 type directly on `main`, which asks for no approval (see

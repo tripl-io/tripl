@@ -438,14 +438,18 @@ export function describeBranchActionError(error: unknown): string {
   const detail = structuredDetail(error)
   if (detail) {
     const quota = detail.insufficient_approvals as
-      | { required?: number; current?: number; stale?: number }
+      | { required?: number; current?: number; stale?: number; lost_access?: number }
       | undefined
     if (quota) {
       const stale =
         (quota.stale ?? 0) > 0
           ? ` ${countOf(quota.stale ?? 0, 'approval', 'approvals')} went stale after later edits — re-approve.`
           : ''
-      return `Not enough approvals to merge: ${quota.current ?? 0} of ${quota.required ?? 0} required.${stale}`
+      const lostAccess =
+        (quota.lost_access ?? 0) > 0
+          ? ` ${countOf(quota.lost_access ?? 0, 'approval no longer counts', 'approvals no longer count')}: the approver can no longer edit this project.`
+          : ''
+      return `Not enough approvals to merge: ${quota.current ?? 0} of ${quota.required ?? 0} required.${stale}${lostAccess}`
     }
     if (detail.missing_owner_approvals) {
       return 'Merge blocked: owners of the touched event types have not approved.'

@@ -107,9 +107,10 @@ The rules:
 - **Read-only, always.** For the step-in's lifetime the admin acts in the
   organization as a `member` who is a `viewer` of every one of its projects.
   Every request that is not a `GET`, `HEAD` or `OPTIONS` is refused with
-  `403 Step-in is read-only`, with exactly two exceptions, the two read-shaped
+  `403 Step-in is read-only`, with exactly three exceptions, the read-shaped
   `POST` queries the charts use:
-  `POST /api/v1/projects/{slug}/anomalies/signals/query` and
+  `POST /api/v1/projects/{slug}/anomalies/signals/query`,
+  `POST /api/v1/projects/{slug}/anomalies/signals/series` and
   `POST /api/v1/projects/{slug}/events/window-metrics`. Organization settings,
   members and roles, invitations, API keys and deleting the organization stay
   out of reach, and so does everything that needs the organization's owner or
@@ -172,8 +173,9 @@ organization, and it is built to be narrow and visible:
   project, so every role check that needs more (editor, owner or admin) fails
   as it would for a viewer. On top of that, any request in the organization
   other than `GET`, `HEAD` and `OPTIONS` is refused with
-  `403 Step-in is read-only`, except the two read-shaped `POST` queries
-  (`/projects/{slug}/anomalies/signals/query` and
+  `403 Step-in is read-only`, except the three read-shaped `POST` queries
+  (`/projects/{slug}/anomalies/signals/query`,
+  `/projects/{slug}/anomalies/signals/series` and
   `/projects/{slug}/events/window-metrics`). There is no write mode.
 - **Justified and bounded.** A reason (1 to 500 characters) is mandatory, and
   the step-in expires after its TTL (5 to 240 minutes, 60 by default); it can

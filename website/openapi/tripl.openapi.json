@@ -42475,13 +42475,18 @@
           "stale": {
             "type": "boolean",
             "title": "Stale"
+          },
+          "lost_access": {
+            "type": "boolean",
+            "title": "Lost Access"
           }
         },
         "type": "object",
         "required": [
           "user_id",
           "approved_at",
-          "stale"
+          "stale",
+          "lost_access"
         ],
         "title": "BranchApprovalResponse"
       },
