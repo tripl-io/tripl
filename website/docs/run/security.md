@@ -390,7 +390,11 @@ above. The rules live in `services/password_reset_links.py`.
   an account that also belongs to another organization where the caller could
   not manage it; for a platform admin unless the caller is one; and for an
   address that is not verified (`409`), because a confirmed reset records the
-  address as verified.
+  address as verified. The token records who minted it, and the confirm
+  applies the same rules again: if the minter has been removed or demoted, or
+  the account has since become an owner, a platform admin or a member of an
+  organization the minter does not manage, the link is refused like an expired
+  one.
 - [`tripl-admin password-reset-link EMAIL`](./configuration.md#tripl-admin),
   for any account: whoever can run it on the server already controls the
   instance, and vouches for the address.
@@ -565,7 +569,8 @@ was removed from the project gets `404` like any other non-member.
 - **Removal takes effect at once.** Removing a member also removes their
   event-type ownerships and their pending branch-reviewer assignments in that
   project, and a live-updates stream (`/projects/{slug}/events/stream`) they
-  have open is closed within one heartbeat.
+  have open is closed within one heartbeat. So is a stream whose session or
+  API key is gone: signed out, ended by a password reset, revoked or expired.
 - **Collaborators must be members.** Adding an event-type owner or a branch
   reviewer who is not a member of the project answers `422` with
   `"User is not a member of this project"`, and adding a project member who is
@@ -744,7 +749,11 @@ search-embedding endpoints are always held to public addresses, in either
 mode.)
 
 With `OUTBOUND_PUBLIC_HOSTS_ONLY=true`, or always with `DEPLOYMENT_MODE=hosted`,
-each such host must resolve to public addresses only. The name is resolved
+each such host must resolve to public addresses only: globally routable ones.
+Private, loopback, link-local and reserved ranges are refused, and so are
+shared address space `100.64.0.0/10` (carrier-grade NAT, Tailscale, some cloud
+metadata endpoints), IPv6 site-local `fec0::/10`, and an IPv6 address that
+carries an internal IPv4 one (`::ffff:10.0.0.1`, `::10.0.0.1`, NAT64 or 6to4). The name is resolved
 right before every connection, and the connection goes to the address that was
 checked, so a name that answers publicly for the check and privately for the
 connection (DNS rebinding) is refused too. Redirects are refused (search

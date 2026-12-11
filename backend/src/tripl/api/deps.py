@@ -87,6 +87,7 @@ async def _resolve_api_key_user(request: Request, session: AsyncSession) -> User
         _refuse_unverified(request, key_user)
     # Stash on request.state so role/scope checks downstream can tell whether
     # the caller is a session user or an API-key client.
+    request.state.api_key_id = api_key.id
     request.state.api_key_scope = api_key.scope
     request.state.api_key_project_id = api_key.project_id
     request.state.api_key_org_id = api_key.organization_id
@@ -295,6 +296,9 @@ async def get_current_user(
             detail="Authentication required",
         )
     user = db_session.user
+    # Which session it is, so a long-lived response (the event stream) can
+    # tell when it has been signed out.
+    request.state.user_session_id = db_session.id
     # How this session signed in, for an organization's "SSO required" (F20).
     request.state.session_auth_method = db_session.auth_method
     request.state.session_sso_org_id = db_session.sso_organization_id

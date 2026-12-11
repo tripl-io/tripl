@@ -26,6 +26,10 @@ whom is most of this module. From the Members page:
 * never for oneself, so a signed-in session cannot turn itself into the
   account's password.
 
+The rules are applied again when the link is redeemed
+(:func:`still_vouched_for`): a link outlives neither its minter's say over the
+account nor a promotion of the account past it.
+
 From the shell, any account: shell access is database access already, and the
 operator vouches for the address, as for a ``grant-platform-admin``.
 """
@@ -83,6 +87,34 @@ def _manages(actor_role: str | None, target_role: str) -> bool:
     return actor_role == OrganizationRole.admin.value and target_role != owner
 
 
+async def _roles(
+    session: AsyncSession, actor_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str]]:
+    """The actor's and the account's roles, each by organization."""
+    rows = await session.execute(
+        select(
+            OrganizationMember.user_id,
+            OrganizationMember.organization_id,
+            OrganizationMember.role,
+        ).where(OrganizationMember.user_id.in_((actor_id, user_id)))
+    )
+    actor_roles: dict[uuid.UUID, str] = {}
+    target_roles: dict[uuid.UUID, str] = {}
+    for member_id, member_org_id, role in rows.all():
+        if member_id == user_id:
+            target_roles[member_org_id] = str(role)
+        if member_id == actor_id:
+            actor_roles[member_org_id] = str(role)
+    return actor_roles, target_roles
+
+
+def _manages_everywhere(
+    actor_roles: dict[uuid.UUID, str], target_roles: dict[uuid.UUID, str]
+) -> bool:
+    """Whether the actor manages the account in every organization it belongs to."""
+    return all(_manages(actor_roles.get(org_id), role) for org_id, role in target_roles.items())
+
+
 async def issue_for_member(
     session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID, *, actor: User
 ) -> IssuedResetLink:
@@ -100,20 +132,7 @@ async def issue_for_member(
     cannot still act on owners.
     """
     await auth_service.acquire_owner_set_xact_lock(session, org_id)
-    rows = await session.execute(
-        select(
-            OrganizationMember.user_id,
-            OrganizationMember.organization_id,
-            OrganizationMember.role,
-        ).where(OrganizationMember.user_id.in_((actor.id, user_id)))
-    )
-    actor_roles: dict[uuid.UUID, str] = {}
-    target_roles: dict[uuid.UUID, str] = {}
-    for member_id, member_org_id, role in rows.all():
-        if member_id == user_id:
-            target_roles[member_org_id] = str(role)
-        if member_id == actor.id:
-            actor_roles[member_org_id] = str(role)
+    actor_roles, target_roles = await _roles(session, actor.id, user_id)
 
     target_role = target_roles.get(org_id)
     if target_role is None:
@@ -122,11 +141,7 @@ async def issue_for_member(
         raise ResetLinkForbiddenError(OWN_ACCOUNT)
     if not _manages(actor_roles.get(org_id), target_role):
         raise user_service.OwnerManagementError
-    if any(
-        not _manages(actor_roles.get(other_org_id), role)
-        for other_org_id, role in target_roles.items()
-        if other_org_id != org_id
-    ):
+    if not _manages_everywhere(actor_roles, target_roles):
         raise ResetLinkForbiddenError(ANOTHER_ORGANIZATION)
 
     target = await session.get(User, user_id)
@@ -138,7 +153,7 @@ async def issue_for_member(
         raise UnverifiedAccountError(UNVERIFIED)
 
     raw_token, expires_at = await session.run_sync(
-        auth_service.stage_password_reset_token, target.id
+        auth_service.stage_password_reset_token, target.id, issued_by_id=actor.id
     )
     await audit_service.record(
         session,
@@ -179,3 +194,25 @@ def issue_from_shell(session: Session, email: str) -> IssuedResetLink:
     return IssuedResetLink(
         user=target, path=auth_service.password_reset_path(raw_token), expires_at=expires_at
     )
+
+
+async def still_vouched_for(
+    session: AsyncSession, *, issued_by_id: uuid.UUID, user_id: uuid.UUID
+) -> bool:
+    """Whether ``issued_by_id`` may still hand ``user_id`` a reset link. No commit.
+
+    The confirm asks this of a link minted from the Members page: the rules of
+    :func:`issue_for_member` held when it was minted, but within the link's
+    hour the minter may have been removed or demoted, or the account promoted
+    to owner, made a platform admin or added to an organization the minter
+    does not manage. Any of those and the link no longer vouches for the
+    account. (Never their own account, and a verified address stays verified.)
+    """
+    actor_roles, target_roles = await _roles(session, issued_by_id, user_id)
+    if not target_roles or not _manages_everywhere(actor_roles, target_roles):
+        return False
+    actor = await session.get(User, issued_by_id)
+    target = await session.get(User, user_id)
+    if actor is None or target is None:
+        return False
+    return actor.is_platform_admin or not target.is_platform_admin
