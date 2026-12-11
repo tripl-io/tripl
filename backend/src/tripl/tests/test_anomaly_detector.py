@@ -1828,6 +1828,15 @@ def _production_scan(
     return rows, verdicts
 
 
+def _kept_in_its_run(counts: list[float], head: int, *, age: int) -> bool:
+    """Whether the scan ``age`` buckets after ``head`` keeps a row there that
+    its trend run judged and did not fold: a row main never has, since main
+    folds every same-way row inside a run. A row outside any run is main's
+    own and is not counted."""
+    rows, verdicts = _production_scan(counts, head + age)
+    return head in rows and verdicts.get(head) is False
+
+
 @pytest.mark.parametrize("hours_in", [14, 108], ids=["launch_day_14h", "monday_noon"])
 def test_a_normal_hour_of_a_launch_week_folds_into_its_run(hours_in: int) -> None:
     """An event launched from a trickle on a Thursday, at 1,000 an hour by
@@ -1869,17 +1878,18 @@ def test_a_normal_hour_of_a_launch_week_folds_into_its_run(hours_in: int) -> Non
     ],
     ids=["spike_after_busy_hours_doubled", "outage_after_halving"],
 )
-def test_an_incident_a_week_after_a_step_keeps_its_row_in_every_scan(
+def test_an_incident_a_week_after_a_step_folds_as_on_main_in_every_scan(
     change: Any, incident: float, offset: int
 ) -> None:
     """A week after a step, the bucket's partner one period earlier already
-    carries the step, while the moves its own hour made on the days before
-    were read against partners from before it. Applying those moves to that
-    partner counted the step twice: a x2 spike a week after busy hours doubled
-    read as the doubling (folded at every age), and an outage a week after
-    the series halved kept its row in the first scans and lost it from the
-    ninth hour on, once the run reached it. Moves are now read only from
-    pairs in the bucket's own regime."""
+    carries the step. Applying the moves its own hour made on the days
+    before (read against partners from before the step) counted the step
+    twice; reading the step's settled pairs instead let a second step the
+    same way, a week or so after the first, alert for half a day. From
+    counts at or before the bucket, an incident riding a step a week on and
+    such a second step look alike, so the row folds into its run, as on
+    main, and does so in every scan: no scan keeps it and a later one folds
+    it."""
     step_hour = 24 * 20
     head = step_hour + offset
     rng = random.Random(1)
@@ -1891,8 +1901,7 @@ def test_an_incident_a_week_after_a_step_keeps_its_row_in_every_scan(
     counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
 
     for age in (3, 12):
-        rows, _verdicts = _production_scan(counts, head + age)
-        assert head in rows, age
+        assert not _kept_in_its_run(counts, head, age=age), age
 
 
 def test_a_second_drop_riding_a_busy_hours_drop_keeps_its_row() -> None:
@@ -1967,42 +1976,35 @@ def _step_with_incident(
     ],
     ids=["busy_hours_doubled", "busy_hours_dropped", "whole_day_doubled"],
 )
-def test_an_incident_in_the_first_hours_a_week_after_a_step_keeps_its_rows(
+def test_an_incident_in_the_first_hours_a_week_after_a_step_folds_as_on_main(
     change: Any, start: int, factor: float, hours: int, seed: int
 ) -> None:
-    """A week after a step, the bucket's partner carries the step, so it is
-    read against pairs settled a period on. In the change's first hours a
-    period on there were none: the first incident hour folded with no size,
-    and each later one read the incident's own earlier hours as the settled
-    change, so the incident explained itself. A pair whose partner moved by
-    15% of counting noise alone (219 against 186) counted as settled too,
-    and applied the step a second time. Every hour now keeps its row at its
-    first alerting scan."""
+    """A week after a step, an incident in the change's first hours a period
+    on. Judged against the step's settled pairs (none yet for its first hour,
+    then the incident's own earlier hours), it either explained itself or
+    was kept, and a second step the same way was kept alike. The two cannot
+    be told apart from counts at or before the bucket, so every hour folds
+    into its run, as on main."""
     step_hour = 24 * 20
     incident_hour = step_hour + 24 * 7 + start
     counts = _step_with_incident(change, step_hour, incident_hour, factor, hours, seed)
 
     for head in range(incident_hour, incident_hour + hours):
-        rows, verdicts = _production_scan(counts, head + 3)
-        assert head in rows, head - incident_hour
-        assert verdicts.get(head, False) is False, head - incident_hour
+        assert not _kept_in_its_run(counts, head, age=3), head - incident_hour
 
 
-def test_a_deep_drop_days_after_a_halving_keeps_its_row_in_every_scan() -> None:
+def test_a_deep_drop_days_after_a_halving_gives_the_same_verdict_in_every_scan() -> None:
     """Eight days after the series halved, noon fell by 70% more (139 against
-    a partner of 481). The bucket's own hour had stopped moving on the days
-    before, so whether its partner carried the change was judged against
-    the bucket's own move, which the drop itself made twice the halving's:
-    not settled, no size from the raw counts, and the trend's size took
-    over, folding the row in most scans and keeping it in a few."""
+    a partner of 481). With no first-period moves to read, the trend's move
+    sized the row, and a refit moved it: the row folded in most scans and
+    was kept in a few. The bucket's partner carries the halving, so the row
+    folds into its run, as on main, in every scan."""
     step_hour = 24 * 20
     head = step_hour + 24 * 8 + 12
     counts = _step_with_incident(lambda hour: 0.5, step_hour, head, 0.3, 1, 2)
 
     for age in (3, 14, 24):
-        rows, verdicts = _production_scan(counts, head + age)
-        assert head in rows, age
-        assert verdicts.get(head, False) is False, age
+        assert not _kept_in_its_run(counts, head, age=age), age
 
 
 def test_a_normal_hour_after_a_one_off_on_its_partner_day_folds() -> None:
@@ -2027,3 +2029,85 @@ def test_a_normal_hour_after_a_one_off_on_its_partner_day_folds() -> None:
         rows, verdicts = _production_scan(counts, head + 3)
         assert verdicts.get(head, True) is True, head - step_hour
         assert head not in rows, head - step_hour
+
+
+def _hourly_counts(rate: Any, hours: int, seed: int) -> list[float]:
+    rng = random.Random(seed)
+    return [float(max(0, round(rng.gauss(rate(h), sqrt(rate(h)))))) for h in range(hours)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "busy_only", "days_apart", "seed"),
+    [
+        (2.0, 2.0, False, 7, 1),
+        (2.0, 2.0, False, 10, 1),
+        (0.4, 0.4, True, 7, 1),
+    ],
+    ids=["doubled_twice_a_week_apart", "doubled_twice_ten_days_apart", "busy_hours_dropped_twice"],
+)
+def test_a_second_step_a_week_or_more_after_the_first_folds(
+    first: float, second: float, busy_only: bool, days_apart: int, seed: int
+) -> None:
+    """A staged rollout: the series doubled, and a week (or ten days) later it
+    doubled again. Main folds every row of the second step into its run. Read
+    against the first step's settled pairs, or against the partner unmoved
+    when there were none yet, the second step's first hours read as an
+    incident riding the first, and most of its first half-day alerted. From
+    counts at or before the bucket the two cannot be told apart, so a bucket
+    whose partner already carries the change folds into its run."""
+    step_hour = 24 * 17
+    second_hour = step_hour + 24 * days_apart
+
+    def rate(hour: int) -> float:
+        moved = not busy_only or 9 <= hour % 24 < 17
+        factor = 1.0
+        if moved and hour >= step_hour:
+            factor = first * (second if hour >= second_hour else 1.0)
+        return 5 * _quiet_night_busy_day(hour) * factor
+
+    counts = _hourly_counts(rate, second_hour + 15, seed)
+
+    kept_in_run = [
+        head - second_hour
+        for head in range(second_hour, second_hour + 12)
+        if _kept_in_its_run(counts, head, age=3)
+    ]
+
+    assert kept_in_run == []
+
+
+@pytest.mark.parametrize(
+    ("surge_days", "seed", "heads"),
+    [
+        # The Mondays one and two weeks before; four days into the drop.
+        ((21, 14), 1, (108, 109, 110, 112)),
+        # The Thursdays one and two weeks before a Thursday step: its first day.
+        ((17, 10), 1, (15, 16)),
+        ((17, 10), 2, (16, 22)),
+    ],
+    ids=["two_monday_promos", "two_thursday_promos", "two_thursday_promos_seed2"],
+)
+def test_two_one_off_weeks_against_a_drop_fold_in_every_scan(
+    surge_days: tuple[int, int], seed: int, heads: tuple[int, ...]
+) -> None:
+    """Busy hours fell to 40% for good on a Thursday; the same weekday in each
+    of the two weeks before had run 60% above normal all day (a two-week
+    campaign). The median of the partner and those two weeks was the surge
+    itself, so a normal hour of the drop was predicted from it and alerted
+    (Monday 13:00: 360 against 570-618). On the step's own weekday there is
+    nothing to read yet and the trend's move sized the row instead, which
+    alerted in the first scans and folded in later ones. Main folds them
+    all into the run, in every scan."""
+    step_hour = 24 * 24
+
+    def rate(hour: int) -> float:
+        busy = hour >= step_hour and 9 <= hour % 24 < 17
+        surged = any(24 * day <= hour < 24 * (day + 1) for day in surge_days)
+        return 5 * _quiet_night_busy_day(hour) * (0.4 if busy else 1.0) * (1.6 if surged else 1.0)
+
+    counts = _hourly_counts(rate, step_hour + max(heads) + 31, seed)
+
+    for hours_in in heads:
+        head = step_hour + hours_in
+        kept = [age for age in (3, 6, 9, 12, 18, 24, 30) if _kept_in_its_run(counts, head, age=age)]
+        assert kept == [], hours_in
