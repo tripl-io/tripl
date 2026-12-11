@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import isclose, pi, sin, sqrt
 from typing import Any
@@ -1786,7 +1787,11 @@ def test_a_revived_scope_that_dies_again_is_announced_again() -> None:
 
 
 def _production_scan(
-    counts: list[float], end_hour: int
+    counts: list[float],
+    end_hour: int,
+    *,
+    settings: AnomalyDetectionSettings = PRODUCTION_SETTINGS,
+    fill_gaps: bool = True,
 ) -> tuple[dict[int, DetectedAnomaly], dict[int, bool]]:
     """One production scan ending at ``end_hour`` (534 buckets of history, the
     newest 30 scored, 2 settling): its per-bucket rows by hour, and the verdict
@@ -1809,7 +1814,8 @@ def _production_scan(
             interval=timedelta(hours=1),
             evaluation_start=_bucket(end_hour - 30),
             evaluation_end=_bucket(end_hour),
-            settings=PRODUCTION_SETTINGS,
+            settings=settings,
+            fill_gaps=fill_gaps,
             settling_buckets=2,
         )
     finally:
@@ -1908,3 +1914,116 @@ def test_a_second_drop_riding_a_busy_hours_drop_keeps_its_row() -> None:
     for age in (3, 12):
         rows, _verdicts = _production_scan(counts, head + age)
         assert head in rows, age
+
+
+def test_a_fall_to_zero_folds_on_a_lane_without_a_volume_floor() -> None:
+    """A ratio around 0.5 (a parity lane: fractional, min_expected_count 0)
+    fell to exactly 0 in its busy hours, for good. Two days on, the hour's
+    own raw counts predicted 0 for it, but a zero was only explained by a
+    prediction under the volume floor, and ``0 < 0`` never held: every zero
+    of the change kept a row of its own, where main folds them."""
+    step_hour = 24 * 24
+    rng = random.Random(1)
+    ratios = []
+    for hour in range(step_hour + 61):
+        level = 0.5 * (1 + 0.3 * sin((hour % 24 - 6) / 24 * 2 * pi))
+        ratio = max(0.0, rng.gauss(level, 0.03))
+        ratios.append(0.0 if hour >= step_hour and 9 <= hour % 24 < 17 else ratio)
+    head = step_hour + 57
+
+    rows, verdicts = _production_scan(
+        ratios,
+        head + 3,
+        settings=replace(PRODUCTION_SETTINGS, min_expected_count=0),
+        fill_gaps=False,
+    )
+
+    assert verdicts.get(head, True) is True
+    assert head not in rows
+
+
+def _step_with_incident(
+    change: Any, step_hour: int, incident_hour: int, factor: float, hours: int, seed: int
+) -> list[float]:
+    rng = random.Random(seed)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (change(hour) if hour >= step_hour else 1.0)
+        for hour in range(incident_hour + 31 + hours)
+    ]
+    for hour in range(incident_hour, incident_hour + hours):
+        rates[hour] *= factor
+    return [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+
+@pytest.mark.parametrize(
+    ("change", "start", "factor", "hours", "seed"),
+    [
+        # Busy hours doubled; a week on, 09:00-12:00 doubled again.
+        (lambda hour: 2.0 if 9 <= hour % 24 < 17 else 1.0, 9, 2.0, 4, 2),
+        # Busy hours fell to 40%; a week on, 09:00-12:00 fell by 70% again.
+        (lambda hour: 0.4 if 9 <= hour % 24 < 17 else 1.0, 9, 0.3, 4, 2),
+        # The whole day doubled; a week on, 00:00-02:00 doubled again.
+        (lambda hour: 2.0, 0, 2.0, 3, 3),
+    ],
+    ids=["busy_hours_doubled", "busy_hours_dropped", "whole_day_doubled"],
+)
+def test_an_incident_in_the_first_hours_a_week_after_a_step_keeps_its_rows(
+    change: Any, start: int, factor: float, hours: int, seed: int
+) -> None:
+    """A week after a step, the bucket's partner carries the step, so it is
+    read against pairs settled a period on. In the change's first hours a
+    period on there were none: the first incident hour folded with no size,
+    and each later one read the incident's own earlier hours as the settled
+    change, so the incident explained itself. A pair whose partner moved by
+    15% of counting noise alone (219 against 186) counted as settled too,
+    and applied the step a second time. Every hour now keeps its row at its
+    first alerting scan."""
+    step_hour = 24 * 20
+    incident_hour = step_hour + 24 * 7 + start
+    counts = _step_with_incident(change, step_hour, incident_hour, factor, hours, seed)
+
+    for head in range(incident_hour, incident_hour + hours):
+        rows, verdicts = _production_scan(counts, head + 3)
+        assert head in rows, head - incident_hour
+        assert verdicts.get(head, False) is False, head - incident_hour
+
+
+def test_a_deep_drop_days_after_a_halving_keeps_its_row_in_every_scan() -> None:
+    """Eight days after the series halved, noon fell by 70% more (139 against
+    a partner of 481). The bucket's own hour had stopped moving on the days
+    before, so whether its partner carried the change was judged against
+    the bucket's own move, which the drop itself made twice the halving's:
+    not settled, no size from the raw counts, and the trend's size took
+    over, folding the row in most scans and keeping it in a few."""
+    step_hour = 24 * 20
+    head = step_hour + 24 * 8 + 12
+    counts = _step_with_incident(lambda hour: 0.5, step_hour, head, 0.3, 1, 2)
+
+    for age in (3, 14, 24):
+        rows, verdicts = _production_scan(counts, head + age)
+        assert head in rows, age
+        assert verdicts.get(head, False) is False, age
+
+
+def test_a_normal_hour_after_a_one_off_on_its_partner_day_folds() -> None:
+    """Busy hours fell to 40% for good on a Friday; the day a week before
+    that hour's partner had run 60% above normal (a promo). Monday 13:00
+    (376, a normal hour of the drop) was predicted as that inflated partner
+    scaled by the drop, 607, and alerted. The partner is now replaced by
+    the median of its hour over the weeks before when it departs from it
+    against the run's way."""
+    step_hour = 24 * 24
+    rng = random.Random(1)
+    rates = [
+        5
+        * _quiet_night_busy_day(hour)
+        * (0.4 if hour >= step_hour and 9 <= hour % 24 < 17 else 1.0)
+        * (1.6 if step_hour - 72 <= hour < step_hour - 48 else 1.0)
+        for hour in range(step_hour + 24 * 5)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+    for head in (step_hour + 109, step_hour + 112):
+        rows, verdicts = _production_scan(counts, head + 3)
+        assert verdicts.get(head, True) is True, head - step_hour
+        assert head not in rows, head - step_hour
