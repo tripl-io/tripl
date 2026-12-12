@@ -51,7 +51,11 @@ from tripl.tests.test_alert_digest_delivery import (
 from tripl.worker.tasks import alerts_messages as am
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
-_NOW = datetime(2026, 11, 27, 9, tzinfo=UTC)
+# The buffer's ``updated_at`` — a fresh insert takes the database clock, a
+# re-offer takes this value — and the flush sweeps rows older than 14 days by
+# the real clock. A fixed date here aged the re-offered rows out of the buffer
+# two weeks after it was written, so it follows the clock instead.
+_NOW = datetime.now(UTC).replace(microsecond=0)
 
 # ── buffering ─────────────────────────────────────────────────────────────
 
