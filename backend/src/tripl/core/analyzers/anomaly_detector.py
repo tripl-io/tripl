@@ -96,13 +96,13 @@ _PHASE_SHIFT_ALLOWANCE = 1.5
 _PHASE_SHIFT_MOVE_SIGMA = 3.0
 # A row its run's change cannot explain keeps its own row only when the bucket
 # also stands out from the hours just before it (``_standout``): its move
-# against the same bucket one shortest cycle earlier (a day, for hourly data),
-# less the median such move of the ``_STANDOUT_HOURS`` buckets before it, must
+# against the same bucket one period earlier (a week, for hourly data), less
+# the median such move of the ``_STANDOUT_HOURS`` buckets before it, must
 # reach this many times the series' own day-to-day scatter at that phase.
 # Replayed on production hourly series, the rows a held change left
 # unexplained (a series wandering by 40% a day, a second step days after a
-# launch, a launch's own hours) stood at most 3.5 such units out; the demo's
-# x3 incident heads stood at least 7 out, a one-hour x30 burst 15.
+# launch, a launch's own hours) stood at most 4 such units out; the demo's
+# x3 incident heads stood at least 5.8 out, a one-hour x30 burst 14.
 _STANDOUT_MIN_SPREAD = 4.5
 _STANDOUT_HOURS = 6
 # The scatter is read off pairs one shortest cycle apart, over this many
@@ -969,6 +969,7 @@ def _standout(
     idx: int,
     *,
     cycle: int,
+    period: int,
     rising: bool,
     min_level: float,
     noise_floor: float,
@@ -977,11 +978,13 @@ def _standout(
     it, in units of how far the series wanders from one shortest cycle to the
     next.
 
-    Each move is a log move (``_log_move``) against the same bucket one cycle
-    earlier, so a weekend's lower level, a daily ramp or a held change since
-    yesterday is in the hours before the bucket too, and drops out: the
+    Each move is a log move (``_log_move``) against the same bucket one
+    period earlier (the same hour of the week, for hourly data), so a change
+    held over the hours before the bucket moves them too, and drops out: the
     bucket's own move is taken less the median move of the
-    ``_STANDOUT_HOURS`` buckets before it. The scatter is the median absolute
+    ``_STANDOUT_HOURS`` buckets before it. Against the day before, a
+    Saturday's spike read as half of what it was, beside Friday's busier
+    hours. The scatter is the median absolute
     move of pairs one cycle apart at the bucket's own phase and
     ``_SPREAD_REACH`` buckets either side of it, over the ``_SPREAD_CYCLES``
     cycles before it, where either count clears the volume floor: an
@@ -995,7 +998,7 @@ def _standout(
     here = slots[idx]
 
     def move(slot: int) -> float | None:
-        at, before = index_by_slot.get(slot), index_by_slot.get(slot - cycle)
+        at, before = index_by_slot.get(slot), index_by_slot.get(slot - period)
         if at is None or before is None:
             return None
         return _log_move(expanded[at].count, expanded[before].count, noise_floor)
@@ -1440,6 +1443,7 @@ def _detect_trend_shift(
                     index_by_slot,
                     member.idx,
                     cycle=cycle,
+                    period=period,
                     rising=rising,
                     min_level=min_level,
                     noise_floor=stddev_absolute_floor,
