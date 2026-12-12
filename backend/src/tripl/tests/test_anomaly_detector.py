@@ -1,7 +1,7 @@
 import random
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from math import isclose, pi, sin, sqrt
+from math import exp, isclose, pi, sin, sqrt
 from typing import Any
 
 import pytest
@@ -2111,3 +2111,120 @@ def test_two_one_off_weeks_against_a_drop_fold_in_every_scan(
         head = step_hour + hours_in
         kept = [age for age in (3, 6, 9, 12, 18, 24, 30) if _kept_in_its_run(counts, head, age=age)]
         assert kept == [], hours_in
+
+
+def _wandering(rng: random.Random, calm: float, wild: float, share: float) -> float:
+    """A day-to-day wobble far wider than counting noise: a lognormal factor
+    of spread ``calm``, and ``wild`` on a ``share`` of the hours."""
+    return float(exp(rng.gauss(0, wild if rng.random() < share else calm)))
+
+
+def _counts_around(rng: random.Random, rates: list[float]) -> list[float]:
+    return [
+        float(max(0, round(rng.gauss(rate, sqrt(rate))))) if rate > 0 else 0.0 for rate in rates
+    ]
+
+
+@pytest.mark.parametrize(("seed", "head"), [(2, 619), (4, 603)])
+def test_an_hour_a_day_past_a_launch_from_nothing_folds_without_a_volume_floor(
+    seed: int, head: int
+) -> None:
+    """A lane without a volume floor (``min_expected_count`` 0) went from
+    nothing to about 40 an hour two days ago, wandering widely from hour to
+    hour. The launch's trend run gave a flat added amount, the per-bucket
+    expectation was still 0, and an ordinary hour of the launch (114 or 302)
+    read as an incident riding it, and alerted. Main folds it into the run.
+    The series has no two weeks of day-on-day pairs to say how far it
+    wanders, so nothing stands out yet, and the row folds."""
+    rng = random.Random(seed)
+    hours = 24 * 26
+    launch = hours - 48
+    rates = [
+        0.0 if hour < launch else 40 * _wandering(rng, 0.25, 0.7, 0.2) for hour in range(hours)
+    ]
+    counts = _counts_around(rng, rates)
+
+    rows, verdicts = _production_scan(
+        counts, head + 3, settings=replace(PRODUCTION_SETTINGS, min_expected_count=0)
+    )
+
+    assert not (head in rows and verdicts.get(head) is False)
+
+
+def test_an_ordinary_hour_of_a_held_drop_on_a_wandering_series_folds() -> None:
+    """A series that wanders by about 40% from hour to hour, far beyond its
+    counting noise, halved four days ago and stayed there. At 12:00 on the
+    third day of the halving (179 against an expectation of 403) the hour sat
+    more than x1.5 below what its own hour's moves predicted, and kept a row
+    of its own inside the drop's run, as if an outage rode the drop: the
+    prediction's band knew only counting noise. Measured against how far
+    this series wanders from day to day, the hour does not stand out from
+    the hours before it, and it folds, as on main."""
+    rng = random.Random(4)
+    hours = 24 * 27
+    step = hours - 96
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (0.5 if hour >= step else 1.0) * exp(rng.gauss(0, 0.4))
+        for hour in range(hours)
+    ]
+    counts = _counts_around(rng, rates)
+    head = 612
+
+    rows, verdicts = _production_scan(counts, head + 3)
+
+    assert not (head in rows and verdicts.get(head) is False)
+
+
+def test_hours_of_a_second_step_after_a_launch_are_its_run() -> None:
+    """An event launched from nothing four days ago and doubled daily (5%,
+    10%, 25%, 50% of full volume), then went x2.5 at 04:00 today and held.
+    The hour's references are the launch's own added amounts on the days
+    before, at most yesterday's level, so every later hour of the second
+    step (769 to 1,276 against at most 307 to 504) sat x2.5 past them and
+    read as an incident riding the launch, hour after hour. The hours before
+    each had moved just as far, so none stands out from them: every hour
+    the run sizes is explained, and the second step stays one trend row."""
+    rng = random.Random(1)
+    hours = 24 * 26
+    step = hours - 20
+    launch = step - 96
+    levels = (0.05, 0.1, 0.25, 0.5)
+
+    def rate(hour: int) -> float:
+        if hour < launch:
+            return 0.0
+        level = levels[-1] * 2.5 if hour >= step else levels[(hour - launch) // 24]
+        return 5 * _quiet_night_busy_day(hour) * level
+
+    counts = _counts_around(rng, [rate(hour) for hour in range(hours)])
+    points = [SeriesPoint(bucket=_bucket(hour), count=counts[hour]) for hour in range(hours)]
+    expanded = expand_series(points, interval=timedelta(hours=1), end_exclusive=_bucket(hours))
+    components = _fit_components([point.count for point in expanded], interval=timedelta(hours=1))
+    assert components is not None
+    run = _detect_trend_shift(
+        expanded,
+        components,
+        evaluation_start=_bucket(hours - 30),
+        settings=PRODUCTION_SETTINGS,
+        interval=timedelta(hours=1),
+    )
+
+    unexplained = []
+    for hour in range(step, hours):
+        size = run.shift_sizes.get(_bucket(hour))
+        if size is None:
+            continue
+        row = DetectedAnomaly(
+            bucket=_bucket(hour),
+            actual_count=counts[hour],
+            expected_count=counts[hour - 24],
+            stddev=10.0,
+            z_score=5.0,
+            direction="spike",
+            effective_stddev=10.0,
+        )
+        if not anomaly_detector._explained_by_shift(row, size, PRODUCTION_SETTINGS):
+            unexplained.append(hour - step)
+
+    assert len(run.shift_sizes) > 10
+    assert unexplained == []
