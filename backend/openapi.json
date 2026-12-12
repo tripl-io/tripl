@@ -17738,6 +17738,155 @@
         "title": "InvitationResponse",
         "type": "object"
       },
+      "LabelledSignalListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LabelledSignalRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "next_cursor"
+        ],
+        "title": "LabelledSignalListResponse",
+        "type": "object"
+      },
+      "LabelledSignalRow": {
+        "description": "One verdict with the signal it answers (an export row).\n\n``direction``, ``actual_value``, ``expected_value`` and ``z_score`` come\nfrom the detector's ``MetricAnomaly`` row, which is replaced on every\nre-score and may be gone; they are ``None`` then.",
+        "properties": {
+          "actual_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Value"
+          },
+          "bucket": {
+            "format": "date-time",
+            "title": "Bucket",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnomalyDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignalExpectedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Value"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "scan_config_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Config Id"
+          },
+          "scope_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Name"
+          },
+          "scope_ref": {
+            "title": "Scope Ref",
+            "type": "string"
+          },
+          "scope_type": {
+            "$ref": "#/components/schemas/MetricScopeType"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/SignalVerdict"
+          },
+          "z_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Score"
+          }
+        },
+        "required": [
+          "id",
+          "scope_type",
+          "scope_ref",
+          "bucket",
+          "verdict",
+          "decided_at"
+        ],
+        "title": "LabelledSignalRow",
+        "type": "object"
+      },
       "LifecycleFindingListResponse": {
         "properties": {
           "items": {
@@ -32550,6 +32699,153 @@
           }
         },
         "title": "SignalVerdictResponse",
+        "type": "object"
+      },
+      "SignalVerdictScopeSummary": {
+        "description": "One scope's verdicts over the summary window.\n\n``precision`` is ``real_issue / (real_issue + false_positive)`` as a 0..1\nratio, ``None`` when neither verdict was given. ``scope_name`` is ``None``\nwhen the object was deleted. ``scan_config_id`` is ``None`` for a catalog\nmetric scope.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/SignalVerdictTally"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision"
+          },
+          "scan_config_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Config Id"
+          },
+          "scope_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Name"
+          },
+          "scope_ref": {
+            "title": "Scope Ref",
+            "type": "string"
+          },
+          "scope_type": {
+            "$ref": "#/components/schemas/MetricScopeType"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_type",
+          "scope_ref",
+          "total",
+          "counts"
+        ],
+        "title": "SignalVerdictScopeSummary",
+        "type": "object"
+      },
+      "SignalVerdictSummaryResponse": {
+        "description": "How well the detector's signals held up, from the verdicts people gave.\n\nCounts the verdict rows stored on signals whose bucket falls in\n``[since, until]``. A verdict that exists only on an incident (a status set\nin the inbox, with no row on the signal) is not counted. The number of\nsignals with no verdict is not part of it: the detector's rows are replaced\non every re-score, so that set cannot be rebuilt reliably. ``scopes`` is\nworst first and cut to ``scope_limit``; ``scopes_total`` is the full count.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/SignalVerdictTally"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/SignalVerdictScopeSummary"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "scopes_total": {
+            "title": "Scopes Total",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "days",
+          "total",
+          "counts",
+          "scopes",
+          "scopes_total"
+        ],
+        "title": "SignalVerdictSummaryResponse",
+        "type": "object"
+      },
+      "SignalVerdictTally": {
+        "description": "Verdict rows counted per kind.",
+        "properties": {
+          "expected": {
+            "default": 0,
+            "title": "Expected",
+            "type": "integer"
+          },
+          "false_positive": {
+            "default": 0,
+            "title": "False Positive",
+            "type": "integer"
+          },
+          "real_issue": {
+            "default": 0,
+            "title": "Real Issue",
+            "type": "integer"
+          },
+          "tracking_bug": {
+            "default": 0,
+            "title": "Tracking Bug",
+            "type": "integer"
+          }
+        },
+        "title": "SignalVerdictTally",
         "type": "object"
       },
       "SimulatedRuleFiring": {
@@ -68416,6 +68712,284 @@
           }
         ],
         "summary": "Get Signal Verdict Counts",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/signals/verdict-summary": {
+      "get": {
+        "description": "Verdict counts and detector precision over the last ``days`` days, per scope.",
+        "operationId": "get_signal_verdict_summary_api_v1_projects__slug__signals_verdict_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Scope Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalVerdictSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Get Signal Verdict Summary",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/signals/verdicts": {
+      "get": {
+        "description": "Labelled signals, one row per verdict, oldest bucket first (keyset-paged).",
+        "operationId": "list_labelled_signals_api_v1_projects__slug__signals_verdicts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/SignalVerdict"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verdict"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MetricScopeType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelledSignalListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "List Labelled Signals",
         "tags": [
           "metrics"
         ]

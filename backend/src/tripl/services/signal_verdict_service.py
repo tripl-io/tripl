@@ -44,8 +44,6 @@ from tripl.models.domain_enums import (
 )
 from tripl.models.event import Event
 from tripl.models.event_change import create_event_change
-from tripl.models.event_type import EventType
-from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.signal_triage import SignalTriage
 from tripl.schemas.event_metric import (
@@ -59,7 +57,7 @@ from tripl.schemas.event_metric import (
     SignalVerdictResponse,
 )
 from tripl.schemas.metric_series import MetricSeriesPoint, MetricSeriesResponse
-from tripl.services import alerting_service, signal_triage_service
+from tripl.services import alerting_service, signal_triage_service, signal_verdict_report_service
 from tripl.services._signal_verdict_read import (
     INCIDENT_STATUS_VERDICT,
     VERDICT_ACTIONS,
@@ -154,24 +152,14 @@ async def _verdict_rows(
     return list(rows)
 
 
-async def _scope_name(session: AsyncSession, scope_type: str, scope_ref: str) -> str | None:
+async def _scope_name(
+    session: AsyncSession, project_id: uuid.UUID, scope_type: str, scope_ref: str
+) -> str | None:
     """A label for the detection override a false-positive verdict writes."""
-    if scope_type == MetricScopeType.project_total.value:
-        return "Project total"
-    try:
-        ref_id = uuid.UUID(scope_ref)
-    except ValueError:
-        return None
-    column = {
-        MetricScopeType.event.value: (Event.name, Event.id),
-        MetricScopeType.event_type.value: (EventType.display_name, EventType.id),
-        MetricScopeType.metric.value: (MetricDefinition.display_name, MetricDefinition.id),
-    }.get(scope_type)
-    if column is None:
-        return None
-    label, key = column
-    name: str | None = await session.scalar(select(label).where(key == ref_id))
-    return name
+    names = await signal_verdict_report_service.scope_names(
+        session, project_id, [(scope_type, scope_ref)]
+    )
+    return names[(scope_type, scope_ref)]
 
 
 async def _record_event_change(
@@ -295,7 +283,9 @@ async def set_verdict(
                     scan_config_id=target.scan_config_id,
                     scope_type=target.scope_type,
                     scope_ref=target.scope_ref,
-                    scope_name=await _scope_name(session, target.scope_type, target.scope_ref),
+                    scope_name=await _scope_name(
+                        session, target.project_id, target.scope_type, target.scope_ref
+                    ),
                 )
             ],
         )
