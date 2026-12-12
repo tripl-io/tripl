@@ -169,6 +169,24 @@ def test_export_walks_every_page_and_writes_csv(
     assert first["limit"] == "200"
 
 
+def test_export_csv_neutralises_formula_cells_but_json_stays_raw(
+    tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = {
+        "items": [_row(1, scope_name="=1+1", actual_value=-5.0)],
+        "total": 1,
+        "next_cursor": None,
+    }
+    tripl_api.handler(EXPORT_URL, lambda request: httpx.Response(200, json=page))
+    assert main(["verdicts", "export", "--project", "prod"]) == 0
+    rows = list(csv.reader(io.StringIO(capsys.readouterr().out)))
+    header = rows[0]
+    assert rows[1][header.index("scope_name")] == "'=1+1"
+    assert rows[1][header.index("actual_value")] == "-5.0"
+    assert main(["verdicts", "export", "--project", "prod", "--json"]) == 0
+    assert _stdout_json(capsys)["items"][0]["scope_name"] == "=1+1"
+
+
 def test_export_json_is_one_envelope(
     tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -278,13 +278,22 @@ def run_export(args: argparse.Namespace, config: Config) -> int:
     return EXIT_OK
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value: object) -> object:
+    """Empty for null; a leading quote on text a spreadsheet would read as a formula."""
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def _write_csv(rows: JsonList) -> None:
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(monitoring_api.LABELLED_SIGNAL_FIELDS)
     for row in rows:
         writer.writerow(
-            [
-                "" if row.get(field) is None else row[field]
-                for field in monitoring_api.LABELLED_SIGNAL_FIELDS
-            ]
+            [_csv_cell(row.get(field)) for field in monitoring_api.LABELLED_SIGNAL_FIELDS]
         )
