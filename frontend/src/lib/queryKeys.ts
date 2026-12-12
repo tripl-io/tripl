@@ -676,6 +676,13 @@ export const eventRowSignalsKey = (slug: string | undefined, bucketIds: readonly
 export const signalSeriesKey = (slug: string | undefined, rowKeys: readonly string[]) =>
   [...activeSignalsKey(slug), 'series', rowKeys.join(',')] as const
 
+/**
+ * Verdict summary on the Anomalies page. Under `activeSignalsKey` on purpose:
+ * every verdict write already invalidates that prefix, so the summary follows.
+ */
+export const signalVerdictSummaryKey = (slug: string | undefined, days: number) =>
+  [...activeSignalsKey(slug), 'verdictSummary', days] as const
+
 export const eventTypeDriftsRootKey = () => [...orgRoot(), 'eventTypeDrifts'] as const
 export const eventTypeDriftsKey = (slug: string | undefined, eventTypeId: string) =>
   [...eventTypeDriftsRootKey(), slug, eventTypeId] as const

@@ -5560,6 +5560,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/signals/verdict-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Signal Verdict Summary
+         * @description Verdict counts and detector precision over the last ``days`` days, per scope.
+         */
+        get: operations["get_signal_verdict_summary_api_v1_projects__slug__signals_verdict_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/signals/verdicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Labelled Signals
+         * @description Labelled signals, one row per verdict, oldest bucket first (keyset-paged).
+         */
+        get: operations["list_labelled_signals_api_v1_projects__slug__signals_verdicts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/source-freshness": {
         parameters: {
             query?: never;
@@ -13124,6 +13164,56 @@ export interface components {
             project_role?: ("viewer" | "editor") | null;
             role: components["schemas"]["OrganizationRole"];
         };
+        /** LabelledSignalListResponse */
+        LabelledSignalListResponse: {
+            /** Items */
+            items: components["schemas"]["LabelledSignalRow"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Total */
+            total: number;
+        };
+        /**
+         * LabelledSignalRow
+         * @description One verdict with the signal it answers (an export row).
+         *
+         *     ``direction``, ``actual_value``, ``expected_value`` and ``z_score`` come
+         *     from the detector's ``MetricAnomaly`` row, which is replaced on every
+         *     re-score and may be gone; they are ``None`` then.
+         */
+        LabelledSignalRow: {
+            /** Actual Value */
+            actual_value?: number | null;
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            direction?: components["schemas"]["AnomalyDirection"] | null;
+            expected_reason?: components["schemas"]["SignalExpectedReason"] | null;
+            /** Expected Value */
+            expected_value?: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scan Config Id */
+            scan_config_id?: string | null;
+            /** Scope Name */
+            scope_name?: string | null;
+            /** Scope Ref */
+            scope_ref: string;
+            scope_type: components["schemas"]["MetricScopeType"];
+            verdict: components["schemas"]["SignalVerdict"];
+            /** Z Score */
+            z_score?: number | null;
+        };
         /** LifecycleFindingListResponse */
         LifecycleFindingListResponse: {
             /** Items */
@@ -18759,6 +18849,89 @@ export interface components {
             /** Muted Until */
             muted_until?: string | null;
             verdict?: components["schemas"]["SignalVerdictInfo"] | null;
+        };
+        /**
+         * SignalVerdictScopeSummary
+         * @description One scope's verdicts over the summary window.
+         *
+         *     ``precision`` is ``real_issue / (real_issue + false_positive)`` as a 0..1
+         *     ratio, ``None`` when neither verdict was given. ``scope_name`` is ``None``
+         *     when the object was deleted. ``scan_config_id`` is ``None`` for a catalog
+         *     metric scope.
+         */
+        SignalVerdictScopeSummary: {
+            counts: components["schemas"]["SignalVerdictTally"];
+            /** Precision */
+            precision?: number | null;
+            /** Scan Config Id */
+            scan_config_id?: string | null;
+            /** Scope Name */
+            scope_name?: string | null;
+            /** Scope Ref */
+            scope_ref: string;
+            scope_type: components["schemas"]["MetricScopeType"];
+            /** Total */
+            total: number;
+        };
+        /**
+         * SignalVerdictSummaryResponse
+         * @description How well the detector's signals held up, from the verdicts people gave.
+         *
+         *     Counts the verdict rows stored on signals whose bucket falls in
+         *     ``[since, until]``. A verdict that exists only on an incident (a status set
+         *     in the inbox, with no row on the signal) is not counted. The number of
+         *     signals with no verdict is not part of it: the detector's rows are replaced
+         *     on every re-score, so that set cannot be rebuilt reliably. ``scopes`` is
+         *     worst first and cut to ``scope_limit``; ``scopes_total`` is the full count.
+         */
+        SignalVerdictSummaryResponse: {
+            counts: components["schemas"]["SignalVerdictTally"];
+            /** Days */
+            days: number;
+            /** Precision */
+            precision?: number | null;
+            /** Scopes */
+            scopes: components["schemas"]["SignalVerdictScopeSummary"][];
+            /** Scopes Total */
+            scopes_total: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Total */
+            total: number;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /**
+         * SignalVerdictTally
+         * @description Verdict rows counted per kind.
+         */
+        SignalVerdictTally: {
+            /**
+             * Expected
+             * @default 0
+             */
+            expected: number;
+            /**
+             * False Positive
+             * @default 0
+             */
+            false_positive: number;
+            /**
+             * Real Issue
+             * @default 0
+             */
+            real_issue: number;
+            /**
+             * Tracking Bug
+             * @default 0
+             */
+            tracking_bug: number;
         };
         /**
          * SimulatedRuleFiring
@@ -40424,6 +40597,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignalVerdictCountsResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_signal_verdict_summary_api_v1_projects__slug__signals_verdict_summary_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                scope_limit?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalVerdictSummaryResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_labelled_signals_api_v1_projects__slug__signals_verdicts_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                verdict?: components["schemas"]["SignalVerdict"][] | null;
+                scope_type?: components["schemas"]["MetricScopeType"] | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelledSignalListResponse"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */

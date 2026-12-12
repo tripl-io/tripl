@@ -17,6 +17,7 @@ import type {
   SignalTriageScope,
   SignalTriageState,
   SignalVerdictRequest,
+  SignalVerdictSummary,
   TopEvent,
   TopMoverItem,
 } from '../types'
@@ -169,6 +170,10 @@ export const eventMetricsApi = {
 
   clearSignalVerdict: (slug: string, scope: SignalTriageScope) =>
     api.del<void>(`/projects/${slug}/signals/verdict?${triageQuery(scope, true)}`),
+
+  /** Verdict counts and detector precision over the last `days` days, per scope. */
+  getSignalVerdictSummary: (slug: string, days = 30) =>
+    api.get<SignalVerdictSummary>(`/projects/${slug}/signals/verdict-summary?days=${days}`),
 
   getTopMovers: (
     slug: string,

@@ -57,6 +57,7 @@ import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { pickCoachedIncident, pickCulpritIncident } from '@/demo/coachedIncident'
 import { useDemoScenario } from '@/demo/demoScenarioContext'
 import { SignalActions } from './anomalies/SignalActions'
+import { VerdictSummary } from './anomalies/VerdictSummary'
 import { countHiddenSignals, signalIncidentId, triageStatusLabel } from './anomalies/signalTriage'
 
 // Change sits right after the scope and its trend, the one figure a reader
@@ -510,6 +511,8 @@ export default function AnomaliesPage() {
           />
         </MiniStatStrip>
       )}
+
+      <VerdictSummary slug={slug} />
 
       {/* Signals table — or a centered empty state when nothing is firing */}
       {!signalsQuery.isError && !isFirstLoad &&
