@@ -91,6 +91,8 @@ def _every_builder() -> list[ApiRequest]:
         monitoring.get_coverage("prod"),
         monitoring.list_dead_events("prod"),
         monitoring.list_shadow_events("prod"),
+        monitoring.get_verdict_summary("prod"),
+        monitoring.list_labelled_signals("prod"),
         chart_annotations.create_annotation(
             "prod", label="Deployed", at=datetime(2026, 9, 25, tzinfo=UTC)
         ),

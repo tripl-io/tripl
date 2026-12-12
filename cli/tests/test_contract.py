@@ -38,6 +38,7 @@ from tripl_cli.diagnostics.endpoints import (
     PLAN_ENDPOINTS,
     SCANS_ENDPOINTS,
     STATUS_ENDPOINTS,
+    VERDICTS_ENDPOINTS,
     WATCH_ENDPOINTS,
 )
 from tripl_cli.watch import collect as watch_collect
@@ -104,6 +105,7 @@ DECLARED = {
         ("check", CHECK_ENDPOINTS),
         ("codegen", CODEGEN_ENDPOINTS),
         ("docs", DOCS_ENDPOINTS),
+        ("verdicts", VERDICTS_ENDPOINTS),
     )
     for section, endpoints in group_map.items()
 }
@@ -562,7 +564,7 @@ def test_the_declared_query_bounds_are_the_ones_the_routes_enforce(
     me". Both are silent, so the numbers are read out of the document rather
     than trusted.
     """
-    from tripl_cli.api import docs, events, plan_revisions, search, variables
+    from tripl_cli.api import docs, events, monitoring, plan_revisions, search, variables
 
     expected = {
         (events.LIST, "limit", "maximum"): events.LIMIT_MAX,
@@ -583,6 +585,10 @@ def test_the_declared_query_bounds_are_the_ones_the_routes_enforce(
         (docs.SEARCH, "limit", "maximum"): docs.SEARCH_LIMIT_MAX,
         (docs.SEARCH, "limit", "default"): docs.SEARCH_LIMIT_DEFAULT,
         (docs.SEARCH, "q", "maxLength"): docs.SEARCH_QUERY_MAX_LENGTH,
+        (monitoring.VERDICT_SUMMARY, "days", "maximum"): monitoring.VERDICT_DAYS_MAX,
+        (monitoring.VERDICT_SUMMARY, "days", "default"): monitoring.VERDICT_DAYS_DEFAULT,
+        (monitoring.LABELLED_SIGNALS, "limit", "maximum"): monitoring.LABELLED_LIMIT_MAX,
+        (monitoring.LABELLED_SIGNALS, "limit", "default"): monitoring.LABELLED_LIMIT_DEFAULT,
     }
     wrong: list[str] = []
     for (path, parameter, key), declared in expected.items():
@@ -752,6 +758,30 @@ def test_the_events_list_builder_takes_every_filter_the_route_declares(
         "GET /events declares query parameters tripl_cli.api.events.list_events cannot send, "
         f"so neither the CLI nor tripl-mcp can filter on them: {missing}"
     )
+
+
+def test_the_labelled_signal_builder_and_columns_are_the_routes(
+    openapi_paths: dict[str, Any], openapi: dict[str, Any]
+) -> None:
+    """The export's query parameters and CSV columns are what the route declares."""
+    from tripl_cli.api import monitoring
+
+    operation = openapi_paths[f"{API_PREFIX}{monitoring.LABELLED_SIGNALS}"]["get"]
+    declared = {
+        parameter["name"]
+        for parameter in operation.get("parameters", [])
+        if parameter.get("in") == "query"
+    }
+    sent = set(inspect.signature(monitoring.list_labelled_signals).parameters) - {"slug"}
+    renamed = {"since": "from", "until": "to"}
+    spelled = {renamed.get(name, name) for name in sent}
+    assert declared == spelled, (
+        f"route declares {sorted(declared)}, builder sends {sorted(spelled)}"
+    )
+    row = openapi["components"]["schemas"]["LabelledSignalRow"]
+    assert set(row["properties"]) == set(monitoring.LABELLED_SIGNAL_FIELDS)
+    verdicts = openapi["components"]["schemas"]["SignalVerdict"]["enum"]
+    assert set(verdicts) == set(monitoring.VERDICT_KINDS)
 
 
 def test_the_declared_enums_are_the_openapi_ones(

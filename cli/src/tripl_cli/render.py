@@ -41,6 +41,7 @@ from tripl_cli.model import (
     Severity,
     StatusSnapshot,
     Whoami,
+    as_dict,
     float_of,
     int_of,
     text_of,
@@ -731,6 +732,51 @@ def render_whoami(whoami: Whoami) -> str:
     ]
     if whoami.is_platform_admin:
         lines.append("platform admin: yes (operator settings; browser sessions only)")
+    return "\n".join(lines)
+
+
+def _percent(value: object) -> str:
+    """A 0..1 ratio as ``73%``; ``n/a`` when the route sent none."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return "n/a"
+    return f"{round(value * 100)}%"
+
+
+def render_verdict_summary(summary: JsonDict) -> str:
+    """The ``tripl verdicts summary`` text: a headline, then a scope table, worst first."""
+    counts = as_dict(summary.get("counts"))
+    total = int_of(summary, "total")
+    days = int_of(summary, "days")
+    if total == 0:
+        return f"No verdicts on signals in the last {plural(days, 'day')}."
+    headline = (
+        f"Last {plural(days, 'day')}: {plural(total, 'verdict')} - "
+        f"{int_of(counts, 'real_issue')} real, "
+        f"{int_of(counts, 'false_positive')} false positive, "
+        f"{int_of(counts, 'expected')} expected, "
+        f"{int_of(counts, 'tracking_bug')} tracking bug; "
+        f"precision {_percent(summary.get('precision'))}"
+    )
+    rows: list[list[str]] = [["SCOPE", "NAME", "REAL", "FP", "EXPECTED", "TRACKING", "PRECISION"]]
+    scopes = summary.get("scopes")
+    shown = [as_dict(scope) for scope in scopes] if isinstance(scopes, list) else []
+    for scope in shown:
+        scope_counts = as_dict(scope.get("counts"))
+        rows.append(
+            [
+                f"{text_of(scope, 'scope_type') or '?'}:{text_of(scope, 'scope_ref') or '?'}",
+                text_of(scope, "scope_name") or "(unnamed)",
+                str(int_of(scope_counts, "real_issue")),
+                str(int_of(scope_counts, "false_positive")),
+                str(int_of(scope_counts, "expected")),
+                str(int_of(scope_counts, "tracking_bug")),
+                _percent(scope.get("precision")),
+            ]
+        )
+    lines = [headline, "", *columns(rows)]
+    hidden = int_of(summary, "scopes_total") - len(shown)
+    if hidden > 0:
+        lines.extend(["", f"{plural(hidden, 'more scope')} not shown."])
     return "\n".join(lines)
 
 

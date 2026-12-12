@@ -778,6 +778,60 @@ Against an instance older than organizations the access is read off the key's
 and `orgs` (the slugs of every organization the account belongs to). Cost: **1
 request**.
 
+## `tripl verdicts`
+
+```
+usage: tripl verdicts summary --project SLUG [--days N] [--json] [--timeout SECONDS]
+       tripl verdicts export  --project SLUG [--from TS] [--to TS] [--verdict KIND]
+                              [--format csv|json] [--max-rows N] [--json]
+                              [--timeout SECONDS]
+```
+
+Two reads of the verdicts people gave on a project's signals (`expected`,
+`tracking_bug`, `false_positive`, `real_issue`). Both take exactly one
+`--project`, need only a `tk_r_` key, and write nothing. They count the verdict
+rows stored on signals; a verdict that exists only on an incident (a status set in
+the inbox, with no row on the signal) is not counted.
+
+### `tripl verdicts summary`
+
+Counts the verdicts on signals whose bucket falls in the last `--days` days
+(1 to 365, default 30), the detector's precision, and the same per scope, worst
+first. Precision is `real_issue / (real_issue + false_positive)`, and `n/a` when
+neither was given.
+
+```text
+Last 30 days: 12 verdicts - 8 real, 3 false positive, 1 expected, 0 tracking bug; precision 73%
+
+SCOPE                NAME            REAL  FP  EXPECTED  TRACKING  PRECISION
+event:3f2a...        Landing Viewed  2     3   0         0         40%
+```
+
+`--json` prints one document with `project`, `since`, `until`, `days`, `total`,
+`counts`, `precision` (a 0 to 1 ratio, or `null`), `scopes` and `scopes_total`.
+`scopes` is cut to the 50 worst; `scopes_total` is the full count. Cost: **1
+request**.
+
+### `tripl verdicts export`
+
+One row per verdict, oldest signal first, for calibrating the detector on
+labelled data: scope type, ref and name, bucket, direction, actual and expected
+value, z-score, verdict, reason and when it was decided. The detector's own row
+for a bucket is replaced on every re-score and may be gone; its columns are then
+empty (`null` in JSON).
+
+- `--from` / `--to` keep signals whose bucket is in that RFC-3339 window.
+- `--verdict` keeps one kind, and can be repeated.
+- `--format csv` (the default) writes CSV on stdout; `--format json` or `--json`
+  writes one document with `project`, `total`, `truncated` and `items`.
+  Every human line goes to stderr.
+- `--max-rows N` (default 10000) stops the walk after N rows. The export follows
+  the route's pages, 200 rows each, to the end. A walk cut short by `--max-rows`
+  says `INCOMPLETE` on stderr, still writes the rows it has, and **exits 1**, so a
+  shorter file never passes for the whole set.
+
+Cost: one request per 200 rows.
+
 ## `tripl watch`
 
 ```
@@ -1103,7 +1157,7 @@ is the one table to read before you run any of them:
 | `tripl docs push` | Imports a folder of `.md` files into one scope of the docs catalog: creates and updates notes, and with `--mirror` **deletes** every note of the scope the folder does not carry. On a terminal it posts a `dry_run=true` preview first, which changes nothing. | `tk_w_` | editor or owner; `organization` needs a key not bound to one project, and `--mirror` on `organization` is refused to every key | **Yes** |
 
 Everything else on this page — `doctor`, `status`, `watch`, `scans list`,
-`scans jobs`, `drifts list`, `docs ls`, `docs cat`, `docs pull` — is `GET`-only
+`scans jobs`, `drifts list`, `docs ls`, `docs cat`, `docs pull`, `verdicts summary`, `verdicts export` — is `GET`-only
 and needs nothing but `tk_r_`.
 
 ### The CLI does not judge your key
