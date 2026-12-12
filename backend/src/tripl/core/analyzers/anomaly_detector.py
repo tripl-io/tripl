@@ -94,6 +94,25 @@ _PHASE_SHIFT_ALLOWANCE = 1.5
 # night hour's noise read as a settled pair, and a first-period pair whose
 # partner predates the step counted the step twice.
 _PHASE_SHIFT_MOVE_SIGMA = 3.0
+# A row its run's change cannot explain keeps its own row only when the bucket
+# also stands out from the hours just before it (``_standout``): its move
+# against the same bucket one shortest cycle earlier (a day, for hourly data),
+# less the median such move of the ``_STANDOUT_HOURS`` buckets before it, must
+# reach this many times the series' own day-to-day scatter at that phase.
+# Replayed on production hourly series, the rows a held change left
+# unexplained (a series wandering by 40% a day, a second step days after a
+# launch, a launch's own hours) stood at most 3.5 such units out; the demo's
+# x3 incident heads stood at least 7 out, a one-hour x30 burst 15.
+_STANDOUT_MIN_SPREAD = 4.5
+_STANDOUT_HOURS = 6
+# The scatter is read off pairs one shortest cycle apart, over this many
+# cycles back, at the bucket's own phase and this many buckets either side of
+# it, ...
+_SPREAD_CYCLES = 14
+_SPREAD_REACH = 2
+# ... and only once this many pairs clear the volume floor: a series a day or
+# two past its launch has no scatter to read yet, and its rows fold.
+_SPREAD_MIN_PAIRS = 10
 # Fractional series derive their absolute stddev floor from the series' own
 # robust magnitude instead of the count-shaped 1.0: a ratio living around 0.5
 # gets a ~0.02 floor, so a 0.5 -> 0.8 movement scores as the multi-sigma event
@@ -784,6 +803,9 @@ class LevelShift(NamedTuple):
     night read as the step raised once more by the run's median move.
     ``scatter`` is how far those moves scatter around the shape, in units of
     their noise. ``floor`` is the series' absolute noise floor (1 on counts).
+    ``standout`` is how far the bucket stands out from the hours before it,
+    in units of the series' own day-to-day scatter (``_standout``); ``None``
+    where the history is too short to say.
 
     Before that, ``level`` is 0: the raw moves of a change's first hours look
     exactly like an incident of a few hours, and measured there a three-hour x3
@@ -799,6 +821,7 @@ class LevelShift(NamedTuple):
     level: float = 0.0
     scatter: float = 0.0
     floor: float = 0.0
+    standout: float | None = None
 
 
 class PhaseShift(NamedTuple):
@@ -809,12 +832,14 @@ class PhaseShift(NamedTuple):
     what a reference pair in the same regime of the change moved by (see
     ``_phase_shift``), with the counting noise of the counts it was read from.
     ``scaled`` applies the reference's ratio and ``added`` its added amount.
-    ``floor`` is the series' absolute noise floor (1 on counts).
+    ``floor`` is the series' absolute noise floor (1 on counts), and
+    ``standout`` as on ``LevelShift``.
     """
 
     scaled: tuple[tuple[float, float], ...]
     added: tuple[tuple[float, float], ...] = ()
     floor: float = 0.0
+    standout: float | None = None
 
 
 class _RunMember(NamedTuple):
@@ -935,6 +960,69 @@ def _log_move(count: float, before: float, floor: float) -> float:
     by the series' own absolute noise floor (1 on counts, a few percent of the
     level on a fractional series)."""
     return log((max(count, 0.0) + floor) / (max(before, 0.0) + floor))
+
+
+def _standout(
+    expanded: Sequence[SeriesPoint],
+    slots: Sequence[int],
+    index_by_slot: Mapping[int, int],
+    idx: int,
+    *,
+    cycle: int,
+    rising: bool,
+    min_level: float,
+    noise_floor: float,
+) -> float | None:
+    """How far a bucket stands out, the run's way, from the hours just before
+    it, in units of how far the series wanders from one shortest cycle to the
+    next.
+
+    Each move is a log move (``_log_move``) against the same bucket one cycle
+    earlier, so a weekend's lower level, a daily ramp or a held change since
+    yesterday is in the hours before the bucket too, and drops out: the
+    bucket's own move is taken less the median move of the
+    ``_STANDOUT_HOURS`` buckets before it. The scatter is the median absolute
+    move of pairs one cycle apart at the bucket's own phase and
+    ``_SPREAD_REACH`` buckets either side of it, over the ``_SPREAD_CYCLES``
+    cycles before it, where either count clears the volume floor: an
+    overdispersed series wanders far, and a series days past a launch from
+    nothing counts the launch's own pairs, so neither reads an ordinary hour
+    as standing out.
+
+    Only counts at or before the bucket are read, so every scan reads the
+    same value. ``None`` when any count it needs is missing or fewer than
+    ``_SPREAD_MIN_PAIRS`` pairs give the scatter."""
+    here = slots[idx]
+
+    def move(slot: int) -> float | None:
+        at, before = index_by_slot.get(slot), index_by_slot.get(slot - cycle)
+        if at is None or before is None:
+            return None
+        return _log_move(expanded[at].count, expanded[before].count, noise_floor)
+
+    own = move(here)
+    recent = [move(here - back) for back in range(1, _STANDOUT_HOURS + 1)]
+    if own is None or any(value is None for value in recent):
+        return None
+    reach = min(_SPREAD_REACH, (cycle - 1) // 2)
+    moves: list[float] = []
+    for back in range(1, _SPREAD_CYCLES + 1):
+        for offset in range(-reach, reach + 1):
+            slot = here - back * cycle + offset
+            at, before = index_by_slot.get(slot), index_by_slot.get(slot - cycle)
+            if at is None or before is None:
+                continue
+            louder = max(expanded[at].count, expanded[before].count)
+            if louder <= 0 or louder < min_level:
+                continue
+            moves.append(abs(_log_move(expanded[at].count, expanded[before].count, noise_floor)))
+    if len(moves) < _SPREAD_MIN_PAIRS:
+        return None
+    spread = median(moves)
+    if spread <= 0:
+        return None
+    lift = own - median(value for value in recent if value is not None)
+    return (lift if rising else -lift) / spread
 
 
 def _partner_weeks(
@@ -1225,7 +1313,34 @@ def _explained_by_shift(
     if shift is None or anomaly.effective_stddev <= 0:
         return True
     if isinstance(shift, PhaseShift):
-        return _explained_by_phase(anomaly, shift, settings)
+        fits = _explained_by_phase(anomaly, shift, settings)
+    else:
+        fits = _explained_by_level(anomaly, shift, settings)
+    return fits or not _stands_out(shift)
+
+
+def _stands_out(shift: LevelShift | PhaseShift) -> bool:
+    """Whether a row its run's change does not explain is another incident:
+    the bucket stands out from the hours just before it by
+    ``_STANDOUT_MIN_SPREAD`` times the series' own day-to-day scatter
+    (``_standout``). With too little history to say, it does not.
+
+    Each size's band knows only counting noise and the run's own moves. On
+    production series that was not enough: a series whose same hour wanders
+    by 40% from day to day, a second step days after a launch, an hour a few
+    days past a launch from nothing, all read as incidents riding their own
+    change, hour after hour of it, while the hours before them had moved just
+    as far. The bar is only ever raised here, so a row this keeps is one the
+    size alone kept too, and it reads only counts at or before the bucket, so
+    a later scan reaches the same verdict."""
+    return shift.standout is not None and shift.standout >= _STANDOUT_MIN_SPREAD
+
+
+def _explained_by_level(
+    anomaly: DetectedAnomaly, shift: LevelShift, settings: AnomalyDetectionSettings
+) -> bool:
+    """Whether a bucket sits where a ``LevelShift`` puts it; see
+    ``_explained_by_shift``."""
     expected = anomaly.expected_count
     judged: list[tuple[float, float]] = []
     if shift.ratio is not None:
@@ -1319,6 +1434,16 @@ def _detect_trend_shift(
             for member in side:
                 if member.point.bucket < evaluation_start:
                     continue  # no per-bucket row to judge there
+                standout = _standout(
+                    expanded,
+                    slots,
+                    index_by_slot,
+                    member.idx,
+                    cycle=cycle,
+                    rising=rising,
+                    min_level=min_level,
+                    noise_floor=stddev_absolute_floor,
+                )
                 # The bucket's own raw counts first: they are the same in
                 # every scan, and they compare a weekday with itself.
                 phase = _phase_shift(
@@ -1334,7 +1459,7 @@ def _detect_trend_shift(
                     poisson=poisson,
                 )
                 if phase is not None:
-                    shift_sizes[member.point.bucket] = phase
+                    shift_sizes[member.point.bucket] = phase._replace(standout=standout)
                     continue
                 # Only the cycle BEFORE the bucket, the same trailing window
                 # ``_seasonal_factors`` re-levels to: it leaves the bucket
@@ -1376,14 +1501,16 @@ def _detect_trend_shift(
                 ):
                     continue
                 if raw is not None and raw.scatter <= _SHAPE_FIT_MAX_SCATTER:
-                    shift_sizes[member.point.bucket] = raw._replace(floor=stddev_absolute_floor)
+                    shift_sizes[member.point.bucket] = raw._replace(
+                        floor=stddev_absolute_floor, standout=standout
+                    )
                 elif (
                     by_trend[member.idx].ratio is not None
                     and weeks is not None
                     and weeks[0] >= min_level
                 ):
                     shift_sizes[member.point.bucket] = by_trend[member.idx]._replace(
-                        floor=stddev_absolute_floor
+                        floor=stddev_absolute_floor, standout=standout
                     )
                 # Otherwise no size is trusted, and the row folds, as every
                 # same-way row did before: the trend gave no ratio over a level
