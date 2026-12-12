@@ -57,8 +57,16 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[No
         "TRIPL_PLAN_BRANCH",
         "XDG_CONFIG_HOME",
         "APPDATA",
+        "XDG_CACHE_HOME",
+        "LOCALAPPDATA",
+        "TRIPL_CACHE_DIR",
+        "TRIPL_NO_CACHE",
     ):
         monkeypatch.delenv(name, raising=False)
+    # Every `tripl check` a test runs scans with the cache (under the sandboxed
+    # home) and again without it, and fails on any difference: the cache must
+    # never change what a run finds (``check/cache.py``).
+    monkeypatch.setenv("TRIPL_CHECK_CACHE_VERIFY", "1")
     home = tmp_path / "home"
     home.mkdir()
     # Both, so Path.home() lands in the sandbox on POSIX and on Windows.

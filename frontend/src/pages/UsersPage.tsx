@@ -393,11 +393,17 @@ export function InviteMemberCard({ actorIsOrgOwner }: { actorIsOrgOwner: boolean
               onCopied={() => setEverCopied(true)}
             />
             {/* The public demo's invitee only signs in to look around: no
-                channel, no messages, so the first-contact text would mislead. */}
+                channel, no messages, so the first-contact text would mislead.
+                The text follows the minted invitation's role, not the form's:
+                the Role select stays live for the next invite. */}
             {!publicDemo && (
               <InviteMessageField
                 key={`message-${acceptUrl}`}
-                value={inviteMessage({ organizationName: membership?.name, link: acceptUrl, role })}
+                value={inviteMessage({
+                  organizationName: membership?.name,
+                  link: acceptUrl,
+                  role: minted.invitation.role,
+                })}
                 onCopied={() => setEverCopied(true)}
               />
             )}
@@ -530,10 +536,14 @@ export default function UsersPage() {
     queryFn: () => (org ? orgsApi.members(org) : usersApi.list()),
   })
   // The roster changed: refresh it, and the Groups page's copies of it (its
-  // member picker and the groups a removed member has just left).
+  // member picker and the groups a removed member has just left). Pending
+  // invitations too: a removal drops the ones the member sent and the ones
+  // addressed to them, a demotion the ones above their new role, and a stale
+  // row's Revoke would answer 404.
   const invalidateMembers = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: usersKey() }),
+      qc.invalidateQueries({ queryKey: invitationsKey() }),
       ...(org
         ? [
             qc.invalidateQueries({ queryKey: orgGroupsKey(org) }),

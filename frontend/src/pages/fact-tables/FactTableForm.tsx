@@ -45,7 +45,7 @@ import {
   projectFactTableKey,
 } from '@/lib/queryKeys'
 import { useCanWriteProject } from '@/lib/permissions'
-import { toIdentifier } from '@/lib/identifier'
+import { NAME_MAX_LENGTH, toIdentifier, tooLong } from '@/lib/identifier'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { PageSkeleton, QueryErrorState, ReadOnlyNotice } from '@/components/states'
 import { FactTableReadView } from './FactTableReadView'
@@ -380,7 +380,13 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
   function validate(): Record<string, string> {
     const errs: Record<string, string> = {}
     if (!displayName.trim()) errs['fact-display-name'] = 'Display name is required.'
+    else if (tooLong(displayName, NAME_MAX_LENGTH)) {
+      errs['fact-display-name'] = `Display name must be at most ${NAME_MAX_LENGTH} characters.`
+    }
     if (isNew && !name.trim()) errs['fact-name'] = 'Internal name is required.'
+    else if (isNew && tooLong(name, NAME_MAX_LENGTH)) {
+      errs['fact-name'] = `Internal name must be at most ${NAME_MAX_LENGTH} characters.`
+    }
     if (!dataSourceId) errs['fact-data-source'] = 'A data source is required.'
     if (!sql.trim()) errs['fact-sql'] = 'The fact table SQL is required.'
     if (!timestampColumn.trim()) {

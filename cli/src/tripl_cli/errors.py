@@ -54,6 +54,16 @@ class TriplConfigError(TriplError):
     exit_code = EXIT_USAGE
 
 
+class TriplRequestError(TriplError):
+    """The request was refused before sending: a part of its path is not a plain id.
+
+    A usage error, like a bad flag: the id came from the caller (a flag, an
+    agent's tool argument), and retrying it will not help.
+    """
+
+    exit_code = EXIT_USAGE
+
+
 class TriplAPIError(TriplError):
     """The instance answered 4xx/5xx, or a 3xx to a write the client will not follow.
 

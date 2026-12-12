@@ -1,0 +1,55 @@
+import { render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SqlComparePanel } from './SqlComparePanel'
+
+/**
+ * The bucket column follows the app's zone policy (lib/datetime.ts,
+ * components/ui/chart-format.ts): a sub-day bucket is an instant shown in the
+ * viewer's zone, which the header names; a day or week bucket is a UTC
+ * calendar day, labelled UTC. It used to print every bucket in UTC with no
+ * zone, hours off the local time the rest of the app shows for it.
+ */
+describe('SqlComparePanel bucket times', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const side = (bucket: string, value: number) => ({ points: [{ bucket, value }], error: null })
+
+  function bucketCells() {
+    const rows = within(screen.getByRole('table')).getAllByRole('row')
+    const header = within(rows[0]!).getAllByRole('columnheader')[0]!.textContent
+    const cell = within(rows[1]!).getAllByRole('cell')[0]!.textContent
+    return { header, cell }
+  }
+
+  it('shows an hourly bucket in local time and names the zone', () => {
+    vi.stubEnv('TZ', 'Europe/Moscow')
+    render(
+      <SqlComparePanel
+        saved={side('2026-12-09T07:00:00Z', 1)}
+        draft={side('2026-12-09T07:00:00Z', 2)}
+        unit=""
+        interval="1h"
+      />,
+    )
+    const { header, cell } = bucketCells()
+    expect(header).toBe('Bucket (UTC+3)')
+    expect(cell).toMatch(/Dec 9.*10:00/)
+  })
+
+  it('labels a daily bucket as the UTC day it is', () => {
+    vi.stubEnv('TZ', 'America/Anchorage')
+    render(
+      <SqlComparePanel
+        saved={side('2026-12-09T00:00:00Z', 1)}
+        draft={side('2026-12-09T00:00:00Z', 2)}
+        unit=""
+        interval="1d"
+      />,
+    )
+    const { header, cell } = bucketCells()
+    expect(header).toBe('Bucket (UTC)')
+    expect(cell).toBe('Dec 9, 2026')
+  })
+})

@@ -129,6 +129,11 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
 
     # Event-level rows are the project-wide volume proxy; "Other" is included in
     # total traffic (the maturity denominator) but never as a regression target.
+    # Neither is the blank version (a NULL in the version column, stored as
+    # ''): it is traffic with no release — web, server-side, old SDKs — and as a
+    # "release" it sorted lowest and, beside a single real one, became the
+    # baseline, so every event only that traffic sends read "missing in X vs ''".
+    # Same skip as ``release_annotations`` and ``attribution``.
     release_total_by_bucket: dict[str, dict[datetime, int]] = {}
     all_traffic_by_bucket: dict[datetime, int] = {}
     event_counts: dict[str, dict[str, dict[datetime, int]]] = {}
@@ -140,14 +145,14 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
         count = int(count)
         if event_id is not None:
             all_traffic_by_bucket[bucket] = all_traffic_by_bucket.get(bucket, 0) + count
-            if not is_other:
+            if not is_other and version:
                 version_buckets = release_total_by_bucket.setdefault(version, {})
                 version_buckets[bucket] = version_buckets.get(bucket, 0) + count
                 ref = str(event_id)
                 event_id_by_ref[ref] = event_id
                 scope_buckets = event_counts.setdefault(ref, {}).setdefault(version, {})
                 scope_buckets[bucket] = scope_buckets.get(bucket, 0) + count
-        elif event_type_id is not None and not is_other:
+        elif event_type_id is not None and not is_other and version:
             ref = str(event_type_id)
             type_id_by_ref[ref] = event_type_id
             scope_buckets = type_counts.setdefault(ref, {}).setdefault(version, {})

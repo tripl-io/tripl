@@ -227,6 +227,52 @@ def _suppressed_correlation_group_ids(
     return suppressed
 
 
+def _incident_delivery_pending(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    correlation_group_id: uuid.UUID,
+) -> bool:
+    """Whether a not-yet-sent delivery already carries this incident."""
+    return (
+        session.execute(
+            select(AlertDeliveryItem.id)
+            .join(AlertDelivery, AlertDeliveryItem.delivery_id == AlertDelivery.id)
+            .where(
+                AlertDelivery.project_id == project_id,
+                AlertDelivery.status == AlertDeliveryStatus.pending.value,
+                AlertDeliveryItem.correlation_group_id == correlation_group_id,
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def _unsent_incident_should_resend(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    bucket: datetime,
+    last_anomaly_bucket: datetime | None,
+    correlation_group_id: uuid.UUID,
+) -> bool:
+    """The gate for an active state whose last send never landed (NULL ``last_notified_at``).
+
+    The re-send that recovers a delivery which never landed. A NEWER bucket is
+    news and always goes; the same reading does not while a delivery for this
+    very incident is still queued (a worker backlog, or the reaper's retry of a
+    transient failure): that one will land, and a sibling minted beside it
+    doubled the alert. Shared by the per-run dispatch and the overdue sweep so
+    the two paths cannot disagree about a send.
+    """
+    return _bucket_is_newer(bucket, last_anomaly_bucket) or not _incident_delivery_pending(
+        session,
+        project_id=project_id,
+        correlation_group_id=correlation_group_id,
+    )
+
+
 def _reopen_closed_incidents(
     session: Session,
     *,
@@ -990,15 +1036,28 @@ def _prepare_alert_deliveries(
                             now=now,
                             cooldown_minutes=rule.cooldown_minutes,
                         )
-                    elif current_state.last_notified_at is None or (
-                        (_bucket_is_newer(anomaly.bucket, current_state.last_anomaly_bucket))
-                        and (
-                            not cooldown_applies
-                            or _cooldown_elapsed(
-                                current_state.last_notified_at,
-                                now=now,
-                                cooldown_minutes=rule.cooldown_minutes,
-                            )
+                    elif current_state.last_notified_at is None:
+                        should_send = _unsent_incident_should_resend(
+                            session,
+                            project_id=config.project_id,
+                            bucket=anomaly.bucket,
+                            last_anomaly_bucket=current_state.last_anomaly_bucket,
+                            correlation_group_id=_correlation_group_id(
+                                scan_config_id=_scope_partition_id(
+                                    anomaly.scope_type, config_id=config.id
+                                ),
+                                rule_id=rule.id,
+                                scope_type=anomaly.scope_type,
+                                scope_ref=anomaly.scope_ref,
+                                direction=anomaly.direction,
+                            ),
+                        )
+                    elif (_bucket_is_newer(anomaly.bucket, current_state.last_anomaly_bucket)) and (
+                        not cooldown_applies
+                        or _cooldown_elapsed(
+                            current_state.last_notified_at,
+                            now=now,
+                            cooldown_minutes=rule.cooldown_minutes,
                         )
                     ):
                         should_send = True

@@ -252,6 +252,22 @@ describe('UsersPage — invite links', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
+  it('keeps the message for the minted role when the Role select changes after', async () => {
+    // The link is shown once; preparing the next invite must not rewrite the
+    // text that goes with the one already minted.
+    mockApi()
+    renderUsersPage()
+
+    await mint('newcomer@example.com')
+    expect(await screen.findByText(/Member invite link for newcomer@example.com/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'admin' } })
+
+    expect(screen.getByText(/Member invite link for newcomer@example.com/)).toBeInTheDocument()
+    const message = screen.getByRole('textbox', { name: 'Message to send with it' }) as HTMLTextAreaElement
+    expect(message.value).toContain('There is nothing for you to set up.')
+  })
+
   it('warns before dismissing a link nobody copied', async () => {
     mockApi()
     renderUsersPage()

@@ -9,7 +9,7 @@ from typing import cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import Delete, delete, func, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, selectinload
 
 from tripl import tenancy
@@ -440,6 +440,36 @@ async def get_session_by_token(session: AsyncSession, session_token: str) -> Use
     return db_session
 
 
+async def credential_still_live(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    user_session_id: uuid.UUID | None = None,
+    api_key_id: uuid.UUID | None = None,
+) -> bool:
+    """Whether the session or API key a request authenticated with still signs it in.
+
+    For a response that outlives its request (the project event stream): a
+    sign-out or a password reset deletes the session, a revocation or a reset
+    revokes the key, and either may run out. Opens (and closes) its own
+    short-lived session. Checks only the credentials given.
+    """
+    now = datetime.now(UTC)
+    async with session_factory() as session:
+        if user_session_id is not None:
+            expires_at = await session.scalar(
+                select(UserSession.expires_at).where(UserSession.id == user_session_id)
+            )
+            if expires_at is None or expires_at <= now:
+                return False
+        if api_key_id is not None:
+            key = await session.get(ApiKey, api_key_id)
+            if key is None or key.revoked_at is not None:
+                return False
+            if key.expires_at is not None and key.expires_at <= now:
+                return False
+    return True
+
+
 async def get_user_by_session_token(session: AsyncSession, session_token: str) -> User | None:
     db_session = await get_session_by_token(session, session_token)
     return None if db_session is None else db_session.user
@@ -493,7 +523,9 @@ def password_reset_path(raw_token: str) -> str:
     return f"/auth?reset_token={raw_token}"
 
 
-def stage_password_reset_token(session: Session, user_id: uuid.UUID) -> tuple[str, datetime]:
+def stage_password_reset_token(
+    session: Session, user_id: uuid.UUID, *, issued_by_id: uuid.UUID | None = None
+) -> tuple[str, datetime]:
     """Stage a new single-use reset token for ``user_id``. No commit.
 
     Returns the raw token and when it expires. Every reset token is minted
@@ -512,6 +544,7 @@ def stage_password_reset_token(session: Session, user_id: uuid.UUID) -> tuple[st
             user_id=user_id,
             token_hash=_hash_reset_token(raw_token),
             expires_at=expires_at,
+            issued_by_id=issued_by_id,
         )
     )
     return raw_token, expires_at
@@ -572,6 +605,21 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=_PASSWORD_RESET_INVALID_MESSAGE,
         )
+
+    if row.issued_by_id is not None:
+        # A link handed over by an owner or admin was vouched for when minted;
+        # their say over the account can have ended since (removed, demoted,
+        # the account promoted or in an organization they don't manage), so
+        # vouch again. Imported here: ``password_reset_links`` imports this module.
+        from tripl.services import password_reset_links
+
+        if not await password_reset_links.still_vouched_for(
+            session, issued_by_id=row.issued_by_id, user_id=user.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_PASSWORD_RESET_INVALID_MESSAGE,
+            )
 
     user.password_hash = await asyncio.to_thread(hash_password, new_password)
     # The address is proven or vouched for (see the docstring). No

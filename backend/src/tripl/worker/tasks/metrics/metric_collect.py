@@ -37,6 +37,7 @@ Tests monkey-patch ``_get_sync_session``, ``_build_adapter`` and
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -301,6 +302,29 @@ DEFAULT_USER_ID_COLUMN = "user_id"
 
 # Longest breakdown value we persist (matches the breakdown column width).
 MAX_BREAKDOWN_VALUE_LENGTH = 500
+# Characters of a digest that replace the tail of an over-long value.
+_LONG_VALUE_DIGEST_LENGTH = 12
+
+
+def _fact_breakdown_value(raw: object) -> str:
+    """The stored key of one warehouse breakdown value: fits the column, stays distinct.
+
+    The warehouse groups on the FULL value, so two values that differ only past
+    the column width (long URLs with tracking parameters) come back as two rows
+    of one bucket. Cut to a bare prefix they shared one upsert conflict key:
+    PostgreSQL refused the statement ("cannot affect row a second time") and the
+    metric failed on every run, and SQLite silently kept one of them. A fact
+    value cannot be summed into its twin the way an event count is — an avg,
+    ratio or distinct count does not add — so an over-long value keeps a prefix
+    and ends in a digest of the whole value instead: distinct, and stable from
+    run to run so a bucket's re-collection overwrites the same row.
+    """
+    value = str(raw)
+    if len(value) <= MAX_BREAKDOWN_VALUE_LENGTH:
+        return value
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:_LONG_VALUE_DIGEST_LENGTH]
+    keep = MAX_BREAKDOWN_VALUE_LENGTH - _LONG_VALUE_DIGEST_LENGTH - 1
+    return f"{value[:keep]}~{digest}"
 
 
 def _coerce_value(raw: object) -> float:
@@ -758,7 +782,7 @@ def _append_ratio_breakdown_rows(
                 "scan_config_id": None,
                 "bucket": bucket,
                 "breakdown_column": breakdown_column,
-                "breakdown_value": str(row[1])[:MAX_BREAKDOWN_VALUE_LENGTH],
+                "breakdown_value": _fact_breakdown_value(row[1]),
                 "is_other": bool(row[2]),
                 "value": value,
             }
@@ -832,7 +856,7 @@ def _collect_fact_breakdown_rows(
                     "scan_config_id": None,
                     "bucket": _coerce_bucket(row[0], interval_code),
                     "breakdown_column": column,
-                    "breakdown_value": str(row[1])[:MAX_BREAKDOWN_VALUE_LENGTH],
+                    "breakdown_value": _fact_breakdown_value(row[1]),
                     "is_other": bool(row[2]),
                     "value": _coerce_value(cell),
                 }
@@ -1777,7 +1801,7 @@ def _assemble_single_metric(
                     "scan_config_id": None,
                     "bucket": bucket,
                     "breakdown_column": breakdown.column,
-                    "breakdown_value": str(row[1])[:MAX_BREAKDOWN_VALUE_LENGTH],
+                    "breakdown_value": _fact_breakdown_value(row[1]),
                     "is_other": bool(row[2]),
                     "value": _coerce_value(cell),
                 }

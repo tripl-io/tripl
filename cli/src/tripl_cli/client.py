@@ -13,12 +13,13 @@ consumer words its own guidance around them.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import httpx
 
 from tripl_cli import __version__
-from tripl_cli.errors import TriplAPIError, TriplConnectionError
+from tripl_cli.errors import TriplAPIError, TriplConnectionError, TriplRequestError
 
 API_PREFIX = "/api/v1"
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -33,6 +34,26 @@ DEFAULT_USER_AGENT = f"tripl/{__version__}"
 # redirect turned a write into a read that answered 200 and was reported as
 # saved. A write that meets a redirect fails instead (see ``TriplClient.request``).
 REDIRECT_SAFE_METHODS = frozenset({"GET", "HEAD"})
+
+
+# What one part of a request path may hold: the characters of a slug or an id
+# (RFC 3986 unreserved). The builders format ids an agent or a flag supplied into
+# path templates as they are, so anything else would change the request: "/"
+# and dot-segments retarget it (httpx collapses "E/../../branches/B" to
+# ".../branches/B"), "?" and "#" start a query or fragment, "%" smuggles any of
+# those past this check, and a control character makes httpx raise InvalidURL,
+# which no caller maps.
+_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._~-]*")
+
+
+def check_path(path: str) -> None:
+    """Refuse ``path`` when a part of it is not a plain slug or id. Raises TriplRequestError."""
+    for segment in path.split("/"):
+        if segment in {".", ".."} or not _PATH_SEGMENT.fullmatch(segment):
+            raise TriplRequestError(
+                f"Refused to send {path!r}: the part {segment!r} is not a plain id or slug "
+                "(letters, digits, '-', '_', '.' and '~' only). Check the id passed in."
+            )
 
 
 def create_http_client(
@@ -69,10 +90,50 @@ def _detail_of(response: httpx.Response) -> Any:
     return body
 
 
-def _as_text(detail: Any) -> str:
-    if isinstance(detail, str):
+# The most of an API error's detail that goes into the error's text. tripl-mcp
+# hands that text to an agent as the tool's answer; ``TriplAPIError.detail``
+# keeps the whole of it for a caller that wants more.
+MAX_DETAIL_CHARS = 2000
+
+
+# An echoed ``input`` up to this long stays: a bad id or value is worth seeing.
+MAX_ECHOED_INPUT_CHARS = 200
+
+
+def _short_enough(value: Any) -> bool:
+    try:
+        return len(json.dumps(value, ensure_ascii=False)) <= MAX_ECHOED_INPUT_CHARS
+    except (TypeError, ValueError):
+        return False
+
+
+def _without_echoed_input(detail: Any) -> Any:
+    """``detail`` without a long FastAPI ``input`` on each validation error.
+
+    A 422 echoes the failing value, and for a body-level failure (an explicit
+    null in a PATCH) that is the whole request body: the caller's own payload
+    back, which can be megabytes. A short value (a malformed id) stays, since it
+    shows what was wrong; a long one goes, as ``loc`` and ``msg`` say enough.
+    """
+    if not isinstance(detail, list):
         return detail
-    return json.dumps(detail, ensure_ascii=False)
+    return [
+        {key: value for key, value in item.items() if key != "input" or _short_enough(value)}
+        if isinstance(item, dict)
+        else item
+        for item in detail
+    ]
+
+
+def _as_text(detail: Any) -> str:
+    text = (
+        detail
+        if isinstance(detail, str)
+        else json.dumps(_without_echoed_input(detail), ensure_ascii=False)
+    )
+    if len(text) <= MAX_DETAIL_CHARS:
+        return text
+    return f"{text[:MAX_DETAIL_CHARS]}... ({len(text) - MAX_DETAIL_CHARS} characters cut)"
 
 
 def raise_for_status(response: httpx.Response) -> None:
@@ -178,6 +239,7 @@ class TriplClient:
         timeout: float | None = None,
     ) -> Any:
         """One call. ``timeout`` replaces the pool's per-request timeout for this call alone."""
+        check_path(path)
         clean_params = {k: v for k, v in (params or {}).items() if v is not None}
         try:
             response = await self._send(

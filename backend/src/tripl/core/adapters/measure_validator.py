@@ -110,11 +110,30 @@ _FORBIDDEN_SQL_FUNCTIONS: tuple[str, ...] = (
 )
 #: Whole families, as patterns: ``SYSTEM$CANCEL_ALL_QUERIES``,
 #: ``SNOWFLAKE.CORTEX.COMPLETE``, ``AI_COMPLETE``.
-_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (r"system\$\w+", r"cortex\.\w+", r"ai_\w+")
+#: Space around the dot still names the function (``SNOWFLAKE.CORTEX . COMPLETE``).
+_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
+    r"system\$\w+",
+    r"cortex\s*\.\s*\w+",
+    r"ai_\w+",
+)
 _FORBIDDEN_FUNCTION_RE = re.compile(
     r"\b(" + "|".join((*_FORBIDDEN_SQL_FUNCTIONS, *_FORBIDDEN_SQL_FUNCTION_PATTERNS)) + r")\s*\(",
     re.IGNORECASE,
 )
+# Databricks' ``IDENTIFIER(<string expression>)`` names a function too:
+# ``IDENTIFIER('ai_query')('m', 'x')`` or ``IDENTIFIER('ai_' || 'query')(...)``
+# calls ``ai_query``, and the name lives in literals the masker blanks (and can
+# be built from pieces no pattern sees). So an ``IDENTIFIER(`` with a call
+# opening after it (``)`` then ``(``, anywhere later) is refused. Matching the
+# exact closing parenthesis is not attempted: past a backslash the text is
+# scanned raw, where a ``)`` inside a literal would end the match early. Naming
+# a table or a column, ``FROM IDENTIFIER('cat.sch.t')``, passes. Comments are
+# refused before this runs, so none can sit between ``)`` and ``(``.
+_IDENTIFIER_CALL_RE = re.compile(r"\b(identifier)\s*\((?=.*\)\s*\()", re.IGNORECASE | re.DOTALL)
+# A quoted plain name in code (`` `ai_query` ``, ``"SYSTEM$CANCEL_ALL_QUERIES"``)
+# names the same function, but the masker blanks the inside of every quoted span,
+# so ``_forbidden_function`` puts these names back before the denylist is matched.
+_QUOTED_NAME_SPAN_RE = re.compile(r'([`"])([A-Za-z_][A-Za-z0-9_$]*)\1')
 
 # Functions the DEMO WAREHOUSE's reader may not call, on top of the list above.
 # Every visitor of a public demo shares one reader role on a database that sits
@@ -123,7 +142,8 @@ _FORBIDDEN_FUNCTION_RE = re.compile(
 # here: changing session settings for the statements after it (``set_config``),
 # seeing or cancelling other sessions of the role, holding advisory locks,
 # sleeping on a connection, reading server files, opening large objects or
-# other databases. ``DemoPostgresAdapter`` checks every statement it runs
+# other databases, writing to the WAL from a read-only transaction
+# (``pg_logical_emit_message``). ``DemoPostgresAdapter`` checks every statement it runs
 # against this, so scans, fact tables, SQL metrics and previews of a ``demo``
 # source are all covered without each schema knowing its source's type.
 # The ``*_to_xml`` family and ``ts_stat`` / ``ts_rewrite`` run a query given
@@ -143,6 +163,7 @@ _DEMO_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
     r"pg_stat_get_\w+",
     r"pg_lock_status",
     r"pg_(?:safe_snapshot_)?blocking_pids",
+    r"pg_isolation_test_session_is_blocked",
     r"pg_sleep\w*",
     r"lo_\w+",
     r"lo(?:read|write)",
@@ -153,6 +174,7 @@ _DEMO_FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
     r"pg_reload_conf",
     r"pg_rotate_logfile",
     r"pg_notify",
+    r"pg_logical_emit_message",
     r"(?:query|cursor|table|schema|database)_to_xml\w*",
     r"ts_stat",
     r"ts_rewrite",
@@ -169,7 +191,10 @@ _QUOTED_PLAIN_NAME_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_$]*)"')
 _UNICODE_IDENTIFIER_RE = re.compile(r'u&"', re.IGNORECASE)
 # A dollar-quoted string (``$$...$$``, ``$tag$...$tag$``): a quote no other
 # scanner here knows, so the text around it cannot be told from code.
-_DOLLAR_QUOTE_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+# A tag may hold any non-ASCII character, as in PostgreSQL's lexer (``scan.l``:
+# ``dolq_start [A-Za-z\200-\377_]``), which Redshift and Greenplum share:
+# ``$é$...$é$`` and ``$тег$...$тег$`` are dollar quotes too.
+_DOLLAR_QUOTE_RE = re.compile(r"\$(?:[A-Za-z_\u0080-\U0010FFFF][A-Za-z0-9_\u0080-\U0010FFFF]*)?\$")
 # Comment markers a demo statement may not carry (``#`` is not one in PostgreSQL).
 _DEMO_COMMENT_MARKERS: tuple[str, ...] = ("--", "/*", "*/")
 # Anything after a ``;``. A statement sent without parameters runs in the
@@ -180,6 +205,19 @@ _DEMO_COMMENT_MARKERS: tuple[str, ...] = ("--", "/*", "*/")
 # ``;`` is refused too (the same reason names are matched inside literals). A
 # trailing ``;`` ends the one statement and is harmless.
 _DEMO_SECOND_STATEMENT_RE = re.compile(r";\s*\S")
+# What a demo statement may start with: a query. Every statement the adapter
+# sends is a ``SELECT`` or ``WITH ... SELECT``; any other statement is a way
+# past the checks above that no privilege holds: ``NOTIFY`` reaches other
+# sessions without ``pg_notify``, ``DO`` runs PL/pgSQL that builds a name out
+# of pieces this scan cannot join, ``SET`` / ``PREPARE`` / ``DECLARE ... WITH
+# HOLD`` / ``LISTEN`` leave state on the connection. A ``WITH`` that ends in a
+# write is refused by the read-only transaction and the reader's grants, except
+# a ``MERGE`` whose every branch is ``DO NOTHING``: it writes nothing, so both
+# pass it, yet it holds a row-exclusive lock on the table for its whole run.
+# :data:`_DEMO_MERGE_RE` refuses it.
+_DEMO_STATEMENT_START_RE = re.compile(r"\A[\s(]*(?:select|with)\b", re.IGNORECASE)
+# ``MERGE INTO``, anywhere (top level after a ``WITH``, or in a CTE).
+_DEMO_MERGE_RE = re.compile(r"\bmerge\s+into\b", re.IGNORECASE)
 
 
 # Fragment-only forbidden set: everything ``validate_select_sql_safety`` rejects
@@ -653,15 +691,32 @@ def _mask_quoted_spans(sql: str) -> str:
     too — only WHICH literal it belongs to differs. So text this masks is literal
     content on every one of the three engines and cannot be code on any of them;
     the engines differ only in whether they see one literal or two adjacent ones.
+
+    Two more quotes stop the masking the same way, because the doubling rule
+    does not know them: a DOLLAR QUOTE outside a span (``$$...$$``,
+    ``$tag$...$tag$`` on PostgreSQL, Greenplum, Redshift and Snowflake) and a
+    run of THREE OR MORE of one delimiter (BigQuery's triple-quoted strings,
+    ``'''...'''`` and the double-quote form). Inside either, a lone ``'``
+    opened a mask span that ran to the next ``'``, so ``SELECT $$'$$ AS v) AS a;
+    DELETE FROM t; SELECT * FROM (SELECT $$'$$ AS v`` was masked across the ``;``
+    and the ``DELETE`` while the engine ran three statements.
     """
     chars = list(sql)
     length = len(sql)
     i = 0
     while i < length:
         if sql[i] not in _QUOTE_CHARS:
+            if sql[i] == "$" and _DOLLAR_QUOTE_RE.match(sql, i):
+                # A dollar quote: where it ends is a rule this scan does not
+                # follow, so the rest is scanned raw.
+                break
             i += 1
             continue
         quote = sql[i]
+        if sql.startswith(quote * 3, i):
+            # BigQuery opens a triple-quoted string here; the doubling rule
+            # reads an empty literal and a new span.
+            break
         start = i
         i += 1
         closed = False
@@ -674,6 +729,11 @@ def _mask_quoted_spans(sql: str) -> str:
                 i += 1
                 continue
             if i + 1 < length and sql[i + 1] == quote:
+                if sql.startswith(quote * 3, i):
+                    # Three or more in a row: BigQuery can close this literal
+                    # and open a triple-quoted one, which ends elsewhere.
+                    ambiguous = True
+                    break
                 i += 2
                 continue
             closed = True
@@ -687,6 +747,29 @@ def _mask_quoted_spans(sql: str) -> str:
             for index in range(start + 1, i - 1):
                 chars[index] = " "
     return "".join(chars)
+
+
+def _forbidden_function(sql: str, masked: str) -> re.Match[str] | None:
+    """The first denylisted function call in ``sql``, quoted names included.
+
+    ``masked`` is ``_mask_quoted_spans(sql)`` (same length). A quoted plain name
+    whose opening delimiter survived the mask is code, not text inside a string
+    literal, so it is unquoted before the match: Databricks resolves
+    `` `ai_query`(...) `` and Snowflake ``"SYSTEM$CANCEL_ALL_QUERIES"(...)`` to the
+    functions the list refuses. A called ``IDENTIFIER(...)`` is refused as well
+    (see ``_IDENTIFIER_CALL_RE``).
+    """
+    pieces: list[str] = []
+    last = 0
+    for match in _QUOTED_NAME_SPAN_RE.finditer(sql):
+        if masked[match.start()] != match.group(1):
+            continue  # inside a string literal: data, not a name
+        pieces.append(masked[last : match.start()])
+        pieces.append(match.group(2))
+        last = match.end()
+    pieces.append(masked[last:])
+    code = "".join(pieces)
+    return _FORBIDDEN_FUNCTION_RE.search(code) or _IDENTIFIER_CALL_RE.search(code)
 
 
 def _read_only_select_start(sql: str) -> int | None:
@@ -1002,7 +1085,7 @@ def validate_sql_fragment(text: str) -> str:
     if ";" in masked:
         msg = "Filter must not contain ';' separators"
         raise ValueError(msg)
-    forbidden = _FORBIDDEN_FRAGMENT_RE.search(masked) or _FORBIDDEN_FUNCTION_RE.search(masked)
+    forbidden = _FORBIDDEN_FRAGMENT_RE.search(masked) or _forbidden_function(text, masked)
     if forbidden is not None:
         msg = f"Filter must be read-only; disallowed keyword: {forbidden.group(1).upper()}"
         raise ValueError(msg)
@@ -1126,7 +1209,7 @@ def validate_select_sql_safety(sql: str) -> str:
         raise ValueError(msg)
 
     forbidden = _FORBIDDEN_SQL_RE.search(masked_without_trailing) or (
-        _FORBIDDEN_FUNCTION_RE.search(masked_without_trailing)
+        _forbidden_function(without_trailing, masked_without_trailing)
     )
     if forbidden is not None:
         msg = f"Metric SQL must be read-only; disallowed keyword: {forbidden.group(1).upper()}"
@@ -1181,7 +1264,7 @@ def check_demo_warehouse_sql(sql: str) -> None:
     function). Comments, dollar quotes and Unicode-escape identifiers are
     refused outright: each one is a way to make text look like something else;
     so is anything after a ``;`` (a second statement, which the pins do not
-    precede).
+    precede), and any statement but a query (``SELECT`` or ``WITH``).
     Raises ``ValueError`` naming what it found.
     """
     text = _QUOTED_PLAIN_NAME_RE.sub(r"\1", sql)
@@ -1204,4 +1287,10 @@ def check_demo_warehouse_sql(sql: str) -> None:
         raise ValueError(msg)
     if _DEMO_SECOND_STATEMENT_RE.search(text):
         msg = "The demo warehouse runs one statement at a time: nothing may follow a ';'."
+        raise ValueError(msg)
+    if _DEMO_STATEMENT_START_RE.match(text) is None:
+        msg = "The demo warehouse runs queries only: a statement must start with SELECT or WITH."
+        raise ValueError(msg)
+    if _DEMO_MERGE_RE.search(text):
+        msg = "The demo warehouse runs queries only: MERGE is not allowed."
         raise ValueError(msg)

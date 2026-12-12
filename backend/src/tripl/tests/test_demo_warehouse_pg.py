@@ -294,6 +294,8 @@ def test_the_reader_cannot_reach_other_sessions(warehouse: datetime) -> None:
             "SELECT query_to_xml('select 1', true, true, '')",
             "SELECT * FROM ts_stat('select to_tsvector(''a'')')",
             "SELECT lo_get(1)",
+            "SELECT pg_logical_emit_message(false, 'p', 'x')",
+            "SELECT pg_isolation_test_session_is_blocked(pg_backend_pid(), '{}')",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
@@ -336,6 +338,8 @@ def test_every_revoked_function_is_checked_not_trusted(warehouse: datetime) -> N
             "ts_rewrite",
             "lo_get",
             "loread",
+            "pg_logical_emit_message",
+            "pg_isolation_test_session_is_blocked",
         } <= names
         # CI provisions as a superuser, so every one of them was taken away...
         assert [signature for signature, executable in revoked if executable] == []
@@ -357,6 +361,26 @@ def test_every_revoked_function_is_checked_not_trusted(warehouse: datetime) -> N
         conn.execute("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep(double precision) FROM PUBLIC")
         provision._revoke_session_functions(conn, result, reader)
     assert result.warnings == []
+
+
+def test_what_the_sql_gate_passes_the_server_refuses(warehouse: datetime) -> None:
+    # check_demo_warehouse_sql lets these through (test_demo_warehouse_sql_gate);
+    # the read-only transaction or the reader's grants stop them.
+    with _reader() as conn:
+        for statement, refusal in (
+            ("SELECT * FROM events FOR UPDATE", psycopg.errors.ReadOnlySqlTransaction),
+            ("SELECT * FROM events FOR NO KEY UPDATE", psycopg.errors.ReadOnlySqlTransaction),
+            ("SELECT * FROM events FOR SHARE", psycopg.errors.ReadOnlySqlTransaction),
+            ("SELECT * FROM events FOR KEY SHARE", psycopg.errors.ReadOnlySqlTransaction),
+            (
+                "WITH d AS (DELETE FROM events RETURNING *) SELECT count(*) FROM d",
+                psycopg.errors.ReadOnlySqlTransaction,
+            ),
+            ("SELECT 1 INTO mine", psycopg.errors.ReadOnlySqlTransaction),
+            ("SELECT current_setting('data_directory')", psycopg.errors.InsufficientPrivilege),
+        ):
+            with pytest.raises(refusal):
+                conn.execute(statement)
 
 
 def test_a_function_outside_the_catalog_is_reported(warehouse: datetime) -> None:
@@ -395,6 +419,9 @@ def test_the_adapter_sends_nothing_past_its_check_and_pins(warehouse: datetime) 
                 cur.copy("COPY (SELECT 1) TO STDOUT")
             with pytest.raises(ValueError, match="one statement at a time"):
                 cur.execute("SELECT 1; SET statement_timeout = 0")
+            # NOTIFY needs no pg_notify, so only the check stops it.
+            with pytest.raises(ValueError, match="runs queries only"):
+                cur.execute("NOTIFY chan, 'x'")
         with pytest.raises(psycopg.NotSupportedError, match="server-side cursor"):
             adapter._conn.cursor(name="named")
     finally:
@@ -445,7 +472,7 @@ def test_a_session_setting_cannot_outlive_its_statement(warehouse: datetime) -> 
                 ("max_parallel_workers_per_gather", "0"),
                 ("idle_in_transaction_session_timeout", "30s"),
             ):
-                cur.execute(sql.SQL("SHOW {}").format(sql.Identifier(setting)))
+                cur.execute("SELECT current_setting(%s)", (setting,))
                 assert cur.fetchone() == (pinned,), setting
             cur.execute("SELECT count(*) > 0 FROM events")
             assert cur.fetchone() == (True,)

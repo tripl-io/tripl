@@ -163,6 +163,11 @@ Top level:
 - [mcp-server](mcp-server): the `tripl-mcp` MCP server (import package
   `tripl_mcp`). Depends on the `tripl` distribution in `cli/` for its HTTP
   client; there is exactly one `TriplClient` in the repo.
+- [skills](skills): Agent Skills for users' coding agents (Markdown only,
+  Apache-2.0). `instrument-tracking-plan` takes a task's planned events into
+  code with the `tripl` CLI and MCP tools; every command, flag and tool it
+  names must exist in `cli/` and `mcp-server/`. Documented in
+  [website/docs/integrate/agent-skill.md](website/docs/integrate/agent-skill.md).
 
 Backend entrypoints:
 - [backend/src/tripl/main.py](backend/src/tripl/main.py): FastAPI app, middleware stack, lifespan, and `/health`.

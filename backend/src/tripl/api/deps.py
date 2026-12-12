@@ -87,6 +87,7 @@ async def _resolve_api_key_user(request: Request, session: AsyncSession) -> User
         _refuse_unverified(request, key_user)
     # Stash on request.state so role/scope checks downstream can tell whether
     # the caller is a session user or an API-key client.
+    request.state.api_key_id = api_key.id
     request.state.api_key_scope = api_key.scope
     request.state.api_key_project_id = api_key.project_id
     request.state.api_key_org_id = api_key.organization_id
@@ -192,15 +193,17 @@ async def _bind_request_org(
 
 STEP_IN_READ_ONLY = "Step-in is read-only"
 
-#: The two read-shaped POSTs a step-in may send (F20 PR14, owner decision):
-#: the signal and window-metric batches carry their ids in a body because they
-#: outgrow a query string, and write nothing. Every other non-GET/HEAD/OPTIONS
-#: request in a stepped-in organization is refused. Named by handler for the
-#: reason given at ``_DERIVED_DATA_HANDLERS``; test_platform_step_in fails if a
-#: name stops matching a route.
+#: The read-shaped POSTs a step-in may send (F20 PR14, owner decision): the
+#: signal, signal-series and window-metric batches carry their ids in a body
+#: because they outgrow a query string, and write nothing. The series batch
+#: draws the Anomalies page's row sparklines, which a step-in can open. Every
+#: other non-GET/HEAD/OPTIONS request in a stepped-in organization is refused.
+#: Named by handler for the reason given at ``_DERIVED_DATA_HANDLERS``;
+#: test_platform_step_in fails if a name stops matching a route.
 STEP_IN_READ_HANDLERS = frozenset(
     {
         "tripl.api.v1.metrics.query_active_signals",
+        "tripl.api.v1.metrics.query_signal_series",
         "tripl.api.v1.metrics.get_events_window_metrics",
     }
 )
@@ -293,6 +296,9 @@ async def get_current_user(
             detail="Authentication required",
         )
     user = db_session.user
+    # Which session it is, so a long-lived response (the event stream) can
+    # tell when it has been signed out.
+    request.state.user_session_id = db_session.id
     # How this session signed in, for an organization's "SSO required" (F20).
     request.state.session_auth_method = db_session.auth_method
     request.state.session_sso_org_id = db_session.sso_organization_id

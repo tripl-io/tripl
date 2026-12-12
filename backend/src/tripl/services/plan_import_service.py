@@ -105,6 +105,8 @@ class _Context:
     types_by_label: dict[str, EventType]
     events_by_key: dict[tuple[uuid.UUID, str], Event]
     variables_by_name: dict[str, Variable]
+    #: Each scan identity (``source_name``) and binding to the property claiming it.
+    claimed_tokens: dict[str, str]
     owners_by_email: dict[str, uuid.UUID]
     entries: dict[tuple[uuid.UUID, uuid.UUID], VariableEventValueOverride]
     name_formats: dict[uuid.UUID, str | None]
@@ -164,6 +166,11 @@ async def _load_context(
         .all()
     )
     variables_by_name = {variable.name: variable for variable in variables}
+    claimed_tokens: dict[str, str] = {}
+    for variable in variables:
+        for token in [variable.source_name, *(variable.bindings or [])]:
+            if token:
+                claimed_tokens.setdefault(token, variable.name)
     emails = {row.owner for row in rows if row.owner}
     owners_by_email: dict[str, uuid.UUID] = {}
     if emails:
@@ -197,6 +204,7 @@ async def _load_context(
         types_by_label=types_by_label,
         events_by_key=events_by_key,
         variables_by_name=variables_by_name,
+        claimed_tokens=claimed_tokens,
         owners_by_email=owners_by_email,
         entries=entries,
         name_formats=name_formats,
@@ -282,6 +290,19 @@ def _plan_property(plan: _Plan, ctx: _Context, row: CsvRow) -> _PropertyPlan | N
                     row.line,
                     f"'{row.property}' is not a valid new property name: use lowercase "
                     "letters, digits and underscores, starting with a letter.",
+                )
+            )
+            return None
+        # variable_service._check_binding_conflicts' rule for a new name: the
+        # scan hands a shared token to whichever property sorts first, so a new
+        # property must not take one another property claims.
+        claimant = ctx.claimed_tokens.get(row.property) if existing is None else None
+        if claimant is not None:
+            plan.errors.append(
+                CsvProblem(
+                    row.line,
+                    f"Name '{row.property}' is already bound to property '{claimant}'; "
+                    f"use '{claimant}' or pick another name.",
                 )
             )
             return None

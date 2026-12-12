@@ -531,3 +531,39 @@ def test_the_sweep_skips_projects_without_a_freshness_rule(
     summary, delivery_ids = _sweep(session_factory)
     assert summary["checked"] == 0
     assert delivery_ids == []
+
+
+def test_the_sweep_does_not_duplicate_a_still_queued_overdue_alert(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The sweep shares the dispatch's single-flight gate for an unsent incident.
+
+    ``last_notified_at`` is stamped only on a SENT delivery. While the first
+    overdue delivery is still pending (worker backlog, or the reaper put a
+    transient failure back to pending), each 15-minute tick used to mint another
+    delivery for the same incident. A delivery that really failed is still
+    recovered by the next tick.
+    """
+    with session_factory() as session:
+        _seed(
+            session,
+            last_event_age=timedelta(hours=6),
+            last_collection_age=timedelta(hours=5),
+        )
+
+    first = _sweep(session_factory)[1]
+    assert len(first) == 1
+    # Still queued on the next ticks: nothing more is minted.
+    assert _sweep(session_factory)[1] == []
+    assert _sweep(session_factory)[1] == []
+    with session_factory() as session:
+        assert len(_freshness_items(session)) == 1
+
+    # The delivery fails for good: the NULL stamp recovers it on the next tick.
+    with session_factory() as session:
+        delivery = session.get(AlertDelivery, first[0])
+        assert delivery is not None
+        delivery.status = "failed"
+        session.commit()
+    retried = _sweep(session_factory)[1]
+    assert len(retried) == 1 and retried != first

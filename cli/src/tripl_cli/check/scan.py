@@ -28,8 +28,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+from tripl_cli.check.cache import ScanCache, text_digest
 from tripl_cli.check.calls import Arg, Call, find_calls
 from tripl_cli.check.compose import Placeholder, Template, composed, linked
 from tripl_cli.check.config import (
@@ -58,7 +59,7 @@ from tripl_cli.check.model import (
     Suppression,
 )
 from tripl_cli.check.places import FilePlaces
-from tripl_cli.check.suppress import attach, markers
+from tripl_cli.check.suppress import KEYWORD, attach, markers
 from tripl_cli.check.symbols import SymbolIndex
 from tripl_cli.check.values import Evaluator, Value
 from tripl_cli.check.values import text as literal_text
@@ -194,37 +195,72 @@ def excluded(relative: str, exclude: Iterable[str]) -> bool:
     )
 
 
-def walk(root: Path, include: Iterable[str], exclude: Iterable[str]) -> Iterator[tuple[Path, str]]:
-    """Every file under ``root`` matching ``include`` and not ``exclude``, sorted.
+def _directories(root: Path, exclude: tuple[str, ...]) -> Iterator[tuple[str, str, list[str]]]:
+    """``(directory, posix-relative directory, sorted file names)`` of every directory kept.
 
-    Yields ``(path, posix-relative path)``; excluded directories are pruned,
-    by the same rule ``excluded`` states for one path.
+    In walk order, the excluded ones pruned with all they hold.
     """
-    include = tuple(include)
-    exclude = tuple(exclude)
-    for directory, subdirs, files in os.walk(root):
-        relative_dir = Path(directory).relative_to(root).as_posix()
-        relative_dir = "" if relative_dir == "." else relative_dir
-        subdirs[:] = sorted(
+    top = os.fspath(root)
+    relative_of = {top: ""}
+    for directory, subdirs, files in os.walk(top):
+        relative_dir = relative_of.pop(directory)
+        kept = sorted(
             name
             for name in subdirs
             if not _is_dir_pattern_match(f"{relative_dir}/{name}".lstrip("/"), exclude)
         )
-        for name in sorted(files):
-            relative = f"{relative_dir}/{name}".lstrip("/")
+        subdirs[:] = kept
+        for name in kept:
+            relative_of[os.path.join(directory, name)] = (
+                f"{relative_dir}/{name}" if relative_dir else name
+            )
+        yield directory, relative_dir, sorted(files)
+
+
+def walk(
+    root: Path,
+    include: Iterable[str],
+    exclude: Iterable[str],
+    *,
+    cache: ScanCache | None = None,
+) -> Iterator[tuple[Path, str]]:
+    """Every file under ``root`` matching ``include`` and not ``exclude``, sorted.
+
+    Yields ``(path, posix-relative path)``; excluded directories are pruned,
+    by the same rule ``excluded`` states for one path. With a ``cache`` the
+    directories are listed once a run for every walk with this ``exclude``.
+    """
+    include = tuple(include)
+    exclude = tuple(exclude)
+    directories: Iterable[tuple[str, str, list[str]]]
+    if cache is None:
+        directories = _directories(root, exclude)
+    else:
+        listed = (os.fspath(root), exclude)
+        if listed not in cache.listings:
+            cache.listings[listed] = list(_directories(root, exclude))
+        directories = cache.listings[listed]
+    for directory, relative_dir, files in directories:
+        base = Path(directory)
+        for name in files:
+            relative = f"{relative_dir}/{name}" if relative_dir else name
             if _matches(relative, include) and not _matches(relative, exclude):
-                yield Path(directory) / name, relative
+                yield base / name, relative
 
 
-def discover(config: CheckConfig, *, limit: int | None = None) -> list[SourceFile]:
+def discover(
+    config: CheckConfig, *, limit: int | None = None, cache: ScanCache | None = None
+) -> list[SourceFile]:
     """The source files under ``config.root``, in walk order; the first ``limit`` when given.
 
-    With a limit the walk stops there, so a huge tree is not walked to its end.
+    With a limit the walk stops there, so a huge tree is not walked to its end
+    (and the ``cache`` is not used to list it).
     """
     if not config.root.is_dir():
         raise TriplConfigError(f"the check root {config.root} is not a directory.")
     found: list[SourceFile] = []
-    for path, relative in walk(config.root, config.sources, config.exclude):
+    listing = cache if limit is None else None
+    for path, relative in walk(config.root, config.sources, config.exclude, cache=listing):
         language = EXTENSIONS.get(path.suffix.lower())
         if language is None:
             continue
@@ -242,6 +278,10 @@ def _read(path: Path) -> tuple[str | None, str | None]:
         return path.read_text(encoding="utf-8", errors="replace"), None
     except OSError:
         return None, SKIP_UNREADABLE
+
+
+# How the scan reads a file from disk, for a caller that reads ahead of it.
+disk_read: Read = _read
 
 
 def newlines(text: str) -> str:
@@ -311,14 +351,30 @@ class Snapshot:
 
 
 # --- the two passes -------------------------------------------------------------
+class Parsed(NamedTuple):
+    """One scanned source the first pass read.
+
+    ``tokens`` are None when the pass had a cache, which tokenizes the file
+    only when a pass needs its tokens (``digest`` is its text's, for that).
+    """
+
+    source: SourceFile
+    text: str
+    tokens: list[Token] | None
+    digest: bytes = b""
+
+
 @dataclass(frozen=True)
 class Tree:
-    """What the first pass read: the one symbol index, and every scanned source tokenized."""
+    """What the first pass read: the one symbol index, and every scanned source."""
 
     symbols: SymbolIndex
-    parsed: tuple[tuple[SourceFile, str, list[Token]], ...]
+    parsed: tuple[Parsed, ...]
     # Configured files it could not read, sorted by path.
     skipped: tuple[SkippedFile, ...]
+    cache: ScanCache | None = None
+    # `cache.config_digest` of the event types: what a file's match flag is kept under.
+    matching: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -340,18 +396,22 @@ class FileCalls:
     places: FilePlaces
 
 
-def scan(config: CheckConfig) -> ScanOutcome:
-    """Find and map every configured tracking call under ``config.root``."""
+def scan(config: CheckConfig, *, cache: ScanCache | None = None) -> ScanOutcome:
+    """Find and map every configured tracking call under ``config.root``.
+
+    ``cache`` (``cache.py``) skips the work earlier runs, or this one, did on
+    a file with the same text; what is found is the same either way.
+    """
     if not config.event_types:
         raise TriplConfigError(
             "the check config names no event types; add an `event_types:` section "
             "saying how each plan event type is tracked."
         )
-    tree = first_pass(config, discover(config))
+    tree = first_pass(config, discover(config, cache=cache), cache=cache)
     items: list[CheckItem] = []
     found_markers: list[Marker] = []
     matched = 0
-    for found in second_pass(config, tree):
+    for found in second_pass(config, tree, skip_quiet=True):
         hits = [(call, hit) for call, hit in found.calls if hit is not None]
         placed = markers(
             found.source.relative, found.text, found.tokens, found.source.language, found.lines
@@ -371,7 +431,9 @@ def scan(config: CheckConfig) -> ScanOutcome:
     return ScanOutcome(linted, len(tree.parsed), matched, tree.skipped, tuple(found_markers))
 
 
-def base_items(config: CheckConfig, snapshot: Snapshot) -> list[CheckItem]:
+def base_items(
+    config: CheckConfig, snapshot: Snapshot, *, cache: ScanCache | None = None
+) -> list[CheckItem]:
     """The items ``scan`` would find in the tree at the base: the same passes, the same config.
 
     The walk is of today's tree, which the snapshot corrects: a file added
@@ -382,8 +444,8 @@ def base_items(config: CheckConfig, snapshot: Snapshot) -> list[CheckItem]:
     """
     if not config.event_types:
         return []
-    files = discover(config)
-    enum_paths = list(enum_files(config))
+    files = discover(config, cache=cache)
+    enum_paths = list(enum_files(config, cache=cache))
     walked = {source.path for source in files} | {path for path, _, _ in enum_paths}
     for path, relative in snapshot.deleted:
         if path in walked:
@@ -394,9 +456,9 @@ def base_items(config: CheckConfig, snapshot: Snapshot) -> list[CheckItem]:
             files.append(SourceFile(path, relative, language))
         for enum_source in enum_sources(config, relative):
             enum_paths.append((path, relative, _enum_languages(enum_source, path)))
-    tree = first_pass(config, files, read=snapshot.read, enums=enum_paths)
+    tree = first_pass(config, files, read=snapshot.read, enums=enum_paths, cache=cache)
     items: list[CheckItem] = []
-    for found in second_pass(config, tree):
+    for found in second_pass(config, tree, skip_quiet=True):
         hits = [(call, hit) for call, hit in found.calls if hit is not None]
         placed = markers(
             found.source.relative, found.text, found.tokens, found.source.language, found.lines
@@ -414,10 +476,12 @@ def base_items(config: CheckConfig, snapshot: Snapshot) -> list[CheckItem]:
     return lint_items(items, config.lint, field_keys=False)
 
 
-def enum_files(config: CheckConfig) -> Iterator[tuple[Path, str, frozenset[str]]]:
+def enum_files(
+    config: CheckConfig, *, cache: ScanCache | None = None
+) -> Iterator[tuple[Path, str, frozenset[str]]]:
     """``(path, relative, languages)`` for every file an ``enums:`` entry names, in config order."""
     for enum_source in config.enums:
-        for path, relative in walk(config.root, enum_source.patterns, config.exclude):
+        for path, relative in walk(config.root, enum_source.patterns, config.exclude, cache=cache):
             yield path, relative, _enum_languages(enum_source, path)
 
 
@@ -433,56 +497,165 @@ def first_pass(
     *,
     read: Read = _read,
     enums: Iterable[tuple[Path, str, frozenset[str]]] | None = None,
+    cache: ScanCache | None = None,
 ) -> Tree:
     """Read and tokenize ``files``, and index them with the configured enum files.
 
     ``read`` reads each file (the gate passes a ``Snapshot``'s); ``enums`` is
-    the enum files to index, ``enum_files(config)`` when not given.
+    the enum files to index, ``enum_files(config)`` when not given. The index
+    is built in one order whatever the ``cache`` holds: the enum files in
+    config order (each in its languages, sorted), then every source that is
+    not one of them, in walk order; the cache only saves the tokenizing.
     """
+    enum_list = list(enum_files(config, cache=cache) if enums is None else enums)
+    files = list(files)
+    if cache is not None and read is _read:
+        read = cache.read(read)
+    texts: dict[Path, tuple[str | None, str | None]] = {}
+    for path, _, _ in enum_list:
+        if path not in texts:
+            texts[path] = read(path)
+    for source in files:
+        if source.path not in texts:
+            texts[source.path] = read(source.path)
+    # A file that is a source and an enum file in the same language is tokenized once.
+    wanted = {(source.path, source.language) for source in files}
+    if cache is None:
+        return _first_pass(enum_list, files, texts, wanted)
+    digests = {path: text_digest(text) for path, (text, _) in texts.items() if text is not None}
+    matching = cache.config_digest(config.event_types)
+    cache.prefetch(
+        [
+            *(
+                (digests[path], language)
+                for path, _, languages in enum_list
+                if path in digests
+                for language in languages
+            ),
+            *(
+                (digests[source.path], source.language)
+                for source in files
+                if source.path in digests
+            ),
+        ],
+        matching=matching,
+    )
     symbols = SymbolIndex()
-    parsed: list[tuple[SourceFile, str, list[Token]]] = []
+    parsed: list[Parsed] = []
     seen: set[Path] = set()
     skipped: dict[str, SkippedFile] = {}
-    for path, relative, languages in enum_files(config) if enums is None else enums:
-        text, why = read(path)
+    for path, relative, languages in enum_list:
+        text, why = texts[path]
         if text is None:
             skipped.setdefault(relative, SkippedFile(relative, why or SKIP_UNREADABLE))
             continue
         for language in sorted(languages):
-            symbols.index_tokens(tokenize(text, language), language, source=relative)
+            ops = cache.symbol_ops(digests[path], language, text, keep=(path, language) in wanted)
+            symbols.replay(ops, source=relative)
         seen.add(path)
     for source in files:
-        text, why = read(source.path)
+        text, why = texts[source.path]
         if text is None:
             skipped.setdefault(
                 source.relative, SkippedFile(source.relative, why or SKIP_UNREADABLE)
             )
             continue
-        tokens = tokenize(text, source.language)
+        digest = digests[source.path]
+        if source.path not in seen:
+            ops = cache.symbol_ops(digest, source.language, text, keep=True)
+            symbols.replay(ops, source=source.relative)
+        parsed.append(Parsed(source, text, None, digest))
+    return Tree(
+        symbols,
+        tuple(parsed),
+        tuple(skipped[path] for path in sorted(skipped)),
+        cache,
+        matching,
+    )
+
+
+def _first_pass(
+    enum_list: list[tuple[Path, str, frozenset[str]]],
+    files: list[SourceFile],
+    texts: Mapping[Path, tuple[str | None, str | None]],
+    wanted: set[tuple[Path, str]],
+) -> Tree:
+    """``first_pass`` with no cache: every file tokenized, its tokens kept on the tree."""
+    symbols = SymbolIndex()
+    parsed: list[Parsed] = []
+    seen: set[Path] = set()
+    skipped: dict[str, SkippedFile] = {}
+    lexed: dict[tuple[Path, str], list[Token]] = {}
+    for path, relative, languages in enum_list:
+        text, why = texts[path]
+        if text is None:
+            skipped.setdefault(relative, SkippedFile(relative, why or SKIP_UNREADABLE))
+            continue
+        for language in sorted(languages):
+            tokens = lexed.get((path, language))
+            if tokens is None:
+                tokens = tokenize(text, language)
+                if (path, language) in wanted:
+                    lexed[(path, language)] = tokens
+            symbols.index_tokens(tokens, language, source=relative)
+        seen.add(path)
+    for source in files:
+        text, why = texts[source.path]
+        if text is None:
+            skipped.setdefault(
+                source.relative, SkippedFile(source.relative, why or SKIP_UNREADABLE)
+            )
+            continue
+        tokens = lexed.pop((source.path, source.language), None)
+        if tokens is None:
+            tokens = tokenize(text, source.language)
         if source.path not in seen:
             symbols.index_tokens(tokens, source.language, source=source.relative)
-        parsed.append((source, text, tokens))
+        parsed.append(Parsed(source, text, tokens))
     return Tree(symbols, tuple(parsed), tuple(skipped[path] for path in sorted(skipped)))
 
 
-def second_pass(config: CheckConfig, tree: Tree, *, explain: bool = False) -> Iterator[FileCalls]:
+def second_pass(
+    config: CheckConfig, tree: Tree, *, explain: bool = False, skip_quiet: bool = False
+) -> Iterator[FileCalls]:
     """Each file's call sites, matched against the event types (with none, nothing matches).
 
     ``explain`` gives each file an evaluator whose dynamic values say why they
-    were not read, which only ``tripl check --list`` shows.
+    were not read, which only ``tripl check --list`` shows. ``skip_quiet``
+    leaves out a file the tree's cache knows has no matched call and that has
+    no ``tripl-check-ignore`` marker, which ``scan()`` and the gate's base scan
+    have no use for: nothing in it is an item or a marker.
     """
-    for source, text, tokens in tree.parsed:
+    cache = tree.cache
+    matching = tree.matching
+    for source, text, tokens, digest in tree.parsed:
         language = source.language
+        known: bool | None = None
+        if cache is not None and matching is not None:
+            known = cache.matched(matching, digest, language)
+            if known is False and skip_quiet and KEYWORD not in text:
+                continue
+        if tokens is None:
+            assert cache is not None  # a tree without a cache keeps every file's tokens
+            tokens = cache.tokens(digest, language, text)
         calls = find_calls(tokens, language, text)
         pairs = [(call, _first_match(config.event_types, call, language)) for call in calls]
         places = FilePlaces(tokens, language, text)
+        matched = tuple(_unmatch_declarations(pairs, places))
+        if cache is not None:
+            hit = any(found is not None for _, found in matched)
+            if matching is not None and known is None:
+                cache.set_matched(matching, digest, language, hit)
+            if not hit and KEYWORD not in text:
+                # The gate's base scan leaves the file out (above) when its text is the same.
+                cache.forget_tokens(digest, language)
         yield FileCalls(
             source,
             text,
             tokens,
             LineIndex(text),
             Evaluator(tree.symbols, language, explain=explain, places=places),
-            tuple(_unmatch_declarations(pairs, places)),
+            matched,
             places,
         )
 

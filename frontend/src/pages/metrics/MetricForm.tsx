@@ -813,6 +813,8 @@ export function MetricForm({
             <Field
               label="Unit"
               htmlFor="metric-unit"
+              error={fieldErrors['metric-unit']}
+              announceError={false}
               hint={
                 unitAutoSet && draft.unit === '%'
                   ? 'Set to % for a ratio. Ratios with % display as percentages (0.08 → 8%).'
@@ -829,6 +831,7 @@ export function MetricForm({
                       patch({ unit: value })
                     }}
                     placeholder={examplePlaceholder('%')}
+                    {...errorAria(fieldErrors, 'metric-unit')}
                   />
                 </div>
                 {UNIT_SUGGESTIONS.map(unit => (

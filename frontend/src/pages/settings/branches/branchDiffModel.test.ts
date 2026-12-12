@@ -222,6 +222,16 @@ describe('describeBranchActionError', () => {
     )
   })
 
+  it('says why an approval of someone who lost access does not count', () => {
+    expect(
+      describeBranchActionError(
+        conflict({ insufficient_approvals: { required: 2, current: 1, stale: 0, lost_access: 1 } }),
+      ),
+    ).toBe(
+      'Not enough approvals to merge: 1 of 2 required. 1 approval no longer counts: the approver can no longer edit this project.',
+    )
+  })
+
   it('counts stale approvals in words, not "approval(s)"', () => {
     expect(
       describeBranchActionError(conflict({ insufficient_approvals: { required: 3, current: 0, stale: 2 } })),

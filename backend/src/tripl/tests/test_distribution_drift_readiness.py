@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.models import Base
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
+from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.tests.test_alerting_scope_readiness import (
     _add,
     _make_project,
@@ -148,6 +149,14 @@ def test_the_dispatcher_builds_no_candidate_from_stable_or_minor_rows(
     """
     with sync_session_factory() as session:
         config = _create_scan_config(session)
+        # No ingestion-settling allowance, so the newest bucket is the judged one
+        # and this test stays about the band clause (the settling hold has its
+        # own tests in ``test_distribution_drift_settling``).
+        session.add(
+            ProjectAnomalySettings(
+                project_id=config.project_id, anomaly_ingestion_settling_minutes=0
+            )
+        )
         session.add_all(
             [
                 _drift_row(config.id, band=DistributionDriftBand.stable, bucket=_OLDEST, psi=0.03),

@@ -212,7 +212,7 @@ class ClickHouseAdapter(BaseAdapter):
     ) -> tuple[list[str], list[tuple[object, ...]]]:
         where_clause = self._time_window_where_clause(time_column, time_from, time_to)
         sql = f"SELECT * FROM ({base_query}) AS _src{where_clause} LIMIT {int(limit)}"
-        logger.info("CH preview query: %s", sql)
+        logger.debug("CH preview query: %s", truncate_sql(sql))
         result = self._client.query(sql)
         return list(result.column_names), _as_rows(result.result_rows)
 
@@ -310,7 +310,7 @@ class ClickHouseAdapter(BaseAdapter):
                 "ORDER BY _path "
                 f"LIMIT {int(path_limit)}"
             )
-            logger.info("CH JSON path discovery query: %s", path_sql)
+            logger.debug("CH JSON path discovery query: %s", truncate_sql(path_sql))
             path_result = self._client.query(path_sql)
 
             paths: list[str] = []
@@ -338,7 +338,7 @@ class ClickHouseAdapter(BaseAdapter):
                 path_by_alias[alias] = path
 
             sample_sql = f"SELECT {', '.join(select_parts)} FROM {sampled_source} AS _sample"
-            logger.info("CH JSON path sample query: %s", sample_sql)
+            logger.debug("CH JSON path sample query: %s", truncate_sql(sample_sql))
             sample_result = self._client.query(sample_sql)
             index_to_path = {
                 index: path_by_alias[name]
@@ -837,7 +837,7 @@ class ClickHouseAdapter(BaseAdapter):
                 for index, (_expectation, (bad, total, sample)) in enumerate(chunk)
             )
             sql = f"SELECT {selects} FROM ({base_query}) AS _src{where_clause}"
-            logger.info("CH field contract query: %s", sql)
+            logger.debug("CH field contract query: %s", truncate_sql(sql))
             rows = self._client.query(sql).result_rows
             if not rows:
                 continue
@@ -908,7 +908,7 @@ class ClickHouseAdapter(BaseAdapter):
             "ORDER BY _breakdown_column, _cnt DESC, _breakdown_value "
             f"LIMIT {int(limit)} BY _breakdown_column"
         )
-        logger.info("CH breakdown top-values GROUPING SETS query: %s", sql)
+        logger.debug("CH breakdown top-values GROUPING SETS query: %s", truncate_sql(sql))
         result = self._client.query(sql)
         top_values: dict[str, list[str]] = {column: [] for column in breakdown_cols}
         for column, value in result.result_rows:
@@ -1022,7 +1022,7 @@ class ClickHouseAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info(f"CH bucketed query: {sql}")
+        logger.debug("CH bucketed query: %s", truncate_sql(sql))
         t0 = time.monotonic()
         result = self._client.query(sql)
         elapsed = time.monotonic() - t0
@@ -1088,7 +1088,7 @@ class ClickHouseAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("CH bucketed aggregate query: %s", sql)
+        logger.debug("CH bucketed aggregate query: %s", truncate_sql(sql))
         t0 = time.monotonic()
         result = self._client.query(sql)
         elapsed = time.monotonic() - t0
@@ -1183,7 +1183,9 @@ class ClickHouseAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("CH bucketed aggregate breakdown query for %s: %s", breakdown, sql)
+        logger.debug(
+            "CH bucketed aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
+        )
         t0 = time.monotonic()
         result = self._client.query(sql)
         elapsed = time.monotonic() - t0
@@ -1339,7 +1341,7 @@ class ClickHouseAdapter(BaseAdapter):
             limit=limit,
         )
 
-        logger.info("CH bucketed multi-aggregate query: %s", sql)
+        logger.debug("CH bucketed multi-aggregate query: %s", truncate_sql(sql))
         t0 = time.monotonic()
         result = self._client.query(sql)
         elapsed = time.monotonic() - t0
@@ -1409,7 +1411,9 @@ class ClickHouseAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("CH bucketed multi-aggregate breakdown query for %s: %s", breakdown, sql)
+        logger.debug(
+            "CH bucketed multi-aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
+        )
         t0 = time.monotonic()
         result = self._client.query(sql)
         elapsed = time.monotonic() - t0
@@ -1552,10 +1556,10 @@ class ClickHouseAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info(
+        logger.debug(
             "CH bucketed breakdown GROUPING SETS query for %s: %s",
             ", ".join(breakdown_cols),
-            sql,
+            truncate_sql(sql),
         )
         t0 = time.monotonic()
         result = self._client.query(sql)

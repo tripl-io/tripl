@@ -5304,6 +5304,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A zip of .md files.",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -5318,6 +5319,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -5334,6 +5336,10 @@
             "format": "date-time",
             "title": "Approved At",
             "type": "string"
+          },
+          "lost_access": {
+            "title": "Lost Access",
+            "type": "boolean"
           },
           "stale": {
             "title": "Stale",
@@ -5355,7 +5361,8 @@
         "required": [
           "user_id",
           "approved_at",
-          "stale"
+          "stale",
+          "lost_access"
         ],
         "title": "BranchApprovalResponse",
         "type": "object"

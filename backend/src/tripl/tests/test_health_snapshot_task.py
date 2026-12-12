@@ -109,6 +109,31 @@ async def test_snapshot_prunes_rows_past_retention(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_snapshot_prune_is_shorter_for_a_demo_only(client: AsyncClient) -> None:
+    from tripl.config import settings
+
+    horizon = settings.demo_warehouse_retention_days
+    assert horizon < SNAPSHOT_RETENTION_DAYS
+    demo_id = await _seed(client, "hsnap-demo-prune")
+    real_id = await _seed(client, "hsnap-real-keep")
+    async with TestSessionLocal() as session:
+        await session.execute(update(Project).where(Project.id == demo_id).values(is_demo=True))
+        for project_id in (demo_id, real_id):
+            session.add(_snapshot(project_id, horizon + 5, 40))
+            session.add(_snapshot(project_id, horizon - 1, 45))
+        await session.commit()
+        await snapshot_all_projects(session, _NOW)
+    old_day = _NOW.date() - timedelta(days=horizon + 5)
+    recent_day = _NOW.date() - timedelta(days=horizon - 1)
+    demo_days = [row.day for row in await _rows(demo_id)]
+    real_days = [row.day for row in await _rows(real_id)]
+    assert old_day not in demo_days
+    assert recent_day in demo_days
+    assert old_day in real_days, "a real workspace keeps its full retention"
+    assert recent_day in real_days
+
+
+@pytest.mark.asyncio
 async def test_project_health_trend_and_previous_score(client: AsyncClient) -> None:
     project_id = await _seed(client, "hsnap-trend")
     today = datetime.now(UTC)

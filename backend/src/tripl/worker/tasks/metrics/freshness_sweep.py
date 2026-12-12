@@ -26,8 +26,9 @@ What this sweep emits, and what it leaves alone:
 The gate below is the dispatch's own per-scope gate reduced to the one scope
 family the sweep emits; it reuses every helper that owns a decision
 (``_claim_rule_state``, ``_cooldown_elapsed``, ``_correlation_group_id``,
-``_suppressed_correlation_group_ids``, ``_create_deliveries``,
-``_buffer_pending_items``) so the two paths cannot disagree about a send.
+``_suppressed_correlation_group_ids``, ``_unsent_incident_should_resend``,
+``_create_deliveries``, ``_buffer_pending_items``) so the two paths cannot
+disagree about a send.
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ from tripl.worker.tasks.metrics.dispatch import (
     _latest_bucket,
     _scope_partition_id,
     _suppressed_correlation_group_ids,
+    _unsent_incident_should_resend,
 )
 from tripl.worker.tasks.metrics.signals import _get_source_freshness_candidates
 from tripl.worker.tasks.metrics.urls import _get_project_slug
@@ -204,15 +206,26 @@ def _deliver_freshness_candidates(
                             now=now,
                             cooldown_minutes=rule.cooldown_minutes,
                         )
-                    elif state.last_notified_at is None or (
-                        _bucket_is_newer(anomaly.bucket, state.last_anomaly_bucket)
-                        and (
-                            not cooldown_applies
-                            or _cooldown_elapsed(
-                                state.last_notified_at,
-                                now=now,
-                                cooldown_minutes=rule.cooldown_minutes,
-                            )
+                    elif state.last_notified_at is None:
+                        should_send = _unsent_incident_should_resend(
+                            session,
+                            project_id=config.project_id,
+                            bucket=anomaly.bucket,
+                            last_anomaly_bucket=state.last_anomaly_bucket,
+                            correlation_group_id=_correlation_group_id(
+                                scan_config_id=state_config_id,
+                                rule_id=rule.id,
+                                scope_type=anomaly.scope_type,
+                                scope_ref=anomaly.scope_ref,
+                                direction=anomaly.direction,
+                            ),
+                        )
+                    elif _bucket_is_newer(anomaly.bucket, state.last_anomaly_bucket) and (
+                        not cooldown_applies
+                        or _cooldown_elapsed(
+                            state.last_notified_at,
+                            now=now,
+                            cooldown_minutes=rule.cooldown_minutes,
                         )
                     ):
                         should_send = True

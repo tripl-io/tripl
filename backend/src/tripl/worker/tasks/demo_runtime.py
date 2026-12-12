@@ -219,8 +219,27 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
             )
         )
 
+    # The inbox lists an incident from its delivery items, so an incident whose
+    # last delivery is pruned can no longer be opened, and a mute that never
+    # lapses could not be lifted from the UI. Deliveries that carry such a
+    # group stay while the mute is in force (a mute that lapsed before the
+    # horizon is pruned with the rest). A muted incident writes no new
+    # deliveries, so what stays is bounded by the plan's rules and scopes.
+    muted_groups = select(AlertCorrelationState.correlation_group_id).where(
+        AlertCorrelationState.project_id == project_id,
+        AlertCorrelationState.status == AlertInboxStatus.muted.value,
+        or_(
+            AlertCorrelationState.muted_until.is_(None),
+            AlertCorrelationState.muted_until >= cutoff,
+        ),
+    )
+    muted_deliveries = select(AlertDeliveryItem.delivery_id).where(
+        AlertDeliveryItem.correlation_group_id.in_(muted_groups)
+    )
     old_deliveries = select(AlertDelivery.id).where(
-        AlertDelivery.project_id == project_id, AlertDelivery.created_at < cutoff
+        AlertDelivery.project_id == project_id,
+        AlertDelivery.created_at < cutoff,
+        AlertDelivery.id.not_in(muted_deliveries),
     )
     session.execute(
         update(AlertRuleState)
@@ -233,11 +252,7 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
     session.execute(
         delete(AlertDeliveryItem).where(AlertDeliveryItem.delivery_id.in_(old_deliveries))
     )
-    session.execute(
-        delete(AlertDelivery).where(
-            AlertDelivery.project_id == project_id, AlertDelivery.created_at < cutoff
-        )
-    )
+    session.execute(delete(AlertDelivery).where(AlertDelivery.id.in_(old_deliveries)))
 
     # Catalog metric values for THIS project (both scan-scoped and NULL-scoped).
     metric_ids = select(MetricDefinition.id).where(MetricDefinition.project_id == project_id)

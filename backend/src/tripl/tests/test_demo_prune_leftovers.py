@@ -201,6 +201,44 @@ def _seed_project(session: Session, user: User, *, is_demo: bool) -> Seeded:
             )
         )
 
+    # An incident muted with no end whose only delivery is past the horizon: the
+    # inbox lists an incident by its items, so pruning them would leave a mute
+    # nobody can lift. One whose mute lapsed before the horizon is not held.
+    muted_group, lapsed_group = uuid.uuid4(), uuid.uuid4()
+    for group, label in ((muted_group, "muted"), (lapsed_group, "lapsed")):
+        delivery = AlertDelivery(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            scan_config_id=config.id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            channel=AlertDestinationType.demo_sink.value,
+            status=AlertDeliveryStatus.sent.value,
+            matched_count=1,
+            payload_snapshot={},
+            created_at=OLD,
+        )
+        session.add(delivery)
+        session.flush()
+        item = AlertDeliveryItem(
+            id=uuid.uuid4(),
+            delivery_id=delivery.id,
+            scope_type="metric",
+            scope_ref=str(metric.id),
+            scope_name="Revenue",
+            bucket=OLD,
+            direction="drop",
+            actual_count=1,
+            expected_count=10,
+            absolute_delta=-9,
+            percent_delta=-90,
+            correlation_group_id=group,
+        )
+        session.add(item)
+        target = kept if label == "muted" else pruned
+        target[f"delivery of a {label} incident"] = delivery.id
+        target[f"item of a {label} incident"] = item.id
+
     def state(group: uuid.UUID, **fields: object) -> AlertCorrelationState:
         row = AlertCorrelationState(
             id=uuid.uuid4(),
@@ -220,6 +258,8 @@ def _seed_project(session: Session, user: User, *, is_demo: bool) -> Seeded:
     ).id
     kept["acknowledged incident"] = state(uuid.uuid4(), status="acknowledged").id
     kept["mute with no end"] = state(uuid.uuid4(), status="muted").id
+    kept["state of the muted incident"] = state(muted_group, status="muted").id
+    pruned["state of the lapsed mute"] = state(lapsed_group, status="muted", muted_until=OLD).id
     kept["incident with a recent item"] = state(live_group, status="open").id
 
     def summary(group: uuid.UUID) -> IncidentSummary:
@@ -310,6 +350,12 @@ _MODELS: dict[str, type[Base]] = {
     "mute that lapsed before the horizon": AlertCorrelationState,
     "acknowledged incident": AlertCorrelationState,
     "mute with no end": AlertCorrelationState,
+    "state of the muted incident": AlertCorrelationState,
+    "state of the lapsed mute": AlertCorrelationState,
+    "delivery of a muted incident": AlertDelivery,
+    "item of a muted incident": AlertDeliveryItem,
+    "delivery of a lapsed incident": AlertDelivery,
+    "item of a lapsed incident": AlertDeliveryItem,
     "incident with a recent item": AlertCorrelationState,
     "summary of a gone incident": IncidentSummary,
     "summary of a listed incident": IncidentSummary,

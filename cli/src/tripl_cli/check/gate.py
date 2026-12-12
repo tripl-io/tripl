@@ -57,6 +57,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from tripl_cli.check.cache import ScanCache
 from tripl_cli.check.changes import FileChange, reverse_apply
 from tripl_cli.check.config import CheckConfig
 from tripl_cli.check.model import (
@@ -203,6 +204,7 @@ def mark(
     trusted: bool = False,
     untracked: Sequence[str] = (),
     unread: Collection[str] = (),
+    cache: ScanCache | None = None,
 ) -> Marking:
     """Which of ``items`` (this tree's scan) the change made new or changed.
 
@@ -216,7 +218,9 @@ def mark(
     so it is absent there, and new. ``unread`` are the files today's scan was
     configured to read and did not (``scan.ScanOutcome.skipped``: too large,
     unreadable): their base calls are not compared, so a copy of one pasted
-    elsewhere cannot take its place, and is new.
+    elsewhere cannot take its place, and is new. ``cache`` is the one today's
+    scan had: the base scan reuses what it learned of the files the change
+    left alone.
     """
     every = (True,) * len(items)
     nets, submodules, missing = _fold(changes, root)
@@ -235,7 +239,7 @@ def mark(
         if _under(moved, prefix) is None and _within(prefix, moved):
             # The check root is in the submodule: all of it moved.
             return Marking(every, files, unreconstructable=(f"{moved}/",), whole=True)
-    walked = _walked(config) if nets or untracked or submodules else []
+    walked = _walked(config, cache) if nets or untracked or submodules else []
     links = _links(config, walked)
     for moved in submodules:
         inside = _under(moved, prefix)
@@ -353,7 +357,7 @@ def mark(
         return Marking((False,) * len(items), files, base=tuple(items))
     found = [
         item
-        for item in base_items(config, Snapshot(texts, tuple(deleted), tuple(absent)))
+        for item in base_items(config, Snapshot(texts, tuple(deleted), tuple(absent)), cache=cache)
         if item.origin.path not in unread
     ]
     unreconstructable = tuple(sorted(set(broken)))
@@ -492,10 +496,10 @@ def _normal(path: str | None) -> str | None:
     return normal
 
 
-def _walked(config: CheckConfig) -> list[tuple[Path, str]]:
+def _walked(config: CheckConfig, cache: ScanCache | None = None) -> list[tuple[Path, str]]:
     """``(path, relative)`` of every file the scan reads today, sources and enum files."""
-    walked = [(source.path, source.relative) for source in discover(config)]
-    return walked + [(path, relative) for path, relative, _ in enum_files(config)]
+    walked = [(source.path, source.relative) for source in discover(config, cache=cache)]
+    return walked + [(path, relative) for path, relative, _ in enum_files(config, cache=cache)]
 
 
 def _links(config: CheckConfig, walked: Sequence[tuple[Path, str]]) -> dict[str, list[str]]:

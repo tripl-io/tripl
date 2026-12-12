@@ -491,6 +491,26 @@ async def members_among(
     return set(rows.all())
 
 
+async def editors_among(
+    session: AsyncSession, project_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The subset of ``user_ids`` that may write to ``project_id`` right now.
+
+    :func:`members_among` narrowed to :func:`can_edit` roles, unfenced like it.
+    The merge gates use it: approving a branch takes editor access, so an
+    approval or an ownership whose holder has since been removed or demoted to
+    viewer must neither count toward a quota nor demand an approval its holder
+    can no longer give. One role query per user — callers pass a branch's
+    approvers or a type's owners, a handful at most.
+    """
+    editors: set[uuid.UUID] = set()
+    for user_id in set(user_ids):
+        role = await _member_role(session, user_id, project_id, fenced=False)
+        if can_edit(role):
+            editors.add(user_id)
+    return editors
+
+
 async def member_project_ids(
     session: AsyncSession, user: User, org_id: uuid.UUID | None = None
 ) -> set[uuid.UUID]:

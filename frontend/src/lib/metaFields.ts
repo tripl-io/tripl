@@ -92,7 +92,7 @@ function hrefScheme(href: string): string | null {
  * relative links such as `/wiki/${value}` are legitimate; only a scheme other
  * than http(s) or mailto — `javascript:`, `data:`, `vbscript:` — is refused.
  */
-function isSafeTemplateLink(href: string): boolean {
+export function isSafeTemplateLink(href: string): boolean {
   const scheme = hrefScheme(href)
   return scheme === null || scheme === 'http' || scheme === 'https' || scheme === 'mailto'
 }

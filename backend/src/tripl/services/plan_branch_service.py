@@ -70,7 +70,7 @@ from tripl.services.plan_revision_service import (
     compute_plan_diff_entries,
     plan_snapshot_hash,
 )
-from tripl.services.project_access import OWNER, member_role
+from tripl.services.project_access import OWNER, editors_among, member_role
 from tripl.services.project_branch_settings_service import read_branch_merge_policy
 from tripl.services.project_links import project_link
 from tripl.services.project_lookup import resolve_project, resolve_project_id
@@ -410,9 +410,16 @@ async def _to_detail(session: AsyncSession, branch: PlanBranch) -> PlanBranchDet
     # entirely when there is nothing to compare: an unapproved branch cannot
     # have a stale approval.
     current_hash: str | None = None
+    editor_ids: set[uuid.UUID] = set()
     if approvals:
         current_hash = plan_snapshot_hash(
             await build_plan_snapshot(session, branch.project_id, branch_id=branch.id)
+        )
+        # The merge gate drops approvals whose holder can no longer edit the
+        # project; the same test here keeps the quota chip from showing a
+        # green count the merge then refuses.
+        editor_ids = await editors_among(
+            session, branch.project_id, (a.user_id for a in approvals if a.user_id is not None)
         )
     return PlanBranchDetailResponse(
         **base.model_dump(),
@@ -425,6 +432,7 @@ async def _to_detail(session: AsyncSession, branch: PlanBranch) -> PlanBranchDet
                 # digest, so legacy rows report stale — exactly how the merge
                 # gate scores them.
                 "stale": a.plan_hash != current_hash,
+                "lost_access": a.user_id not in editor_ids,
             }
             for a in approvals
         ],

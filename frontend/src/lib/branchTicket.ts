@@ -1,5 +1,5 @@
 import type { MetaFieldDefinition } from '@/types'
-import { META_FIELD_LINK_PLACEHOLDER } from './metaFields'
+import { META_FIELD_LINK_PLACEHOLDER, isSafeTemplateLink } from './metaFields'
 
 /**
  * The tracker ticket a branch is named after, and the meta field that links to
@@ -48,5 +48,10 @@ export function branchTicket(
   const key = ticketKeyFromBranchName(branchName)
   const field = ticketMetaField(metaFields)
   if (!key || !field?.link_template) return null
-  return { key, href: field.link_template.replaceAll(META_FIELD_LINK_PLACEHOLDER, key), field }
+  const href = field.link_template.replaceAll(META_FIELD_LINK_PLACEHOLDER, key)
+  // The backend accepts any template holding the placeholder, scheme and all;
+  // the meta-field links refuse a `javascript:`, `data:` or `file:` one, and the
+  // branch page's link must not be the one place such a template still opens.
+  if (!isSafeTemplateLink(href)) return null
+  return { key, href, field }
 }

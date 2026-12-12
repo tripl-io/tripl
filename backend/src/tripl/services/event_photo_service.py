@@ -42,6 +42,12 @@ _FIGMA_URL_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: Ceilings that no real plan comes near and that keep one event's rows (and a
+#: public demo's) from growing without bound: attachments (images and Figma
+#: frames) per event, comments per attachment thread.
+MAX_ATTACHMENTS_PER_EVENT = 50
+MAX_COMMENTS_PER_PHOTO = 500
+
 # Every blob ``upload_photo`` wrote before F20 PR11 lives under this prefix;
 # since then each organization's live under ``orgs/{org_id}/events/``
 # (``photo_storage_service.org_key_prefix``). The orphan sweep lists nothing
@@ -208,6 +214,17 @@ async def list_photos(session: AsyncSession, slug: str, event_id: uuid.UUID) -> 
     return list(rows.scalars().all())
 
 
+async def _ensure_attachment_room(session: AsyncSession, event: Event) -> None:
+    held = await session.scalar(
+        select(func.count()).select_from(EventPhoto).where(EventPhoto.event_id == event.id)
+    )
+    if int(held or 0) >= MAX_ATTACHMENTS_PER_EVENT:
+        raise HTTPException(
+            status_code=409,
+            detail=f"An event holds at most {MAX_ATTACHMENTS_PER_EVENT} attachments",
+        )
+
+
 async def upload_photo(
     session: AsyncSession,
     slug: str,
@@ -235,6 +252,7 @@ async def upload_photo(
         raise upload_too_large(policy)
 
     event = await _get_plan_writable_event(session, slug, event_id)
+    await _ensure_attachment_room(session, event)
     storage = driver_for_config(policy.storage)
     storage_config_id = await ensure_config_row(session, policy.storage)
 
@@ -457,6 +475,7 @@ async def attach_figma(
         )
 
     event = await _get_plan_writable_event(session, slug, event_id)
+    await _ensure_attachment_room(session, event)
     next_order = await session.scalar(
         select(func.coalesce(func.max(EventPhoto.sort_order), -1) + 1).where(
             EventPhoto.event_id == event.id
@@ -511,6 +530,16 @@ async def create_comment(
 ) -> EventPhotoComment:
     event = await _get_event(session, slug, event_id)
     await _photo_on(session, event, photo_id)
+    held = await session.scalar(
+        select(func.count())
+        .select_from(EventPhotoComment)
+        .where(EventPhotoComment.photo_id == photo_id)
+    )
+    if int(held or 0) >= MAX_COMMENTS_PER_PHOTO:
+        raise HTTPException(
+            status_code=409,
+            detail=f"An attachment's thread holds at most {MAX_COMMENTS_PER_PHOTO} comments",
+        )
     if parent_id is not None:
         parent = await session.get(EventPhotoComment, parent_id)
         if parent is None or parent.photo_id != photo_id:

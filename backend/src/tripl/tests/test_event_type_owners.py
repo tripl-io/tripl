@@ -461,3 +461,23 @@ async def test_an_ownership_row_outliving_its_membership_does_not_gate(
     assert all(r["user_id"] != str(owner_user_id) for r in detail.json()["reviewers"])
 
     await _approve_and_merge(client, slug, branch_id)
+
+
+@pytest.mark.asyncio
+async def test_an_owner_without_edit_access_does_not_gate(client: AsyncClient) -> None:
+    """Approving a branch takes editor access, so an owner who is a viewer (made
+    owner as one, or demoted later) could never clear the gate. They neither
+    gate the merge nor get a reviewer seat; ownership still subscribes them."""
+    et_id, slug = await _seed_project_with_type(client, "own-viewer")
+    owner_user_id = await _seed_second_user(slug, "viewer-owner@example.com")
+    await add_member_by_slug(slug, "viewer-owner@example.com", "viewer")
+    add = await client.post(
+        f"/api/v1/projects/{slug}/event-types/{et_id}/owners",
+        json={"user_id": str(owner_user_id)},
+    )
+    assert add.status_code == 201, add.text
+
+    branch_id = await _touch_branch_type(client, slug, "viewer-owned", "#abcdef")
+    assert await _grant_rows(owner_user_id) == (1, 0)
+
+    await _approve_and_merge(client, slug, branch_id)

@@ -1756,7 +1756,7 @@ def _build_email_subject(
     name = rule_name_override or rule.name
     if template is None:
         prefix = project.name if project else "tripl"
-        return f"[{prefix}] {name} — {matched_count} alert(s)"
+        return single_line(f"[{prefix}] {name} — {matched_count} alert(s)")
     variables = {
         "project_name": escape_alert_value(project.name if project else "", message_format),
         "project_slug": escape_alert_value(project.slug if project else "", message_format),
@@ -1770,7 +1770,7 @@ def _build_email_subject(
         AlertTemplateContext(variables=variables, message_format=ALERT_MESSAGE_FORMAT_PLAIN),
     ).strip()
     # Subject MUST be single-line — strip any newline injection that snuck in.
-    return rendered.replace("\r", " ").replace("\n", " ") or name
+    return rendered.replace("\r", " ").replace("\n", " ") or single_line(name)
 
 
 def _build_jira_adf_body(text: str) -> dict[str, object]:
@@ -1796,6 +1796,17 @@ def _build_jira_adf_body(text: str) -> dict[str, object]:
     return {"type": "doc", "version": 1, "content": paragraphs}
 
 
+def single_line(value: str) -> str:
+    """Fold any line break (and runs of whitespace) into single spaces.
+
+    Rule and project names are validated with ``strip()`` only, so an inner
+    newline is legal — and an email ``Subject`` or a Jira summary carrying one is
+    refused outright (``EmailMessage`` raises), failing every delivery of that
+    rule on every retry.
+    """
+    return " ".join(value.split())
+
+
 def _build_ticket_subject(
     *,
     rule: AlertRule,
@@ -1805,7 +1816,7 @@ def _build_ticket_subject(
     """Single-line summary for Jira / Linear titles. Matches the email subject
     default so all three ticket-style channels stay consistent."""
     prefix = project.name if project else "tripl"
-    return f"[{prefix}] {rule.name} — {matched_count} alert(s)"
+    return single_line(f"[{prefix}] {rule.name} — {matched_count} alert(s)")
 
 
 def _is_telegram_markdown_parse_error(error: Exception) -> bool:

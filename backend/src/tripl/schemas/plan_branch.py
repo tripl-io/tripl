@@ -109,6 +109,11 @@ class BranchApprovalResponse(BaseModel):
     # see this flag necessarily renders a green quota the merge endpoint then
     # rejects with insufficient_approvals. Legacy NULL-hash rows read stale.
     stale: bool
+    # Whether the approver can no longer edit the project (removed, demoted to
+    # viewer, account deleted). Such an approval does NOT count toward the
+    # merge quota either (plan_branch_merge_service._check_min_approvals), so
+    # the client needs this flag for the same reason it needs ``stale``.
+    lost_access: bool
 
     model_config = {"from_attributes": True}
 

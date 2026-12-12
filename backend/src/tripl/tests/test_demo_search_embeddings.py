@@ -629,6 +629,71 @@ async def test_apply_fixture_falls_back_to_identity_when_a_scan_rewrote_the_text
     assert session.update_params[0]["document_id"] == rescanned.id
 
 
+def test_a_variables_identity_leaves_out_its_inferred_type() -> None:
+    """A variable's subtitle is its type, which a scan infers, so it is no key.
+
+    Other entity types keep their subtitle: none of them is rewritten by a scan,
+    and an event's subtitle (its event type) tells same-named events apart.
+    """
+    as_number = search_embeddings.identity_key("variable", "${results_count}", "number")
+    assert as_number == search_embeddings.identity_key("variable", "${results_count}", "string")
+    assert as_number == search_embeddings.identity_key("variable", "${results_count}", "")
+    assert as_number != search_embeddings.identity_key("variable", "${query_length}", "number")
+    assert search_embeddings.identity_key(
+        "event", "Refund Processed", "Purchase"
+    ) != search_embeddings.identity_key("event", "Refund Processed", "Support")
+
+
+async def test_apply_fixture_resolves_a_variable_whose_type_changed(fixture_path: Path) -> None:
+    """A variable indexed under a type the generator never saw keeps its vector.
+
+    The type a demo infers for a variable depends on the rows its first live
+    collection samples, so on the hour it is built. Keyed on the type, a
+    ``number`` build missed the vector a ``string`` build had embedded.
+    """
+    embedded = _doc_row(
+        entity_type="variable",
+        title="${results_count}",
+        subtitle="string",
+        keywords="results_count",
+        body="results_count recipe_search 0 12",
+    )
+    embedded_key = embed_text_key(
+        embed_text_for(
+            title=embedded.title,
+            subtitle=embedded.subtitle,
+            keywords=embedded.keywords,
+            body=embedded.body,
+        )
+    )
+    retyped = _doc_row(
+        entity_type="variable",
+        title="${results_count}",
+        subtitle="number",
+        keywords="results_count",
+        body="results_count recipe_search 3 7",
+    )
+    _write_synthetic_fixture(
+        fixture_path,
+        doc_items={embedded_key: [0.5] * _DIMS},
+        identity_items={
+            search_embeddings.identity_key(
+                embedded.entity_type, embedded.title, embedded.subtitle
+            ): embedded_key
+        },
+    )
+
+    session = _StubSession([retyped])
+    applied = await apply_demo_embedding_fixture(
+        cast(AsyncSession, session),
+        project_id=uuid.uuid4(),
+        branch_id=uuid.uuid4(),
+    )
+
+    assert applied == 1, "a variable whose inferred type changed must keep its vector"
+    assert session.update_params[0]["document_id"] == retyped.id
+
+
 def test_loader_survives_a_missing_or_broken_identity_sidecar(fixture_path: Path) -> None:
     """The fallback is an enhancement: without it the fixture still loads."""
     doc_key = "d" * 64
@@ -717,7 +782,9 @@ async def test_shipped_fixture_covers_current_demo_documents(property_type_chang
     state of the hour it ran in, and failed in every ``number`` hour once the
     fixture had been generated in a ``string`` one. The change is pinned
     instead, on for every release and then off, and both builds must resolve;
-    the generator builds both for the same reason.
+    the generator builds both for the same reason. A variable's identity no
+    longer holds its type, so the identity half resolves whatever type a build
+    infers, for this variable and any other whose sample flips it.
     """
     assert search_embeddings.DEFAULT_FIXTURE_PATH.is_file(), (
         f"no {search_embeddings.DEFAULT_FIXTURE_PATH.name} for the current demo recipe — "
@@ -844,6 +911,18 @@ async def test_shipped_fixture_covers_current_demo_documents(property_type_chang
         "identity sidecar entries whose embed text the fixture archive does not hold: the two "
         "files came from different generator runs (regenerate BOTH via "
         f"scripts/generate_demo_search_embeddings.py): {orphaned}"
+    )
+    # Every sidecar key is in the form identity_key builds now. A key written
+    # by an older recipe (a variable keyed on its type) is never looked up, so
+    # it would pass the coverage checks above while dead weight in the file.
+    non_canonical = sorted(
+        identity.replace("\x1f", " | ")
+        for identity in sidecar
+        if search_embeddings.identity_key(*identity.split("\x1f")) != identity
+    )
+    assert not non_canonical, (
+        "identity sidecar keys identity_key no longer builds (regenerate via "
+        f"scripts/generate_demo_search_embeddings.py): {non_canonical}"
     )
     # Stated last and on purpose: this is the production invariant the demo
     # depends on — no document may end up with no vector to stamp — and with the

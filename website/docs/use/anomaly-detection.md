@@ -53,6 +53,8 @@ When a series is too young to have three full seasonal cycles (a brand-new scan,
 
 Both are counted in **buckets**, not hours, and the settings page says so under them: *a bucket is one collection interval of the series being scored*. So 14 buckets of baseline is 14 hours on an hourly scan and 14 days on a daily catalog metric.
 
+Changing a scan's **interval** starts its history over. The buckets collected on the old interval stay stored (charts keep them), but the detector reads history only from the edit onward, so an hourly count is never used as the baseline for a daily one. The same applies to an event-composition catalog metric collected by that scan, since it inherits the scan's interval. Until the new grid has **Min history** buckets, these series are not scored.
+
 **Min history (buckets)** cannot exceed **Baseline window (buckets)**: a longer minimum would prevent the rolling baseline from ever scoring. When updating monitoring settings through the API, an explicit `null` leaves that setting unchanged; send a concrete value to change it.
 
 ### Seasonal decomposition and the trend-shift detector
@@ -309,6 +311,8 @@ The corrected result is bucketed into interpretive bands:
 | 0.25 and above | **significant** |
 
 Only the **significant** band (PSI ≥ 0.25) is surfaced as a drift signal that alert rules can subscribe to. Alongside the score, the detector reports the handful of category values that moved the most (their before/after shares), so you can see *what* shifted, not just *that* it shifted. The sparse-window correction has no dial of its own — it is derived from the two window sizes and the number of distinct values — so the false-positive ratchet and `min_expected_count` still tune nothing on a drift scope.
+
+An alert rule judges the newest **settled** bucket, not the newest collected one: the same ingestion-settling allowance that holds back volume anomalies holds back drift alerts, so a bucket whose late rows have not all arrived (mobile batches trailing web traffic, say) cannot page on a half-delivered mix. On an hourly scan with the default 120-minute allowance, a drift alert arrives about two buckets after the bucket it describes.
 
 ## Property value drift
 

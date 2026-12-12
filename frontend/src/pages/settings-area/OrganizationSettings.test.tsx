@@ -375,7 +375,9 @@ describe('Organization › Details', () => {
 describe('Organization › Members', () => {
   it('changes a role through the organization API', async () => {
     const calls = mockApi()
-    renderSection(<UsersPage />)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    renderSection(<UsersPage />, { queryClient })
 
     fireEvent.change(await screen.findByLabelText('Role for Mo'), { target: { value: 'admin' } })
 
@@ -384,6 +386,8 @@ describe('Organization › Members', () => {
         expect.objectContaining({ url: '/api/v1/orgs/acme/members/mb-1', body: JSON.stringify({ role: 'admin' }) }),
       )
     })
+    // A demotion drops the invitations the member sent above their new role.
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['acme', 'invitations'] }))
   })
 
   it('removes a member after a confirmation and says what went with them', async () => {
@@ -407,6 +411,9 @@ describe('Organization › Members', () => {
     // The Groups page's copies of the roster go stale with it.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['acme', 'orgGroups'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['acme', 'orgMembers'] })
+    // So do the pending invitations: the server dropped the ones they sent and
+    // the ones addressed to them, and a cached row would Revoke into a 404.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['acme', 'invitations'] })
   })
 
   it('transfers ownership after a confirmation', async () => {

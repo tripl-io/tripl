@@ -29,7 +29,7 @@ from tripl.crypto import decrypt_value
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
 from tripl.services import app_settings_service, safe_http
-from tripl.worker.tasks.alerts_messages import _build_jira_adf_body
+from tripl.worker.tasks.alerts_messages import _build_jira_adf_body, single_line
 
 PostJson = Callable[..., dict[str, object] | None]
 GetJson = Callable[..., dict[str, object] | None]
@@ -404,7 +404,9 @@ def _send_email_message(
     msg = EmailMessage()
     msg["From"] = from_address
     msg["To"] = ", ".join(recipients)
-    msg["Subject"] = subject
+    # Backstop for every subject built outside ``_build_email_subject`` (digest,
+    # sunset, account mail): a header with a line break raises here.
+    msg["Subject"] = single_line(subject)
     msg.set_content(body)
     # Implicit TLS wraps the socket before a single byte is exchanged, so it
     # needs SMTP_SSL: the server's greeting arrives already encrypted and the

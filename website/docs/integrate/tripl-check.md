@@ -2000,6 +2000,50 @@ The warning does not change the exit code.
 against the branch while it exists and is open, and against main otherwise.
 See [Plan branches in CI](#plan-branch-ci).
 
+## The scan cache {#cache}
+
+A run keeps what it learned about each file it read, so the next run has less
+to do. For each file's text it stores what the file adds to the symbol index
+(enum cases, constants, functions that return a string) and whether any call
+in it matches a call spec. The next run skips tokenizing a file it has seen
+just to index it, and `tripl check` (not `--list`) skips a file with no
+matched call and no `tripl-check-ignore` marker altogether. `--list` also
+stores its whole output, so a run where nothing changed prints that output
+again without scanning. Within one run, cache or not, the gate's scan of the
+base (`--new-from-rev`, `--new-from-patch`) reuses the scan's work on every
+file the change left alone.
+
+What a run finds is the same with the cache and without it. Everything a
+stored value depends on is part of its key: the file's text (by hash) and
+language, the CLI's version and the code of its scanner, the Python version,
+and, for whether a call matches, the event types in the check configuration.
+`--list`'s output is keyed on the whole configuration and every file. An
+edited file, another configuration or another CLI release looks up a key that
+is not there yet; it never reads a stale value.
+
+The cache is one SQLite file, `check-v1.sqlite`, in the first of these
+directories that is set:
+
+1. `--cache-dir DIR`;
+2. the `TRIPL_CACHE_DIR` variable;
+3. `$XDG_CACHE_HOME/tripl`, when `XDG_CACHE_HOME` is an absolute path;
+4. `%LOCALAPPDATA%\tripl\Cache` on Windows, `~/.cache/tripl` elsewhere
+   (macOS too).
+
+A directory tripl creates is readable only by you. One file serves every
+repository; once it passes 256 MiB, the rows used longest ago are deleted.
+Runs at the same time share it, each waiting up to five seconds for the
+other's write. Values are stored as JSON and checked as they are read; tripl
+never unpickles anything from it. Opening the file only reads it, so a run
+never waits there for another's write. When the directory cannot be created
+or written, or the file is read-only or locked for longer than that, the run
+goes on without the cache, or without saving to it, rather than failing. Only
+a file that is not a database is deleted and replaced; a busy, locked or
+read-only one is kept.
+
+`--no-cache`, or `TRIPL_NO_CACHE=1`, turns the cache off for a run: nothing
+is read from it or written to it. To clear it, delete the file.
+
 ## In CI {#ci}
 
 [Check tracking code in CI](../how-to/check-tracking-in-ci.md) walks through
@@ -2029,6 +2073,8 @@ the check block merges. In short:
   [Send results to tripl](#send-results-to-tripl).
 - To check a merge request against the plan branch named like its git branch,
   see [Plan branches in CI](#plan-branch-ci) below.
+- To make repeat runs faster, keep the [scan cache](#cache) between
+  pipelines: see [Cache the scan in CI](#cache-ci) below.
 
 To check captured events instead, for example from a UI test run that writes
 what the app sent to `build/events.ndjson`, give the run a baseline of its own
@@ -2042,6 +2088,47 @@ tripl check --payloads build/events.ndjson --baseline .tripl/check-payloads-base
 The GitLab template and the GitHub action do that when their `payloads` input
 is set; [Check the events your UI tests send](../how-to/record-events-in-ui-tests.md#ci)
 has the recorders and the jobs.
+
+### Cache the scan in CI {#cache-ci}
+
+A CI job starts with an empty home directory, so the [scan cache](#cache) is
+lost after each pipeline unless the CI saves and restores it. Without it, every
+run is a cold one; with it, a pipeline only scans again the files a commit
+changed.
+
+In GitHub Actions, add a cache step before the one that runs the check. The
+key changes every run, so each run saves what it learned, and the next run
+restores the newest cache its branch can read (its own, or the default
+branch's):
+
+```yaml
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/tripl
+          key: tripl-check-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: tripl-check-${{ runner.os }}-
+      - uses: tripl-io/tripl-check-action@vX.Y.Z
+        with:
+          base-url: https://tripl.example.com
+          api-key: ${{ secrets.TRIPL_READ_ONLY_KEY }}
+```
+
+In GitLab CI/CD, a cache must be inside the project directory. Point the
+cache there and add a `cache:` to the job the template adds:
+
+```yaml
+tripl-check:
+  variables:
+    TRIPL_CACHE_DIR: $CI_PROJECT_DIR/.tripl-cache
+  cache:
+    key: tripl-check
+    paths: [.tripl-cache/]
+```
+
+Restore only caches your own pipelines saved. Both CIs already keep them
+apart this way: GitHub Actions per branch, and GitLab keeps protected
+branches' caches apart from the rest by default. A cache another pipeline
+could write is input to the run like any other.
 
 ### Plan branches in CI {#plan-branch-ci}
 

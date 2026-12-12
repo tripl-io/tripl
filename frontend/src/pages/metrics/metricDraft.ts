@@ -5,6 +5,7 @@
  * without rendering a form.
  */
 
+import { NAME_MAX_LENGTH, tooLong } from '@/lib/identifier'
 import {
   METRIC_AGGREGATIONS,
   type MetricAggregation,
@@ -297,9 +298,27 @@ export function validateDraft(draft: MetricDraft, isNew: boolean): Record<string
   }
   // The name card sits below the definition, so its errors come last.
   if (!draft.displayName.trim()) errs['metric-display-name'] = 'Display name is required.'
+  else if (tooLong(draft.displayName, METRIC_NAME_MAX_LENGTH)) {
+    errs['metric-display-name'] = `Display name must be at most ${METRIC_NAME_MAX_LENGTH} characters.`
+  }
   if (isNew && !draft.name.trim()) errs['metric-name'] = 'Internal name is required.'
+  else if (isNew && tooLong(draft.name, METRIC_NAME_MAX_LENGTH)) {
+    errs['metric-name'] = `Internal name must be at most ${METRIC_NAME_MAX_LENGTH} characters.`
+  }
+  if (tooLong(draft.unit, METRIC_UNIT_MAX_LENGTH)) {
+    errs['metric-unit'] = `Unit must be at most ${METRIC_UNIT_MAX_LENGTH} characters.`
+  }
   return errs
 }
+
+/**
+ * The backend's caps on a metric's name and display name, and on its unit
+ * (`_MetricDefinitionBase` in schemas/metric_definition.py). Checked here so
+ * an over-long value is named on its field instead of failing the save with a
+ * bare 422.
+ */
+export const METRIC_NAME_MAX_LENGTH = NAME_MAX_LENGTH
+export const METRIC_UNIT_MAX_LENGTH = 50
 
 // Lives in lib/ since the fact-table form derives its internal name the same
 // way; re-exported so the metric form's imports stay in one place.

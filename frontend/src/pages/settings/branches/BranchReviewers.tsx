@@ -130,10 +130,22 @@ export function BranchReviewSummary({
           {approvals.map((approval, index) => (
             <span key={approval.user_id}>
               {index > 0 ? ', ' : null}
-              <span style={{ color: approval.stale ? 'var(--fg-subtle)' : 'var(--fg)' }}>
+              <span
+                style={{
+                  color: approval.stale || approval.lost_access ? 'var(--fg-subtle)' : 'var(--fg)',
+                }}
+              >
                 {displayUser(usersById, approval.user_id)}
               </span>
-              {approval.stale ? (
+              {approval.lost_access ? (
+                <span
+                  className="text-warning"
+                  title="This person can no longer edit the project, so the approval no longer counts."
+                >
+                  {' '}
+                  (no access)
+                </span>
+              ) : approval.stale ? (
                 <span
                   className="text-warning"
                   title="The branch changed after this approval, so it no longer counts."

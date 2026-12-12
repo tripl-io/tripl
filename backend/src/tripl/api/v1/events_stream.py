@@ -19,7 +19,9 @@ Membership is checked again while the stream is open: a stream can live for hour
 and a member removed from the project must stop receiving its events. Every
 :data:`MEMBERSHIP_RECHECK_SECONDS` (one heartbeat interval) the generator re-reads
 the caller's project role in a short-lived session and ends the stream once it is
-``None``; the browser's reconnect then meets the 404 gate.
+``None``; the browser's reconnect then meets the 404 gate. The same re-check
+ends the stream once the session or API key that opened it is gone (signed out,
+reset, revoked or expired), so a stolen credential stops working there too.
 
 The endpoint is excluded from the OpenAPI schema (``include_in_schema=False``): SSE
 is consumed by the browser ``EventSource``, not the generated typed client, and a
@@ -40,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tripl import database, realtime
 from tripl.api.deps import CurrentUserDep, SessionDep
-from tripl.services import project_access
+from tripl.services import auth_service, project_access
 from tripl.services.project_lookup import resolve_project_id
 
 logger = logging.getLogger(__name__)
@@ -66,6 +68,8 @@ def membership_guard(
     user_id: uuid.UUID,
     project_id: uuid.UUID,
     is_disconnected: Callable[[], Awaitable[bool]],
+    user_session_id: uuid.UUID | None = None,
+    api_key_id: uuid.UUID | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     interval_seconds: float = MEMBERSHIP_RECHECK_SECONDS,
     clock: Callable[[], float] = time.monotonic,
@@ -74,7 +78,9 @@ def membership_guard(
 
     Answers ``True`` (stop streaming) when the client went away, or when at
     least ``interval_seconds`` passed since the last membership read and the
-    fresh read says the caller is no longer a member. Once revoked it stays
+    fresh read says the caller is no longer a member, or that the session
+    (``user_session_id``) or API key (``api_key_id``) the stream was opened
+    with no longer signs it in. Once revoked it stays
     revoked. A failed read ends the stream too (fail closed): the client
     reconnects through the membership gate, which answers for it.
     """
@@ -91,8 +97,13 @@ def membership_guard(
             return False
         last_checked = now
         try:
-            revoked = not await project_access.still_member(
-                factory, user_id=user_id, project_id=project_id
+            revoked = not (
+                await auth_service.credential_still_live(
+                    factory, user_session_id=user_session_id, api_key_id=api_key_id
+                )
+                and await project_access.still_member(
+                    factory, user_id=user_id, project_id=project_id
+                )
             )
         except Exception:
             logger.warning(
@@ -137,6 +148,10 @@ async def stream_project_events(
     # was already fenced to its own project by the router-level dependency).
     project_id = await resolve_project_id(session, slug)
     user_id = user.id
+    # The credential this request authenticated with, re-checked while the
+    # stream is open: authentication alone runs only once, here.
+    user_session_id: uuid.UUID | None = getattr(request.state, "user_session_id", None)
+    api_key_id: uuid.UUID | None = getattr(request.state, "api_key_id", None)
 
     last_event_id = _parse_last_event_id(request)
     # The response may live for hours; release the transaction and pooled
@@ -153,6 +168,8 @@ async def stream_project_events(
             user_id=user_id,
             project_id=project_id,
             is_disconnected=request.is_disconnected,
+            user_session_id=user_session_id,
+            api_key_id=api_key_id,
         ),
         max_messages=max_events,
     )

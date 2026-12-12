@@ -126,7 +126,8 @@ tripl is organised around three jobs: **Plan**, **Observe**, and **Govern**.
 
 **Automation.** Scoped, revocable API keys; a CLI (`pip install tripl`); and an
 MCP server (`tripl-mcp`) through which an LLM agent can search the plan and
-propose changes on a branch.
+propose changes on a branch; and an [agent skill](skills/) that has a coding
+agent implement a task's planned events and check them with `tripl check`.
 
 See [Concepts](website/docs/use/concepts.md) for how the pieces fit together.
 
@@ -189,7 +190,8 @@ warehouses, and a React frontend, all runnable locally with Docker Compose.
 
 The server and the web app are licensed under the
 [GNU AGPL v3.0 or later](LICENSE). The [CLI](cli/) and the
-[MCP server](mcp-server/) are licensed under the Apache License 2.0.
+[MCP server](mcp-server/) and the [agent skills](skills/) are licensed under the
+Apache License 2.0.
 
 "Tripl" and the Tripl logo are trademarks. The code licenses do not cover
 them; see [TRADEMARKS.md](TRADEMARKS.md).

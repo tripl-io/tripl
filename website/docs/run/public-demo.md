@@ -101,8 +101,14 @@ stores has to stop growing on its own:
   notifications, triage of signals that are gone, release markers, and the
   scan previews and dry runs a visitor ran. The demo's plan stays, and so does
   what a person decided that still applies: an incident left muted or
-  acknowledged, a mute on a signal, a marker someone drew. Previews and dry
+  acknowledged, a mute on a signal, a marker someone drew. An incident muted
+  with no end also keeps its last alert, so it stays in the inbox and can be
+  unmuted. The daily plan-health snapshots of a demo go after the same
+  horizon; those of every other project keep their 400 days. Previews and dry
   runs of every project go after `SCAN_PREVIEW_RETENTION_DAYS` anyway.
+- **Attachments and comments.** An event holds at most 50 attachments (images
+  and Figma links together) and an attachment's thread at most 500 comments;
+  past that the server answers 409.
 - **Uploads.** A visitor cannot upload images to an event's **Photos & specs**:
   the server refuses the upload and the app does not offer it. Attaching a
   Figma link (a URL, no file) still works, as on the demo's own events.

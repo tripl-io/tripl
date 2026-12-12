@@ -1129,7 +1129,7 @@ class BigQueryAdapter(BaseAdapter):
             self._ensure_column_types(base_query)
         where_clause = self._time_window_where_clause(time_column, time_from, time_to)
         sql = f"SELECT * FROM ({base_query}) AS _src{where_clause} LIMIT {int(limit)}"
-        logger.info("BQ preview query: %s", sql)
+        logger.debug("BQ preview query: %s", truncate_sql(sql))
         return self._query_rows(sql)
 
     def _contract_where_clause(
@@ -1440,7 +1440,7 @@ class BigQueryAdapter(BaseAdapter):
             "AND SAFE_DIVIDE(_c.bad_count, _c.total_count) > _c.threshold "
             f"ORDER BY _ord LIMIT {int(limit)}"
         )
-        logger.info("BQ field contract query: %s", sql)
+        logger.debug("BQ field contract query: %s", truncate_sql(sql))
         _, rows = self._query_rows(sql)
 
         return [
@@ -1555,7 +1555,7 @@ class BigQueryAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("BQ bucketed query: %s", sql)
+        logger.debug("BQ bucketed query: %s", truncate_sql(sql))
         t0 = time.monotonic()
         _, rows = self._query_rows(sql)
         elapsed = time.monotonic() - t0
@@ -1676,7 +1676,7 @@ class BigQueryAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("BQ bucketed aggregate query: %s", sql)
+        logger.debug("BQ bucketed aggregate query: %s", truncate_sql(sql))
         t0 = time.monotonic()
         _, rows = self._query_rows(sql)
         elapsed = time.monotonic() - t0
@@ -1828,7 +1828,9 @@ class BigQueryAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("BQ bucketed aggregate breakdown query for %s: %s", breakdown, sql)
+        logger.debug(
+            "BQ bucketed aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
+        )
         t0 = time.monotonic()
         _, rows = self._query_rows(sql)
         elapsed = time.monotonic() - t0
@@ -1893,7 +1895,7 @@ class BigQueryAdapter(BaseAdapter):
         if not specs:
             return column_names, []
 
-        logger.info("BQ bucketed multi-aggregate query: %s", sql)
+        logger.debug("BQ bucketed multi-aggregate query: %s", truncate_sql(sql))
         t0 = time.monotonic()
         _, rows = self._query_rows(sql)
         elapsed = time.monotonic() - t0
@@ -1951,7 +1953,9 @@ class BigQueryAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info("BQ bucketed multi-aggregate breakdown query for %s: %s", breakdown, sql)
+        logger.debug(
+            "BQ bucketed multi-aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
+        )
         t0 = time.monotonic()
         _, rows = self._query_rows(sql)
         elapsed = time.monotonic() - t0
@@ -2014,7 +2018,7 @@ class BigQueryAdapter(BaseAdapter):
             ") AS _ranked "
             f"WHERE rn <= {int(limit)}"
         )
-        logger.info("BQ breakdown top-values query: %s", sql)
+        logger.debug("BQ breakdown top-values query: %s", truncate_sql(sql))
         top: dict[str, list[str]] = {c: [] for c in cols}
         _, rows = self._query_rows(sql)
         for column, value in rows:
@@ -2153,10 +2157,10 @@ class BigQueryAdapter(BaseAdapter):
             f"LIMIT {int(limit)}"
         )
 
-        logger.info(
+        logger.debug(
             "BQ bucketed breakdown GROUPING SETS query for %s: %s",
             ", ".join(breakdown_cols),
-            sql,
+            truncate_sql(sql),
         )
         t0 = time.monotonic()
         _, rows = self._query_rows(sql)
