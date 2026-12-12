@@ -1,5 +1,8 @@
+import random
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from math import isclose, pi, sin, sqrt
+from math import exp, isclose, pi, sin, sqrt
+from typing import Any
 
 import pytest
 
@@ -1173,6 +1176,214 @@ def test_sustained_level_change_is_one_row_not_one_per_scan() -> None:
     assert sizes[-20:] == [sizes[-1]] * 20
 
 
+def test_flat_addition_on_a_seasonal_series_stays_inside_its_trend_run() -> None:
+    """A level change that ADDS a flat amount each hour (a bot, a new
+    integration, a backfill) lifts a seasonal series' quiet hours by many times
+    the ratio its trend moved. Scored only against the scaled shift, the night
+    three days after a +80/h step (hours +72 to +78) read as new incidents and
+    left the run, and the newest of them alerted. Scored against the added shift
+    too, they stay folded into the run's one trend row. The first two days'
+    rows are the per-bucket baseline catching up, with or without the run, so
+    the test looks from hour +60 on."""
+    rng = random.Random(3)
+    total_hours = 24 * 28
+    step_hour = total_hours - 24 * 5
+
+    def rate(hour: int) -> float:
+        hour_of_day, day = hour % 24, hour // 24
+        daytime = max(0.0, sin((hour_of_day - 6) / 18 * pi)) if hour_of_day >= 6 else 0.0
+        weekday = 0.7 if day % 7 >= 5 else 1.0
+        return (40 + 160 * daytime) * weekday + (80 if hour >= step_hour else 0)
+
+    counts = [
+        float(max(0, round(rng.gauss(rate(hour), sqrt(rate(hour)))))) for hour in range(total_hours)
+    ]
+
+    # Back-to-back production windows over everything a day after the step.
+    from_hour_60 = _bucket(step_hour + 60)
+    late_rows: list[DetectedAnomaly] = []
+    for end_hour in range(step_hour + 24 + 30, total_hours + 1, 30):
+        late_rows += [
+            anomaly
+            for anomaly in detect_anomalies(
+                [SeriesPoint(bucket=_bucket(hour), count=counts[hour]) for hour in range(end_hour)],
+                interval=timedelta(hours=1),
+                evaluation_start=_bucket(end_hour - 30),
+                evaluation_end=_bucket(end_hour),
+                settings=SETTINGS,
+            ).anomalies
+            if anomaly.direction == "spike" and anomaly.bucket >= from_hour_60
+        ]
+
+    assert late_rows == []
+
+
+def _quiet_night_busy_day(hour: int) -> float:
+    """40 an hour at night, rising to 200 by mid-afternoon, 30% lower at weekends."""
+    hour_of_day, day = hour % 24, hour // 24
+    daytime = max(0.0, sin((hour_of_day - 6) / 18 * pi)) if hour_of_day >= 6 else 0.0
+    return (40 + 160 * daytime) * (0.7 if day % 7 >= 5 else 1.0)
+
+
+def _newest_bucket_rows(
+    rates: list[float], *, seed: int, settings: AnomalyDetectionSettings = SETTINGS
+) -> list[DetectedAnomaly]:
+    """Poisson-like counts drawn around ``rates``, scored the way a production
+    scan scores them (the newest 30 buckets), and the rows on the newest one."""
+    rng = random.Random(seed)
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    newest = len(counts) - 1
+    return [
+        anomaly
+        for anomaly in detect_anomalies(
+            [SeriesPoint(bucket=_bucket(hour), count=count) for hour, count in enumerate(counts)],
+            interval=timedelta(hours=1),
+            evaluation_start=_bucket(newest - 29),
+            evaluation_end=_bucket(newest + 1),
+            settings=settings,
+        ).anomalies
+        if anomaly.bucket == _bucket(newest)
+    ]
+
+
+def test_a_night_spike_days_after_a_doubling_keeps_its_row() -> None:
+    """Three days after the series doubled, a x3 spike at 03:00 (157 against
+    an expectation of 52.5) sat inside the doubling's trend run. The per-bucket
+    expectation is re-levelled to the trailing day, so it already carried the
+    doubling, and raised once more by the run's median move (+131 an hour,
+    mostly busy hours) it read the spike as the doubling itself. The spike had
+    no row, and it was the series' newest bucket."""
+    newest = 24 * 26 + 3
+    rates = [
+        _quiet_night_busy_day(hour) * (2.0 if hour >= newest - 72 else 1.0)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] *= 3
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
+
+
+def test_a_spike_days_after_a_launch_keeps_its_row() -> None:
+    """An event that went from a trickle to full volume four and a half days
+    ago, with a x4 spike at 14:00 now (541 against 169.5). The launch's trend
+    run moved the level by a ratio of 3.6, and the spike, scored
+    against an expectation that already carried the launch moved by that ratio
+    again, under a band widened by it too, read as the launch."""
+    newest = 24 * 26 + 14
+    rates = [
+        _quiet_night_busy_day(hour) * (1.0 if hour >= newest - 108 else 0.005)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] *= 4
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
+
+
+def test_an_outage_inside_a_drop_run_keeps_its_row() -> None:
+    """Three days after the series fell by 30%, it went to zero at 03:00
+    (against an expectation of 18.4, z = -4.3). The run's added shape, the
+    median move of -31 an hour, was more than that hour's whole level, so
+    ``max(expected + delta, 0)`` explained a fall to nothing, and the outage
+    never reached ``_collapse_outage_runs``. The run's moves fit the scaled
+    shape, which the expectation already carries in full."""
+    newest = 24 * 26 + 3
+    rates = [
+        _quiet_night_busy_day(hour) * (0.7 if hour >= newest - 72 else 1.0)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] = 0.0
+
+    rows = _newest_bucket_rows(rates, seed=1)
+
+    assert [(row.direction, row.actual_count) for row in rows] == [("drop", 0.0)]
+
+
+PRODUCTION_SETTINGS = AnomalyDetectionSettings(
+    baseline_window_buckets=14,
+    min_history_buckets=7,
+    sigma_threshold=4.0,
+    min_expected_count=50,
+)
+
+
+def test_a_drop_in_busy_hours_only_folds_into_its_trend_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hours 09-16 fell to 40% for good, on a series running 200 an hour at
+    night and 1,000 by day. Only a third of the day moved, so the run never
+    read its size off the raw moves, and the trend's move, an average over
+    the whole day (x0.8), was far smaller than the busy hours' own (x0.4): a
+    busy hour of the sustained drop read as another incident on days three and
+    four (hours +63 and +84, 392 against 680.4 at 15:00), and alerted again.
+    Each busy hour is now judged by the move it kept the days before. Scanned
+    every 3 hours for 6 days the way production scans, no head row inside the
+    run is left unfolded. Only the scans whose head is one of those two hours
+    are run: the whole six-day sweep took a minute."""
+    start = datetime(2026, 1, 5, tzinfo=UTC)  # a Monday
+    total_hours = 24 * 28
+    step_hour = total_hours - 24 * 6
+
+    def rate(hour: int) -> float:
+        busy = step_hour <= hour and 9 <= hour % 24 < 17
+        return 5 * _quiet_night_busy_day(hour) * (0.4 if busy else 1.0)
+
+    rng = random.Random(3)
+    counts = [float(max(0, round(rng.gauss(rate(h), sqrt(rate(h)))))) for h in range(total_hours)]
+
+    verdicts: list[tuple[datetime, bool]] = []
+    explained_by_shift = anomaly_detector._explained_by_shift
+
+    def recording(anomaly: DetectedAnomaly, *rest: Any) -> bool:
+        verdict = explained_by_shift(anomaly, *rest)
+        verdicts.append((anomaly.bucket, verdict))
+        return verdict
+
+    monkeypatch.setattr(anomaly_detector, "_explained_by_shift", recording)
+
+    unfolded_heads: list[int] = []
+    for end_hour in (step_hour + 63 + 3, step_hour + 84 + 3):
+        verdicts.clear()
+        detect_anomalies(
+            [
+                SeriesPoint(bucket=start + timedelta(hours=hour), count=counts[hour])
+                for hour in range(max(0, end_hour - 534), end_hour)
+            ],
+            interval=timedelta(hours=1),
+            evaluation_start=start + timedelta(hours=end_hour - 30),
+            evaluation_end=start + timedelta(hours=end_hour),
+            settings=PRODUCTION_SETTINGS,
+            settling_buckets=2,
+        )
+        head = start + timedelta(hours=end_hour - 3)
+        if (head, False) in verdicts:
+            unfolded_heads.append(end_hour - 3 - step_hour)
+
+    assert unfolded_heads == []
+
+
+def test_a_spike_days_after_a_launch_keeps_its_row_at_production_volume() -> None:
+    """At 1,000 an hour by day, four days after a launch from a trickle, a x3
+    spike at 14:00 (2,051 against 755) was folded into the launch's run. No
+    pre-launch count clears the volume floor, so the run read the launch as a
+    flat addition, which fits a scaling badly: its seasonal profile was left
+    over as scatter of 14 noise units, and that scatter, as the band's floor,
+    came to 476 around the spike."""
+    newest = 24 * 26 + 14
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (1.0 if hour >= newest - 100 else 0.01)
+        for hour in range(newest + 1)
+    ]
+    rates[newest] *= 3
+
+    rows = _newest_bucket_rows(rates, seed=1, settings=PRODUCTION_SETTINGS)
+
+    assert [(row.kind, row.direction) for row in rows] == [("phase", "spike")]
+
+
 def test_phase_expectation_relevels_within_one_short_cycle() -> None:
     """with the level averaged over the FULL phase period, an
     hour-of-week baseline anchors ``median(factors) * current_level`` to a 7-day
@@ -1573,3 +1784,447 @@ def test_a_revived_scope_that_dies_again_is_announced_again() -> None:
     assert len(outages) == 2
     assert outages[0].bucket < _bucket(revival_hour) <= outages[1].bucket
     assert all(anomaly.actual_count > 0 for anomaly in anomalies if anomaly.direction != "drop")
+
+
+def _production_scan(
+    counts: list[float],
+    end_hour: int,
+    *,
+    settings: AnomalyDetectionSettings = PRODUCTION_SETTINGS,
+    fill_gaps: bool = True,
+) -> tuple[dict[int, DetectedAnomaly], dict[int, bool]]:
+    """One production scan ending at ``end_hour`` (534 buckets of history, the
+    newest 30 scored, 2 settling): its per-bucket rows by hour, and the verdict
+    ``_explained_by_shift`` gave each row it judged inside a trend run."""
+    verdicts: dict[int, bool] = {}
+    explained_by_shift = anomaly_detector._explained_by_shift
+
+    def recording(anomaly: DetectedAnomaly, *rest: Any) -> bool:
+        verdict = explained_by_shift(anomaly, *rest)
+        verdicts[int((anomaly.bucket - _bucket(0)) / timedelta(hours=1))] = verdict
+        return verdict
+
+    anomaly_detector._explained_by_shift = recording  # type: ignore[assignment]
+    try:
+        result = detect_anomalies(
+            [
+                SeriesPoint(bucket=_bucket(hour), count=counts[hour])
+                for hour in range(max(0, end_hour - 534), end_hour)
+            ],
+            interval=timedelta(hours=1),
+            evaluation_start=_bucket(end_hour - 30),
+            evaluation_end=_bucket(end_hour),
+            settings=settings,
+            fill_gaps=fill_gaps,
+            settling_buckets=2,
+        )
+    finally:
+        anomaly_detector._explained_by_shift = explained_by_shift  # type: ignore[assignment]
+    rows = {
+        int((anomaly.bucket - _bucket(0)) / timedelta(hours=1)): anomaly
+        for anomaly in result.anomalies
+        if anomaly.kind != "trend"
+    }
+    return rows, verdicts
+
+
+def _kept_in_its_run(counts: list[float], head: int, *, age: int) -> bool:
+    """Whether the scan ``age`` buckets after ``head`` keeps a row there that
+    its trend run judged and did not fold: a row main never has, since main
+    folds every same-way row inside a run. A row outside any run is main's
+    own and is not counted."""
+    rows, verdicts = _production_scan(counts, head + age)
+    return head in rows and verdicts.get(head) is False
+
+
+@pytest.mark.parametrize("hours_in", [14, 108], ids=["launch_day_14h", "monday_noon"])
+def test_a_normal_hour_of_a_launch_week_folds_into_its_run(hours_in: int) -> None:
+    """An event launched from a trickle on a Thursday, at 1,000 an hour by
+    day on weekdays and 30% less at weekends; main folds every one of these
+    rows into the launch's run.
+
+    No pre-launch count clears the volume floor, so a bucket's hour can only
+    be judged by the amounts the launch added on the days before. On the
+    Monday those were Sunday's, Saturday's and Friday's, and their median, a
+    weekend's, put a normal Monday noon (906, against a rate of 893) 30% too
+    low: it alerted. The added amounts now come from three days, a weekday
+    among them, and the bucket is held to the largest. On the launch day
+    itself no earlier day has moved, and the trend's added amount lagged the
+    launch by hours: 14:00 (977, against a rate of 988) alerted as a spike
+    riding it. A run that rose from under the volume floor has no trustworthy
+    size there, and the row folds."""
+    step_hour = 24 * 24  # a Thursday, counting day 0 as a Monday
+    rng = random.Random(2)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (1.0 if hour >= step_hour else 0.01)
+        for hour in range(step_hour + 24 * 6)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    head = step_hour + hours_in
+
+    rows, verdicts = _production_scan(counts, head + 3)
+
+    assert verdicts.get(head, True) is True
+    assert head not in rows
+
+
+@pytest.mark.parametrize(
+    ("change", "incident", "offset"),
+    [
+        # Busy hours doubled; a week and 12 hours on, a x2 spike at noon.
+        (lambda hour: 2.0 if 9 <= hour % 24 < 17 else 1.0, 2.0, 24 * 7 + 12),
+        # The whole day halved; a week and 14 hours on, an outage.
+        (lambda hour: 0.5, 0.0, 24 * 7 + 14),
+    ],
+    ids=["spike_after_busy_hours_doubled", "outage_after_halving"],
+)
+def test_an_incident_a_week_after_a_step_folds_as_on_main_in_every_scan(
+    change: Any, incident: float, offset: int
+) -> None:
+    """A week after a step, the bucket's partner one period earlier already
+    carries the step. Applying the moves its own hour made on the days
+    before (read against partners from before the step) counted the step
+    twice; reading the step's settled pairs instead let a second step the
+    same way, a week or so after the first, alert for half a day. From
+    counts at or before the bucket, an incident riding a step a week on and
+    such a second step look alike, so the row folds into its run, as on
+    main, and does so in every scan: no scan keeps it and a later one folds
+    it."""
+    step_hour = 24 * 20
+    head = step_hour + offset
+    rng = random.Random(1)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (change(hour) if hour >= step_hour else 1.0)
+        for hour in range(head + 13)
+    ]
+    rates[head] *= incident
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+    for age in (3, 12):
+        assert not _kept_in_its_run(counts, head, age=age), age
+
+
+def test_a_second_drop_riding_a_busy_hours_drop_keeps_its_row() -> None:
+    """Busy hours fell to 40% for good; three and a half days on, noon fell
+    by 60% again (156 against an expected 302 for that hour). Judged with a
+    band from the per-bucket baseline, widened by the partner's full
+    pre-change level, the second drop read as the first one and was folded
+    once the run reached it (from the twelfth hour on). Now the row stays."""
+    step_hour = 24 * 22
+    head = step_hour + 24 * 3 + 12
+    rng = random.Random(1)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (0.4 if hour >= step_hour and 9 <= hour % 24 < 17 else 1)
+        for hour in range(head + 13)
+    ]
+    rates[head] *= 0.4
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+    for age in (3, 12):
+        rows, _verdicts = _production_scan(counts, head + age)
+        assert head in rows, age
+
+
+def test_a_fall_to_zero_folds_on_a_lane_without_a_volume_floor() -> None:
+    """A ratio around 0.5 (a parity lane: fractional, min_expected_count 0)
+    fell to exactly 0 in its busy hours, for good. Two days on, the hour's
+    own raw counts predicted 0 for it, but a zero was only explained by a
+    prediction under the volume floor, and ``0 < 0`` never held: every zero
+    of the change kept a row of its own, where main folds them."""
+    step_hour = 24 * 24
+    rng = random.Random(1)
+    ratios = []
+    for hour in range(step_hour + 61):
+        level = 0.5 * (1 + 0.3 * sin((hour % 24 - 6) / 24 * 2 * pi))
+        ratio = max(0.0, rng.gauss(level, 0.03))
+        ratios.append(0.0 if hour >= step_hour and 9 <= hour % 24 < 17 else ratio)
+    head = step_hour + 57
+
+    rows, verdicts = _production_scan(
+        ratios,
+        head + 3,
+        settings=replace(PRODUCTION_SETTINGS, min_expected_count=0),
+        fill_gaps=False,
+    )
+
+    assert verdicts.get(head, True) is True
+    assert head not in rows
+
+
+def _step_with_incident(
+    change: Any, step_hour: int, incident_hour: int, factor: float, hours: int, seed: int
+) -> list[float]:
+    rng = random.Random(seed)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (change(hour) if hour >= step_hour else 1.0)
+        for hour in range(incident_hour + 31 + hours)
+    ]
+    for hour in range(incident_hour, incident_hour + hours):
+        rates[hour] *= factor
+    return [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+
+@pytest.mark.parametrize(
+    ("change", "start", "factor", "hours", "seed"),
+    [
+        # Busy hours doubled; a week on, 09:00-12:00 doubled again.
+        (lambda hour: 2.0 if 9 <= hour % 24 < 17 else 1.0, 9, 2.0, 4, 2),
+        # Busy hours fell to 40%; a week on, 09:00-12:00 fell by 70% again.
+        (lambda hour: 0.4 if 9 <= hour % 24 < 17 else 1.0, 9, 0.3, 4, 2),
+        # The whole day doubled; a week on, 00:00-02:00 doubled again.
+        (lambda hour: 2.0, 0, 2.0, 3, 3),
+    ],
+    ids=["busy_hours_doubled", "busy_hours_dropped", "whole_day_doubled"],
+)
+def test_an_incident_in_the_first_hours_a_week_after_a_step_folds_as_on_main(
+    change: Any, start: int, factor: float, hours: int, seed: int
+) -> None:
+    """A week after a step, an incident in the change's first hours a period
+    on. Judged against the step's settled pairs (none yet for its first hour,
+    then the incident's own earlier hours), it either explained itself or
+    was kept, and a second step the same way was kept alike. The two cannot
+    be told apart from counts at or before the bucket, so every hour folds
+    into its run, as on main."""
+    step_hour = 24 * 20
+    incident_hour = step_hour + 24 * 7 + start
+    counts = _step_with_incident(change, step_hour, incident_hour, factor, hours, seed)
+
+    for head in range(incident_hour, incident_hour + hours):
+        assert not _kept_in_its_run(counts, head, age=3), head - incident_hour
+
+
+def test_a_deep_drop_days_after_a_halving_gives_the_same_verdict_in_every_scan() -> None:
+    """Eight days after the series halved, noon fell by 70% more (139 against
+    a partner of 481). With no first-period moves to read, the trend's move
+    sized the row, and a refit moved it: the row folded in most scans and
+    was kept in a few. The bucket's partner carries the halving, so the row
+    folds into its run, as on main, in every scan."""
+    step_hour = 24 * 20
+    head = step_hour + 24 * 8 + 12
+    counts = _step_with_incident(lambda hour: 0.5, step_hour, head, 0.3, 1, 2)
+
+    for age in (3, 14, 24):
+        assert not _kept_in_its_run(counts, head, age=age), age
+
+
+def test_a_normal_hour_after_a_one_off_on_its_partner_day_folds() -> None:
+    """Busy hours fell to 40% for good on a Friday; the day a week before
+    that hour's partner had run 60% above normal (a promo). Monday 13:00
+    (376, a normal hour of the drop) was predicted as that inflated partner
+    scaled by the drop, 607, and alerted. The partner is now replaced by
+    the median of its hour over the weeks before when it departs from it
+    against the run's way."""
+    step_hour = 24 * 24
+    rng = random.Random(1)
+    rates = [
+        5
+        * _quiet_night_busy_day(hour)
+        * (0.4 if hour >= step_hour and 9 <= hour % 24 < 17 else 1.0)
+        * (1.6 if step_hour - 72 <= hour < step_hour - 48 else 1.0)
+        for hour in range(step_hour + 24 * 5)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+    for head in (step_hour + 109, step_hour + 112):
+        rows, verdicts = _production_scan(counts, head + 3)
+        assert verdicts.get(head, True) is True, head - step_hour
+        assert head not in rows, head - step_hour
+
+
+def _hourly_counts(rate: Any, hours: int, seed: int) -> list[float]:
+    rng = random.Random(seed)
+    return [float(max(0, round(rng.gauss(rate(h), sqrt(rate(h)))))) for h in range(hours)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "busy_only", "days_apart", "seed"),
+    [
+        (2.0, 2.0, False, 7, 1),
+        (2.0, 2.0, False, 10, 1),
+        (0.4, 0.4, True, 7, 1),
+    ],
+    ids=["doubled_twice_a_week_apart", "doubled_twice_ten_days_apart", "busy_hours_dropped_twice"],
+)
+def test_a_second_step_a_week_or_more_after_the_first_folds(
+    first: float, second: float, busy_only: bool, days_apart: int, seed: int
+) -> None:
+    """A staged rollout: the series doubled, and a week (or ten days) later it
+    doubled again. Main folds every row of the second step into its run. Read
+    against the first step's settled pairs, or against the partner unmoved
+    when there were none yet, the second step's first hours read as an
+    incident riding the first, and most of its first half-day alerted. From
+    counts at or before the bucket the two cannot be told apart, so a bucket
+    whose partner already carries the change folds into its run."""
+    step_hour = 24 * 17
+    second_hour = step_hour + 24 * days_apart
+
+    def rate(hour: int) -> float:
+        moved = not busy_only or 9 <= hour % 24 < 17
+        factor = 1.0
+        if moved and hour >= step_hour:
+            factor = first * (second if hour >= second_hour else 1.0)
+        return 5 * _quiet_night_busy_day(hour) * factor
+
+    counts = _hourly_counts(rate, second_hour + 15, seed)
+
+    kept_in_run = [
+        head - second_hour
+        for head in range(second_hour, second_hour + 12)
+        if _kept_in_its_run(counts, head, age=3)
+    ]
+
+    assert kept_in_run == []
+
+
+@pytest.mark.parametrize(
+    ("surge_days", "seed", "heads"),
+    [
+        # The Mondays one and two weeks before; four days into the drop.
+        ((21, 14), 1, (108, 109, 110, 112)),
+        # The Thursdays one and two weeks before a Thursday step: its first day.
+        ((17, 10), 1, (15, 16)),
+        ((17, 10), 2, (16, 22)),
+    ],
+    ids=["two_monday_promos", "two_thursday_promos", "two_thursday_promos_seed2"],
+)
+def test_two_one_off_weeks_against_a_drop_fold_in_every_scan(
+    surge_days: tuple[int, int], seed: int, heads: tuple[int, ...]
+) -> None:
+    """Busy hours fell to 40% for good on a Thursday; the same weekday in each
+    of the two weeks before had run 60% above normal all day (a two-week
+    campaign). The median of the partner and those two weeks was the surge
+    itself, so a normal hour of the drop was predicted from it and alerted
+    (Monday 13:00: 360 against 570-618). On the step's own weekday there is
+    nothing to read yet and the trend's move sized the row instead, which
+    alerted in the first scans and folded in later ones. Main folds them
+    all into the run, in every scan."""
+    step_hour = 24 * 24
+
+    def rate(hour: int) -> float:
+        busy = hour >= step_hour and 9 <= hour % 24 < 17
+        surged = any(24 * day <= hour < 24 * (day + 1) for day in surge_days)
+        return 5 * _quiet_night_busy_day(hour) * (0.4 if busy else 1.0) * (1.6 if surged else 1.0)
+
+    counts = _hourly_counts(rate, step_hour + max(heads) + 31, seed)
+
+    for hours_in in heads:
+        head = step_hour + hours_in
+        kept = [age for age in (3, 6, 9, 12, 18, 24, 30) if _kept_in_its_run(counts, head, age=age)]
+        assert kept == [], hours_in
+
+
+def _wandering(rng: random.Random, calm: float, wild: float, share: float) -> float:
+    """A day-to-day wobble far wider than counting noise: a lognormal factor
+    of spread ``calm``, and ``wild`` on a ``share`` of the hours."""
+    return float(exp(rng.gauss(0, wild if rng.random() < share else calm)))
+
+
+def _counts_around(rng: random.Random, rates: list[float]) -> list[float]:
+    return [
+        float(max(0, round(rng.gauss(rate, sqrt(rate))))) if rate > 0 else 0.0 for rate in rates
+    ]
+
+
+@pytest.mark.parametrize(("seed", "head"), [(2, 619), (4, 603)])
+def test_an_hour_a_day_past_a_launch_from_nothing_folds_without_a_volume_floor(
+    seed: int, head: int
+) -> None:
+    """A lane without a volume floor (``min_expected_count`` 0) went from
+    nothing to about 40 an hour two days ago, wandering widely from hour to
+    hour. The launch's trend run gave a flat added amount, the per-bucket
+    expectation was still 0, and an ordinary hour of the launch (114 or 302)
+    read as an incident riding it, and alerted. Main folds it into the run.
+    The series has no two weeks of day-on-day pairs to say how far it
+    wanders, so nothing stands out yet, and the row folds."""
+    rng = random.Random(seed)
+    hours = 24 * 26
+    launch = hours - 48
+    rates = [
+        0.0 if hour < launch else 40 * _wandering(rng, 0.25, 0.7, 0.2) for hour in range(hours)
+    ]
+    counts = _counts_around(rng, rates)
+
+    rows, verdicts = _production_scan(
+        counts, head + 3, settings=replace(PRODUCTION_SETTINGS, min_expected_count=0)
+    )
+
+    assert not (head in rows and verdicts.get(head) is False)
+
+
+def test_an_ordinary_hour_of_a_held_drop_on_a_wandering_series_folds() -> None:
+    """A series that wanders by about 40% from hour to hour, far beyond its
+    counting noise, halved four days ago and stayed there. At 12:00 on the
+    third day of the halving (179 against an expectation of 403) the hour sat
+    more than x1.5 below what its own hour's moves predicted, and kept a row
+    of its own inside the drop's run, as if an outage rode the drop: the
+    prediction's band knew only counting noise. Measured against how far
+    this series wanders from day to day, the hour does not stand out from
+    the hours before it, and it folds, as on main."""
+    rng = random.Random(4)
+    hours = 24 * 27
+    step = hours - 96
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (0.5 if hour >= step else 1.0) * exp(rng.gauss(0, 0.4))
+        for hour in range(hours)
+    ]
+    counts = _counts_around(rng, rates)
+    head = 612
+
+    rows, verdicts = _production_scan(counts, head + 3)
+
+    assert not (head in rows and verdicts.get(head) is False)
+
+
+def test_hours_of_a_second_step_after_a_launch_are_its_run() -> None:
+    """An event launched from nothing four days ago and doubled daily (5%,
+    10%, 25%, 50% of full volume), then went x2.5 at 04:00 today and held.
+    The hour's references are the launch's own added amounts on the days
+    before, at most yesterday's level, so every later hour of the second
+    step (769 to 1,276 against at most 307 to 504) sat x2.5 past them and
+    read as an incident riding the launch, hour after hour. The hours before
+    each had moved just as far, so none stands out from them: every hour
+    the run sizes is explained, and the second step stays one trend row."""
+    rng = random.Random(1)
+    hours = 24 * 26
+    step = hours - 20
+    launch = step - 96
+    levels = (0.05, 0.1, 0.25, 0.5)
+
+    def rate(hour: int) -> float:
+        if hour < launch:
+            return 0.0
+        level = levels[-1] * 2.5 if hour >= step else levels[(hour - launch) // 24]
+        return 5 * _quiet_night_busy_day(hour) * level
+
+    counts = _counts_around(rng, [rate(hour) for hour in range(hours)])
+    points = [SeriesPoint(bucket=_bucket(hour), count=counts[hour]) for hour in range(hours)]
+    expanded = expand_series(points, interval=timedelta(hours=1), end_exclusive=_bucket(hours))
+    components = _fit_components([point.count for point in expanded], interval=timedelta(hours=1))
+    assert components is not None
+    run = _detect_trend_shift(
+        expanded,
+        components,
+        evaluation_start=_bucket(hours - 30),
+        settings=PRODUCTION_SETTINGS,
+        interval=timedelta(hours=1),
+    )
+
+    unexplained = []
+    for hour in range(step, hours):
+        size = run.shift_sizes.get(_bucket(hour))
+        if size is None:
+            continue
+        row = DetectedAnomaly(
+            bucket=_bucket(hour),
+            actual_count=counts[hour],
+            expected_count=counts[hour - 24],
+            stddev=10.0,
+            z_score=5.0,
+            direction="spike",
+            effective_stddev=10.0,
+        )
+        if not anomaly_detector._explained_by_shift(row, size, PRODUCTION_SETTINGS):
+            unexplained.append(hour - step)
+
+    assert len(run.shift_sizes) > 10
+    assert unexplained == []

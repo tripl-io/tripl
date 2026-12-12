@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import collections
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -33,6 +33,7 @@ from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
     SeriesPoint,
     detect_anomalies,
+    settling_buckets_for,
 )
 from tripl.core.analyzers.distribution_drift import compute_psi
 from tripl.core.analyzers.release_regression import (
@@ -499,6 +500,100 @@ def test_a_demo_built_at_any_hour_flags_three_weekly_promo_sends(
             if (first.weekday(), first.hour) == (calendar.PROMO_WEEKDAY, promo_hour)
         }
         assert len(weeks) >= 3, (now, firsts)
+
+
+#: The calendar's whole period: the release cycle, the incident rotation and the
+#: weekly promo all come round together after this long (210 days).
+_CALENDAR_PERIOD = timedelta(
+    days=math.lcm(calendar.RELEASE_INTERVAL.days, calendar.INCIDENT_ROTATION_DAYS, 7)
+)
+#: Its rotations, one test each, so the suite's workers share them out.
+_PERIOD_ROTATIONS = _CALENDAR_PERIOD // _ROTATION
+#: Every series an incident can land on.
+_INCIDENT_SERIES = sorted(
+    {(i.scope, i.target) for i in calendar.incidents_between(END - _ROTATION, END)}
+)
+
+
+@pytest.fixture(scope="module")
+def incident_series() -> Callable[[str, str, datetime, datetime], list[SeriesPoint]]:
+    """Hourly rows of every incident target, ``[start, end)``, computed once an hour.
+
+    Per-target totals only: a calendar period of whole ``hour_counts`` would
+    hold millions of entries.
+    """
+    by_hour: dict[datetime, dict[tuple[str, str], int]] = {}
+
+    def totals(hour: datetime) -> dict[tuple[str, str], int]:
+        if hour not in by_hour:
+            counts: collections.Counter[tuple[str, str]] = collections.Counter()
+            for (name, _platform), n in rows.hour_counts(hour).items():
+                counts[("event", name)] += n
+                counts[("event_type", _EVENT_TYPE[name])] += n
+            by_hour[hour] = {key: counts[key] for key in _INCIDENT_SERIES}
+        return by_hour[hour]
+
+    def series(scope: str, target: str, start: datetime, end: datetime) -> list[SeriesPoint]:
+        points: list[SeriesPoint] = []
+        hour = start
+        while hour < end:
+            points.append(SeriesPoint(bucket=hour, count=totals(hour)[(scope, target)]))
+            hour += HOUR
+        return points
+
+    return series
+
+
+@pytest.mark.usefixtures("_full_history")
+@pytest.mark.parametrize("rotation", range(_PERIOD_ROTATIONS))
+def test_a_demo_built_in_any_hour_of_the_calendar_flags_its_head(
+    rotation: int,
+    incident_series: Callable[[str, str, datetime, datetime], list[SeriesPoint]],
+) -> None:
+    """Every build hour of the calendar's whole period, on the series it scores.
+
+    :func:`test_a_demo_built_in_any_hour_alerts_on_a_detected_incident` scores
+    one 31-day series, and so never sees what a build does: its history starts
+    at midnight 23 days back, and its scoring pass ends on the incident's head
+    hour (:func:`.pipeline.scoring_window`). On those series, a gentle rise of
+    the level over the week before claimed a fresh spike at the newest end as
+    part of its trend-shift run, and the build alerted on an incident its own
+    scoring pass had not flagged. Over a whole period, because which series
+    carries such a rise depends on the release, the rotation and the promo
+    together. One rotation a test; a scoring pass for each distinct (series,
+    history start, head), about 1.5 s apiece, so a rotation takes about 30 s
+    in CI and over a minute on a slow host. The 14 rotations are the file's
+    largest cost; ``-n auto --dist worksteal`` spreads them across workers.
+    """
+    settling = settling_buckets_for(HOUR, timedelta(minutes=noise.DEMO_INGESTION_SETTLING_MINUTES))
+    flagged_heads: dict[tuple[str, str, datetime, datetime], bool] = {}
+    first = END - _CALENDAR_PERIOD + rotation * _ROTATION
+    at = first
+    while at < first + _ROTATION:
+        now = at + timedelta(minutes=7, seconds=30)
+        at += HOUR
+        scored_from, scored_to = pipeline.scoring_window(now)
+        head = scored_to - HOUR
+        [incident] = [
+            i for i in calendar.incidents_between(head, scored_to) if i.start <= head < i.end
+        ]
+        key = (incident.scope, incident.target, scored_from, head)
+        if key not in flagged_heads:
+            result = detect_anomalies(
+                incident_series(incident.scope, incident.target, scored_from, scored_to),
+                interval=HOUR,
+                evaluation_start=scored_from,
+                evaluation_end=scored_to,
+                settings=noise.DEMO_ANOMALY_SETTINGS,
+                settling_buckets=settling,
+            )
+            direction = "drop" if incident.multiplier < 1 else "spike"
+            flagged_heads[key] = any(
+                a.bucket == head and a.direction == direction for a in result.anomalies
+            )
+        assert flagged_heads[key], (
+            f"a demo built at {now} ends on {incident.description}, unflagged"
+        )
 
 
 def test_no_incident_lands_on_the_promo_event() -> None:
