@@ -2228,3 +2228,60 @@ def test_hours_of_a_second_step_after_a_launch_are_its_run() -> None:
 
     assert len(run.shift_sizes) > 10
     assert unexplained == []
+
+
+def _standout_at_head(
+    counts: list[float], *, interval: timedelta, period: int, loaded_from: int, history: int
+) -> float | None:
+    """``_standout`` for the last bucket, as a scan that loaded ``counts``
+    from ``loaded_from`` on sees it, with ``history`` buckets guaranteed."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    expanded = [
+        SeriesPoint(bucket=start + interval * index, count=count)
+        for index, count in enumerate(counts)
+    ][loaded_from:]
+    slots = list(range(loaded_from, len(counts)))
+    index_by_slot = {slot: index for index, slot in enumerate(slots)}
+    here = len(expanded) - 1
+    return anomaly_detector._standout(
+        expanded,
+        slots,
+        index_by_slot,
+        here,
+        cycle=anomaly_detector._phase_level_window(interval, period),
+        period=period,
+        rising=True,
+        min_level=0.0,
+        noise_floor=1.0,
+        earliest_slot=slots[here] - history,
+    )
+
+
+@pytest.mark.parametrize(
+    ("interval", "period"),
+    [(timedelta(hours=1), 168), (timedelta(days=1), 7)],
+)
+def test_the_standout_reads_only_the_history_every_scan_loads(
+    interval: timedelta, period: int
+) -> None:
+    """A later scan loads less history before the bucket than its first one
+    did; the gate must read the same value either way, or the bucket's verdict
+    flips as it ages through the window. Daily data has too little guaranteed
+    history for the scatter, so its rows fold, as on main."""
+    rng = random.Random(7)
+    counts = [float(200 + rng.randint(-20, 20)) for _ in range(1_000)]
+    counts[-1] = 900.0
+    history = anomaly_detector._MIN_PHASE_CYCLES * period
+    head = len(counts) - 1
+    first_scan = _standout_at_head(
+        counts, interval=interval, period=period, loaded_from=0, history=history
+    )
+    last_scan = _standout_at_head(
+        counts, interval=interval, period=period, loaded_from=head - history, history=history
+    )
+
+    assert first_scan == last_scan
+    if interval == timedelta(days=1):
+        assert first_scan is None
+    else:
+        assert first_scan is not None and first_scan > anomaly_detector._STANDOUT_MIN_SPREAD

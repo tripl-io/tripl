@@ -973,6 +973,7 @@ def _standout(
     rising: bool,
     min_level: float,
     noise_floor: float,
+    earliest_slot: int,
 ) -> float | None:
     """How far a bucket stands out, the run's way, from the hours just before
     it, in units of how far the series wanders from one shortest cycle to the
@@ -992,12 +993,18 @@ def _standout(
     nothing counts the launch's own pairs, so neither reads an ordinary hour
     as standing out.
 
-    Only counts at or before the bucket are read, so every scan reads the
-    same value. ``None`` when any count it needs is missing or fewer than
-    ``_SPREAD_MIN_PAIRS`` pairs give the scatter."""
+    Only counts at or before the bucket are read, and none before
+    ``earliest_slot`` (the history every scan that judges the bucket loads),
+    so every scan reads the same value: on daily data the scatter's 14 cycles
+    reach past that history, and how many pairs a scan found would otherwise
+    shrink as the bucket aged through the window. ``None`` when any count it
+    needs is missing or fewer than ``_SPREAD_MIN_PAIRS`` pairs give the
+    scatter."""
     here = slots[idx]
 
     def move(slot: int) -> float | None:
+        if slot - period < earliest_slot:
+            return None
         at, before = index_by_slot.get(slot), index_by_slot.get(slot - period)
         if at is None or before is None:
             return None
@@ -1012,6 +1019,8 @@ def _standout(
     for back in range(1, _SPREAD_CYCLES + 1):
         for offset in range(-reach, reach + 1):
             slot = here - back * cycle + offset
+            if slot - cycle < earliest_slot:
+                continue
             at, before = index_by_slot.get(slot), index_by_slot.get(slot - cycle)
             if at is None or before is None:
                 continue
@@ -1422,6 +1431,10 @@ def _detect_trend_shift(
     shift_directions: dict[datetime, str] = {}
     shift_sizes: dict[datetime, LevelShift | PhaseShift] = {}
     cycle = _phase_level_window(interval, period)
+    # The seasonal part of ``required_history_buckets``: every scan loads at
+    # least this much before its window, whatever a scope's baseline override.
+    periods = _PHASE_PERIODS_BY_INTERVAL_SECONDS.get(int(interval.total_seconds()), ())
+    guaranteed_history = max(periods) * _MIN_PHASE_CYCLES if periods else 0
 
     min_level = settings.min_expected_count
 
@@ -1447,6 +1460,7 @@ def _detect_trend_shift(
                     rising=rising,
                     min_level=min_level,
                     noise_floor=stddev_absolute_floor,
+                    earliest_slot=slots[member.idx] - guaranteed_history,
                 )
                 # The bucket's own raw counts first: they are the same in
                 # every scan, and they compare a weekday with itself.
