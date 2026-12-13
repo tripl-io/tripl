@@ -419,6 +419,10 @@ most, however many times the scan re-runs. Prereleases are never marked. The mar
 muted, carry a tag icon, and hide with **Show releases** — see
 [Chart annotations](./feature-reference.md#chart-annotations).
 
+The [release scorecard](./feature-reference.md#release-scorecard) uses the same
+gate: a version is **live** there once it would get a marker, and **rolling out**
+before that.
+
 ### Where to see it
 
 Two surfaces, and they answer different questions.

@@ -63,7 +63,9 @@ from tripl_cli.model import (
     names_by_id,
     page_items,
     page_total,
+    text_of,
 )
+from tripl_cli.release_match import same_release
 from tripl_cli.render import (
     branch_rows,
     event_type_rows,
@@ -207,6 +209,16 @@ def _register_branches(
         ),
     )
     add_project(parser, single=True)
+    parser.add_argument(
+        "--target-version",
+        dest="target_version",
+        metavar="V",
+        type=bounded_text("--target-version", 1, 500),
+        help=(
+            "only the branches that declare this app version as the one they ship in "
+            "(6.21 and 6.21.0 are the same release; the version is set in the tripl UI)"
+        ),
+    )
     add_json(parser)
     add_timeout(parser)
     parser.set_defaults(handler=run_branches)
@@ -465,6 +477,7 @@ def run_variables(args: argparse.Namespace, config: Config) -> int:
 
 def run_branches(args: argparse.Namespace, config: Config) -> int:
     slug = require_single_project(args)
+    target_version: str | None = args.target_version
     context = begin(config)
 
     async def body(client: httpx.AsyncClient) -> PlanRead:
@@ -475,6 +488,17 @@ def run_branches(args: argparse.Namespace, config: Config) -> int:
         payload = as_dict(
             await reader.send(branches_api.list_branches(slug, include_diff_counts=True))
         )
+        items = page_items(payload)
+        total = page_total(payload)
+        if target_version is not None:
+            # Matched here, not by the route: the listing has no such filter, and
+            # a project has few branches. `total` then counts the matches.
+            items = [
+                item
+                for item in items
+                if same_release(text_of(item, "target_version") or "", target_version)
+            ]
+            total = len(items)
         return context.read(
             reader,
             command="plan branches",
@@ -483,8 +507,8 @@ def run_branches(args: argparse.Namespace, config: Config) -> int:
             # No branch, and no `--branch` flag: the listing is a property of
             # the project rather than of a revision.
             branch=MAIN,
-            items=page_items(payload),
-            total=page_total(payload),
+            items=items,
+            total=total,
         )
 
     read = run_async(config, body, timeout=float(args.timeout))

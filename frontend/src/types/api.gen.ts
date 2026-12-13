@@ -2301,6 +2301,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/branches/{branch_id}/target-version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Target Version
+         * @description Set or clear the app version the branch ships in. Also allowed after the merge.
+         */
+        put: operations["set_target_version_api_v1_projects__slug__branches__branch_id__target_version_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/branches/{branch_id}/transfer": {
         parameters: {
             query?: never;
@@ -5049,6 +5069,50 @@ export interface paths {
         head?: never;
         /** Update Relation */
         patch: operations["update_relation_api_v1_projects__slug__relations__relation_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Releases
+         * @description Target versions declared on open branches, newest first, with release status.
+         */
+        get: operations["list_releases_api_v1_projects__slug__releases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/releases/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Release Scorecard
+         * @description What a release shipped: status per scan and a verdict per merged event.
+         *
+         *     The version is a query parameter, not a path segment, because versions carry
+         *     ``+`` and ``/``. With ``branch_id`` the version may be omitted (the branch's
+         *     own target is used). ``format=markdown`` also fills ``markdown`` with release notes.
+         */
+        get: operations["get_release_scorecard_api_v1_projects__slug__releases_scorecard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{slug}/revisions": {
@@ -8499,6 +8563,28 @@ export interface components {
          * @enum {string}
          */
         BranchStatus: "draft" | "ready_for_review" | "changes_requested" | "approved" | "merged" | "closed";
+        /** BranchTargetVersionResponse */
+        BranchTargetVersionResponse: {
+            /**
+             * Branch Id
+             * Format: uuid
+             */
+            branch_id: string;
+            /** Seen */
+            seen: boolean;
+            /** Target Version */
+            target_version: string | null;
+            /** Warning */
+            warning?: string | null;
+        };
+        /**
+         * BranchTargetVersionUpdate
+         * @description Body of ``PUT /branches/{id}/target-version``; null or blank clears it.
+         */
+        BranchTargetVersionUpdate: {
+            /** Target Version */
+            target_version?: string | null;
+        };
         /**
          * BranchTransferEntryRef
          * @description One diff row to move or copy, addressed the way ``BranchRevertRequest`` is.
@@ -8919,6 +9005,15 @@ export interface components {
          *     first-class columns on the data source, not connection settings.
          */
         ClickHouseSettings: Record<string, never>;
+        /** CodeLocation */
+        CodeLocation: {
+            /** Line */
+            line: number;
+            /** Path */
+            path: string;
+            /** Status */
+            status: string;
+        };
         /** CodegenEvent */
         CodegenEvent: {
             /**
@@ -9190,6 +9285,24 @@ export interface components {
             warehouse?: string | null;
             /** Work Group */
             work_group?: string | null;
+        };
+        /**
+         * ContractSignal
+         * @description An open stored finding on the event.
+         *
+         *     Not proof the release caused it, and it may predate the release: the findings
+         *     are not split by version and drift timestamps are refreshed on each detection.
+         */
+        ContractSignal: {
+            /** Detected At */
+            detected_at?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "property_drift" | "value_drift" | "schema_drift" | "check_error";
+            /** Summary */
+            summary: string;
         };
         /** CoverageBucket */
         CoverageBucket: {
@@ -15351,6 +15464,8 @@ export interface components {
             /** Reviewers */
             reviewers: components["schemas"]["BranchReviewerResponse"][];
             status: components["schemas"]["BranchStatus"];
+            /** Target Version */
+            target_version?: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -15412,6 +15527,8 @@ export interface components {
              */
             project_id: string;
             status: components["schemas"]["BranchStatus"];
+            /** Target Version */
+            target_version?: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -17211,6 +17328,13 @@ export interface components {
          * @enum {string}
          */
         ReleaseComparabilityReason: "comparable" | "no_baseline" | "baseline_no_volume" | "population_mismatch";
+        /** ReleaseList */
+        ReleaseList: {
+            /** Items */
+            items: components["schemas"]["ReleaseSummary"][];
+            /** Total */
+            total: number;
+        };
         /**
          * ReleaseRegressionItem
          * @description One event (or event type) that regressed in the latest active release.
@@ -17273,6 +17397,72 @@ export interface components {
              * Format: uuid
              */
             scan_config_id: string;
+        };
+        /** ReleaseScanStatus */
+        ReleaseScanStatus: {
+            /** App Version Column */
+            app_version_column: string;
+            /** First Seen At */
+            first_seen_at: string | null;
+            /** Latest Bucket */
+            latest_bucket: string | null;
+            /** Live Since */
+            live_since: string | null;
+            /** Matched Versions */
+            matched_versions: string[];
+            /** Platform Column */
+            platform_column: string | null;
+            /**
+             * Scan Config Id
+             * Format: uuid
+             */
+            scan_config_id: string;
+            /** Scan Name */
+            scan_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_seen" | "rolling_out" | "live" | "prerelease";
+        };
+        /** ReleaseScorecardResponse */
+        ReleaseScorecardResponse: {
+            /** Branches */
+            branches: components["schemas"]["ScorecardBranch"][];
+            /** Events */
+            events: components["schemas"]["ScorecardEvent"][];
+            /** Live Since */
+            live_since: string | null;
+            /** Markdown */
+            markdown?: string | null;
+            /** Scans */
+            scans: components["schemas"]["ReleaseScanStatus"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_seen" | "rolling_out" | "live" | "prerelease";
+            totals: components["schemas"]["ScorecardTotals"];
+            /** Version */
+            version: string;
+            /** Warnings */
+            warnings: components["schemas"]["ScorecardWarning"][];
+        };
+        /** ReleaseSummary */
+        ReleaseSummary: {
+            /** Branch Count */
+            branch_count: number;
+            /** Event Count */
+            event_count: number;
+            /** Live Since */
+            live_since: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_seen" | "rolling_out" | "live" | "prerelease";
+            /** Version */
+            version: string;
         };
         /**
          * ResolutionBatchCreate
@@ -18227,6 +18417,121 @@ export interface components {
          * @enum {string}
          */
         SchemaDriftType: "new_field" | "missing_field" | "type_changed" | "enum_violation" | "required_null_violation" | "regex_violation" | "range_violation";
+        /** ScorecardBranch */
+        ScorecardBranch: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Merged At */
+            merged_at: string | null;
+            /** Name */
+            name: string;
+            /** Scope Known */
+            scope_known: boolean;
+            status: components["schemas"]["BranchStatus"];
+        };
+        /** ScorecardCell */
+        ScorecardCell: {
+            /** First Version */
+            first_version?: string | null;
+            /**
+             * Scan Config Id
+             * Format: uuid
+             */
+            scan_config_id: string;
+            /** Target Count */
+            target_count: number;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "arrived" | "arrived_late" | "too_early" | "missing" | "not_in_scan" | "unknown";
+        };
+        /** ScorecardEvent */
+        ScorecardEvent: {
+            /**
+             * Branch Id
+             * Format: uuid
+             */
+            branch_id: string;
+            /** Cells */
+            cells: components["schemas"]["ScorecardCell"][];
+            /** Contract */
+            contract?: components["schemas"]["ContractSignal"][];
+            /** Deleted */
+            deleted: boolean;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Event Type Name */
+            event_type_name: string | null;
+            /** In Code */
+            in_code?: components["schemas"]["CodeLocation"][];
+            /** Name */
+            name: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "arrived" | "arrived_late" | "too_early" | "missing" | "not_in_scan" | "unknown";
+        };
+        /** ScorecardTotals */
+        ScorecardTotals: {
+            /**
+             * Arrived
+             * @default 0
+             */
+            arrived: number;
+            /**
+             * Arrived Late
+             * @default 0
+             */
+            arrived_late: number;
+            /**
+             * Breaks Contract
+             * @default 0
+             */
+            breaks_contract: number;
+            /**
+             * Events
+             * @default 0
+             */
+            events: number;
+            /**
+             * Missing
+             * @default 0
+             */
+            missing: number;
+            /**
+             * Not In Scan
+             * @default 0
+             */
+            not_in_scan: number;
+            /**
+             * Too Early
+             * @default 0
+             */
+            too_early: number;
+            /**
+             * Unknown
+             * @default 0
+             */
+            unknown: number;
+        };
+        /** ScorecardWarning */
+        ScorecardWarning: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "no_version_scan" | "never_seen" | "no_branch" | "scope_unknown" | "platform_combined" | "prerelease";
+            /** Message */
+            message: string;
+        };
         /** SearchEventVariableValue */
         SearchEventVariableValue: {
             /**
@@ -27527,6 +27832,69 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_target_version_api_v1_projects__slug__branches__branch_id__target_version_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                branch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchTargetVersionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchTargetVersionResponse"];
+                };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */
             401: {
@@ -38770,6 +39138,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelationResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_releases_api_v1_projects__slug__releases_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseList"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_release_scorecard_api_v1_projects__slug__releases_scorecard_get: {
+        parameters: {
+            query?: {
+                version?: string | null;
+                branch_id?: string | null;
+                format?: "json" | "markdown";
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseScorecardResponse"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */

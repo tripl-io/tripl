@@ -793,6 +793,8 @@ def _query(path: str, w: World) -> dict[str, str] | None:
         return {"ref": f"event:{MARKER}_purchase"}
     if path.endswith("/dependencies"):
         return {"entity": f"event:{w.a.ids['event_id']}"}
+    if path.endswith("/releases/scorecard"):
+        return {"version": "6.21.0"}
     if path.endswith("/health/events"):
         return {"ids": w.a.ids["event_id"]}
     if path.endswith("/events/by-names"):

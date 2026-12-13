@@ -95,6 +95,12 @@ export const planBranchCommentsKey = (slug: string, branchId: string) =>
 export const planBranchTicketsKey = (slug: string, branchId: string) =>
   [...orgRoot(), 'planBranchImplementationTickets', slug, branchId] as const
 
+/** The releases a project's branches ship in. */
+export const releasesKey = (slug: string) => [...orgRoot(), 'releases', slug] as const
+/** One release scorecard; under `releasesKey`, so one invalidation refreshes both. */
+export const releaseScorecardKey = (slug: string, version: string, branchId: string | undefined) =>
+  [...releasesKey(slug), 'scorecard', version, branchId ?? null] as const
+
 /** The project's merge policy — `GET /branch-settings`. */
 export const branchSettingsKey = (slug: string) => [...orgRoot(), 'branchSettings', slug] as const
 

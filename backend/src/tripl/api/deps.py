@@ -939,6 +939,10 @@ PROJECT_SCOPED_GATES = frozenset(
 # been split off. Photo and Figma spec writes address a
 # branch's event by its own id, with no ``?branch=``, so they never reach this;
 # ``event_photo_service._get_plan_writable_event`` refuses them the same way.
+# The target version (``PUT /branches/{id}/target-version``) is the one plan-branch
+# write a MERGED branch still takes, because releases slip. It addresses the
+# branch by path id, never ``?branch=``, so it does not reach this guard; the
+# rule lives in ``release_target_service``.
 _READ_ONLY_BRANCH_STATUSES = frozenset({BranchStatus.merged.value, BranchStatus.closed.value})
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # The one write-gated route deliberately let through on a merged or closed

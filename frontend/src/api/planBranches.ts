@@ -1,6 +1,7 @@
 import { api } from './client'
 import type {
   BranchReviewQueue,
+  BranchTargetVersionResponse,
   ImplementationTicket,
   MergedEventPreview,
   MergePreviewTarget,
@@ -93,6 +94,13 @@ export const planBranchesApi = {
 
   delete: (slug: string, branchId: string) =>
     api.del(`/projects/${slug}/branches/${branchId}`),
+
+  /** `PUT /branches/{id}/target-version`: the version this branch ships in; null clears it. */
+  setTargetVersion: (slug: string, branchId: string, targetVersion: string | null) =>
+    api.put<BranchTargetVersionResponse>(
+      `/projects/${slug}/branches/${branchId}/target-version`,
+      { target_version: targetVersion },
+    ),
 
   transition: (
     slug: string,

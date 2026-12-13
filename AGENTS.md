@@ -334,6 +334,7 @@ Routers currently registered:
 - `/projects/{slug}/metrics` (catalog plus series)
 - `/projects/{slug}/fact-tables`
 - `/projects/{slug}/branches`, `/projects/{slug}/revisions`
+- `/projects/{slug}/releases` (release scorecard; the target version is set with `PUT /projects/{slug}/branches/{branch_id}/target-version`)
 - `/projects/{slug}/reconciliation`
 - `/projects/{slug}/anomaly-settings`
 - `/projects/{slug}/alert-destinations`

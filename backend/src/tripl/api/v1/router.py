@@ -63,6 +63,7 @@ from tripl.api.v1.project_tracker_config import router as project_tracker_config
 from tripl.api.v1.projects import router as projects_router
 from tripl.api.v1.reconciliation import router as reconciliation_router
 from tripl.api.v1.relations import router as relations_router
+from tripl.api.v1.releases import router as releases_router
 from tripl.api.v1.scans import router as scans_router
 from tripl.api.v1.scans import source_freshness_router
 from tripl.api.v1.search import router as search_router
@@ -166,6 +167,7 @@ _include_protected(docs_router)
 _include_protected(chart_annotations_router)
 _include_protected(planned_events_router)
 _include_protected(plan_branches_router)
+_include_protected(releases_router)
 _include_protected(dependencies_router)
 _include_protected(implementation_tickets_router)
 _include_protected(event_implementation_tickets_router)

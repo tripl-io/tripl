@@ -128,6 +128,10 @@ _OPENAPI_TAGS = [
         "name": "dependencies",
         "description": "What depends on a plan entity, and what a planned change affects.",
     },
+    {
+        "name": "releases",
+        "description": "Which app version a branch ships in, and how that release is doing.",
+    },
     {"name": "plan-revisions", "description": "Committed plan revisions and history."},
     {
         "name": "plan-validation",

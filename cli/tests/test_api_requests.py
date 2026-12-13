@@ -26,6 +26,7 @@ from tripl_cli.api import (
     plan_revisions,
     plan_validation,
     projects,
+    releases,
     scans,
 )
 from tripl_cli.api import events as events_api
@@ -104,6 +105,8 @@ def _every_builder() -> list[ApiRequest]:
         plan_export.export("prod", plan_export.FORMAT_JSONSCHEMA),
         plan_revisions.list_revisions("prod"),
         plan_revisions.changelog("prod", "rev-2", compare_to="rev-1"),
+        releases.list_releases("prod"),
+        releases.get_scorecard("prod", "6.21.0", branch_id="br-1", fmt="markdown"),
         docs.list_docs("prod"),
         docs.read_doc("prod", "project", "guides/setup.md"),
         docs.write_doc("prod", "project", "guides/setup.md", "# Setup"),
