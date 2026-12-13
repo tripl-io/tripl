@@ -89,6 +89,7 @@ def register_all(
         install,
         journey_capture,
         plan,
+        release,
         reproduce,
         scans,
         status,
@@ -114,6 +115,8 @@ def register_all(
     # REST collection.
     events.register(subparsers, parent)
     plan.register(subparsers, parent)
+    # A group by the same rule: `release scorecard <version>` reads one release.
+    release.register(subparsers, parent)
     # One word each, by the same rule: they act on an instance as a whole — one
     # that does not exist yet, or one being moved to a new tag.
     install.register(subparsers, parent)

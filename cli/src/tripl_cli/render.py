@@ -478,22 +478,30 @@ def variable_rows(variables: Sequence[JsonDict]) -> list[list[str]]:
 
 
 def branch_rows(branches: Sequence[JsonDict]) -> list[list[str]]:
-    """id, name, kind, status, how far ahead it is, and whether it is behind base.
+    """id, name, kind, status, [ships in,] how far ahead it is, and whether it is behind base.
 
     ``behind base`` is the one an operator acts on: a branch whose base moved
     under it is the one whose diff no longer says what merging it would do.
+    ``ships in`` is the app version a branch declares; the column appears only
+    when some branch declares one, so a project that does not use it sees the
+    table it always had.
     """
-    return [
-        [
+    with_version = any(text_of(branch, "target_version") for branch in branches)
+    rows: list[list[str]] = []
+    for branch in branches:
+        row = [
             text_of(branch, "id") or "(no id)",
             text_of(branch, "name") or "(unnamed)",
             text_of(branch, "kind") or "unknown",
             text_of(branch, "status") or "unknown",
-            f"{int_of(branch, 'ahead')} ahead" if branch.get("ahead") is not None else "-",
-            "behind base" if branch.get("behind_base") else "",
         ]
-        for branch in branches
-    ]
+        if with_version:
+            version = (text_of(branch, "target_version") or "").strip()
+            row.append(f"ships in {version}" if version else "")
+        row.append(f"{int_of(branch, 'ahead')} ahead" if branch.get("ahead") is not None else "-")
+        row.append("behind base" if branch.get("behind_base") else "")
+        rows.append(row)
+    return rows
 
 
 # The counts a revision summary carries, in the order they are printed, with the

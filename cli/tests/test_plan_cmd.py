@@ -130,6 +130,26 @@ def test_branches_names_the_one_that_is_behind_its_base(
     assert out.endswith("2 branches.\n")
 
 
+def test_branches_shows_and_filters_by_the_version_they_ship_in(
+    tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shipping = {**make_branch("b-0002", name="ships"), "target_version": " 6.21.0 "}
+    other = {**make_branch("b-0003", name="later"), "target_version": "6.22.0"}
+    tripl_api.branches("prod", [shipping, other, make_branch("b-0004", name="none")])
+
+    assert main(["plan", "branches", "--project", "prod"]) == 0
+    out = capsys.readouterr().out
+    assert "ships in 6.21.0" in out
+    assert "ships in 6.22.0" in out
+
+    assert main(["plan", "branches", "--project", "prod", "--target-version", "6.21.0"]) == 0
+    out = capsys.readouterr().out
+    assert "ships" in out
+    assert "later" not in out
+    assert "none" not in out
+    assert out.endswith("1 branch.\n")
+
+
 def test_branches_takes_no_branch_flag(
     tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

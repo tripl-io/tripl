@@ -467,6 +467,12 @@ branch instead — the same idea as a pull request for code.
    settings. If both sides changed the same state differently, merge reports a
    conflict.
 
+**Ships in.** Type the app version a branch is released in (for example `6.21.0`)
+in the **Ships in** field on the branch page. It stays editable after the merge.
+Once the version has data, the **Release scorecard** card says whether each event
+the merge added or changed arrived, arrived late, is too early to tell or is
+missing. See [Release scorecard](./feature-reference.md#release-scorecard).
+
 **Update from main.** When main has newer changes, the branch shows a note
 under its change counts: neutral ("safe to merge") when main changed other
 entities only, amber when main also changed something the branch changed.

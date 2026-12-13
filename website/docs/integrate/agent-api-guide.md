@@ -592,6 +592,46 @@ Refusals write nothing:
 
 A transfer leaves review status alone on both branches. Photo changes are copied to the target but stay on the source of a move (a revert cannot undo them; the answer warns).
 
+### Release scorecard API {#release-scorecard-api}
+
+A plan branch declares the app version it ships in, and the scorecard says
+whether the events it merged arrived. Everything is computed from stored data.
+
+```http
+PUT /api/v1/projects/{slug}/branches/{branch_id}/target-version
+```
+
+Editor role. Body `{"target_version": "6.21.0"}`; `null` or a blank string clears it. At most 500
+characters, no control characters (`422`). Allowed on a draft, in review, approved and
+**merged** branch (the one write a merged branch keeps); `409` on a closed one ("reopen the branch
+first") and `400` on main. Answers `{branch_id, target_version, seen, warning}`: `seen` is false
+when no scan has stored that version, and `warning` says so. The change is audited as
+`plan_branch.set_target_version` with `{from, to, after_merge}`. `PlanBranchResponse` carries
+`target_version`.
+
+```http
+GET /api/v1/projects/{slug}/releases
+GET /api/v1/projects/{slug}/releases/scorecard?version=6.21.0
+GET /api/v1/projects/{slug}/releases/scorecard?branch_id=...&format=markdown
+```
+
+Any project member. The list answers `{items, total}`: each release with `version`, `status`
+(`not_seen`, `rolling_out`, `live`, `prerelease`), `live_since`, `branch_count` and `event_count`,
+newest first, with spellings of one release grouped (`6.21` and `6.21.0`). The version is a query
+parameter, not a path segment, because `+` is common in versions. `branch_id` narrows the scorecard
+to one branch and stands in for `version` when the branch declares one; neither gives `422`, an
+unknown branch `404`, a closed branch `404`.
+
+The scorecard answers `version`, `status`, `live_since`, `scans[]` (status per scan that has an
+app version column), `branches[]` (`scope_known` is false when the merge's event list was not
+saved), `events[]`, `totals`, `warnings[]` and `markdown` (filled only with `format=markdown`).
+Each event has `verdict` (the worst of its per-scan `cells[]`: `missing`, `arrived_late`,
+`too_early`, `arrived`, `not_in_scan`, `unknown`), `in_code[]` (up to three locations, only for
+missing events) and `contract[]` notes (`property_drift`, `value_drift`, `schema_drift`,
+`check_error`) recorded since the release went live. `missing` needs the release live for 24 hours
+by the scan's newest stored data, and is never set for a prerelease. Gate a pipeline on
+`totals.missing > 0`; `breaks_contract` is informational.
+
 ### Updating a branch from main
 
 When main changes after a branch is cut, the branch is *behind*: `GET /api/v1/projects/{slug}/branches/{branch_id}/conflicts` answers `behind: true`. Bring main's changes onto the branch with a three-way merge of main INTO the branch rather than recreating it:

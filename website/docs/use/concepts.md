@@ -179,6 +179,8 @@ point. It means:
 
 - The live plan is never half-finished or broken while you work.
 - Every change gets a second pair of eyes before it lands.
+- A branch can say which app version it ships in, so after the release tripl
+  checks that the events it merged are arriving (the **release scorecard**).
 - You can see precisely what changed on a branch since it was created (the
   **diff**). Changes that landed only on main are shown separately as the branch
   being behind; they are not misreported as branch deletions.
