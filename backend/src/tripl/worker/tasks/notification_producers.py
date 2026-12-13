@@ -7,6 +7,10 @@ called best-effort AFTER the caller's own commit:
   once a scheduled collection has written its anomalies;
 * ``"lifecycle"`` with ``[(project_id, event_id, kind), ...]`` — from
   ``lifecycle.check_lifecycle_findings`` for the findings it opened or reopened;
+* ``"review_reminders"`` with ``now`` — from the daily
+  ``review_reminders.send_review_reminders``: a reminder to each reviewer whose
+  review of a plan branch has waited past ``REVIEW_REMINDER_AFTER``, at most
+  one per branch per ``REVIEW_REMINDER_EVERY``;
 * ``"property_drifts"`` with a ``ScanConfig`` — from the same place as
   ``"signals"``: the active per-event property drifts (F23, #306) that config
   detected, one notification per drift per watcher of the event. The drift id
@@ -60,7 +64,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import SubscriptionEntityType
 from tripl.models.variable import Variable
-from tripl.services import notification_service
+from tripl.services import branch_review_queue, notification_service, subscription_service
 from tripl.services.project_links import project_link_slugs_sync, project_url
 
 logger = logging.getLogger(__name__)
@@ -97,7 +101,9 @@ class _Draft:
     body: str = ""
     watchers_of: tuple[tuple[str, uuid.UUID], ...] = ()
     exclude_user_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
+    user_ids: tuple[uuid.UUID, ...] = ()
     throttle: timedelta | None = None
+    now: datetime | None = None
 
 
 # --- the one entry point -----------------------------------------------------------
@@ -116,7 +122,23 @@ def produce_notifications(session: Session, source: str, subject: Any) -> int:
     try:
         written = 0
         for draft in collector(session, subject):
-            written += len(
+            written += _write(session, draft, source)
+        session.commit()
+        return written
+    except Exception:  # noqa: BLE001 — a notification must never fail the producer's work
+        logger.exception("Notification producer %r failed", source)
+        try:
+            session.rollback()
+        except Exception:  # noqa: BLE001
+            logger.exception("Rollback after notification producer %r failed", source)
+        return 0
+
+
+def _write(session: Session, draft: _Draft, source: str) -> int:
+    """Write one draft inside a savepoint, so one bad draft costs only itself."""
+    try:
+        with session.begin_nested():
+            return len(
                 notification_service.notify_sync(
                     session,
                     project_id=draft.project_id,
@@ -126,19 +148,15 @@ def produce_notifications(session: Session, source: str, subject: Any) -> int:
                     title=draft.title,
                     url=draft.url,
                     body=draft.body,
+                    user_ids=draft.user_ids,
                     watchers_of=draft.watchers_of,
                     exclude_user_ids=draft.exclude_user_ids,
                     throttle=draft.throttle,
+                    now=draft.now,
                 )
             )
-        session.commit()
-        return written
-    except Exception:  # noqa: BLE001 — a notification must never fail the producer's work
-        logger.exception("Notification producer %r failed", source)
-        try:
-            session.rollback()
-        except Exception:  # noqa: BLE001
-            logger.exception("Rollback after notification producer %r failed", source)
+    except Exception:  # noqa: BLE001 — one bad draft must not cost the others
+        logger.exception("Notification producer %r failed on one draft", source)
         return 0
 
 
@@ -490,10 +508,65 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
     return drafts
 
 
+# --- source: review reminders ----------------------------------------------------------
+
+
+def _review_reminder_drafts(session: Session, now: datetime) -> list[_Draft]:
+    """One draft per open branch review that has waited past the reminder age.
+
+    Who is due comes from ``branch_review_queue.due_reviews`` (an explicit
+    reviewer of a ready or approved working branch, not its author, not yet
+    approved by them). One draft per branch and waited-days value carries the due reviewers;
+    ``notify_sync`` then drops non-members, muted branches and anyone who heard
+    about the branch within :data:`REVIEW_REMINDER_EVERY`, which is what limits
+    a reviewer to one reminder per period.
+    """
+    due = branch_review_queue.due_reviews(session, now)
+    if not due:
+        return []
+    by_branch: dict[uuid.UUID, list[tuple[Any, datetime]]] = {}
+    for row, requested in due:
+        by_branch.setdefault(row.branch_id, []).append((row, requested))
+    slugs = _slugs(session, {row.project_id for row, _requested in due})
+    drafts: list[_Draft] = []
+    for branch_id, entries in sorted(by_branch.items(), key=lambda item: str(item[0])):
+        first = entries[0][0]
+        link_slugs = slugs.get(first.project_id)
+        if link_slugs is None:
+            continue
+        # Each title states the wait of the reviewers it goes to, so reviewers
+        # asked at different times get separate drafts.
+        by_days: dict[int, set[uuid.UUID]] = {}
+        for row, requested in entries:
+            by_days.setdefault(max(1, (now - requested).days), set()).add(row.user_id)
+        for days, user_ids in sorted(by_days.items()):
+            drafts.append(
+                _Draft(
+                    kind=NotificationKind.branch_review_requested.value,
+                    project_id=first.project_id,
+                    entity_type=subscription_service.BRANCH,
+                    entity_id=branch_id,
+                    title=(
+                        f"Reminder: branch {first.branch_name} has waited "
+                        f"{days} {'day' if days == 1 else 'days'} for your review"
+                    ),
+                    url=project_url(
+                        *link_slugs,
+                        f"/branches/{branch_id}?{branch_review_queue.REVIEW_REMINDER_URL_PARAM}=1",
+                    ),
+                    user_ids=tuple(sorted(user_ids, key=str)),
+                    throttle=branch_review_queue.REVIEW_REMINDER_EVERY,
+                    now=now,
+                )
+            )
+    return drafts
+
+
 _SOURCES: dict[str, Callable[[Session, Any], list[_Draft]]] = {
     "signals": _signal_drafts,
     "lifecycle": _lifecycle_drafts,
     "property_drifts": _property_drift_drafts,
+    "review_reminders": _review_reminder_drafts,
 }
 
 

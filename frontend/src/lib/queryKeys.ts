@@ -43,6 +43,9 @@ export const dataSourcesKey = () => [...orgRoot(), 'dataSources'] as const
 /** Plan branches for one project — `GET /projects/{slug}/branches`. */
 export const planBranchesKey = (slug: string | undefined) => [...orgRoot(), 'planBranches', slug] as const
 
+/** The caller's cross-project branch review queue — `GET /me/branch-reviews`. */
+export const myBranchReviewsKey = () => [...orgRoot(), 'myBranchReviews'] as const
+
 /** The list WITH ahead/behind counts. A sibling of `planBranchesKey`, not an
  * extension: the counted list builds one plan snapshot per open branch plus
  * one for main, with no cap, and a status change (submit, approve, request

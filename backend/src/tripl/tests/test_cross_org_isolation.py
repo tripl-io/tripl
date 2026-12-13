@@ -1128,6 +1128,7 @@ LIST_READS: list[tuple[str, dict[str, str] | None]] = [
     ("/me/api-keys", None),
     ("/me/notifications", None),
     ("/me/notifications/unread-count", None),
+    ("/me/branch-reviews", None),
     (f"/projects/{SLUG}", None),
     (f"/projects/{SLUG}/search", {"q": MARKER}),
     (f"/projects/{SLUG}/search", {"q": "purchase"}),

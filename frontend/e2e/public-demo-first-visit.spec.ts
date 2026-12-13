@@ -38,6 +38,7 @@ test('a newcomer to the public demo gets their demo without looking for the butt
     'GET /projects': () => ({ json: [] }),
     'GET /data-sources': () => ({ json: [] }),
     'GET /me/notifications/unread-count': () => ({ json: { unread: 0 } }),
+    'GET /me/branch-reviews': () => ({ json: { items: [], total: 0 } }),
     'POST /projects/demo': () => {
       creates += 1
       return { status: 202, json: shell }
