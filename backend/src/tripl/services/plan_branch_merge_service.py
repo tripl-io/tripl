@@ -632,6 +632,22 @@ def _touched_event_names(
     return touched
 
 
+def scope_event_ids(
+    base_payload: dict[str, Any],
+    branch_payload: dict[str, Any],
+    post_payload: dict[str, Any],
+) -> list[str]:
+    """Main-branch ids of the events a merge added or changed, in a stable order.
+
+    The touched keys (see ``_touched_event_names``) resolved against the
+    post-merge snapshot of main. An event the merge left out of main (it cannot
+    be resolved) is skipped. ``[]`` means the merge touched no events.
+    """
+    touched = _touched_event_names(base_payload, branch_payload)
+    post_id_by_key = {_snapshot_event_key(e): e["id"] for e in post_payload.get("events", [])}
+    return [str(post_id_by_key[key]) for key in sorted(touched) if key in post_id_by_key]
+
+
 async def _enqueue_implementation_ticket(
     session: AsyncSession,
     *,
@@ -650,12 +666,7 @@ async def _enqueue_implementation_ticket(
     and logged rather than propagated. It must NEVER fail or roll back the merge.
     """
     try:
-        touched = _touched_event_names(base_payload, branch_payload)
-        if not touched:
-            return
-        # Resolve touched keys to the post-merge MAIN event ids the ticket covers.
-        post_id_by_key = {_snapshot_event_key(e): e["id"] for e in post_payload.get("events", [])}
-        event_ids = [post_id_by_key[key] for key in sorted(touched) if key in post_id_by_key]
+        event_ids = scope_event_ids(base_payload, branch_payload, post_payload)
         if not event_ids:
             return
         config = await session.scalar(
@@ -750,6 +761,7 @@ async def _commit_merged_plan(
     user_id: uuid.UUID,
     resolutions: dict[tuple[str, str, str], str],
     base_payload: dict[str, Any],
+    branch_payload: dict[str, Any],
 ) -> _MergeOutcome:
     """Apply the branch onto main, record the revision, and commit.
 
@@ -811,6 +823,9 @@ async def _commit_merged_plan(
                 payload=post_payload,
             )
         )
+        # Saved with the merge, whether or not a tracker ticket follows: the
+        # release scorecard lists these events.
+        branch.scope_event_ids = scope_event_ids(base_payload, branch_payload, post_payload)
         branch.status = BranchStatus.merged.value
         branch.merged_at = datetime.now(UTC)
         branch.merged_by = user_id
@@ -948,6 +963,7 @@ async def merge_branch(
         user_id=user_id,
         resolutions=resolution_map,
         base_payload=base_payload,
+        branch_payload=branch_payload,
     )
     post_payload = outcome.post_payload
     await session.refresh(branch)
