@@ -10,6 +10,33 @@ ALERT_DELIVERIES = "/projects/{slug}/alert-deliveries"
 COVERAGE = "/projects/{slug}/reconciliation/coverage"
 DEAD_EVENTS = "/projects/{slug}/reconciliation/dead-events"
 SHADOW_EVENTS = "/projects/{slug}/reconciliation/shadow-events"
+VERDICT_SUMMARY = "/projects/{slug}/signals/verdict-summary"
+LABELLED_SIGNALS = "/projects/{slug}/signals/verdicts"
+
+# The bounds the two verdict routes enforce; ``test_contract`` reads them back
+# out of ``backend/openapi.json``.
+VERDICT_DAYS_DEFAULT = 30
+VERDICT_DAYS_MAX = 365
+LABELLED_LIMIT_DEFAULT = 50
+LABELLED_LIMIT_MAX = 200
+VERDICT_KINDS: tuple[str, ...] = ("expected", "tracking_bug", "false_positive", "real_issue")
+# The columns of one labelled-signal row, in the order the API declares them.
+# The CSV export writes exactly these, so a column is a fact of the route.
+LABELLED_SIGNAL_FIELDS: tuple[str, ...] = (
+    "id",
+    "scan_config_id",
+    "scope_type",
+    "scope_ref",
+    "scope_name",
+    "bucket",
+    "direction",
+    "actual_value",
+    "expected_value",
+    "z_score",
+    "verdict",
+    "expected_reason",
+    "decided_at",
+)
 
 ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("get", MONITORS_SUMMARY),
@@ -18,6 +45,8 @@ ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("get", COVERAGE),
     ("get", DEAD_EVENTS),
     ("get", SHADOW_EVENTS),
+    ("get", VERDICT_SUMMARY),
+    ("get", LABELLED_SIGNALS),
 )
 
 
@@ -56,3 +85,37 @@ def list_dead_events(slug: str) -> ApiRequest:
 
 def list_shadow_events(slug: str) -> ApiRequest:
     return ApiRequest("GET", SHADOW_EVENTS.format(slug=slug))
+
+
+def get_verdict_summary(slug: str, *, days: int | None = None) -> ApiRequest:
+    """Verdict counts and precision over the last ``days`` days, per scope."""
+    return ApiRequest("GET", VERDICT_SUMMARY.format(slug=slug), params={"days": days})
+
+
+def list_labelled_signals(
+    slug: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    verdict: list[str] | None = None,
+    scope_type: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+) -> ApiRequest:
+    """One page of labelled signals, oldest bucket first.
+
+    ``since`` / ``until`` go out as the route's ``from`` / ``to`` (both on the
+    signal's bucket). ``cursor`` is the previous page's ``next_cursor``.
+    """
+    return ApiRequest(
+        "GET",
+        LABELLED_SIGNALS.format(slug=slug),
+        params={
+            "from": since,
+            "to": until,
+            "verdict": verdict,
+            "scope_type": scope_type,
+            "cursor": cursor,
+            "limit": limit,
+        },
+    )

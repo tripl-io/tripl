@@ -5,6 +5,8 @@ service. With it you can:
 
 - check and follow a **running instance** (`doctor`, `status`, `watch`, `whoami`);
 - read its tracking plan (`events`, `plan`);
+- measure the detector's precision from the verdicts given on signals, and export
+  the labelled signals (`verdicts`);
 - run and cancel scans, and triage schema drifts (`scans`, `drifts`);
 - put a deploy marker on the monitoring charts (`annotate`);
 - check the tracking calls in your code against the plan, and generate typed
@@ -93,6 +95,8 @@ tripl scans cancel <scan> <job-id> --project SLUG   # cancel an active job (WRIT
 tripl drifts list         # schema drifts; untriaged by default
 tripl drifts dismiss <drift-id> --project SLUG      # false_positive or snooze (WRITE)
 tripl drifts reopen <drift-id> --project SLUG       # back to open; drops the note (WRITE)
+tripl verdicts summary --project SLUG       # verdict counts and detector precision, per scope
+tripl verdicts export --project SLUG        # labelled signals, one row per verdict (CSV)
 tripl events list --project SLUG            # the event catalog, with the API's own filters
 tripl events show <event-id> --project SLUG # one event, field values by field name
 tripl plan types --project SLUG             # event types, with a field count each

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import type { SignalVerdictInfo } from '@/types'
 import {
+  formatPrecision,
   needsVerdict,
   signalCommentDraft,
   verdictAttribution,
   verdictLabel,
+  verdictSummaryLine,
 } from './signalVerdict'
 
 const VERDICT: SignalVerdictInfo = {
@@ -76,5 +78,42 @@ describe('signalCommentDraft', () => {
 
   it('leaves the note out when there is none', () => {
     expect(signalCommentDraft(signal, '  ')).not.toContain('\n')
+  })
+})
+
+describe('formatPrecision', () => {
+  it('rounds a ratio to a whole percent', () => {
+    expect(formatPrecision(8 / 11)).toBe('73%')
+    expect(formatPrecision(1)).toBe('100%')
+    expect(formatPrecision(0)).toBe('0%')
+  })
+
+  it('says n/a when there is no precision', () => {
+    expect(formatPrecision(null)).toBe('n/a')
+    expect(formatPrecision(undefined)).toBe('n/a')
+  })
+})
+
+describe('verdictSummaryLine', () => {
+  const counts = { expected: 1, tracking_bug: 0, false_positive: 3, real_issue: 8 }
+
+  it('reads as one quiet line', () => {
+    expect(verdictSummaryLine({ days: 30, total: 12, counts, precision: 8 / 11 })).toBe(
+      'Last 30 days: 12 verdicts · 8 real issues · 3 false positives · precision 73%',
+    )
+  })
+
+  it('uses the singular and n/a', () => {
+    expect(
+      verdictSummaryLine({
+        days: 1,
+        total: 1,
+        counts: { expected: 0, tracking_bug: 0, false_positive: 1, real_issue: 0 },
+        precision: 0,
+      }),
+    ).toBe('Last day: 1 verdict · 0 real issues · 1 false positive · precision 0%')
+    expect(verdictSummaryLine({ days: 7, total: 2, counts: { ...counts, real_issue: 0, false_positive: 0 }, precision: null })).toContain(
+      'precision n/a',
+    )
   })
 })

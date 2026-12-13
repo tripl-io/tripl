@@ -1,5 +1,8 @@
 import type { MonitoringSignal } from '@/types'
 
+/** The two fields a scope label reads, so a verdict summary row can use the same words. */
+type ScopeNamed = Pick<MonitoringSignal, 'scope_type' | 'scope_name'>
+
 /** How each scope kind is spelled ahead of the thing that fired. */
 const SCOPE_KIND_LABELS: Record<string, string> = {
   event_type: 'Event type',
@@ -14,7 +17,7 @@ const SCOPE_KIND_LABELS: Record<string, string> = {
   property_drift: 'Property drift',
 }
 
-function scopeKind(signal: MonitoringSignal): string {
+function scopeKind(signal: Pick<MonitoringSignal, 'scope_type'>): string {
   return SCOPE_KIND_LABELS[signal.scope_type] ?? signal.scope_type
 }
 
@@ -43,7 +46,7 @@ function scopeKind(signal: MonitoringSignal): string {
  * {@link unnamedScopeLabel} for it — printing the ref in its place is the whole
  * of the fix.
  */
-export function signalScopeLabel(signal: MonitoringSignal): string | null {
+export function signalScopeLabel(signal: ScopeNamed): string | null {
   if (signal.scope_type === 'project_total') return 'Project total'
   if (!signal.scope_name) return null
   return `${scopeKind(signal)} · ${signal.scope_name}`
@@ -63,7 +66,7 @@ const UNNAMED_SCOPE_NOUN: Partial<Record<MonitoringSignal['scope_type'], string>
   metric: 'deleted metric',
 }
 
-export function unnamedScopeLabel(signal: MonitoringSignal): string {
+export function unnamedScopeLabel(signal: Pick<MonitoringSignal, 'scope_type'>): string {
   return UNNAMED_SCOPE_NOUN[signal.scope_type] ?? 'unnamed scope'
 }
 

@@ -30,6 +30,7 @@ InboxCursorKey = tuple[bool, datetime, str]
 _INBOX_TAG = "inbox1"
 _DELIVERY_TAG = "delivery1"
 _NOTIFICATION_TAG = "notification1"
+_VERDICT_TAG = "verdict1"
 
 
 def _encode(parts: list[str]) -> str:
@@ -95,3 +96,12 @@ def encode_notification_cursor(created_at: datetime, notification_id: uuid.UUID)
 def decode_notification_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     created_at, notification_id = _decode(cursor, tag=_NOTIFICATION_TAG, arity=2)
     return (to_utc(_parse_instant(created_at)), _parse_uuid(notification_id))
+
+
+def encode_verdict_cursor(bucket: datetime, verdict_id: uuid.UUID) -> str:
+    return _encode([_VERDICT_TAG, to_utc(bucket).isoformat(), str(verdict_id)])
+
+
+def decode_verdict_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    bucket, verdict_id = _decode(cursor, tag=_VERDICT_TAG, arity=2)
+    return (to_utc(_parse_instant(bucket)), _parse_uuid(verdict_id))

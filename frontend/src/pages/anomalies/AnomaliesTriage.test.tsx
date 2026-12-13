@@ -15,6 +15,7 @@ vi.mock('@/api/eventMetrics', () => ({
     unmuteSignalScope: vi.fn(),
     setSignalVerdict: vi.fn(),
     clearSignalVerdict: vi.fn(),
+    getSignalVerdictSummary: vi.fn(),
   },
 }))
 vi.mock('@/api/scans', () => ({
@@ -118,6 +119,7 @@ beforeEach(() => {
   vi.mocked(eventMetricsApi.unmuteSignalScope).mockResolvedValue(undefined)
   vi.mocked(eventMetricsApi.setSignalVerdict).mockResolvedValue({})
   vi.mocked(eventMetricsApi.clearSignalVerdict).mockResolvedValue(undefined)
+  vi.mocked(eventMetricsApi.getSignalVerdictSummary).mockRejectedValue(new Error('not under test'))
 })
 
 const VERDICT: SignalVerdictInfo = {

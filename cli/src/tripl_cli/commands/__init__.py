@@ -93,6 +93,7 @@ def register_all(
         scans,
         status,
         upgrade,
+        verdicts,
         watch,
         whoami,
     )
@@ -136,6 +137,9 @@ def register_all(
     # One word: it answers one question about the configured key as a whole —
     # who it acts as, in which organization, with what scope (F20 PR6).
     whoami.register(subparsers, parent)
+    # A group: verdicts are a class of objects an operator browses, and the two
+    # verbs read them as a precision summary and as a labelled export.
+    verdicts.register(subparsers, parent)
 
 
 def group_help(parser: argparse.ArgumentParser) -> Handler:

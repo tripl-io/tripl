@@ -2076,6 +2076,16 @@ set it and when. Viewers see verdicts; editors set and clear them.
   [False positives self-tune the thresholds](./anomaly-detection.md#false-positives-self-tune-the-thresholds)).
 - **Real issue** records that the move is real.
 
+Under the stat strip, one muted line summarises the verdicts given on the last
+30 days of signals: how many, how many were real issues and false positives,
+and the detector's **precision** (real issues out of real issues plus false
+positives; "n/a" until one of the two exists). **By scope** opens a table of the
+same counts per scope, worst first, each linking to its drilldown. The line is
+hidden until someone has given a verdict. It counts verdicts stored on the
+signals themselves; see
+[Verdict precision and the labelled export](./anomaly-detection.md#verdict-precision)
+for what is and is not counted, and for the export.
+
 A routed signal's Anomalies row carries an **Incident** link; on the drilldown's
 signal card it shows the incident's status, and a signal that was not routed
 reads **Not routed** there. For a routed signal the

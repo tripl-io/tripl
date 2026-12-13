@@ -56,6 +56,17 @@ export type SignalExpectedReason = Schemas['SignalExpectedReason']
  */
 export type SignalVerdictInfo = Schemas['SignalVerdictInfo']
 
+/**
+ * The verdicts given on a project's signals over a window, with the detector's
+ * precision (`real_issue / (real_issue + false_positive)`, a 0..1 ratio, null
+ * when neither was given) and the same per scope, worst first. Counts the
+ * verdict rows stored on signals, not verdicts that exist only on an incident.
+ */
+export type SignalVerdictSummary = Schemas['SignalVerdictSummaryResponse']
+
+/** One scope's row of {@link SignalVerdictSummary}; `scope_name` is null once the object is gone. */
+export type SignalVerdictScopeSummary = Schemas['SignalVerdictScopeSummary']
+
 /** The incident a signal was routed into, as the verdict payloads name it. */
 export type SignalIncidentRef = Schemas['SignalIncidentBrief']
 

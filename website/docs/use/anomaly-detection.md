@@ -856,6 +856,65 @@ without a verdict — the Anomalies page's default. Per-project totals are one
 call, `GET /projects/{slug}/signals/verdict-counts` (see the
 [Agent API guide](../integrate/agent-api-guide.md#signal-verdicts)).
 
+#### Verdict precision and the labelled export {#verdict-precision}
+
+The verdicts people give are also a measure of the detector. **Precision** is
+`real_issue / (real_issue + false_positive)`: of the signals someone judged to
+be either, the share that was a real issue. It is empty (`null`, shown as
+"n/a") until at least one of the two exists. `expected` and `tracking_bug` do
+not enter it: an expected move or a tracking bug says nothing about whether the
+detector was right to flag it.
+
+The Anomalies page shows it as one quiet line under the stat strip, for example
+*Last 30 days: 12 verdicts · 8 real issues · 3 false positives · precision
+73%*, with a **By scope** table behind it, worst scopes first (most false
+positives, then lowest precision). The line is hidden while nobody has given a
+verdict in the window.
+
+Two things the numbers are, on purpose:
+
+- **They count stored verdicts on signals, by the signal's bucket.** A verdict is
+  counted in the window its signal's bucket falls in, not the day it was
+  decided. A verdict that exists only on an incident (a status set in the
+  inbox, with no verdict row on the signal) is not counted: finding those would
+  need the list of signals in the window, and that list is not stored.
+- **There is no "signals without a verdict" figure.** The detector's anomaly
+  rows hold its current state, not its history: a re-score replaces them, or
+  removes one when a bucket stops being flagged, and scan-scope rows are
+  trimmed after 180 days. Subtracting verdicts from them would measure a
+  different set than the one people saw. The count of signals that are open
+  right now and still need a verdict is `needs_verdict` on `GET
+  /projects/{slug}/signals/verdict-counts`, which also includes verdicts read
+  from incidents, so the two totals differ by design.
+
+Both are read endpoints, open to every member and read-scope key of the project:
+
+```http
+GET /api/v1/projects/{slug}/signals/verdict-summary?days=30&scope_limit=50
+GET /api/v1/projects/{slug}/signals/verdicts?verdict=false_positive&limit=200
+```
+
+The summary answers `since`, `until`, `days`, `total`, `counts`
+(`expected`, `tracking_bug`, `false_positive`, `real_issue`), `precision` (a 0
+to 1 ratio) and `scopes` (each with `scan_config_id`, `scope_type`, `scope_ref`,
+`scope_name`, `total`, `counts`, `precision`), cut to `scope_limit` with
+`scopes_total` for the full count. `days` is 1 to 365; the window is the last
+`days` x 24 hours, in UTC.
+
+The export is for calibrating the detector on labelled data: one row per
+verdict, oldest bucket first, with `scope_type`, `scope_ref`, `scope_name`,
+`bucket`, `direction`, `actual_value`, `expected_value`, `z_score`, `verdict`,
+`expected_reason` and `decided_at` (when the verdict was last changed, an edit
+to its note included). The value fields come from the detector's
+anomaly row for that bucket, which is replaced on every re-score and may be gone;
+they are `null` then. Filter with `from`, `to` (on the bucket), `verdict`
+(repeatable) and `scope_type`. It is keyset-paged like the alert deliveries:
+`limit` (1 to 200) and `next_cursor`, passed back as `cursor`, which is `null`
+on the last page; `total` is the filtered count. Changing a verdict's kind
+replaces its row (a new `id`, the same bucket), so a walk in progress can miss
+that one row; a fresh walk is exact. From a shell, [`tripl verdicts`](../run/cli.md)
+prints the summary and writes the export as CSV or JSON.
+
 ### Expected windows {#planned-events}
 
 An [expected window](./feature-reference.md#planned-events) marks a window in which

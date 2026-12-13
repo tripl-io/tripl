@@ -642,6 +642,85 @@ class SignalVerdictCountsResponse(BaseModel):
     real_issue: int = 0
 
 
+class SignalVerdictTally(BaseModel):
+    """Verdict rows counted per kind."""
+
+    expected: int = 0
+    tracking_bug: int = 0
+    false_positive: int = 0
+    real_issue: int = 0
+
+
+class SignalVerdictScopeSummary(BaseModel):
+    """One scope's verdicts over the summary window.
+
+    ``precision`` is ``real_issue / (real_issue + false_positive)`` as a 0..1
+    ratio, ``None`` when neither verdict was given. ``scope_name`` is ``None``
+    when the object was deleted. ``scan_config_id`` is ``None`` for a catalog
+    metric scope.
+    """
+
+    scan_config_id: uuid.UUID | None = None
+    scope_type: MetricScopeType
+    scope_ref: str
+    scope_name: str | None = None
+    total: int
+    counts: SignalVerdictTally
+    precision: float | None = None
+
+
+class SignalVerdictSummaryResponse(BaseModel):
+    """How well the detector's signals held up, from the verdicts people gave.
+
+    Counts the verdict rows stored on signals whose bucket falls in
+    ``[since, until]``. A verdict that exists only on an incident (a status set
+    in the inbox, with no row on the signal) is not counted. The number of
+    signals with no verdict is not part of it: the detector's rows are replaced
+    on every re-score, so that set cannot be rebuilt reliably. ``scopes`` is
+    worst first and cut to ``scope_limit``; ``scopes_total`` is the full count.
+    """
+
+    since: datetime
+    until: datetime
+    days: int
+    total: int
+    counts: SignalVerdictTally
+    precision: float | None = None
+    scopes: list[SignalVerdictScopeSummary]
+    scopes_total: int
+
+
+class LabelledSignalRow(BaseModel):
+    """One verdict with the signal it answers (an export row).
+
+    ``direction``, ``actual_value``, ``expected_value`` and ``z_score`` come
+    from the detector's ``MetricAnomaly`` row, which is replaced on every
+    re-score and may be gone; they are ``None`` then.
+    """
+
+    id: uuid.UUID
+    scan_config_id: uuid.UUID | None = None
+    scope_type: MetricScopeType
+    scope_ref: str
+    scope_name: str | None = None
+    bucket: datetime
+    direction: AnomalyDirection | None = None
+    actual_value: float | None = None
+    expected_value: float | None = None
+    z_score: float | None = None
+    verdict: SignalVerdict
+    expected_reason: SignalExpectedReason | None = None
+    decided_at: datetime
+
+
+class LabelledSignalListResponse(BaseModel):
+    items: list[LabelledSignalRow]
+    total: int
+    # Opaque keyset cursor for the next page, ``None`` on the last page. Always
+    # sent, like ``AlertDeliveryListResponse.next_cursor``.
+    next_cursor: str | None
+
+
 # Longest batch ``POST /anomalies/signals/series`` accepts. The Anomalies page
 # asks for the rows it renders; a flooded project has ~200 open signals.
 SIGNAL_SERIES_MAX_SCOPES = 500

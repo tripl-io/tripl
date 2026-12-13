@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.api.v1.alerting import incident_audit_name
-from tripl.models.domain_enums import MetricScopeType
+from tripl.models.domain_enums import MetricScopeType, SignalVerdict
 from tripl.models.event import EventStatus
 from tripl.models.user import User
 from tripl.schemas.alert_owner import NotifyOwnersResponse
@@ -22,6 +22,7 @@ from tripl.schemas.event_metric import (
     EventMetricsResponse,
     EventWindowMetricsRequest,
     EventWindowMetricsResponse,
+    LabelledSignalListResponse,
     MetricSignalResponse,
     OverviewKpiSeriesResponse,
     ReleaseRegressionsResponse,
@@ -35,6 +36,7 @@ from tripl.schemas.event_metric import (
     SignalVerdictCountsResponse,
     SignalVerdictRequest,
     SignalVerdictResponse,
+    SignalVerdictSummaryResponse,
     TopEventResponse,
     TopMoverItem,
 )
@@ -47,6 +49,7 @@ from tripl.services import (
     metrics_insights_service,
     metrics_service,
     signal_triage_service,
+    signal_verdict_report_service,
     signal_verdict_service,
 )
 
@@ -670,6 +673,49 @@ async def get_signal_verdict_counts(
 ) -> SignalVerdictCountsResponse:
     """Verdict tallies over the open signals (for the project health score)."""
     return await metrics_insights_service.get_signal_verdict_counts(session, slug)
+
+
+@router.get(
+    "/projects/{slug}/signals/verdict-summary",
+    response_model=SignalVerdictSummaryResponse,
+)
+async def get_signal_verdict_summary(
+    session: SessionDep,
+    slug: str,
+    days: int = Query(30, ge=1, le=365),
+    scope_limit: int = Query(50, ge=1, le=200),
+) -> SignalVerdictSummaryResponse:
+    """Verdict counts and detector precision over the last ``days`` days, per scope."""
+    return await signal_verdict_report_service.verdict_summary(
+        session, slug, days=days, scope_limit=scope_limit
+    )
+
+
+@router.get(
+    "/projects/{slug}/signals/verdicts",
+    response_model=LabelledSignalListResponse,
+)
+async def list_labelled_signals(
+    session: SessionDep,
+    slug: str,
+    time_from: TimeFrom = None,
+    time_to: TimeTo = None,
+    verdict: Annotated[list[SignalVerdict] | None, Query()] = None,
+    scope_type: MetricScopeType | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
+) -> LabelledSignalListResponse:
+    """Labelled signals, one row per verdict, oldest bucket first (keyset-paged)."""
+    return await signal_verdict_report_service.list_labelled_signals(
+        session,
+        slug,
+        time_from=time_from,
+        time_to=time_to,
+        verdicts=verdict,
+        scope_type=scope_type,
+        limit=limit,
+        cursor=cursor,
+    )
 
 
 @router.get(

@@ -1204,6 +1204,29 @@ GET /api/v1/projects/{slug}/signals/verdict-counts
 signals by the verdict they carry. An acknowledged signal has no verdict and
 counts under `needs_verdict`.
 
+To measure the detector rather than the open list, two more read-level calls
+work from the verdicts stored on signals (a verdict that exists only on an
+incident is not counted, and there is no "no verdict" figure; see
+[Verdict precision and the labelled export](../use/anomaly-detection.md#verdict-precision)):
+
+```http
+GET /api/v1/projects/{slug}/signals/verdict-summary?days=30&scope_limit=50
+GET /api/v1/projects/{slug}/signals/verdicts?verdict=false_positive&from=2026-09-01T00:00:00Z&limit=200
+```
+
+`verdict-summary` returns `{since, until, days, total, counts, precision,
+scopes, scopes_total}` over signals whose bucket is in the last `days` days (1 to
+365, default 30); `precision` is `real_issue / (real_issue + false_positive)` as
+a 0 to 1 ratio, `null` when neither exists, and `scopes` is worst first.
+`verdicts` returns `{items, total, next_cursor}`: one row per verdict with
+`scope_type`, `scope_ref`, `scope_name`, `bucket`, `direction`, `actual_value`,
+`expected_value`, `z_score`, `verdict`, `expected_reason` and `decided_at`, oldest
+bucket first. The value fields are `null` when the detector's row for that bucket
+has been replaced. Page with `limit` (1 to 200) and `cursor` set to the previous
+`next_cursor` until it is `null`; filter with `from`, `to`, `verdict` (repeatable)
+and `scope_type`. The CLI wraps both as `tripl verdicts summary` and
+`tripl verdicts export`.
+
 ## Owner notifications {#owner-notifications}
 
 A rule can email the owners of what it matched, in addition to its destination.

@@ -12,6 +12,7 @@ import type {
   SignalExpectedReason,
   SignalVerdictInfo,
   SignalVerdictKind,
+  SignalVerdictSummary,
 } from '@/types'
 
 export interface VerdictOption {
@@ -141,4 +142,29 @@ export function signalCommentDraft(
   const trimmed = note?.trim()
   if (trimmed) lines.push('', trimmed)
   return lines.join('\n')
+}
+
+/** A 0..1 precision as "73%", or "n/a" when no real issue or false positive was recorded. */
+export function formatPrecision(precision: number | null | undefined): string {
+  return precision == null ? 'n/a' : `${Math.round(precision * 100)}%`
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`
+}
+
+/**
+ * The quiet line on the Anomalies page:
+ * "Last 30 days: 12 verdicts · 8 real issues · 3 false positives · precision 73%".
+ */
+export function verdictSummaryLine(
+  summary: Pick<SignalVerdictSummary, 'days' | 'total' | 'counts' | 'precision'>,
+): string {
+  const window = summary.days === 1 ? 'Last day' : `Last ${summary.days} days`
+  return [
+    `${window}: ${counted(summary.total, 'verdict', 'verdicts')}`,
+    counted(summary.counts.real_issue, 'real issue', 'real issues'),
+    counted(summary.counts.false_positive, 'false positive', 'false positives'),
+    `precision ${formatPrecision(summary.precision)}`,
+  ].join(' · ')
 }

@@ -44,6 +44,7 @@ from tripl_cli.model import (
     Finding,
     Instance,
     JsonDict,
+    JsonList,
     MutationOutcome,
     PlanRead,
     Report,
@@ -1097,4 +1098,43 @@ def whoami_document(whoami: Whoami) -> JsonDict:
     document["role"] = whoami.role
     document["is_platform_admin"] = whoami.is_platform_admin
     document["orgs"] = list(whoami.orgs)
+    return document
+
+
+def verdicts_summary_document(run: Run, project: str, summary: JsonDict) -> JsonDict:
+    """``tripl verdicts summary --json``: the route's summary, under the common envelope.
+
+    ``precision`` is a 0..1 ratio, ``null`` when no ``real_issue`` or
+    ``false_positive`` verdict was given. ``scopes`` is worst first and may be a
+    prefix of ``scopes_total``.
+    """
+    document = _run_envelope("verdicts summary", run)
+    document["project"] = project
+    for key in (
+        "since",
+        "until",
+        "days",
+        "total",
+        "counts",
+        "precision",
+        "scopes",
+        "scopes_total",
+    ):
+        document[key] = summary.get(key)
+    return document
+
+
+def verdicts_export_document(
+    run: Run, project: str, items: JsonList, total: int, truncated: bool
+) -> JsonDict:
+    """``tripl verdicts export --format json``: every labelled signal fetched.
+
+    ``total`` is the route's count of the whole filtered set; ``truncated`` is
+    true when ``--max-rows`` stopped the walk before it, so ``len(items) < total``.
+    """
+    document = _run_envelope("verdicts export", run)
+    document["project"] = project
+    document["total"] = total
+    document["truncated"] = truncated
+    document["items"] = items
     return document

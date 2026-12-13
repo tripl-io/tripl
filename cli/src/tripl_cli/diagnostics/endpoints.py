@@ -174,3 +174,10 @@ DOCS_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
     "pull": (("get", docs.EXPORT),),
     "push": (("post", docs.IMPORT),),
 }
+
+# `tripl verdicts <verb>`: two reads of the verdicts people gave on signals. The
+# export follows `next_cursor` page by page; both verbs are GET-only.
+VERDICTS_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "summary": (("get", monitoring.VERDICT_SUMMARY),),
+    "export": (("get", monitoring.LABELLED_SIGNALS),),
+}

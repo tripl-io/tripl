@@ -362,6 +362,11 @@ Useful endpoint groups:
   - `GET /projects/{slug}/events/{event_id}/metrics`
   - `GET /projects/{slug}/event-types/{event_type_id}/metrics`
   - `GET /projects/{slug}/anomalies/signals`
+  - `POST|DELETE /projects/{slug}/signals/verdict` (set / clear a signal verdict)
+  - `GET /projects/{slug}/signals/verdict-counts` (open signals by verdict)
+  - `GET /projects/{slug}/signals/verdict-summary` (verdict counts and precision per
+    scope over a bucket window; `signal_verdict_report_service`)
+  - `GET /projects/{slug}/signals/verdicts` (labelled signals, keyset-paged export)
 - Catalog metrics/fact tables: CRUD, preview, collect, series, breakdowns,
   versions, reorder/bulk status.
 - Branches: lifecycle, reviewers, comments, diff/conflicts/resolutions/merge;
