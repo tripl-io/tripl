@@ -2216,6 +2216,17 @@ chart annotation's: `scope_type` and `scope_ref` both set, or both null for the
 whole project. The [demo project](./demo-workspace.md) seeds one, *Spring promo
 (planned)*, around the best recent day of *Revenue (completed)*.
 
+**Preview impact.** Detection settings › **Preview impact** (editors and owners)
+scores the last 1, 2 or 4 weeks once, as of now, under the saved detector settings and
+again under a draft you type in the panel, and lists the signals that appear or
+disappear. It saves nothing, writes nothing to the detection tables and sends no alerts,
+and it is not a count of alerts that were sent. One preview runs at a time per instance
+(others queue), within a 15-minute budget; a run that ends early is marked partial with
+the number of series scored. Disappearing signals are tallied by verdict. A result turns
+stale when the settings change after it ran. See
+[Preview the impact of a change](./anomaly-detection.md#preview-impact); through the API,
+see the [Agent API guide](../integrate/agent-api-guide.md#previewing-detector-settings).
+
 **Holiday calendar.** Detection settings › **Holiday calendar** takes a country,
 and its public holidays become project-wide expected windows that expect either
 direction — one UTC day each, for last year, this year and next, rolled into the

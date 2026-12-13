@@ -1078,3 +1078,11 @@ export const eventTypesHealthKey = (slug: string | undefined) =>
 /** `GET /projects/{slug}/health?trend_days=N`. */
 export const projectHealthKey = (slug: string | undefined, trendDays: number) =>
   [...projectHealthRootKey(slug), 'project', trendDays] as const
+
+export const anomalyDryRunKey = (slug: string | undefined, jobId: string | null | undefined) =>
+  [...orgRoot(), 'anomalyDryRun', slug, jobId] as const
+export const anomalyDryRunSignalsKey = (
+  slug: string | undefined,
+  jobId: string | null | undefined,
+  filters: Record<string, string>,
+) => [...orgRoot(), 'anomalyDryRunSignals', slug, jobId, filters] as const
