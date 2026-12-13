@@ -1,5 +1,6 @@
 import { api } from './client'
 import type {
+  BranchReviewQueue,
   ImplementationTicket,
   MergedEventPreview,
   MergePreviewTarget,
@@ -69,6 +70,11 @@ export interface BranchTransferConflict {
 }
 
 export type BranchTransferResult = Schemas['BranchTransferResult']
+
+export const branchReviewsApi = {
+  /** `GET /me/branch-reviews`: reviews asked of the caller across their projects. */
+  listMine: (limit = 50) => api.get<BranchReviewQueue>(`/me/branch-reviews?limit=${limit}`),
+}
 
 export const planBranchesApi = {
   /** `include_diff_counts` costs one plan snapshot per open branch plus one

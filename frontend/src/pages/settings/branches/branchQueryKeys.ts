@@ -22,6 +22,7 @@ import {
   planBranchDetailKey,
   planBranchDiffKey,
   planBranchMergePreviewRootKey,
+  myBranchReviewsKey,
   planBranchesKey,
   planBranchTicketsKey,
   planBranchUpdatePreviewKey,
@@ -57,6 +58,8 @@ export const TICKET_POLL_WINDOW_MS = 30_000
 /** Everything the review screen shows about one branch. */
 export function invalidateBranchReview(qc: QueryClient, slug: string, branchId: string) {
   void qc.invalidateQueries({ queryKey: planBranchesKey(slug) })
+  // A verdict or a reviewer change moves the branch in or out of the caller's queue.
+  void qc.invalidateQueries({ queryKey: myBranchReviewsKey() })
   void qc.invalidateQueries({ queryKey: planBranchDiffKey(slug, branchId) })
   void qc.invalidateQueries({ queryKey: planBranchDetailKey(slug, branchId) })
   // Main may have gained a conflicting edit since the panel loaded; a merge

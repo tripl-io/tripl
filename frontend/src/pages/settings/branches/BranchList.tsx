@@ -19,9 +19,11 @@ interface BranchListProps {
   countsByBranch: Map<string, RowCounts>
   usersById: Map<string, string>
   onSelect: (branch: PlanBranchSummary) => void
+  /** Ids of this project's branches whose review is asked of the reader. */
+  waitingIds?: ReadonlySet<string>
 }
 
-type BranchListTab = 'active' | 'merged'
+type BranchListTab = 'active' | 'merged' | 'waiting'
 
 const CURRENT_BRANCH_HINT =
   'The branch the rest of the app is showing. Switch it from the branch picker in the sidebar.'
@@ -33,6 +35,7 @@ export function BranchList({
   countsByBranch,
   usersById,
   onSelect,
+  waitingIds,
 }: BranchListProps) {
   // null means "follow the selection"; clicking a tab pins it. That way a deep
   // link straight to a merged branch opens on the tab that actually contains it
@@ -41,6 +44,7 @@ export function BranchList({
 
   const activeBranches = items.filter((branch) => !isLandedBranch(branch))
   const landedBranches = items.filter(isLandedBranch)
+  const waitingBranches = activeBranches.filter((branch) => waitingIds?.has(branch.id))
   // Main is listed first on the open tab but is not "open work": an empty
   // project used to say "Active 1".
   const openCount = activeBranches.filter((branch) => branch.kind !== 'main').length
@@ -48,8 +52,12 @@ export function BranchList({
   const workingOnId = activeBranchId ?? items.find((branch) => branch.kind === 'main')?.id ?? null
 
   const selectedIsLanded = landedBranches.some((branch) => branch.id === selectedId)
-  const tab: BranchListTab = pickedTab ?? (selectedIsLanded ? 'merged' : 'active')
-  const shown = tab === 'merged' ? landedBranches : activeBranches
+  // The filter vanishes once nothing waits (a verdict was just given), so a
+  // stale pick falls back to the open list.
+  const pinned = pickedTab === 'waiting' && waitingBranches.length === 0 ? null : pickedTab
+  const tab: BranchListTab = pinned ?? (selectedIsLanded ? 'merged' : 'active')
+  const shown =
+    tab === 'merged' ? landedBranches : tab === 'waiting' ? waitingBranches : activeBranches
   // The dot beside "↑n" explained itself only in a `title`: a visible
   // legend whenever a listed row wears one.
   const legendId = useId()
@@ -71,6 +79,9 @@ export function BranchList({
           options={[
             { value: 'active', label: `Open ${openCount}` },
             { value: 'merged', label: `Closed ${landedBranches.length}` },
+            ...(waitingBranches.length > 0
+              ? [{ value: 'waiting' as const, label: `Waiting on you ${waitingBranches.length}` }]
+              : []),
           ]}
         />
       }

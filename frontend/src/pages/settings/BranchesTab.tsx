@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useBranchContext } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useMyBranchReviews } from '@/hooks/useMyBranchReviews'
 import { useUsersById } from '@/hooks/useUsersById'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
@@ -93,6 +94,18 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
     staleTime: DIFF_STALE_MS,
     meta: SILENT_ERROR_META,
   })
+
+  // Reviews asked of the reader on this project, from the queue Home shares.
+  const reviewQueue = useMyBranchReviews()
+  const waitingIds = useMemo(
+    () =>
+      new Set(
+        (reviewQueue.data?.items ?? [])
+          .filter((item) => item.project_slug === slug)
+          .map((item) => item.branch_id),
+      ),
+    [reviewQueue.data, slug],
+  )
 
   const selectBranch = (branch: PlanBranchSummary) => {
     navigate(projectPath(currentOrgSlug(), slug, `/branches/${branch.id}`))
@@ -254,6 +267,7 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
               countsByBranch={countsByBranch}
               usersById={usersById}
               onSelect={selectBranch}
+              waitingIds={waitingIds}
             />
             <div ref={detailRef} className="min-w-0 scroll-mt-4">
               <BranchDetail
