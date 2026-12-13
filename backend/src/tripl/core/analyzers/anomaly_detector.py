@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, partial
 from math import ceil, isfinite, log, sqrt
 from statistics import fmean, median
 from typing import NamedTuple
@@ -824,6 +824,16 @@ class LevelShift(NamedTuple):
     standout: float | None = None
 
 
+class Unsized(NamedTuple):
+    """A bucket in a run that no size of the run's change can be trusted for:
+    its partner held a one-off against the run's way (``_held_a_one_off``), or
+    neither the run's raw moves nor the trend's move give a size. Only
+    ``standout`` is known, as on ``LevelShift``, with the bucket's own move
+    measured against ``_standout_partner`` instead of its raw partner."""
+
+    standout: float | None = None
+
+
 class PhaseShift(NamedTuple):
     """Where a bucket's own raw counts say the run's change put it.
 
@@ -974,6 +984,7 @@ def _standout(
     min_level: float,
     noise_floor: float,
     earliest_slot: int,
+    partner: float | None = None,
 ) -> float | None:
     """How far a bucket stands out, the run's way, from the hours just before
     it, in units of how far the series wanders from one shortest cycle to the
@@ -993,6 +1004,12 @@ def _standout(
     nothing counts the launch's own pairs, so neither reads an ordinary hour
     as standing out.
 
+    ``partner``, when given, stands in for the bucket's own partner in its own
+    move (the hours before it keep theirs): ``_standout_partner`` for an
+    ``Unsized`` bucket. Against a partner that held an outage (on a rise) or
+    a spike (on a fall), an ordinary hour of the change moves far further
+    than the hours before it, and read as standing out.
+
     Only counts at or before the bucket are read, and none before
     ``earliest_slot`` (the history every scan that judges the bucket loads),
     so every scan reads the same value: on daily data the scatter's 14 cycles
@@ -1011,6 +1028,8 @@ def _standout(
         return _log_move(expanded[at].count, expanded[before].count, noise_floor)
 
     own = move(here)
+    if own is not None and partner is not None:
+        own = _log_move(expanded[idx].count, partner, noise_floor)
     recent = [move(here - back) for back in range(1, _STANDOUT_HOURS + 1)]
     if own is None or any(value is None for value in recent):
         return None
@@ -1065,6 +1084,26 @@ def _typical_partner(partner: float, weeks: Sequence[float], *, rising: bool) ->
     moves a prediction towards folding."""
     furthest = (max if rising else min)((partner, *weeks))
     return furthest if _departs_from_pre_shift(furthest, partner) else partner
+
+
+def _standout_partner(partner: float, weeks: Sequence[float], *, rising: bool) -> float:
+    """What an ``Unsized`` bucket's own move is measured against in
+    ``_standout``: the median of its partner and its own hour in the two
+    periods before, but never further against the run's way than the partner.
+
+    A one-off on the partner itself (an outage a week before a rise, a spike
+    a week before a fall) is the odd one out of the three and drops out, so
+    an ordinary hour of the change moves as far as the hours before it. A
+    noisy week two or three periods back, which is what makes a partner on a
+    series that wanders read as having held a one-off, drops out too, and
+    the bucket is measured against its partner much as before; the furthest
+    of the three (``_typical_partner``) cut a genuine burst's lift by the
+    whole of that noise. With fewer than two earlier periods to tell which
+    one is odd, ``_typical_partner`` is taken. Either way the bucket's
+    standout is only ever lowered."""
+    if len(weeks) < 2:
+        return _typical_partner(partner, weeks, rising=rising)
+    return (max if rising else min)(partner, median((partner, *weeks)))
 
 
 def _held_a_one_off(
@@ -1239,15 +1278,16 @@ class TrendShiftResult:
     (``PhaseShift``) when they say, else from the run's raw moves over the day
     before or the trend's move (``LevelShift``). A per-bucket row only
     re-announces the shift when that explains it (``_explained_by_shift``). A
-    bucket with no size (a signed series, since neither shape means anything
-    across zero; or a bucket nothing trustworthy sizes) has its same-direction
-    row taken as the shift, as before.
+    bucket nothing trustworthy sizes is ``Unsized``, and its same-direction row
+    is taken as the shift unless it stands out (``_stands_out``). A signed
+    series has no sizes at all, since neither shape means anything across
+    zero, and every same-direction row is taken as the shift, as before.
     """
 
     anomalies: list[DetectedAnomaly]
     shifted_buckets: frozenset[datetime]
     shift_directions: Mapping[datetime, str] = field(default_factory=dict)
-    shift_sizes: Mapping[datetime, LevelShift | PhaseShift] = field(default_factory=dict)
+    shift_sizes: Mapping[datetime, LevelShift | PhaseShift | Unsized] = field(default_factory=dict)
 
 
 def _explained_by_phase(
@@ -1290,7 +1330,7 @@ def _explained_by_phase(
 
 def _explained_by_shift(
     anomaly: DetectedAnomaly,
-    shift: LevelShift | PhaseShift | None,
+    shift: LevelShift | PhaseShift | Unsized | None,
     settings: AnomalyDetectionSettings,
 ) -> bool:
     """Whether a per-bucket row inside a same-direction trend run is that run's
@@ -1321,9 +1361,16 @@ def _explained_by_shift(
     read as the drop itself and never reached ``_collapse_outage_runs``; and in
     a run's first day, when the lenient trend-based shift is used, a fall from
     26 to 0 read as a flat drop of 15 inside a band of 5.
+
+    An ``Unsized`` bucket has nothing to score the row against, and the
+    standout gate alone decides: folding every such row folded a one-hour
+    burst to many times its level whenever its partner, on a series that
+    wanders, read as having held a one-off.
     """
     if shift is None or anomaly.effective_stddev <= 0:
         return True
+    if isinstance(shift, Unsized):
+        return not _stands_out(shift)
     if isinstance(shift, PhaseShift):
         fits = _explained_by_phase(anomaly, shift, settings)
     else:
@@ -1331,7 +1378,7 @@ def _explained_by_shift(
     return fits or not _stands_out(shift)
 
 
-def _stands_out(shift: LevelShift | PhaseShift) -> bool:
+def _stands_out(shift: LevelShift | PhaseShift | Unsized) -> bool:
     """Whether a row its run's change does not explain is another incident:
     the bucket stands out from the hours just before it by
     ``_STANDOUT_MIN_SPREAD`` times the series' own day-to-day scatter
@@ -1342,9 +1389,10 @@ def _stands_out(shift: LevelShift | PhaseShift) -> bool:
     by 40% from day to day, a second step days after a launch, an hour a few
     days past a launch from nothing, all read as incidents riding their own
     change, hour after hour of it, while the hours before them had moved just
-    as far. The bar is only ever raised here, so a row this keeps is one the
-    size alone kept too, and it reads only counts at or before the bucket, so
-    a later scan reaches the same verdict."""
+    as far. For a sized bucket the bar is only ever raised here, so a row this
+    keeps is one the size alone kept too; for an ``Unsized`` one this is the
+    whole test. It reads only counts at or before the bucket, so a later scan
+    reaches the same verdict."""
     return shift.standout is not None and shift.standout >= _STANDOUT_MIN_SPREAD
 
 
@@ -1429,7 +1477,7 @@ def _detect_trend_shift(
     anomalies: list[DetectedAnomaly] = []
     shifted_buckets: set[datetime] = set()
     shift_directions: dict[datetime, str] = {}
-    shift_sizes: dict[datetime, LevelShift | PhaseShift] = {}
+    shift_sizes: dict[datetime, LevelShift | PhaseShift | Unsized] = {}
     cycle = _phase_level_window(interval, period)
     # The seasonal part of ``required_history_buckets``: every scan loads at
     # least this much before its window, whatever a scope's baseline override.
@@ -1450,7 +1498,8 @@ def _detect_trend_shift(
             for member in side:
                 if member.point.bucket < evaluation_start:
                     continue  # no per-bucket row to judge there
-                standout = _standout(
+                standout_against = partial(
+                    _standout,
                     expanded,
                     slots,
                     index_by_slot,
@@ -1462,6 +1511,7 @@ def _detect_trend_shift(
                     noise_floor=stddev_absolute_floor,
                     earliest_slot=slots[member.idx] - guaranteed_history,
                 )
+                standout = standout_against()
                 # The bucket's own raw counts first: they are the same in
                 # every scan, and they compare a weekday with itself.
                 phase = _phase_shift(
@@ -1512,11 +1562,20 @@ def _detect_trend_shift(
                 # A partner that held a one-off against the run's way (a promo
                 # a week before a drop) is carried by the per-bucket baseline
                 # and by the run's trend alike, and a normal hour of the change
-                # read as an incident: such a bucket has no size.
+                # read as an incident: such a bucket has no size. An unsized
+                # bucket's standout is measured against ``_standout_partner``,
+                # or a normal hour a week after a one-hour blip stood out from
+                # the hours before.
                 weeks = _partner_weeks(expanded, slots, index_by_slot, member.idx, period)
+                unsized = Unsized(
+                    standout
+                    if weeks is None
+                    else standout_against(partner=_standout_partner(*weeks, rising=rising))
+                )
                 if weeks is not None and _held_a_one_off(
                     *weeks, rising=rising, noise_floor=stddev_absolute_floor, poisson=poisson
                 ):
+                    shift_sizes[member.point.bucket] = unsized
                     continue
                 if raw is not None and raw.scatter <= _SHAPE_FIT_MAX_SCATTER:
                     shift_sizes[member.point.bucket] = raw._replace(
@@ -1530,11 +1589,13 @@ def _detect_trend_shift(
                     shift_sizes[member.point.bucket] = by_trend[member.idx]._replace(
                         floor=stddev_absolute_floor, standout=standout
                     )
-                # Otherwise no size is trusted, and the row folds, as every
-                # same-way row did before: the trend gave no ratio over a level
-                # that clears the volume floor, or the bucket's own partner is
-                # under it (a launch's first day). The trend's added amount lags
-                # a launch by hours, and a normal launch hour read as a spike.
+                else:
+                    # No size is trusted: the trend gave no ratio over a level
+                    # that clears the volume floor, or the bucket's own partner
+                    # is under it (a launch's first day). The trend's added
+                    # amount lags a launch by hours, and a normal launch hour
+                    # read as a spike. The row folds unless it stands out.
+                    shift_sizes[member.point.bucket] = unsized
 
     # A sustained shift spans many buckets; we collapse each contiguous shifted
     # run into a SINGLE row, and a run whose anchor lies before
