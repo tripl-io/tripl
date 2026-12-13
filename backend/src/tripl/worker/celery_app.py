@@ -351,6 +351,7 @@ import tripl.worker.tasks.metrics  # noqa: F401, E402
 import tripl.worker.tasks.metrics.freshness_sweep  # noqa: F401, E402
 import tripl.worker.tasks.notification_email  # noqa: F401, E402
 import tripl.worker.tasks.org_delete  # noqa: F401, E402
+import tripl.worker.tasks.plan_change_feed  # noqa: F401, E402
 import tripl.worker.tasks.scan  # noqa: F401, E402
 import tripl.worker.tasks.scan_dry_run  # noqa: F401, E402
 import tripl.worker.tasks.search  # noqa: F401, E402

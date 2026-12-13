@@ -40,6 +40,7 @@ function makeDestination(overrides: Partial<AlertDestination> = {}): AlertDestin
     pagerduty_severity: null,
     teams_webhook_set: false,
     weekly_digest_enabled: true,
+    plan_changes_enabled: false,
     is_local: false,
     delivery_count: 0,
     incident_count: 0,
@@ -234,6 +235,37 @@ describe('the weekly digest switch', () => {
   it('leaves the switch out for a channel that never gets the digest', () => {
     const body = destinationFormToPayload(filled('telegram', { bot_token: 't', chat_id: '1' }), null)
     expect(body).not.toHaveProperty('weekly_digest_enabled')
+  })
+})
+
+describe('the plan changes opt-in', () => {
+  it('is left out of a new destination that did not opt in', () => {
+    const body = destinationFormToPayload(filled('slack', { webhook_url: 'https://hooks.slack.com/services/T/B/X' }), null)
+    expect(body).not.toHaveProperty('plan_changes_enabled')
+  })
+
+  it('is sent on create when ticked, for Slack and webhook', () => {
+    const slack = destinationFormToPayload(filled('slack', { plan_changes_enabled: true }), null)
+    const hook = destinationFormToPayload(filled('webhook', { target_url: 'https://example.com/h', plan_changes_enabled: true }), null)
+    expect(slack).toMatchObject({ plan_changes_enabled: true })
+    expect(hook).toMatchObject({ plan_changes_enabled: true })
+  })
+
+  it('is always sent on edit, so an opt-in can be withdrawn', () => {
+    const existing = makeDestination({ type: 'webhook', plan_changes_enabled: true })
+    const form = destinationToForm(existing)
+    expect(form.plan_changes_enabled).toBe(true)
+    expect(destinationFormToPayload({ ...form, plan_changes_enabled: false }, existing)).toMatchObject({
+      plan_changes_enabled: false,
+    })
+  })
+
+  it('is never sent for a channel that cannot opt in', () => {
+    const body = destinationFormToPayload(
+      filled('telegram', { bot_token: 't', chat_id: '1', plan_changes_enabled: true }),
+      null,
+    )
+    expect(body).not.toHaveProperty('plan_changes_enabled')
   })
 })
 

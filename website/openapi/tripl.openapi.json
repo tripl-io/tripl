@@ -32397,6 +32397,104 @@
         }
       }
     },
+    "/api/v1/projects/{slug}/revisions/{revision_id}/changelog": {
+      "get": {
+        "tags": [
+          "plan-revisions"
+        ],
+        "summary": "Changelog Revision",
+        "description": "The same comparison as ``/diff``, grouped and rendered as Markdown.",
+        "operationId": "changelog_revision_api_v1_projects__slug__revisions__revision_id__changelog_get",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "revision_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Revision Id"
+            }
+          },
+          {
+            "name": "compare_to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Compare To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanChangelog"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or API key, or the API key is invalid, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but this account or API key may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project (or the caller is not a member of it), or no such object in it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{slug}/plan/validate": {
       "post": {
         "tags": [
@@ -38591,6 +38689,11 @@
             "title": "Weekly Digest Enabled",
             "default": true
           },
+          "plan_changes_enabled": {
+            "type": "boolean",
+            "title": "Plan Changes Enabled",
+            "default": false
+          },
           "delivery_schedule_cron": {
             "anyOf": [
               {
@@ -39150,6 +39253,11 @@
             "title": "Weekly Digest Enabled",
             "default": true
           },
+          "plan_changes_enabled": {
+            "type": "boolean",
+            "title": "Plan Changes Enabled",
+            "default": false
+          },
           "webhook_set": {
             "type": "boolean",
             "title": "Webhook Set"
@@ -39554,6 +39662,17 @@
               }
             ],
             "title": "Weekly Digest Enabled"
+          },
+          "plan_changes_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Changes Enabled"
           },
           "delivery_schedule_cron": {
             "anyOf": [
@@ -61090,6 +61209,120 @@
           "updated_at"
         ],
         "title": "PlanBranchResponse"
+      },
+      "PlanChangelog": {
+        "properties": {
+          "revision_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Revision Id"
+          },
+          "compare_to": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Compare To"
+          },
+          "summary": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Summary"
+          },
+          "housekeeping_count": {
+            "type": "integer",
+            "title": "Housekeeping Count",
+            "default": 0
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanChangelogItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision_id",
+          "compare_to",
+          "summary",
+          "items",
+          "markdown"
+        ],
+        "title": "PlanChangelog"
+      },
+      "PlanChangelogItem": {
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "event_type",
+              "field_definition",
+              "event",
+              "variable",
+              "meta_field",
+              "relation"
+            ],
+            "title": "Entity Type"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "renamed",
+              "deprecated",
+              "removed",
+              "added",
+              "changed"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "previous_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Name"
+          },
+          "details": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entity_type",
+          "kind",
+          "name"
+        ],
+        "title": "PlanChangelogItem",
+        "description": "One line of a changelog: a single entity and what happened to it."
       },
       "PlanCsvChange": {
         "properties": {

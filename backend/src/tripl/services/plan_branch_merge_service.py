@@ -717,6 +717,8 @@ class _MergeOutcome(NamedTuple):
     # photo the merge deleted from main, for ``_release_photo_blobs``
     # (F20 PR11).
     released_blobs: frozenset[BlobRef]
+    # The merge revision recorded in the same commit.
+    revision_id: uuid.UUID
 
 
 async def _release_photo_blobs(
@@ -797,8 +799,10 @@ async def _commit_merged_plan(
         )
         # Post-merge snapshot of the live plan.
         post_payload = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
+        revision_id = uuid.uuid4()
         session.add(
             PlanRevision(
+                id=revision_id,
                 project_id=project_id,
                 created_by=user_id,
                 summary=f"Merged branch '{branch_name}'",
@@ -830,7 +834,9 @@ async def _commit_merged_plan(
                 ),
             },
         ) from exc
-    return _MergeOutcome(post_payload=post_payload, released_blobs=released_blobs)
+    return _MergeOutcome(
+        post_payload=post_payload, released_blobs=released_blobs, revision_id=revision_id
+    )
 
 
 async def merge_branch(
@@ -1002,7 +1008,54 @@ async def merge_branch(
         author_id=branch.created_by,
         actor_id=user_id,
     )
+    await _enqueue_plan_change_feed(
+        session,
+        project_id=project.id,
+        revision_id=outcome.revision_id,
+        branch_id=branch.id,
+        branch_name=branch.name,
+        author_id=branch.created_by,
+        actor_id=user_id,
+        before_payload=main_payload,
+        after_payload=post_payload,
+    )
     return await _to_detail(session, branch)
+
+
+async def _enqueue_plan_change_feed(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    branch_name: str,
+    author_id: uuid.UUID | None,
+    actor_id: uuid.UUID,
+    before_payload: dict[str, Any],
+    after_payload: dict[str, Any],
+) -> None:
+    """Queue the merge's changelog for destinations that opted in to plan changes.
+
+    Best-effort, like the notification above: the merge is committed, so a
+    failure here is logged and never fails the merge. The service opens its own
+    session on the request's bind.
+    """
+    try:
+        from tripl.services import plan_change_feed_service
+
+        await plan_change_feed_service.enqueue_merge_changelog(
+            session.bind,
+            project_id=project_id,
+            revision_id=revision_id,
+            branch_id=branch_id,
+            branch_name=branch_name,
+            author_id=author_id,
+            actor_id=actor_id,
+            before_payload=before_payload,
+            after_payload=after_payload,
+        )
+    except Exception:  # noqa: BLE001 — a feed message must never break a merge
+        logger.exception("Failed to queue the plan change feed for branch %s", branch_id)
 
 
 async def _announce_merge(

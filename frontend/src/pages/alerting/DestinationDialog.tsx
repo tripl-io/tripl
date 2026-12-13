@@ -35,6 +35,7 @@ import {
   destinationFormToPayload,
   destinationFormToTestBody,
   destinationToForm,
+  receivesPlanChanges,
   receivesWeeklyDigest,
 } from './destinationForm'
 import { DestinationTestResult } from './DestinationTestResult'
@@ -615,6 +616,16 @@ export function DestinationDialog({
                   onCheckedChange={checked => set('weekly_digest_enabled', !!checked)}
                 />
                 Also send the weekly digest here
+              </label>
+            )}
+
+            {receivesPlanChanges(form.type) && (
+              <label className="flex items-center gap-2 text-body">
+                <Checkbox
+                  checked={form.plan_changes_enabled}
+                  onCheckedChange={checked => set('plan_changes_enabled', !!checked)}
+                />
+                Post plan changes here when a branch merges
               </label>
             )}
 

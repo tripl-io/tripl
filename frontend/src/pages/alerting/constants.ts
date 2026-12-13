@@ -59,6 +59,9 @@ export type DestinationFormState = {
   // Whether this destination also gets the weekly plan digest. Only Slack and
   // email destinations are ever sent one.
   weekly_digest_enabled: boolean
+  // Whether a merged branch's changelog is posted here. Only Slack and webhook
+  // destinations can opt in; off unless the user asks.
+  plan_changes_enabled: boolean
 }
 
 export type RuleFilterDraft = {
@@ -398,6 +401,7 @@ export function defaultDestinationForm(type: DestinationChannel): DestinationFor
     teams_webhook_url: '',
     delivery_schedule_cron: '',
     weekly_digest_enabled: true,
+    plan_changes_enabled: false,
   }
 }
 

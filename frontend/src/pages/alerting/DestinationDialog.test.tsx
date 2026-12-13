@@ -39,6 +39,7 @@ function makeSlack(overrides: Partial<AlertDestination> = {}): AlertDestination 
     pagerduty_severity: null,
     teams_webhook_set: false,
     weekly_digest_enabled: true,
+    plan_changes_enabled: false,
     is_local: false,
     delivery_count: 0,
     incident_count: 0,
@@ -181,5 +182,27 @@ describe('DestinationDialog — PagerDuty and Microsoft Teams', () => {
       'demo',
       expect.objectContaining({ type: 'teams', teams_webhook_url: 'https://contoso.webhook.office.com/x' }),
     )
+  })
+})
+
+describe('DestinationDialog — plan changes opt-in', () => {
+  const LABEL = 'Post plan changes here when a branch merges'
+
+  it.each(['slack', 'webhook'] as const)('offers the opt-in on a new %s destination, off by default', type => {
+    renderDialog({ mode: 'create', type, handOffToRule: false })
+
+    expect(screen.getByLabelText(LABEL)).not.toBeChecked()
+  })
+
+  it.each(['telegram', 'pagerduty', 'teams'] as const)('does not offer it on %s', type => {
+    renderDialog({ mode: 'create', type, handOffToRule: false })
+
+    expect(screen.queryByLabelText(LABEL)).toBeNull()
+  })
+
+  it('opens a destination that opted in as checked', () => {
+    renderDialog({ mode: 'edit', destination: makeSlack({ plan_changes_enabled: true }) })
+
+    expect(screen.getByLabelText(LABEL)).toBeChecked()
   })
 })
