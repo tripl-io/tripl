@@ -2090,7 +2090,7 @@ GET /api/v1/me/branch-reviews?limit=50
 ```
 
 The open plan branches whose review is asked of the user, across every project
-of the organization they belong to, oldest request first (`limit` 1 to 200,
+of the bound organization the user can see, oldest request first (`limit` 1 to 200,
 default 50). Only branches the user was asked to review by name (a reviewer
 row) count; a branch they authored or have already approved does not. The
 answer is `{"items": [ … ], "total": 3}`, where `total` ignores `limit`. Each

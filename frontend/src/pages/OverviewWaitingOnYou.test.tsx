@@ -86,6 +86,19 @@ describe('OverviewWaitingOnYou', () => {
     expect(screen.queryByText(/Waiting 2 days/)).toBeNull()
   })
 
+  it('marks a row the reader may not approve as view only', async () => {
+    renderPanel({
+      total: 2,
+      items: [
+        item({ branch_id: 'b-v', branch_name: 'viewed', can_approve: false }),
+        item({ branch_id: 'b-e', branch_name: 'edited' }),
+      ],
+    })
+    const [viewed, edited] = (await screen.findAllByRole('listitem')) as [HTMLElement, HTMLElement]
+    expect(viewed).toHaveTextContent('View only')
+    expect(edited).not.toHaveTextContent('View only')
+  })
+
   it('says how many more there are past the eight rows shown', async () => {
     const items = Array.from({ length: 10 }, (_, index) =>
       item({ branch_id: `b-${index}`, branch_name: `branch-${index}` }),

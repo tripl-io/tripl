@@ -1001,8 +1001,6 @@ branch's diff, **Switch to** on an event from that branch) shows it read-only
 instead. Merging an owned event type re-checks ownership (see
 [Event types](#event-types)).
 
-A **Waiting on you** option joins **Open** and **Closed** when you were asked to review an open branch of this project; it filters the list to those branches. It disappears once nothing waits on you.
-
 The list is split into **Open** and **Closed** tabs, each showing its count, so
 landed work stops burying branches still in flight. `main` is listed on Open but
 not counted — it is the base you work from, notwithstanding that it is stored as
@@ -1015,6 +1013,8 @@ as soon as it is created (on by default), and also opens from the branch
 switcher's **New branch from main**. A branch name must start with a letter or
 digit, use only letters, digits and `-` `_` `/` `.`, and be at most 64
 characters; the API refuses any other name with a `422`.
+
+A **Waiting on you** option joins **Open** and **Closed** when you were asked to review an open branch of this project; it filters the list to those branches. It disappears once nothing waits on you.
 
 A branch's detail shows its name as the page heading (the breadcrumb reads
 **More › Plan › Plan branches › &lt;name&gt;**), a **Draft · In review · Approved ·

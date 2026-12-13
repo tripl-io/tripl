@@ -7,7 +7,14 @@ round (approvals are wiped on submit, request changes and reopen). Nothing
 stores when the review was asked, so ``requested_at`` is the later of the
 reviewer row's ``created_at`` and the newest ``branch_review_requested``
 notification that is not a reminder (every submit writes a fresh one per
-reviewer, and so does adding a reviewer while the branch is in review).
+reviewer, and so does adding a reviewer while the branch is in review). A
+reviewer with no notification of their own for the branch (muted, or the notify
+failed) takes the newest request any reviewer got, as a lower bound.
+
+Known limit: a reviewer leaves the queue once any approval of theirs exists,
+even one the merge gate counts as stale (the branch changed after it). Telling
+them apart needs a plan snapshot per approved branch, which the sync reminder
+worker cannot build; the branch detail still flags the stale approval.
 
 Reminders reuse that notification kind and tell themselves apart by a
 ``review_reminder`` query parameter on their URL.
@@ -23,21 +30,29 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import Row, func, or_, select
+from sqlalchemy import Row, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
 from tripl.middleware.org_context import require_org_id
 from tripl.models.notification import Notification, NotificationKind
+from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.plan_branch_approval import PlanBranchApproval
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
 from tripl.models.project import Project
+from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.schemas.branch_review import BranchReviewQueue, BranchReviewQueueItem
 from tripl.schemas.notification import NotificationActor
-from tripl.services.project_access import can_edit, member_project_ids, member_roles
+from tripl.services.project_access import (
+    VIEWER,
+    can_edit,
+    effective_role,
+    member_project_ids,
+    member_roles,
+)
 from tripl.services.subscription_service import BRANCH
 
 # The URL query parameter that marks a notification as a reminder.
@@ -96,10 +111,8 @@ def _candidates_stmt(
     return stmt
 
 
-def _last_request_stmt(
-    *, user_id: uuid.UUID | None, branch_ids: Iterable[uuid.UUID]
-) -> Select[Any]:
-    """Newest real review request (not a reminder) per (user, branch)."""
+def _last_request_stmt(*, branch_ids: Iterable[uuid.UUID]) -> Select[Any]:
+    """Newest real review request (not a reminder) per (user, branch), every recipient."""
     stmt = (
         select(
             Notification.user_id,
@@ -114,18 +127,36 @@ def _last_request_stmt(
         )
         .group_by(Notification.user_id, Notification.entity_id)
     )
-    return cast(
-        "Select[Any]", stmt if user_id is None else stmt.where(Notification.user_id == user_id)
-    )
+    return cast("Select[Any]", stmt)
 
 
 def requested_at_of(
     reviewer_since: datetime,
     last_request: datetime | None,
+    branch_last_request: datetime | None = None,
 ) -> datetime:
-    """The later of the reviewer row's age and the last real request, in UTC."""
+    """When the review was asked of one reviewer, in UTC.
+
+    The later of the reviewer row's age and their own last real request. A
+    reviewer with no notification of their own (they muted the branch, or the
+    notify failed) takes the newest request any reviewer of the branch got
+    instead, so a long-ago "added as reviewer" date does not overstate the wait
+    after a later submit.
+    """
     since = _utc(reviewer_since)
-    return since if last_request is None else max(since, _utc(last_request))
+    seen = last_request if last_request is not None else branch_last_request
+    return since if seen is None else max(since, _utc(seen))
+
+
+def _newest_per_branch(
+    last: dict[tuple[uuid.UUID, uuid.UUID], datetime],
+) -> dict[uuid.UUID, datetime]:
+    """Newest request of any recipient, per branch."""
+    newest: dict[uuid.UUID, datetime] = {}
+    for (_user_id, branch_id), created in last.items():
+        if branch_id not in newest or _utc(created) > _utc(newest[branch_id]):
+            newest[branch_id] = created
+    return newest
 
 
 def _utc(value: datetime) -> datetime:
@@ -150,13 +181,12 @@ async def list_waiting_on(
     if not candidates:
         return BranchReviewQueue(items=[], total=0)
     last = {
-        entity_id: created
-        for _user_id, entity_id, created in (
-            await session.execute(
-                _last_request_stmt(user_id=user.id, branch_ids=[c.branch_id for c in candidates])
-            )
+        (notified, entity_id): created
+        for notified, entity_id, created in (
+            await session.execute(_last_request_stmt(branch_ids=[c.branch_id for c in candidates]))
         ).all()
     }
+    newest = _newest_per_branch(last)
     roles = await member_roles(session, user, {c.project_id for c in candidates})
     items = [
         BranchReviewQueueItem(
@@ -176,7 +206,14 @@ async def list_waiting_on(
             can_approve=can_edit(roles.get(row.project_id)),
         )
         for row, requested in (
-            (row, requested_at_of(row.reviewer_since, last.get(row.branch_id)))
+            (
+                row,
+                requested_at_of(
+                    row.reviewer_since,
+                    last.get((row.user_id, row.branch_id)),
+                    newest.get(row.branch_id),
+                ),
+            )
             for row in candidates
         )
     ]
@@ -202,15 +239,61 @@ def due_reviews(session: Session, now: datetime) -> list[tuple[Row[Any], datetim
     last = {
         (user_id, entity_id): created
         for user_id, entity_id, created in session.execute(
-            _last_request_stmt(user_id=None, branch_ids={row.branch_id for row in rows})
+            _last_request_stmt(branch_ids={row.branch_id for row in rows})
         ).all()
     }
+    newest = _newest_per_branch(last)
     due: list[tuple[Row[Any], datetime]] = []
     for row in rows:
-        requested = requested_at_of(row.reviewer_since, last.get((row.user_id, row.branch_id)))
+        requested = requested_at_of(
+            row.reviewer_since, last.get((row.user_id, row.branch_id)), newest.get(row.branch_id)
+        )
         if requested <= cutoff:
             due.append((row, requested))
-    return due
+    viewers = _viewer_pairs(session, {(row.project_id, row.user_id) for row, _at in due})
+    return [(row, at) for row, at in due if (row.project_id, row.user_id) not in viewers]
+
+
+def _viewer_pairs(
+    session: Session, pairs: set[tuple[uuid.UUID, uuid.UUID]]
+) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    """The (project, user) pairs whose role is viewer: they cannot act on a review.
+
+    One query for every pair. Extension grants are not consulted, so a viewer a
+    grant lifts to editor would miss a reminder; non-members are left to
+    ``notify_sync``.
+    """
+    if not pairs:
+        return set()
+    rows = session.execute(
+        select(
+            Project.id,
+            OrganizationMember.user_id,
+            OrganizationMember.role,
+            ProjectMember.role,
+            Organization.default_project_role,
+        )
+        .select_from(Project)
+        .join(Organization, Organization.id == Project.organization_id)
+        .join(OrganizationMember, OrganizationMember.organization_id == Project.organization_id)
+        .outerjoin(
+            ProjectMember,
+            and_(
+                ProjectMember.project_id == Project.id,
+                ProjectMember.user_id == OrganizationMember.user_id,
+            ),
+        )
+        .where(
+            Project.id.in_({project_id for project_id, _user in pairs}),
+            OrganizationMember.user_id.in_({user for _project, user in pairs}),
+        )
+    ).all()
+    return {
+        (project_id, user)
+        for project_id, user, org_role, member_role, default_role in rows
+        if (project_id, user) in pairs
+        and effective_role(org_role, member_role, default_role) == VIEWER
+    }
 
 
 __all__ = [

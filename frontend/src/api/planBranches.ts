@@ -73,7 +73,7 @@ export type BranchTransferResult = Schemas['BranchTransferResult']
 
 export const branchReviewsApi = {
   /** `GET /me/branch-reviews`: reviews asked of the caller across their projects. */
-  listMine: (limit = 50) => api.get<BranchReviewQueue>(`/me/branch-reviews?limit=${limit}`),
+  listMine: (limit = 200) => api.get<BranchReviewQueue>(`/me/branch-reviews?limit=${limit}`),
 }
 
 export const planBranchesApi = {

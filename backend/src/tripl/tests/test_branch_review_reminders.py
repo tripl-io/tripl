@@ -11,10 +11,11 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from celery.schedules import crontab
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models import Base
@@ -27,7 +28,7 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
-from tripl.services import branch_review_queue
+from tripl.services import branch_review_queue, notification_service
 from tripl.worker.celery_app import celery_app
 from tripl.worker.tasks import notification_producers
 
@@ -278,3 +279,100 @@ def test_the_task_is_registered_and_scheduled_before_the_daily_digest() -> None:
         min(digest.hour),
         min(digest.minute),
     )
+
+
+def test_a_reviewer_with_a_stale_approval_is_not_reminded(factory: sessionmaker[Session]) -> None:
+    """Documented limit: any approval row takes the reviewer out, fresh or not."""
+    with factory() as session:
+        world = World(session)
+        session.add(
+            PlanBranchApproval(branch_id=world.branch.id, user_id=world.reviewer, plan_hash="old")
+        )
+        session.commit()
+        assert branch_review_queue.due_reviews(session, NOW) == []
+
+
+def test_each_reminder_states_that_reviewers_own_wait(factory: sessionmaker[Session]) -> None:
+    with factory() as session:
+        world = World(session)
+        later = world.member("later@example.com")
+        world.request(NOW - timedelta(days=10))
+        session.execute(
+            update(PlanBranchReviewer)
+            .where(PlanBranchReviewer.user_id == world.reviewer)
+            .values(created_at=NOW - timedelta(days=11))
+        )
+        session.add(
+            PlanBranchReviewer(
+                branch_id=world.branch.id, user_id=later, created_at=NOW - timedelta(days=4)
+            )
+        )
+        session.commit()
+        assert _remind(session) == 2
+        titles = {note.user_id: note.title for note in _reminders(session)}
+        assert "10 days" in titles[world.reviewer]
+        assert "4 days" in titles[later]
+
+
+def test_a_reviewer_who_only_holds_a_viewer_seat_is_not_reminded(
+    factory: sessionmaker[Session],
+) -> None:
+    with factory() as session:
+        world = World(session)
+        session.execute(
+            update(ProjectMember)
+            .where(ProjectMember.user_id == world.reviewer)
+            .values(role="viewer")
+        )
+        session.commit()
+        assert _remind(session) == 0
+
+
+def test_a_muted_reviewer_gets_the_branch_wide_request_not_their_old_added_date(
+    factory: sessionmaker[Session],
+) -> None:
+    """The submit notified someone else only; the muted reviewer's wait starts there."""
+    with factory() as session:
+        world = World(session)
+        other = world.member("other@example.com")
+        submitted = NOW - timedelta(hours=2)
+        session.add(
+            Notification(
+                user_id=other,
+                project_id=world.project.id,
+                kind="branch_review_requested",
+                entity_type="branch",
+                entity_id=world.branch.id,
+                title="asked",
+                url="/o/default/p/shop/branches/x",
+                created_at=submitted,
+            )
+        )
+        session.commit()
+        assert branch_review_queue.due_reviews(session, NOW) == []
+
+
+def test_one_failing_draft_does_not_cost_the_others(
+    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with factory() as session:
+        world = World(session)
+        real = notification_service.notify_sync
+        calls: list[str] = []
+
+        def flaky(*args: Any, **kwargs: Any) -> Any:
+            calls.append(str(kwargs["title"]))
+            if len(calls) == 1:
+                raise RuntimeError("bad row")
+            return real(*args, **kwargs)
+
+        later = world.member("later@example.com")
+        session.add(
+            PlanBranchReviewer(
+                branch_id=world.branch.id, user_id=later, created_at=NOW - timedelta(days=5)
+            )
+        )
+        session.commit()
+        monkeypatch.setattr(notification_service, "notify_sync", flaky)
+        assert _remind(session) == 1
+        assert len(calls) == 2

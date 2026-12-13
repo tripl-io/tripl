@@ -45,6 +45,11 @@ export function OverviewWaitingOnYou({ currentSlug }: { currentSlug: string }) {
                   {item.project_slug === currentSlug ? null : `${item.project_name} · `}
                   {item.author ? `by ${item.author.name || item.author.email}` : 'no author'}
                 </span>
+                {item.can_approve ? null : (
+                  <Chip tone="neutral" size="xs" className="shrink-0">
+                    View only
+                  </Chip>
+                )}
                 {item.waiting_seconds >= OVERDUE_SECONDS ? (
                   <Chip tone="danger" size="xs" className="shrink-0">
                     {`Waiting ${formatWait(item.waiting_seconds)}`}
