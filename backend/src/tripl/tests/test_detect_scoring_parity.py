@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, delete, select
@@ -594,3 +595,153 @@ def test_the_scorers_answer_what_the_live_path_writes_without_writing(
         assert session.execute(select(MetricAnomaly.id)).scalars().all() == stored_before
         # Only the two stale baselines the fixture seeded.
         assert len(session.execute(select(MetricBaseline.id)).scalars().all()) == 2
+
+
+def _score_ratio(
+    session: Session,
+    fixture: _Fixture,
+    *,
+    evaluation_start: datetime = _EVAL_START,
+) -> metrics_detect.ScopeScore:
+    config = fixture.config
+    refs = {label: ref for ref, label in fixture.labels.items()}
+    project_settings = session.execute(select(ProjectAnomalySettings)).scalar_one()
+    settings = metrics_detect._build_anomaly_settings(project_settings)
+    overrides = metrics_detect._load_scope_overrides(
+        session, project_id=config.project_id, scan_config_id=config.id
+    )
+    metric = session.get(MetricDefinition, uuid.UUID(refs["metric:ratio"]))
+    assert metric is not None
+    score = metrics_detect.score_catalog_metric(
+        session,
+        config,
+        metric=metric,
+        grid=metrics_detect._resolve_metric_grid(session, metric),
+        settings=settings,
+        overrides=overrides,
+        evaluation_start=evaluation_start,
+        evaluation_end=_EVAL_END,
+        scan_covered_buckets=None,
+        settling_delay=metrics_detect.NO_INGESTION_SETTLING,
+        coverage_memo={},
+    )
+    assert score is not None
+    return score
+
+
+def test_a_metric_override_lands_before_the_fractional_floor(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """A ratchet on a ratio keeps its sigma but never brings back the count gate."""
+    with sync_session_factory() as session:
+        fixture = _seed(session)
+        ratio_ref = next(ref for ref, label in fixture.labels.items() if label == "metric:ratio")
+        session.add(
+            AnomalyScopeOverride(
+                id=uuid.uuid4(),
+                project_id=fixture.config.project_id,
+                scan_config_id=fixture.config.id,
+                scope_type=SCOPE_METRIC,
+                scope_ref=ratio_ref,
+                sigma_threshold=3.5,
+                min_expected_count=50,
+            )
+        )
+        session.commit()
+
+        score = _score_ratio(session, fixture)
+        _run(session, fixture)
+
+        assert score.settings.sigma_threshold == pytest.approx(3.5)
+        assert score.settings.min_expected_count == pytest.approx(1e-6)
+        ratio = [row[2:5] for row in _anomaly_rows(session, fixture) if row[0] == "metric:ratio"]
+        assert ratio == [(12, "spike", "fractional")]
+
+
+def test_a_metric_window_is_widened_onto_its_grid(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """A narrow caller window still re-scores the trailing buckets of the grid."""
+    with sync_session_factory() as session:
+        fixture = _seed(session)
+
+        score = _score_ratio(session, fixture, evaluation_start=_EVAL_END - _HOUR)
+
+        assert (
+            score.evaluation_start
+            == _EVAL_END - _HOUR * metrics_detect.ANOMALY_TRAILING_REEVAL_BUCKETS
+        )
+        assert [_offset(a.bucket) for a in score.result.anomalies] == [_RATIO_SPIKE_AT]
+
+
+def test_a_silent_scope_is_skipped_before_its_points_are_loaded(
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with sync_session_factory() as session:
+        fixture = _seed(session)
+        config = fixture.config
+        silent_ref = next(ref for ref, label in fixture.labels.items() if label == "event:silent")
+        project_settings = session.execute(select(ProjectAnomalySettings)).scalar_one()
+        settings = metrics_detect._build_anomaly_settings(project_settings)
+
+        def fail(*args: object, **kwargs: object) -> None:
+            raise AssertionError("points were loaded for a provably silent scope")
+
+        monkeypatch.setattr(metrics_detect, "_load_scope_points", fail)
+
+        score = metrics_detect.score_volume_scope(
+            session,
+            scan_config_id=config.id,
+            scope_type=SCOPE_EVENT,
+            scope_ref=silent_ref,
+            settings=settings,
+            overrides={},
+            interval=_HOUR,
+            history_from=_BASE,
+            evaluation_start=_EVAL_START,
+            evaluation_end=_EVAL_END,
+            covered_buckets=None,
+            settling_buckets=0,
+            max_count=2.0,
+        )
+
+        assert score.result.anomalies == []
+
+
+def test_the_coverage_memo_is_keyed_on_how_far_back_the_history_reaches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deeper history (another settings side) must not reuse a shallower set."""
+    source_id = uuid.uuid4()
+    calls: list[datetime] = []
+
+    def fake_jobs(*_: object, history_from: datetime, **__: object) -> set[datetime]:
+        calls.append(history_from)
+        return {history_from}
+
+    monkeypatch.setattr(metrics_detect, "_metric_source_config_ids", lambda *a, **k: [source_id])
+    monkeypatch.setattr(metrics_detect, "covered_buckets_from_scan_jobs", fake_jobs)
+    metric = MetricDefinition(kind=MetricKind.event_composition.value)
+    config = SimpleNamespace(id=uuid.uuid4(), interval="1d")
+    grid = SimpleNamespace(interval="1h")
+    memo: metrics_detect.CoverageMemo = {}
+
+    def covered(history_from: datetime) -> set[datetime] | None:
+        return metrics_detect._metric_covered_buckets(
+            None,  # type: ignore[arg-type]
+            config,  # type: ignore[arg-type]
+            metric=metric,
+            grid=grid,  # type: ignore[arg-type]
+            delta=_HOUR,
+            history_from=history_from,
+            evaluation_end=_EVAL_END,
+            scan_covered_buckets=None,
+            memo=memo,
+        )
+
+    shallow = covered(_BASE)
+    assert covered(_BASE) == shallow
+    deep = covered(_BASE - timedelta(days=7))
+
+    assert len(calls) == 2
+    assert shallow != deep

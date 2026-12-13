@@ -1208,6 +1208,10 @@ def _metric_source_config_ids(
     return sorted(row for row in rows if row is not None)
 
 
+# (source config, delta, history_from) -> covered buckets, see _metric_covered_buckets.
+CoverageMemo = dict[tuple[uuid.UUID, timedelta, datetime], set[datetime]]
+
+
 def _metric_covered_buckets(
     session: Session,
     config: ScanConfig,
@@ -1218,7 +1222,7 @@ def _metric_covered_buckets(
     history_from: datetime,
     evaluation_end: datetime,
     scan_covered_buckets: set[datetime] | None,
-    memo: dict[tuple[uuid.UUID, timedelta], set[datetime]],
+    memo: CoverageMemo,
 ) -> set[datetime] | None:
     """Scan-job coverage for ONE catalog metric, on THAT metric's own grid.
 
@@ -1259,9 +1263,10 @@ def _metric_covered_buckets(
     ``None`` set would otherwise let the other sources' coverage silently
     exclude buckets nobody vouched against.
 
-    ``memo`` keys on (source config, delta), which is enough: ``history_from``
-    is a pure function of the delta and the run's evaluation window, so two
-    metrics sharing both share a set.
+    ``memo`` keys on (source config, delta, history_from): the set read from
+    the scan jobs depends on how far back the history reaches, and that differs
+    between settings (baseline window, minimum history) and per metric (an
+    interval edit clamps it). Two metrics share a set only when all three match.
     """
     if metric.kind != MetricKind.event_composition:
         return None
@@ -1283,7 +1288,7 @@ def _metric_covered_buckets(
                 return None
             covered |= scan_covered_buckets
             continue
-        key = (source_id, delta)
+        key = (source_id, delta, history_from)
         cached = memo.get(key)
         if cached is None:
             cached = covered_buckets_from_scan_jobs(
@@ -1424,7 +1429,7 @@ def score_catalog_metric(
     evaluation_end: datetime,
     scan_covered_buckets: set[datetime] | None,
     settling_delay: timedelta,
-    coverage_memo: dict[tuple[uuid.UUID, timedelta], set[datetime]],
+    coverage_memo: CoverageMemo,
 ) -> ScopeScore | None:
     """Score one catalog metric on its own grid. Reads only.
 
@@ -1560,7 +1565,7 @@ def _recalculate_project_metric_anomalies(
     # Coverage recomputed for a source config that is not the running scan,
     # memoized so a project whose metrics share a source pays one pair of
     # queries rather than one per metric.
-    source_coverage: dict[tuple[uuid.UUID, timedelta], set[datetime]] = {}
+    source_coverage: CoverageMemo = {}
     # Every monitored metric's grid in ONE window-function query — the batch
     # ``metric_grid_stmt`` exists for — rather than one per metric.
     # Same population as ``metrics`` above, so every metric
