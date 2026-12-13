@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthContext } from '@/components/auth-context'
@@ -90,9 +91,11 @@ function mockSettingsFetch(
 function renderTab() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <QueryClientProvider client={queryClient}>
-      <MonitoringTab slug="demo" />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MonitoringTab slug="demo" />
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
 }
 
@@ -390,22 +393,36 @@ describe('MonitoringTab — false-positive scope overrides', () => {
   })
 })
 
+describe('MonitoringTab — preview impact', () => {
+  it('offers the preview to a writer and makes no request until it is clicked', async () => {
+    mockSettingsFetch()
+    renderTab()
+
+    expect(await screen.findByRole('button', { name: 'Preview impact' })).toBeDisabled()
+    const urls = vi.mocked(globalThis.fetch).mock.calls.map(call => String(call[0]))
+    expect(urls.some(url => url.includes('/dry-runs'))).toBe(false)
+  })
+})
+
 describe('MonitoringTab — a viewer reads the settings without changing them', () => {
   it('shows a read view instead of a disabled form, hides Remove, and says why once', async () => {
     mockSettingsFetch({}, [scopeOverridePayload()])
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <QueryClientProvider client={queryClient}>
-        <AuthContext.Provider value={personaAuth('viewer')}>
-          <PersonaProject persona="viewer">
-            <MonitoringTab slug="demo" />
-          </PersonaProject>
-        </AuthContext.Provider>
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <AuthContext.Provider value={personaAuth('viewer')}>
+            <PersonaProject persona="viewer">
+              <MonitoringTab slug="demo" />
+            </PersonaProject>
+          </AuthContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>,
     )
 
     // No controls that do nothing (#237 rule 4): the values, as a definition.
     expect(await screen.findByText('Scored scopes')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview impact' })).not.toBeInTheDocument()
     expect(screen.getByText('Project total, Event types, Events, Metrics')).toBeInTheDocument()
     expect(screen.getByText('168 buckets')).toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Toggle signal detection' })).toBeNull()
@@ -533,6 +550,8 @@ describe('MonitoringTab — turning detection off', () => {
     renderTab()
 
     expect(await screen.findByText(/Detection is off for this project/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview impact' })).toBeNull()
+    expect(screen.getByText(/Turn anomaly detection on to preview/)).toBeInTheDocument()
   })
 })
 

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from tripl.worker.celery_app import celery_app
 from tripl.worker.tasks import alert_flush, demo_runtime
+from tripl.worker.tasks.metrics import dry_run as anomaly_dry_run
 from tripl.worker.tasks.metrics import freshness_sweep
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.utils import advisory_lock
@@ -120,7 +121,7 @@ def test_a_failed_release_is_logged_under_the_task_that_held_the_lock(
 
 
 def test_every_dispatcher_locks_through_the_shared_helpers() -> None:
-    for module in (metrics_schedule, alert_flush, freshness_sweep, demo_runtime):
+    for module in (metrics_schedule, alert_flush, freshness_sweep, demo_runtime, anomaly_dry_run):
         assert module.try_acquire_advisory_lock is advisory_lock.try_acquire_advisory_lock
         assert module.release_advisory_lock is advisory_lock.release_advisory_lock
         assert not hasattr(module, "_try_acquire_advisory_lock"), module.__name__
@@ -192,3 +193,4 @@ def test_every_polling_beat_entry_expires_within_its_interval() -> None:
     assert community["flush-due-alert-digests"]["options"] == {"expires": 60}
     assert community["send-instant-notification-emails"]["options"] == {"expires": 60}
     assert community["check-metrics-due"]["options"] == {"expires": 300}
+    assert community["requeue-stranded-anomaly-dry-runs"]["options"] == {"expires": 300}

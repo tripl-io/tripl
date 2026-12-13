@@ -226,11 +226,11 @@ describe('ProjectSettingsPage', () => {
     expect(await screen.findByText('Detection')).toBeInTheDocument()
     expect(screen.queryByText('Anomaly Detection')).toBeNull()
     expect(screen.getByText('Enabled')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('21')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('9')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('4.5')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('25')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('36')).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue('21')[0]).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue('9')[0]).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue('4.5')[0]).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue('25')[0]).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue('36')[0]).toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('Toggle signal detection'))
     // Turning detection off is confirmed first: it stops every new signal and
@@ -241,10 +241,10 @@ describe('ProjectSettingsPage', () => {
     // Numeric settings commit on blur, not per keystroke: saving as you type
     // persisted every intermediate value ("168" wrote 1, then 16, then 168) as a
     // live detection setting. Toggles still save immediately.
-    const sigma = screen.getByDisplayValue('4.5')
+    const sigma = screen.getAllByDisplayValue('4.5')[0]!
     fireEvent.change(sigma, { target: { value: '5.5' } })
     fireEvent.blur(sigma)
-    const settling = screen.getByDisplayValue('36')
+    const settling = screen.getAllByDisplayValue('36')[0]!
     fireEvent.change(settling, { target: { value: '48' } })
     fireEvent.blur(settling)
 

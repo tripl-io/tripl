@@ -7,8 +7,13 @@ from tripl.schemas.integers import INT32_MAX
 from tripl.services.holiday_calendar import is_supported_country
 
 
-class ProjectAnomalySettingsUpdate(BaseModel):
-    anomaly_detection_enabled: bool | None = None
+class AnomalySettingsDraft(BaseModel):
+    """The detector knobs a dry run can try, with the bounds a real save enforces.
+
+    ``ProjectAnomalySettingsUpdate`` extends this class, so the two cannot drift:
+    a draft the dry run accepts is a patch the settings PATCH accepts.
+    """
+
     detect_project_total: bool | None = None
     detect_event_types: bool | None = None
     detect_events: bool | None = None
@@ -17,6 +22,10 @@ class ProjectAnomalySettingsUpdate(BaseModel):
     min_history_buckets: int | None = Field(None, ge=1, le=INT32_MAX)
     sigma_threshold: float | None = Field(None, ge=0.1)
     min_expected_count: int | None = Field(None, ge=0, le=INT32_MAX)
+
+
+class ProjectAnomalySettingsUpdate(AnomalySettingsDraft):
+    anomaly_detection_enabled: bool | None = None
     # Capped at 30 days: beyond that the "open signal" count stops describing
     # anything current, and the latest-scan horizon (max(window, 3 x interval))
     # already covers long scan intervals.

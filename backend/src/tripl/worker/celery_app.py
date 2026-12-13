@@ -262,6 +262,14 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute="*/5"),
         "options": {"expires": 5 * 60},
     },
+    "requeue-stranded-anomaly-dry-runs": {
+        "task": "tripl.worker.tasks.metrics.dry_run.requeue_stranded_anomaly_dry_runs",
+        # Every 5 minutes: fails a detector settings dry run whose worker is gone
+        # and starts the next waiting one, so the queue cannot stall (one at a
+        # time per instance; advisory lock).
+        "schedule": crontab(minute="*/5"),
+        "options": {"expires": 5 * 60},
+    },
     "send-instant-notification-emails": {
         "task": "tripl.worker.tasks.notification_email.send_notification_emails",
         # Every minute (#259): the safety net under the per-write enqueue, so a
@@ -353,6 +361,7 @@ import tripl.worker.tasks.implementation_tickets  # noqa: F401, E402
 import tripl.worker.tasks.lifecycle  # noqa: F401, E402
 import tripl.worker.tasks.maintenance  # noqa: F401, E402
 import tripl.worker.tasks.metrics  # noqa: F401, E402
+import tripl.worker.tasks.metrics.dry_run  # noqa: F401, E402
 import tripl.worker.tasks.metrics.freshness_sweep  # noqa: F401, E402
 import tripl.worker.tasks.notification_email  # noqa: F401, E402
 import tripl.worker.tasks.org_delete  # noqa: F401, E402

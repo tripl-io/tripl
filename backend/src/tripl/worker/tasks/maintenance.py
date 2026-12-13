@@ -46,6 +46,7 @@ from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
+from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event_photo import EventPhoto
 from tripl.models.organization import Organization
@@ -175,6 +176,10 @@ def cleanup_check_runs() -> dict[str, object]:
 def _prune_scan_previews(session: Session) -> tuple[int, int]:
     """Delete scan previews and dry runs past ``SCAN_PREVIEW_RETENTION_DAYS``.
 
+    The detector settings dry runs (``AnomalySettingsDryRunJob``) go on the same
+    horizon; they are not counted in the returned pair, which names the two scan
+    kinds.
+
     Both are one answer the scan form (or an API caller) polls for once: the
     result lives in the row's ``result_summary`` and nothing reads it after the
     poll that found it finished. Nothing deleted them before, so every Preview
@@ -195,6 +200,16 @@ def _prune_scan_previews(session: Session) -> tuple[int, int]:
             )
         )
         counts.append(int(getattr(result, "rowcount", 0) or 0))
+    session.execute(
+        delete(AnomalySettingsDryRunJob).where(
+            func.coalesce(
+                AnomalySettingsDryRunJob.completed_at,
+                AnomalySettingsDryRunJob.updated_at,
+                AnomalySettingsDryRunJob.created_at,
+            )
+            < cutoff
+        )
+    )
     return counts[0], counts[1]
 
 

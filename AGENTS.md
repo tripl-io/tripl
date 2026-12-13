@@ -336,7 +336,9 @@ Routers currently registered:
 - `/projects/{slug}/branches`, `/projects/{slug}/revisions`
 - `/projects/{slug}/releases` (release scorecard; the target version is set with `PUT /projects/{slug}/branches/{branch_id}/target-version`)
 - `/projects/{slug}/reconciliation`
-- `/projects/{slug}/anomaly-settings`
+- `/projects/{slug}/anomaly-settings` (settings, scope overrides, holiday countries, and
+  the detector dry run: `POST /dry-runs`, `GET /dry-runs/{id}`, `GET /dry-runs/{id}/signals`,
+  `POST /dry-runs/{id}/cancel`)
 - `/projects/{slug}/alert-destinations`
 - `/projects/{slug}/alert-deliveries`
 - `/projects/{slug}/annotations`, `/projects/{slug}/tracker-config`
@@ -550,6 +552,14 @@ If the task is about metrics or anomaly detection:
 - `backend/src/tripl/tests/test_metrics_tasks.py`
 - `backend/src/tripl/tests/test_anomaly_detector.py`
 - `backend/src/tripl/tests/test_project_anomaly_settings.py`
+- detector dry run (Preview impact on the Detection settings tab; scores the saved and a
+  draft set of knobs once, as of now, writes nothing to detection tables, sends nothing):
+  `backend/src/tripl/services/anomaly_settings_dry_run_service.py`,
+  `backend/src/tripl/worker/tasks/metrics/dry_run.py` and `dry_run_scopes.py`,
+  `backend/src/tripl/models/anomaly_settings_dry_run_job.py`,
+  `backend/src/tripl/schemas/anomaly_settings_dry_run.py`, the `test_anomaly_dry_run_*.py` tests,
+  `frontend/src/pages/settings/DetectorDryRunPanel.tsx`, `DryRunSignalList.tsx` and
+  `frontend/src/lib/dryRunSummary.ts`
 - `frontend/src/pages/MonitoringDetailPage.tsx`
 - `frontend/src/pages/metrics/`
 - `frontend/src/pages/fact-tables/`

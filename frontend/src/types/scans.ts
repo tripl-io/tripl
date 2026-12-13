@@ -321,3 +321,16 @@ export type ScanDryRunJob = Omit<Schemas['ScanDryRunJobResponse'], 'result_summa
  * can name it without importing a page.
  */
 export type RunPillStatus = 'succeeded' | 'failed' | 'running' | 'pending' | 'cancelled' | 'never'
+
+/** The detector knobs a dry run can try (all optional; omitted keeps the saved value). */
+export type AnomalySettingsDraft = Schemas['AnomalySettingsDraft']
+export type AnomalySettingsDryRunRequest = Schemas['AnomalySettingsDryRunRequest']
+/** One dry run of detector settings: status, progress and, when done, the summary. */
+export type AnomalySettingsDryRunJob = Schemas['AnomalySettingsDryRunJobResponse']
+export type AnomalyDryRunStatus = Schemas['AnomalyDryRunStatus']
+export type AnomalySettingsDryRunSummary = Schemas['AnomalySettingsDryRunSummary']
+export type AnomalySettingsDryRunSignal = Schemas['AnomalySettingsDryRunSignal']
+export type AnomalySettingsDryRunSignalPage = Schemas['AnomalySettingsDryRunSignalPage']
+export type DryRunKnobs = Schemas['DryRunKnobs']
+export type DryRunVerdictTally = Schemas['DryRunVerdictTally']
+export type DryRunScopeTypeCounts = Schemas['DryRunScopeTypeCounts']

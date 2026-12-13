@@ -1032,6 +1032,39 @@ Both routes are **owner-only** and session-only (an API key cannot reach them),
 because the draft's `base_query` is free-text SQL run against a stored warehouse
 credential. This is the same gate `/scans/preview` carries.
 
+## Previewing Detector Settings {#previewing-detector-settings}
+
+Ask what a different set of detector settings would flag, without saving it. This scores the last `weeks` once, as of now, under the saved settings and under your draft, and lists the signals that differ. It is not "what would have alerted at the time", and it writes nothing to the detection tables and sends nothing.
+
+```http
+POST /api/v1/projects/{slug}/anomaly-settings/dry-runs
+```
+
+```json
+{
+  "draft": { "sigma_threshold": 5, "detect_events": false },
+  "weeks": 2,
+  "ignore_overrides": false
+}
+```
+
+`draft` takes `sigma_threshold`, `min_expected_count`, `baseline_window_buckets`, `min_history_buckets`, `detect_project_total`, `detect_event_types`, `detect_events` and `detect_metrics`; omitted keys keep the saved value. `weeks` is 1, 2 or 4 (default 2). The draft is checked like a real save and never saved. It needs an editor or owner (a viewer or a read-scope key gets `403`) and answers `202` with the job.
+
+- `422`: detection is off, the project has no scan with an interval, the draft equals the saved settings (and `ignore_overrides` is false), or a value is out of bounds or incoherent.
+- `409`: the project already has a pending or running preview; `detail.job_id` names it.
+
+Poll the job and read the result:
+
+```http
+GET /api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}
+GET /api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}/signals?change=appeared|disappeared&verdict=&scope_type=&planned=&cursor=&limit=
+POST /api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}/cancel
+```
+
+`status` is `pending`, `running`, `completed`, `partial` (the 15-minute budget ran out; the summary says how many series were scored), `cancelled` (stopped by a cancel; the summary keeps what was scored before it, with `partial_reason` `"cancelled"`) or `failed`. `queue_position` is the number of runs ahead of a pending job across the instance. `stale` is true when the saved settings or stored overrides changed after the job was created. While the job is `pending` or `running`, `result_summary` is `null`; afterwards it holds the signal counts under both settings (`signals_saved`, `signals_draft`, `appeared`, `disappeared`, per scope type), planned-window signals counted apart, verdict tallies for both lists, `scopes_scored` / `scopes_total` / `scopes_unscored`, `signals_truncated` (the list keeps at most 5,000), `stored_signals_reference` and `history_short`.
+
+The signal list is empty until the run ends. It returns `{items, total, next_cursor}`, newest bucket first; pass `next_cursor` back as `cursor` for the next page (`limit` 1 to 200, default 50). A malformed cursor or limit is `422`. Cancelling a pending job ends it at once; a running job stops between series and keeps what it scored; a finished job is returned unchanged. Jobs are kept for 7 days.
+
 ## Replaying Metrics
 
 Recollect an existing scan config's metrics over a window you name:

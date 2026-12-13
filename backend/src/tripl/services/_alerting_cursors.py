@@ -31,6 +31,7 @@ _INBOX_TAG = "inbox1"
 _DELIVERY_TAG = "delivery1"
 _NOTIFICATION_TAG = "notification1"
 _VERDICT_TAG = "verdict1"
+_DRY_RUN_TAG = "dryrun1"
 
 
 def _encode(parts: list[str]) -> str:
@@ -105,3 +106,19 @@ def encode_verdict_cursor(bucket: datetime, verdict_id: uuid.UUID) -> str:
 def decode_verdict_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     bucket, verdict_id = _decode(cursor, tag=_VERDICT_TAG, arity=2)
     return (to_utc(_parse_instant(bucket)), _parse_uuid(verdict_id))
+
+
+def encode_dry_run_cursor(offset: int) -> str:
+    """Where the next page of a dry run's signal list starts.
+
+    The list is fixed once the run finishes, so a position names a row as well as
+    a key would.
+    """
+    return _encode([_DRY_RUN_TAG, str(offset)])
+
+
+def decode_dry_run_cursor(cursor: str) -> int:
+    (offset,) = _decode(cursor, tag=_DRY_RUN_TAG, arity=1)
+    if not offset.isdigit():
+        raise _invalid()
+    return int(offset)

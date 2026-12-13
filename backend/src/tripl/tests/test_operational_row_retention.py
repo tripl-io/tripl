@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models import Base
+from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.data_source import DataSource
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.project import Project
@@ -138,6 +139,17 @@ def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
             ScanDryRunJob(status=status, base_query="SELECT 1", **stamps(c, u, done))
             for status, c, u, done, _ in ages
         ]
+        detector_runs = [
+            AnomalySettingsDryRunJob(
+                status=status,
+                weeks=2,
+                window_start=now - timedelta(days=14),
+                window_end=now,
+                **{k: v for k, v in stamps(c, u, done).items() if k != "data_source_id"},
+            )
+            for status, c, u, done, _ in ages
+        ]
+        session.add_all(detector_runs)
         # A scan job of the same age stays: scans keep their own 90 days.
         scan = ScanJob(
             scan_config_id=config.id,
@@ -156,7 +168,7 @@ def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
     assert result["dry_runs_deleted"] == 3
     kept = {
         row.id
-        for rows in (previews, dry_runs)
+        for rows in (previews, dry_runs, detector_runs)
         for row, age in zip(rows, ages, strict=True)
         if not age[4]
     }
@@ -164,6 +176,7 @@ def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
         remaining = {
             *session.scalars(select(ScanPreviewJob.id)).all(),
             *session.scalars(select(ScanDryRunJob.id)).all(),
+            *session.scalars(select(AnomalySettingsDryRunJob.id)).all(),
         }
         assert session.get(ScanJob, scan.id) is not None
     assert remaining == kept

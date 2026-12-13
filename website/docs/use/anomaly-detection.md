@@ -935,6 +935,27 @@ A project's [holiday calendar](./feature-reference.md#planned-events) adds one
 such window, project-wide and in either direction, for each public holiday of
 its country. Holidays are UTC days, since buckets are UTC.
 
+### Preview the impact of a change {#preview-impact}
+
+Before you save a different sigma threshold or window, **Detection settings › Preview impact** shows what it would do. Edit the draft values in the panel (sigma threshold, min expected count, baseline window, min history, and which scopes are scored), pick the last 1, 2 or 4 weeks (2 by default), and press **Preview impact**. Nothing is saved, written to the detection tables or sent: the preview is a background job, and **Save these settings** is a separate step that never needs a preview first.
+
+**What it promises.** It scores that period once, as of now, under the saved settings and again under the draft, and lists the signals that differ. It answers "what would the Anomalies page show for this period". It does **not** answer "what would have alerted at the time": the live detector judges each bucket many times as data arrives, with settling and late-data holds, and a preview sees the finished period in hindsight. The panel says so: *As of now, for this period; not a count of alerts that were sent.* Both sides are scored fresh, so the counts never mix in rows stored under older settings; the stored count appears only as a reference line. Stored per-scope overrides apply to both sides, and one **Ignore per-scope overrides** switch drops them from both.
+
+**Caps.**
+
+- One running preview per instance; others wait and show "Waiting: N runs ahead". Only one preview runs per project at a time (a second start returns the running one).
+- A 15-minute budget. Series are scored busiest first. When the budget runs out, the result is marked **partial**: *Scored 312 of 498 series (the busiest) within the time budget; counts cover only these.* If you cancel, the run ends as **cancelled** and keeps the counts of the series scored before the cancel. Either way the unscored series are never counted as "no change"; read the scored and unscored counts.
+- The lists hold at most 5,000 differing signals; the counts above them stay complete and the panel says when the list is cut.
+- Results are kept for the preview retention period (7 days), then removed.
+
+**Stale results.** If the saved settings or the stored overrides change after a run, the result shows *Settings changed since this preview ran. Run it again.* The run still describes the settings it was started with.
+
+**Verdicts.** Each differing signal is matched to its [verdict](#signal-verdicts). The summary counts how many disappearing signals were marked false positive or real issue, and shows a loss of real issues in red. Appearing signals were never stored, so they rarely carry a verdict.
+
+**Saving.** Saving re-scores only the trailing 30 buckets; older signals stay as they are, so a preview of two weeks is not a promise that the Anomalies page will change that far back.
+
+**Not in this version.** Breakdown and platform-parity scopes, holiday effects, a replay of "what would have alerted", alert-rule routing and cooldown, editing individual overrides, CSV export, and re-scoring history on save.
+
 ### Alert rules are an additional gate
 
 Detection deciding a bucket is anomalous is **not** the same as you getting notified. Each alert rule applies its **own** set of gates on top of detection before anything is delivered:

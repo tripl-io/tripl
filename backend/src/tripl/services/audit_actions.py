@@ -170,6 +170,7 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "alert_inbox.notify_owners",
             "anomaly_scope_override.delete",
             "anomaly_settings.update",
+            "anomaly_settings.dry_run",
         ),
     ),
     (

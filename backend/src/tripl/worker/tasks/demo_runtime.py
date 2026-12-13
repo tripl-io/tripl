@@ -54,6 +54,7 @@ from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_owner_notification import AlertOwnerNotification
 from tripl.models.alert_rule_state import AlertRuleState
+from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.distribution_drift import DistributionDrift
@@ -285,7 +286,7 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
     # A visitor's previews and dry runs: answers read once. The maintenance
     # cleanup takes them after a week instance-wide; this keeps a demo bounded
     # by the horizon even where that retention is set longer.
-    for preview_model in (ScanPreviewJob, ScanDryRunJob):
+    for preview_model in (ScanPreviewJob, ScanDryRunJob, AnomalySettingsDryRunJob):
         session.execute(
             delete(preview_model).where(
                 preview_model.project_id == project_id,

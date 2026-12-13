@@ -25,6 +25,7 @@ import { useCanWriteProject } from "@/lib/permissions"
 import { getErrorMessage } from '@/lib/utils'
 import { anomalyScopeOverridesKey, projectAnomalySettingsKey } from '@/lib/queryKeys'
 import { HolidayCalendarPanel } from './HolidayCalendarPanel'
+import { DetectorDryRunPanel } from './DetectorDryRunPanel'
 import { countOf } from '@/lib/plural'
 
 // How long the "Saved" hint stays up after an autosave lands.
@@ -683,6 +684,15 @@ export function MonitoringTab({ slug }: { slug: string }) {
             />
           </div>
         </Panel>
+      )}
+
+      {canWrite && settings.anomaly_detection_enabled && (
+        <DetectorDryRunPanel slug={slug} settings={settings} onSave={commit} />
+      )}
+      {canWrite && !settings.anomaly_detection_enabled && (
+        <p className="text-body-sm text-fg-tertiary">
+          Turn anomaly detection on to preview the impact of detector settings.
+        </p>
       )}
 
       <HolidayCalendarPanel slug={slug} country={settings.holiday_country ?? null} canWrite={canWrite} />
