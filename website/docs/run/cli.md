@@ -1940,10 +1940,10 @@ changes.
 usage: tripl plan [-h] [--url URL] [--api-key KEY] [--config PATH] <verb> ...
 ```
 
-Six verbs: `types`, `fields`, `properties`, `branches`, `revisions` and `search`.
+Seven verbs: `types`, `fields`, `properties`, `branches`, `revisions`, `changelog` and `search`.
 A bare `tripl plan` prints this group's help on stderr and exits 2. Every verb
-takes exactly one `--project`, and every one except `branches` and `revisions`
-takes `--branch`.
+takes exactly one `--project`, and every one except `branches`, `revisions` and
+`changelog` takes `--branch`.
 
 :::note Why `plan types` and not `event-types list`
 The grammar everywhere else is *`<plural-noun> <verb>`* — `scans list`,
@@ -2242,6 +2242,61 @@ row's id works there, whatever its kind.
 
 Taking a revision and reverting to one are not here: do both on the project's
 History page.
+
+**Cost:** one request.
+
+### `tripl plan changelog`
+
+```
+usage: tripl plan changelog [-h] [--url URL] [--api-key KEY] [--config PATH]
+                            --compare-to ID [--project SLUG] [--json]
+                            [--timeout SECONDS]
+                            REVISION
+```
+
+| Flag | Meaning |
+|------|---------|
+| `REVISION` | **Required.** The newer revision's id. |
+| `--compare-to ID` | **Required.** The older revision's id to compare against. |
+| `--project SLUG` | **Required**, exactly once. |
+| `--json` | The whole server response as one JSON document on stdout (`summary`, `items` and `markdown`). |
+| `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. |
+
+Prints what changed from `--compare-to` to `REVISION` as Markdown, exactly as
+the server renders it and with nothing around it, so the output can go straight
+into a file or a pull request comment. Both ids come from
+[`tripl plan revisions`](#tripl-plan-revisions).
+
+```text
+# Plan changes
+
+1 renamed, 2 added
+
+## Renamed
+
+### Events
+
+- sign\_up\_old → **sign\_up** (in auth)
+
+## Added
+
+### Events
+
+- **checkout\_done** (in shop)
+- **checkout\_started** (in shop)
+```
+
+The changelog groups the changes in one fixed order: renamed, deprecated,
+removed, added, then changed. Inside a section the groups run event types,
+events, fields, properties, meta fields and relations, and rows are sorted by
+parent and name, so the same two revisions always print the same text. A field
+whose type changed shows `field_type: string → number`; a description or title
+that changed is named but its text is not repeated. Changes the system made on
+its own, such as retiring an unused property, are counted and left out. Two
+identical revisions print `No changes.`.
+
+A revision that does not belong to the project fails with the server's message
+and exit 1.
 
 **Cost:** one request.
 

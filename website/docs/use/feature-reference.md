@@ -1464,6 +1464,11 @@ history and the project's audit log. The list pages 50 revisions at a time with
 that links to Plan branches: a revision is recorded when a branch opens or
 merges, or when you save a snapshot.
 
+To read what changed between two revisions as Markdown, call
+`GET /projects/{slug}/revisions/{id}/changelog?compare_to=<older id>` or run
+[`tripl plan changelog`](../run/cli.md#tripl-plan-changelog). A Slack or webhook
+destination can also [post that changelog when a branch merges](./alerting.md#plan-change-feed).
+
 ### Docs catalog {#docs-catalog}
 
 **Where:** More › Plan › **Docs** in the sidebar (routes `/p/<slug>/docs` and

@@ -1253,6 +1253,43 @@ A rule that pages Slack only on meaningful drops in checkout volume:
 - **Filter:** `event` `in` `checkout:completed`
 - **Cooldown:** `360` (re-alert at most every 6 hours)
 
+## Posting plan changes when a branch merges {#plan-change-feed}
+
+A Slack or webhook destination can also receive a short changelog each time a
+plan branch is merged into main. This is separate from alert rules: no rule
+routes it, and switching it on changes nothing about the alerts a destination
+receives.
+
+Switch on **Post plan changes here when a branch merges** in the destination's
+dialog (`plan_changes_enabled` in the API). It is off for every destination
+until someone with editor access to the project turns it on, the same access
+that manages destinations, and the change appears in the audit log. The API
+refuses it on any other channel with a `422`. A disabled destination gets
+nothing, and neither does a demo project.
+
+What is sent is what main gained by the merge: events, fields and properties
+that were added, removed, renamed or changed, and events that were deprecated.
+Descriptions and titles are named as changed but their text is not quoted. The
+message is built from the same changelog as `tripl plan changelog` and
+`GET /projects/{slug}/revisions/{id}/changelog`. A Slack message is capped at
+about 3000 characters, 15 lines per section, and ends with "…and N more
+changes" and a link to the branch when the instance has a base URL. A merge
+that changes nothing sends nothing.
+
+A webhook receives a JSON body with `event: "plan_changes"`, the `items`, a
+`markdown` rendering (at most 100000 characters) and an `idempotency_key` of
+`<revision id>:<destination id>`. It is sent through the same guarded sender as
+alert webhooks: the URL is checked for private addresses again at send time and
+the optional secret header is added. There is no HMAC signature, only that
+header.
+
+Each merge queues one message per destination, and a re-run of the same merge
+queues none. A transient network error is retried up to three attempts, other
+errors mark the message failed. A webhook whose receiver accepted the request
+but whose response timed out can still be delivered twice, so use the
+`idempotency_key` to deduplicate. Messages are for merges only: edits made
+directly on main, reverts and transfers are not announced.
+
 ## Notifying owners of the affected event type {#owner-notifications}
 
 A rule sends to one destination, usually a shared channel, so the person who
