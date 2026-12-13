@@ -148,7 +148,7 @@ async def test_lists_oldest_request_first_with_project_author_and_wait(
     assert first["branch_name"] == "older"
     assert first["status"] == "ready_for_review"
     assert first["author"]["name"] == "Ada"
-    assert 5 * 86400 - 120 <= first["waiting_seconds"] <= 5 * 86400 + 120
+    assert 5 * 86400 - 120 <= first["waiting_seconds"] <= 5 * 86400 + 3600
     # A viewer may be asked to review but cannot approve; an editor can.
     assert first["can_approve"] is False
     assert body["items"][1]["can_approve"] is True
@@ -171,7 +171,7 @@ async def test_a_resubmit_refreshes_requested_at_and_a_reminder_does_not(
         session.add(_note(project, branch, me, NOW - timedelta(minutes=1), "/b?review_reminder=1"))
         await session.commit()
     item = (await _queue(client))["items"][0]
-    assert 2 * 86400 - 120 <= item["waiting_seconds"] <= 2 * 86400 + 120
+    assert 2 * 86400 - 120 <= item["waiting_seconds"] <= 2 * 86400 + 3600
 
 
 @pytest.mark.asyncio

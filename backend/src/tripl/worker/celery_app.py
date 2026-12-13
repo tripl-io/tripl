@@ -276,7 +276,6 @@ celery_app.conf.beat_schedule = {
         "task": "tripl.worker.tasks.review_reminders.send_review_reminders",
         # Before the 07:00 daily digest, so a reminder written now rides today's digest.
         "schedule": crontab(hour=6, minute=50),
-        "options": {"expires": 60 * 60},
     },
     "send-notification-digest-daily": {
         "task": "tripl.worker.tasks.notification_email.send_notification_digest",

@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
+from tripl.core.bucketing import to_utc
 from tripl.middleware.org_context import require_org_id
 from tripl.models.notification import Notification, NotificationKind
 from tripl.models.organization import Organization, OrganizationMember
@@ -143,9 +144,9 @@ def requested_at_of(
     instead, so a long-ago "added as reviewer" date does not overstate the wait
     after a later submit.
     """
-    since = _utc(reviewer_since)
+    since = to_utc(reviewer_since)
     seen = last_request if last_request is not None else branch_last_request
-    return since if seen is None else max(since, _utc(seen))
+    return since if seen is None else max(since, to_utc(seen))
 
 
 def _newest_per_branch(
@@ -154,13 +155,9 @@ def _newest_per_branch(
     """Newest request of any recipient, per branch."""
     newest: dict[uuid.UUID, datetime] = {}
     for (_user_id, branch_id), created in last.items():
-        if branch_id not in newest or _utc(created) > _utc(newest[branch_id]):
+        if branch_id not in newest or to_utc(created) > to_utc(newest[branch_id]):
             newest[branch_id] = created
     return newest
-
-
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 async def list_waiting_on(
