@@ -767,6 +767,10 @@ class FakeInstance:
         return f"{API_BASE}/projects/{slug}/revisions/{revision_id}/changelog"
 
     @staticmethod
+    def scorecard_url(slug: str) -> str:
+        return f"{API_BASE}/projects/{slug}/releases/scorecard"
+
+    @staticmethod
     def search_url(slug: str) -> str:
         return f"{API_BASE}/projects/{slug}/search"
 
@@ -965,6 +969,10 @@ class FakeInstance:
     ) -> respx.Route:
         """``PlanChangelog``; a failing status sends ``payload`` as the body."""
         return self._respond(self.changelog_url(slug, revision_id), status, payload)
+
+    def scorecard(self, slug: str, payload: Any, status: int = 200) -> respx.Route:
+        """``ReleaseScorecardResponse``; a failing status sends ``payload`` as the body."""
+        return self._respond(self.scorecard_url(slug), status, payload)
 
     def search(
         self,

@@ -28,6 +28,7 @@ from tripl.schemas.plan_branch import (
     UpdateFromMainRequest,
     UpdateFromMainResult,
 )
+from tripl.schemas.release import BranchTargetVersionResponse, BranchTargetVersionUpdate
 from tripl.schemas.text_filters import FreeTextFilter
 from tripl.services import (
     audit_service,
@@ -38,6 +39,7 @@ from tripl.services import (
     plan_branch_service,
     plan_branch_transfer_service,
     plan_branch_update_service,
+    release_target_service,
 )
 
 router = APIRouter(prefix="/projects/{slug}/branches", tags=["plan-branches"])
@@ -133,6 +135,36 @@ async def transition_branch(
         payload={"status": detail.status},
     )
     return detail
+
+
+@router.put("/{branch_id}/target-version", response_model=BranchTargetVersionResponse)
+async def set_target_version(
+    session: SessionDep,
+    current_user: EditorUserDep,
+    slug: str,
+    branch_id: uuid.UUID,
+    data: BranchTargetVersionUpdate,
+) -> BranchTargetVersionResponse:
+    """Set or clear the app version the branch ships in. Also allowed after the merge."""
+    change = await release_target_service.set_target_version(
+        session, slug, branch_id, data.target_version
+    )
+    if change.changed:
+        await audit_service.record(
+            session,
+            user=current_user,
+            action="plan_branch.set_target_version",
+            target_type="plan_branch",
+            target_id=branch_id,
+            target_name=change.branch_name,
+            project_slug=slug,
+            payload={
+                "from": change.previous,
+                "to": change.target_version,
+                "after_merge": change.after_merge,
+            },
+        )
+    return await release_target_service.describe_target_version(session, slug, change)
 
 
 @router.post("/{branch_id}/reviewers", response_model=BranchReviewerResponse, status_code=201)

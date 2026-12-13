@@ -6252,6 +6252,67 @@
         "title": "BranchStatus",
         "type": "string"
       },
+      "BranchTargetVersionResponse": {
+        "properties": {
+          "branch_id": {
+            "format": "uuid",
+            "title": "Branch Id",
+            "type": "string"
+          },
+          "seen": {
+            "title": "Seen",
+            "type": "boolean"
+          },
+          "target_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "branch_id",
+          "target_version",
+          "seen"
+        ],
+        "title": "BranchTargetVersionResponse",
+        "type": "object"
+      },
+      "BranchTargetVersionUpdate": {
+        "description": "Body of ``PUT /branches/{id}/target-version``; null or blank clears it.",
+        "properties": {
+          "target_version": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version"
+          }
+        },
+        "title": "BranchTargetVersionUpdate",
+        "type": "object"
+      },
       "BranchTransferEntryRef": {
         "description": "One diff row to move or copy, addressed the way ``BranchRevertRequest`` is.\n\nNo ``field``: a transfer takes the whole row. Either half of a rename\nnames the pair; the other half comes along.",
         "properties": {
@@ -7408,6 +7469,29 @@
         "title": "ClickHouseSettings",
         "type": "object"
       },
+      "CodeLocation": {
+        "properties": {
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "line",
+          "status"
+        ],
+        "title": "CodeLocation",
+        "type": "object"
+      },
       "CodegenEvent": {
         "properties": {
           "deprecated": {
@@ -8167,6 +8251,43 @@
           }
         },
         "title": "ConnectionSettingsResponse",
+        "type": "object"
+      },
+      "ContractSignal": {
+        "description": "An open stored finding on the event.\n\nNot proof the release caused it, and it may predate the release: the findings\nare not split by version and drift timestamps are refreshed on each detection.",
+        "properties": {
+          "detected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected At"
+          },
+          "kind": {
+            "enum": [
+              "property_drift",
+              "value_drift",
+              "schema_drift",
+              "check_error"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "summary"
+        ],
+        "title": "ContractSignal",
         "type": "object"
       },
       "CoverageBucket": {
@@ -24276,6 +24397,17 @@
           "status": {
             "$ref": "#/components/schemas/BranchStatus"
           },
+          "target_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -24458,6 +24590,17 @@
           },
           "status": {
             "$ref": "#/components/schemas/BranchStatus"
+          },
+          "target_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version"
           },
           "updated_at": {
             "format": "date-time",
@@ -28768,6 +28911,27 @@
         "title": "ReleaseComparabilityReason",
         "type": "string"
       },
+      "ReleaseList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ReleaseList",
+        "type": "object"
+      },
       "ReleaseRegressionItem": {
         "description": "One event (or event type) that regressed in the latest active release.",
         "properties": {
@@ -28929,6 +29093,231 @@
           "items"
         ],
         "title": "ReleaseRegressionsResponse",
+        "type": "object"
+      },
+      "ReleaseScanStatus": {
+        "properties": {
+          "app_version_column": {
+            "title": "App Version Column",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "latest_bucket": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Bucket"
+          },
+          "live_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Since"
+          },
+          "matched_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Versions",
+            "type": "array"
+          },
+          "platform_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Column"
+          },
+          "scan_config_id": {
+            "format": "uuid",
+            "title": "Scan Config Id",
+            "type": "string"
+          },
+          "scan_name": {
+            "title": "Scan Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "not_seen",
+              "rolling_out",
+              "live",
+              "prerelease"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scan_config_id",
+          "scan_name",
+          "app_version_column",
+          "platform_column",
+          "status",
+          "matched_versions",
+          "first_seen_at",
+          "live_since",
+          "latest_bucket"
+        ],
+        "title": "ReleaseScanStatus",
+        "type": "object"
+      },
+      "ReleaseScorecardResponse": {
+        "properties": {
+          "branches": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardBranch"
+            },
+            "title": "Branches",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "live_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Since"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "scans": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseScanStatus"
+            },
+            "title": "Scans",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "not_seen",
+              "rolling_out",
+              "live",
+              "prerelease"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ScorecardTotals"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "live_since",
+          "scans",
+          "branches",
+          "events",
+          "totals",
+          "warnings"
+        ],
+        "title": "ReleaseScorecardResponse",
+        "type": "object"
+      },
+      "ReleaseSummary": {
+        "properties": {
+          "branch_count": {
+            "title": "Branch Count",
+            "type": "integer"
+          },
+          "event_count": {
+            "title": "Event Count",
+            "type": "integer"
+          },
+          "live_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Since"
+          },
+          "status": {
+            "enum": [
+              "not_seen",
+              "rolling_out",
+              "live",
+              "prerelease"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "live_since",
+          "branch_count",
+          "event_count"
+        ],
+        "title": "ReleaseSummary",
         "type": "object"
       },
       "ResolutionBatchCreate": {
@@ -31759,6 +32148,246 @@
         ],
         "title": "SchemaDriftType",
         "type": "string"
+      },
+      "ScorecardBranch": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "merged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope_known": {
+            "title": "Scope Known",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BranchStatus"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "merged_at",
+          "scope_known"
+        ],
+        "title": "ScorecardBranch",
+        "type": "object"
+      },
+      "ScorecardCell": {
+        "properties": {
+          "first_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Version"
+          },
+          "scan_config_id": {
+            "format": "uuid",
+            "title": "Scan Config Id",
+            "type": "string"
+          },
+          "target_count": {
+            "title": "Target Count",
+            "type": "integer"
+          },
+          "verdict": {
+            "enum": [
+              "arrived",
+              "arrived_late",
+              "too_early",
+              "missing",
+              "not_in_scan",
+              "unknown"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scan_config_id",
+          "verdict",
+          "target_count"
+        ],
+        "title": "ScorecardCell",
+        "type": "object"
+      },
+      "ScorecardEvent": {
+        "properties": {
+          "branch_id": {
+            "format": "uuid",
+            "title": "Branch Id",
+            "type": "string"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardCell"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "contract": {
+            "items": {
+              "$ref": "#/components/schemas/ContractSignal"
+            },
+            "title": "Contract",
+            "type": "array"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_type_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Type Name"
+          },
+          "in_code": {
+            "items": {
+              "$ref": "#/components/schemas/CodeLocation"
+            },
+            "title": "In Code",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "verdict": {
+            "enum": [
+              "arrived",
+              "arrived_late",
+              "too_early",
+              "missing",
+              "not_in_scan",
+              "unknown"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "event_type_name",
+          "name",
+          "deleted",
+          "branch_id",
+          "verdict",
+          "cells"
+        ],
+        "title": "ScorecardEvent",
+        "type": "object"
+      },
+      "ScorecardTotals": {
+        "properties": {
+          "arrived": {
+            "default": 0,
+            "title": "Arrived",
+            "type": "integer"
+          },
+          "arrived_late": {
+            "default": 0,
+            "title": "Arrived Late",
+            "type": "integer"
+          },
+          "breaks_contract": {
+            "default": 0,
+            "title": "Breaks Contract",
+            "type": "integer"
+          },
+          "events": {
+            "default": 0,
+            "title": "Events",
+            "type": "integer"
+          },
+          "missing": {
+            "default": 0,
+            "title": "Missing",
+            "type": "integer"
+          },
+          "not_in_scan": {
+            "default": 0,
+            "title": "Not In Scan",
+            "type": "integer"
+          },
+          "too_early": {
+            "default": 0,
+            "title": "Too Early",
+            "type": "integer"
+          },
+          "unknown": {
+            "default": 0,
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "title": "ScorecardTotals",
+        "type": "object"
+      },
+      "ScorecardWarning": {
+        "properties": {
+          "code": {
+            "enum": [
+              "no_version_scan",
+              "never_seen",
+              "no_branch",
+              "scope_unknown",
+              "platform_combined",
+              "prerelease"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ScorecardWarning",
+        "type": "object"
       },
       "SearchEventVariableValue": {
         "properties": {
@@ -47884,6 +48513,104 @@
           }
         ],
         "summary": "Remove Reviewer",
+        "tags": [
+          "plan-branches"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/branches/{branch_id}/target-version": {
+      "put": {
+        "description": "Set or clear the app version the branch ships in. Also allowed after the merge.",
+        "operationId": "set_target_version_api_v1_projects__slug__branches__branch_id__target_version_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Branch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchTargetVersionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchTargetVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Set Target Version",
         "tags": [
           "plan-branches"
         ]
@@ -66810,6 +67537,210 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/releases": {
+      "get": {
+        "description": "Target versions declared on open branches, newest first, with release status.",
+        "operationId": "list_releases_api_v1_projects__slug__releases_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "List Releases",
+        "tags": [
+          "releases"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/releases/scorecard": {
+      "get": {
+        "description": "What a release shipped: status per scan and a verdict per merged event.\n\nThe version is a query parameter, not a path segment, because versions carry\n``+`` and ``/``. With ``branch_id`` the version may be omitted (the branch's\nown target is used). ``format=markdown`` also fills ``markdown`` with release notes.",
+        "operationId": "get_release_scorecard_api_v1_projects__slug__releases_scorecard_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "branch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Branch Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseScorecardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Get Release Scorecard",
+        "tags": [
+          "releases"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/revisions": {
       "get": {
         "operationId": "list_revisions_api_v1_projects__slug__revisions_get",
@@ -74190,6 +75121,10 @@
     {
       "description": "What depends on a plan entity, and what a planned change affects.",
       "name": "dependencies"
+    },
+    {
+      "description": "Which app version a branch ships in, and how that release is doing.",
+      "name": "releases"
     },
     {
       "description": "Committed plan revisions and history.",

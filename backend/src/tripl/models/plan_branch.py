@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     ForeignKey,
@@ -69,6 +70,7 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("project_id", "name", name="uq_plan_branch_project_name"),
         Index("ix_plan_branch_project", "project_id"),
+        Index("ix_plan_branch_project_target", "project_id", "target_version"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(
@@ -109,6 +111,13 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # The app version this branch is expected to ship in, as the user typed it.
+    # Matched against scan version values with ``tripl.semver``; editable after
+    # merge (``release_target_service``).
+    target_version: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Main-branch ids of the events the merge added or changed. Set at merge.
+    # NULL = unknown (merged before this was saved, no ticket); [] = none.
+    scope_event_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
     project: Mapped[Project] = relationship()
 

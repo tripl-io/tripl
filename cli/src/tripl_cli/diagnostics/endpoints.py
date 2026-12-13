@@ -29,6 +29,7 @@ from tripl_cli.api import (
     plan_revisions,
     plan_validation,
     projects,
+    releases,
     scans,
     search,
     variables,
@@ -136,6 +137,12 @@ PLAN_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
     "branches": (("get", branches.LIST),),
     "revisions": (("get", plan_revisions.LIST),),
     "search": (("get", search.SEARCH),),
+}
+
+# `tripl release scorecard`: the scorecard, plus the branch listing only when
+# `--branch` names a branch to resolve to an id.
+RELEASE_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "scorecard": (("get", releases.SCORECARD), ("get", branches.LIST)),
 }
 
 # `tripl annotate`: one POST and nothing else. The slug is taken on trust rather

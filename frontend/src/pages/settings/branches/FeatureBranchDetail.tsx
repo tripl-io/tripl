@@ -91,6 +91,8 @@ import {
 import { BranchReviewSummary, type ReviewerPickerIntent } from './BranchReviewers'
 import { WatchButton } from '@/components/watch-button'
 import { CommentsPanel, ImplementationTicketsPanel } from './BranchSidePanels'
+import { ReleaseScorecardPanel } from './ReleaseScorecardPanel'
+import { ShipsInField } from './ShipsInField'
 import { ChangeRow, HousekeepingFold } from './ChangeRow'
 import { ConflictsPanel } from './ConflictsPanel'
 import { MergedEventSheet } from './MergedEventSheet'
@@ -626,6 +628,7 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
             empty: emptyBranch,
           })}
         />
+        <ShipsInField slug={slug} branch={branch} />
         {/* Authoring on the branch you are reviewing, as one explicit action
             that says it switches you onto the branch; the sidebar
             switcher is a different surface. Hidden once the branch is merged or
@@ -903,6 +906,8 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
       ) : null}
 
       <ImplementationTicketsPanel slug={slug} branch={branch} mergedAt={mergedAt} />
+
+      <ReleaseScorecardPanel slug={slug} branch={branch} />
 
       {/* Straight under the summary, where the "main has moved on" note that
           links here sits, rather than below every change row. */}

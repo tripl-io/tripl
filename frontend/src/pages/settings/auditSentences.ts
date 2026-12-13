@@ -175,6 +175,7 @@ const ACTION_SENTENCE: Record<string, string> = {
   'plan_branch.resolution_save': 'Resolved a conflict on branch',
   'plan_branch.resolution_batch_save': 'Resolved conflicts on branch',
   'plan_branch.resolution_delete': 'Cleared a conflict resolution on branch',
+  'plan_branch.set_target_version': 'Set the release version of branch',
   // Scans, metrics and their previews.
   'scan_config.metrics_replay': 'Replayed metrics for scan',
   'scan_config.event_groups.apply': 'Applied event groups from scan',

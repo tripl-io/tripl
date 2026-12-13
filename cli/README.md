@@ -106,6 +106,9 @@ tripl plan branches --project SLUG          # plan branches and how far ahead ea
 tripl plan revisions --project SLUG         # stored plan revisions; the id check --revision takes
 tripl plan changelog <new-id> --compare-to <old-id> --project SLUG   # what changed between two revisions, as Markdown
 tripl plan search <query> --project SLUG    # search the whole plan, ids to read next
+tripl plan branches --project SLUG --target-version 6.21.0   # only the branches that ship in that app version
+tripl release scorecard 6.21.0 --project SLUG   # did the events a release shipped arrive?
+tripl release scorecard 6.21.0 --project SLUG --fail-on missing   # a release gate: exit 3 when an event is missing
 tripl annotate "Deployed web 2026.09.25" --project SLUG --url URL   # deploy marker on monitoring charts (WRITE)
 tripl check               # validate the tracking calls in this checkout against the plan
 tripl check --list        # what the scan reads from each call, and why a value is not read; no key, sends nothing
@@ -393,10 +396,10 @@ not moved).
 
 | Exit | Meaning |
 |------|---------|
-| 0 | Every check passed, or only warned and `--strict` was not given. `status` and `whoami`, whenever they completed. `watch`, whenever the run completed — a failed job or a new signal is still 0. The `scans`, `drifts`, `events`, `plan` and `docs` verbs and `annotate`, whenever every read arrived or the write was accepted (`--dry-run` included, and a de-duplicated `annotate` too). |
+| 0 | Every check passed, or only warned and `--strict` was not given. `release scorecard`, whenever the scorecard arrived (and, with `--fail-on missing`, nothing is missing). `status` and `whoami`, whenever they completed. `watch`, whenever the run completed — a failed job or a new signal is still 0. The `scans`, `drifts`, `events`, `plan` and `docs` verbs and `annotate`, whenever every read arrived or the write was accepted (`--dry-run` included, and a de-duplicated `annotate` too). |
 | 1 | The tool itself broke (doctor turns every API failure into a finding), or any other command could not complete a request — unreachable (4 instead for `check`, `codegen` and `export`), or the API refused it. For `watch` this includes a key revoked mid-run. For `scans list` / `drifts list` it includes **any** failed read in the fan-out; for `scans run`, a job returned already `failed`; for `scans cancel` / `drifts dismiss` / `drifts reopen` / `docs push`, a declined prompt. For `install` and `upgrade`, a `docker compose` command that failed or a `/health` that did not answer in time. |
 | 2 | Usage or configuration error. For `doctor` and `status` that is resolved before any socket opens; `watch` also refuses after reading the listings, when `--scan` matches nothing or more than 24 scan configs are selected. The object verbs add a bare group, a missing or repeated `--project`, an unresolved or ambiguous selector, and a prompting write on a non-TTY without `--yes`; `annotate` adds a `--url` that is not http(s), an `--at` that is not RFC 3339, and half a scope; `upgrade` adds a refused downgrade and an unorderable pair without `--allow-unordered-tag`. Either way **no JSON is emitted** and no write is sent. |
-| 3 | `doctor` only: at least one check failed, or `--strict` and at least one warning. Nothing else ever exits 3. |
+| 3 | `doctor`: at least one check failed, or `--strict` and at least one warning. `release scorecard --fail-on missing`: at least one event is missing. |
 | 4 | `check`, `codegen` and `export` only: the instance was unavailable — unreachable, timed out, `429` or a `5xx` — so nothing was decided and nothing was written. A refused key stays 1, because a retry does not fix it. A CI pipeline can let 4 pass (GitLab: `allow_failure: exit_codes: [4]`) while findings and drift still block. |
 | 130 | Interrupted (SIGINT). For `watch` this is the **normal** ending — a run without `--duration` has no other way to stop. |
 

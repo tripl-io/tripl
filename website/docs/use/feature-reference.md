@@ -999,7 +999,9 @@ you are working in is merged, closed or deleted, the app switches back to `main`
 and says so. A link that opens a merged or closed branch on purpose (a merged
 branch's diff, **Switch to** on an event from that branch) shows it read-only
 instead. Merging an owned event type re-checks ownership (see
-[Event types](#event-types)).
+[Event types](#event-types)). A branch can also declare the app version it ships
+in (see [Release scorecard](#release-scorecard)); that one field stays editable
+after the merge, and each change is written to the audit log.
 
 The list is split into **Open** and **Closed** tabs, each showing its count, so
 landed work stops burying branches still in flight. `main` is listed on Open but
@@ -1269,6 +1271,93 @@ type into a meta field yourself. A branch copy of an event shows its main
 counterpart's history, since the ticket names the event rather than one copy of
 it. The list is at
 `GET /api/v1/projects/{slug}/events/{event_id}/implementation-tickets`.
+
+### Release scorecard {#release-scorecard}
+
+**Where:** the branch detail page (Plan › Plan branches), a **Ships in** field in
+the header and a **Release scorecard** card below the review steps. Also
+`tripl release scorecard` ([CLI](../run/cli.md#tripl-release-scorecard)) and the
+[release API](../integrate/agent-api-guide.md#release-scorecard-api).
+
+After a release, the question is whether the events it was meant to ship are
+arriving. Declare the app version on the branch (**Ships in**, for example
+`6.21.0`); the card then shows how that version is doing and, once the branch has
+merged, one verdict per event the merge added or changed. Setting the version
+needs the editor role and works on a draft, a branch in review, an approved one
+and a **merged** one, because a release is often named after the merge. It is the
+one write a merged branch keeps; every change is an audit-log entry
+(`plan_branch.set_target_version`). A closed branch is read-only. One version
+string applies to every scan that has an app version column; there is no
+per-event override yet.
+
+**Release status**, per scan, from stored data only (no warehouse query):
+
+| Status | Meaning |
+|--------|---------|
+| Not seen yet | No stored count carries the version. Setting it also warns once. |
+| Rolling out | Seen, but below the maturity gate that [release markers](./anomaly-detection.md#release-markers-on-charts) use. |
+| Live | It passed that same gate; the card says since when. |
+| Test build | The version has a prerelease tag (`6.21.0-beta.1`). Its events show as arrived, but are never reported missing. |
+
+**Event verdicts**, per scan, worst one summarised:
+
+| Verdict | Meaning |
+|---------|---------|
+| Arrived | The event has a count in the target version. |
+| Arrived late | No count in the target version, but one in a later version. |
+| Too early to tell | The release is not live, or has been live less than 24 hours. |
+| Missing | Live for at least 24 hours and no count in the target version. Up to three places the last check run found the call in code are shown. |
+| Not in this scan | The scan counts a different event type. |
+| Unknown | No scan records an app version, or the event was removed from the plan after the merge. |
+
+The 24 hours run against the scan's **newest stored data**, not the clock, so a
+scan that stopped cannot turn events missing. Versions are matched after
+normalising (`6.21`, `6.21.0`, `v6.21.0` and `6.21.0+456` are one release; a
+prerelease is a different one).
+
+**Which events.** The merge saves the list of events it added or changed on main,
+whether or not a tracker ticket exists. A change of status or description counts,
+a change to one of its properties does not, the same rule the implementation
+ticket uses. A branch merged before this feature has a list only if it opened a
+ticket; otherwise the card says the event list is unknown and still shows the
+release status. Before the merge the card shows the status and says events are
+listed once the branch merges.
+
+**Contract notes.** An event can carry notes that its properties drifted, its
+schema drifted or the latest check run reported an error for it, labelled
+**open finding**. They are findings that are open now, not proof the release
+caused them: tripl does not split drift by version, and a drift finding's
+timestamp is refreshed each time it is detected again, so a finding can predate
+the release. A schema drift applies to every event of its type, so one drifting
+field marks every event of that type. Property drifts that name no single event
+(a type change) are left out. Notes never turn a verdict red.
+
+**Which versions count.** Versions match as releases (`6.21`, `6.21.0` and
+`v6.21.0` are one). A fourth number on a three-part target is read as a build
+number, so `6.21.0.1234` counts as `6.21.0`. A build that the scan's prerelease
+pattern marks (for example a debug build) does not count as the shipped release.
+An event whose type no scan stores for one scan, while another scan stores it,
+reads "not in scan" for the first one, so a platform-specific event does not
+fail the gate on the other platform's scan. Where scans cover the same events,
+the worst result across scans is the event's result. The 24-hour wait before
+"missing" is counted from the start of the first live bucket plus one bucket, so
+a daily scan waits for a full day after the release turned live.
+
+**What is exact and what is approximate.** Arrived and missing are exact for the
+stored counts. Contract notes are an approximation: they come from stored drift
+findings and the latest check run, not from a query of that version's data.
+Matching is on the version string alone. A scan with a platform column is shown
+for all platforms combined (the card says so); version-by-platform results are
+not computed. The scorecard reads only the counts tripl already stores, so a
+version whose counts were pruned or never stored reads as not seen. A project
+with no scan that records an app version gets every event as unknown.
+
+Not built yet: a per-event version override, the exact per-version contract
+query, a version-by-platform view, a Releases page and alerts when a scorecard
+turns red.
+
+This is not the same as [expected windows](#planned-events), the periods where
+numbers are expected to move.
 
 ### Dependencies & impact {#dependencies-and-impact}
 

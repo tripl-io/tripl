@@ -945,7 +945,7 @@ async def _metric_source_data_source_id(
     return None
 
 
-async def _load_project_version_maturity_rows(
+async def load_project_version_rows(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
@@ -1085,7 +1085,7 @@ async def get_metric_version_series(
         time_from=time_from,
         time_to=time_to,
     )
-    maturity_rows_by_series = await _load_project_version_maturity_rows(
+    maturity_rows_by_series = await load_project_version_rows(
         session,
         project_id=project.id,
         scan_config_id=maturity_scan_config_id,
