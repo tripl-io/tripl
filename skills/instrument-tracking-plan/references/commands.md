@@ -63,6 +63,8 @@ Read tools (any key):
 | `list_projects` | — |
 | `list_branches` | `slug` |
 | `get_branch_diff` | `slug, branch_id`: entries with `entity_type`, `kind` (`added`, `changed`, `removed`), `name`, `entity_id`, `field_changes`; plus `renames` and `behind_base` |
+| `validate_payloads` | `slug, payloads, branch_id?, revision_id?, merge_with_main?, strict?, complete?`: at most 50 payloads and 200 KB; each payload has only `ref`, `event_type`, `name`, `fields`, `properties`, `complete` |
+| `get_dependencies` | `slug, kind, entity_id, depth?, branch_id?`: `kind` is `event`, `event_type`, `field`, `variable` (a property), `metric`, `fact_table`, `alert_rule` or `relation`; answers `upstream` and `downstream` edges |
 | `search_plan` | `slug, q, types?, limit?, branch_id?` |
 | `list_events` | `slug, search?, status?, tag?, field_value?, meta_value?, event_type_id?, …, branch_id?` |
 | `get_event` | `slug, event_id, branch_id?` |

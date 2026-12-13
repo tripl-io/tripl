@@ -83,7 +83,10 @@ Start from what the branch changed, then subtract what the code already sends.
    and allowed values; `get_event_properties(slug, event_id, branch_id)` for its
    properties. `get_variable_values(slug, variable_id, branch_id)` gives a
    property's allowed values.
-3. Team notes for agents may hold conventions: `list_docs(slug, audience="agent")`,
+3. Before you rename, deprecate or remove an event or property in code or in
+   the plan, `get_dependencies(slug, kind, entity_id)` lists the metrics, alert
+   rules and other plan objects that use it.
+4. Team notes for agents may hold conventions: `list_docs(slug, audience="agent")`,
    then `read_doc(slug, scope, path)`; or `search_docs(slug, q)`.
 
 **With the CLI** (there is no diff command):

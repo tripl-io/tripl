@@ -202,6 +202,7 @@ refused before any request is sent, rather than retargeting the request.
 | `types` | `search_plan` (repeatable) | `event`, `event_type`, `field`, `meta_field`, `variable`, `relation`, `tag`, `metric`, `fact_table`, `scan_config`, `alert_rule`, `doc` |
 | `scope` | `list_docs`, `read_doc`, `search_docs`, `write_doc` | `project`, `organization` |
 | `audience` | `list_docs` | `human`, `agent`, `both` |
+| `kind` | `get_dependencies` | `event`, `event_type`, `field`, `variable`, `metric`, `fact_table`, `alert_rule`, `relation` |
 
 These lists are the API's own, checked against `backend/openapi.json` by the
 MCP server's contract test rather than kept in step by hand, so they cannot
@@ -229,6 +230,8 @@ and not by the tool schema.
 | `get_variable_values` | `slug, variable_id, branch_id?` | Property values + event overrides |
 | `list_branches` | `slug` | `GET /projects/{slug}/branches` |
 | `get_branch_diff` | `slug, branch_id` | `GET /projects/{slug}/branches/{branch_id}/diff` |
+| `validate_payloads` | `slug, payloads, branch_id?, revision_id?, merge_with_main?, strict?, complete?` | `POST /projects/{slug}/plan/validate` — a read: nothing is stored, and a `tk_r_` key is enough. Returns the route's per-item findings and summary unchanged ([limits](#validation-and-dependency-limits)) |
+| `get_dependencies` | `slug, kind, entity_id, depth?, branch_id?` | `GET /projects/{slug}/dependencies` — what depends on an event, property or other plan object, and what it is built on; `kind` is [enumerated](#enumerated-arguments), and a property is a `variable` ([limits](#validation-and-dependency-limits)) |
 | `list_scans` | `slug` | `GET /projects/{slug}/scans` — **trimmed**: identity, schedule and a derived `dispatchable` flag, without `base_query` and the tuning knobs |
 | `get_scan` | `slug, scan_id` | `GET /projects/{slug}/scans/{scan_id}` — one config in full, including everything `list_scans` trims |
 | `get_scan_status` | `slug, scan_id, job_id?` | Scan job listing, or one job when `job_id` is given |
@@ -238,6 +241,22 @@ and not by the tool schema.
 | `list_docs` | `slug, scope?, audience?` | `GET /projects/{slug}/docs` — both roots unless `scope` narrows it; **trimmed** rows without content. A note marked `both` matches either `audience` |
 | `read_doc` | `slug, scope, path, lang?` | `GET /projects/{slug}/docs/file` — raw Markdown with frontmatter, parsed fields, revision, and every `[[link]]` with its status on the main plan. Without `lang`, the project's agent language when that translation is up to date, else the original; `lang` names a stored translation or `original` ([Translations](../use/docs-catalog.md#translations)) |
 | `search_docs` | `slug, q, scope?, limit?` | `GET /projects/{slug}/docs/search` — ranked, not paged; `limit` at most 50 |
+
+#### Validation and dependency limits
+
+`validate_payloads` takes at most 50 payloads and 200 KB in total per call, and
+refuses a larger batch before any request. Each payload is an object with only
+the keys `ref`, `event_type`, `name`, `fields`, `properties` and `complete`
+(the shape `tripl check --payloads` sends); any other key is refused, because
+the route would ignore it and report the empty call as fine. `complete` defaults
+to `true`; a payload's own value wins. `branch_id` and `revision_id` do not
+combine, and `revision_id` does not combine with `merge_with_main`; the route
+answers that with a `400`.
+
+`get_dependencies` returns at most 100 edges per direction, direct edges first.
+When edges are cut, the answer adds `upstream_dropped` or `downstream_dropped`
+and a `note`; `counts_by_kind` always covers every edge. An id that resolves to
+nothing is not an error: `entity.exists` is `false`.
 
 :::warning `list_scans` changed shape in 0.2.0
 It used to return the whole `ScanConfigResponse` for every config — 30-odd

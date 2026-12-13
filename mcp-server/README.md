@@ -7,7 +7,7 @@ mounted into the FastAPI app.
 
 - Curated tools, not a mirror of the API: plan search; events (read, create,
   update), their properties and their warehouse SQL; event types and their fields; properties
-  (variables) and their values; branches and branch diffs; scans (list, read,
+  (variables) and their values; branches and branch diffs; validate sample payloads; dependency lookup; scans (list, read,
   trigger, job status); monitors; reconciliation; projects; and the team's
   notes (list, read, search, write). Every tool and its arguments:
   <https://docs.tripl.io/integrate/mcp-server#toolset>.
