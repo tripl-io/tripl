@@ -17,6 +17,7 @@ from tripl_cli.api import (
     chart_annotations,
     check_runs,
     data_sources,
+    dependencies,
     docs,
     event_types,
     meta_fields,
@@ -97,6 +98,7 @@ def _every_builder() -> list[ApiRequest]:
             "prod", label="Deployed", at=datetime(2026, 9, 25, tzinfo=UTC)
         ),
         plan_validation.validate("prod", [{"ref": "i0", "name": "signup"}]),
+        dependencies.get_dependencies("prod", "variable", "var-1", depth=2, branch="br-1"),
         check_runs.upload("prod", {"repository": "shop/ios", "calls": []}),
         plan_export.export("prod", plan_export.FORMAT_JSONSCHEMA),
         plan_revisions.list_revisions("prod"),
@@ -420,3 +422,11 @@ def test_the_api_package_never_prints() -> None:
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "print"
     ]
     assert not offenders, f"tripl_cli.api prints: {offenders}"
+
+
+def test_dependencies_request_puts_kind_and_id_in_one_query_value() -> None:
+    """Neither the kind nor the id can reach the path: both travel as ``entity``."""
+    request = dependencies.get_dependencies("prod", "variable", "../x", depth=2)
+    assert request.method == "GET"
+    assert request.path == "/projects/prod/dependencies"
+    assert request.params == {"entity": "variable:../x", "depth": 2, "branch": None}

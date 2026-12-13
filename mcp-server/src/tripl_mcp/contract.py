@@ -14,7 +14,18 @@ literal is shared; the declaration is not.
 
 from __future__ import annotations
 
-from tripl_cli.api import branches, docs, event_types, events, monitoring, projects, scans, search
+from tripl_cli.api import (
+    branches,
+    dependencies,
+    docs,
+    event_types,
+    events,
+    monitoring,
+    plan_validation,
+    projects,
+    scans,
+    search,
+)
 from tripl_cli.api import variables as variables_api
 
 TOOL_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -56,6 +67,8 @@ TOOL_ENDPOINTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("get", monitoring.DEAD_EVENTS),
         ("get", monitoring.SHADOW_EVENTS),
     ),
+    "validate_payloads": (("post", plan_validation.VALIDATE),),
+    "get_dependencies": (("get", dependencies.DEPENDENCIES),),
     "list_projects": (("get", projects.LIST),),
     # The docs catalog (F22). Four tools over three routes: the tree, one file
     # (read and replace), and search. Move, delete and import are withheld.

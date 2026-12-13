@@ -30,6 +30,15 @@ VALIDATE = "/projects/{slug}/plan/validate"
 
 ENDPOINTS: tuple[tuple[str, str], ...] = (("post", VALIDATE),)
 
+# Every key a validate item may carry (``PlanValidationItemIn``). The route
+# ignores any other key without a word, so a caller that sends raw payloads
+# would read an empty verdict as "ok"; checking against this set catches that.
+ITEM_KEYS = frozenset({"ref", "event_type", "name", "fields", "properties", "complete"})
+
+# Seconds a ``merge_with_main`` request may take: it builds two snapshots, so it
+# is slower than a plain validate.
+MERGE_TIMEOUT_SECONDS = 60.0
+
 # The route's own cap on one request body. The CLI splits a larger run into
 # batches of at most this many items rather than letting the route answer 422.
 MAX_ITEMS = 5000
@@ -93,7 +102,7 @@ def batches[T](
     """``items`` cut into consecutive runs of at most ``size``. Empty in, empty out.
 
     With ``max_bytes``, a run also ends before the items' encoded JSON would
-    pass that many bytes (``_encoded_size``: an upper bound on what any
+    pass that many bytes (``encoded_size``: an upper bound on what any
     supported httpx sends). An item over ``max_bytes`` on its own still goes,
     in a run of its own.
     """
@@ -106,7 +115,7 @@ def batches[T](
     used = 0
     for index, item in enumerate(items):
         # +2 for the ", " that separates it from the item before.
-        cost = _encoded_size(item) + 2
+        cost = encoded_size(item) + 2
         if index > start and (index - start >= size or used + cost > max_bytes):
             runs.append(items[start:index])
             start, used = index, 0
@@ -116,7 +125,7 @@ def batches[T](
     return runs
 
 
-def _encoded_size(item: Any) -> int:
+def encoded_size(item: Any) -> int:
     """At least the bytes ``item`` takes in a request body, whichever httpx sends it.
 
     httpx 0.28 encodes compact UTF-8; 0.27, which ``pyproject.toml`` still

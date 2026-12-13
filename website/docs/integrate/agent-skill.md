@@ -48,7 +48,8 @@ the MCP server.
   uses it, `tripl codegen`.
 - Optional: the [tripl MCP server](./mcp-server.md) connected to the agent.
   With it the agent reads the plan branch's diff (`get_branch_diff`), each
-  event and its fields directly. Without it the agent reads the plan through
+  event and its fields directly, and what depends on an event or property
+  (`get_dependencies`). Without it the agent reads the plan through
   `tripl check --coverage`, `tripl events list` and `tripl plan fields`.
 
 A read-only key is enough for both. Create one as in

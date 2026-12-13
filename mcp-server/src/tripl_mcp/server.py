@@ -40,7 +40,9 @@ INSTRUCTIONS = (
     "adopt the server-canonical names/ids over your proposed ones. Use read_doc/"
     "search_docs for team notes (warehouse gotchas, query recipes, conventions) before "
     "answering a question the plan alone cannot; write_doc needs a tk_w_ key backed by "
-    "an editor and is live at once, since notes are not branch-aware. Read tools work "
+    "an editor and is live at once, since notes are not branch-aware. Call "
+    "get_dependencies before renaming, deprecating or removing an event or property, "
+    "and check sample payloads with validate_payloads. Read tools work "
     "with a tk_r_ key; write tools need a tk_w_ key backed by an editor/owner user."
 )
 

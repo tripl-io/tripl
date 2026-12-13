@@ -73,6 +73,19 @@ DocScope = Literal["project", "organization"]
 # Mirrors ``tripl_cli.api.docs.AUDIENCES``.
 DocAudience = Literal["human", "agent", "both"]
 
+# ``DependencyEntity.kind``, verbatim: what ``get_dependencies`` can ask about.
+# A property is a ``variable``. Mirrors ``tripl_cli.api.dependencies.ENTITY_KINDS``.
+DependencyEntityKind = Literal[
+    "event",
+    "event_type",
+    "field",
+    "variable",
+    "metric",
+    "fact_table",
+    "alert_rule",
+    "relation",
+]
+
 
 def as_strings(values: Sequence[str] | None) -> list[str] | None:
     """Widen a list of ``Literal`` members to the ``list[str]`` the builder takes.
