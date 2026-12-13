@@ -245,10 +245,12 @@ def run_export(args: argparse.Namespace, config: Config) -> int:
             rows.extend(page_items(page))
             total = page_total(page) or len(rows)
             cursor = text_of(page, "next_cursor")
+            if len(rows) >= max_rows:
+                # The last page can overshoot too: a page is always a full one.
+                cut = cursor is not None or len(rows) > max_rows
+                return reader, rows[:max_rows], total, cut
             if cursor is None:
                 return reader, rows, total, False
-            if len(rows) >= max_rows:
-                return reader, rows[:max_rows], total, True
 
     reader, rows, total, truncated = run_async(config, body, timeout=float(args.timeout))
     run = Run(

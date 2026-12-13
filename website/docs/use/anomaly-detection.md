@@ -904,7 +904,8 @@ to 1 ratio) and `scopes` (each with `scan_config_id`, `scope_type`, `scope_ref`,
 The export is for calibrating the detector on labelled data: one row per
 verdict, oldest bucket first, with `scope_type`, `scope_ref`, `scope_name`,
 `bucket`, `direction`, `actual_value`, `expected_value`, `z_score`, `verdict`,
-`expected_reason` and `decided_at`. The value fields come from the detector's
+`expected_reason` and `decided_at` (when the verdict was last changed, an edit
+to its note included). The value fields come from the detector's
 anomaly row for that bucket, which is replaced on every re-score and may be gone;
 they are `null` then. Filter with `from`, `to` (on the bucket), `verdict`
 (repeatable) and `scope_type`. It is keyset-paged like the alert deliveries:

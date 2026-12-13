@@ -209,6 +209,22 @@ def test_export_cut_short_by_max_rows_says_so_and_exits_1(
     assert "INCOMPLETE" in captured.err and "--max-rows 2" in captured.err
 
 
+def test_max_rows_also_cuts_a_last_page_that_overshoots(
+    tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One page holds everything and has no next cursor: the cap still applies."""
+    page = {"items": [_row(1), _row(2), _row(3)], "total": 3, "next_cursor": None}
+    tripl_api.handler(EXPORT_URL, lambda request: httpx.Response(200, json=page))
+    code = main(["verdicts", "export", "--project", "prod", "--max-rows", "2", "--json"])
+    assert code == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document["truncated"] is True and len(document["items"]) == 2
+    # Exactly the cap and nothing after it is a complete export.
+    assert main(["verdicts", "export", "--project", "prod", "--max-rows", "3", "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["truncated"] is False and len(document["items"]) == 3
+
+
 def test_export_refuses_an_inverted_window(tripl_api: FakeInstance, configured_env: None) -> None:
     code = main(
         [

@@ -210,8 +210,9 @@ async def _anomalies_for(
         await session.execute(
             select(MetricAnomaly).where(
                 MetricAnomaly.scope_ref.in_({row.scope_ref for row in rows}),
-                MetricAnomaly.bucket >= min(buckets),
-                MetricAnomaly.bucket <= max(buckets),
+                # The page's own buckets, not the whole span between its first
+                # and last: a page can cover months of a busy scope.
+                MetricAnomaly.bucket.in_(sorted(set(buckets))),
             )
         )
     ).scalars()
