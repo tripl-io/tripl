@@ -15,14 +15,21 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
-from tripl_cli.api import docs, events, monitoring, search
+from tripl_cli.api import dependencies, docs, events, monitoring, search
 from tripl_cli.api import variables as variables_api
 from tripl_cli.api.endpoints import ALL_TEMPLATES
 from tripl_cli.client import API_PREFIX
 
 import tripl_mcp
 from tripl_mcp.contract import TOOL_ENDPOINTS
-from tripl_mcp.enums import DocAudience, DocScope, EventOrderBy, EventStatus, SearchEntityType
+from tripl_mcp.enums import (
+    DependencyEntityKind,
+    DocAudience,
+    DocScope,
+    EventOrderBy,
+    EventStatus,
+    SearchEntityType,
+)
 from tripl_mcp.server import build_server
 
 OPENAPI_PATH = Path(__file__).resolve().parents[2] / "backend" / "openapi.json"
@@ -399,6 +406,12 @@ def test_the_mirrored_enums_are_the_cli_s_own() -> None:
         ),
         ("DocScope", DocScope, docs.SCOPES, "api.docs.SCOPES"),
         ("DocAudience", DocAudience, docs.AUDIENCES, "api.docs.AUDIENCES"),
+        (
+            "DependencyEntityKind",
+            DependencyEntityKind,
+            dependencies.ENTITY_KINDS,
+            "api.dependencies.ENTITY_KINDS",
+        ),
     ):
         mirrored = get_args(literal)
         if mirrored != tuple(shared):
@@ -512,7 +525,7 @@ DOCS_PATH = Path(__file__).resolve().parents[2] / "website" / "docs" / "integrat
 
 # The rows of the "Enumerated arguments" table, by the argument each names.
 _DOC_ENUM_ROW = re.compile(
-    r"^\|\s*`(status|order_by|types|scope|audience)`\s*\|[^|]*\|(.*)\|\s*$", re.MULTILINE
+    r"^\|\s*`(status|order_by|types|scope|audience|kind)`\s*\|[^|]*\|(.*)\|\s*$", re.MULTILINE
 )
 
 
@@ -554,9 +567,16 @@ def test_the_published_enum_table_is_the_one_the_tools_carry() -> None:
         ("types", SearchEntityType),
         ("scope", DocScope),
         ("audience", DocAudience),
+        ("kind", DependencyEntityKind),
     ):
         assert _documented_enum_values(argument) == get_args(literal), (
             f"the `{argument}` row of the Enumerated arguments table in {DOCS_PATH.name} "
             f"no longer matches tripl_mcp.enums, which the sibling tests hold to "
             f"backend/openapi.json — update the table"
         )
+
+
+def test_dependency_entity_kind_is_the_one_the_route_answers(openapi: dict[str, Any]) -> None:
+    """``get_dependencies`` builds ``<kind>:<id>`` itself, so its kinds are read off the answer."""
+    schema = openapi["components"]["schemas"]["DependencyEntity"]["properties"]["kind"]
+    assert get_args(DependencyEntityKind) == tuple(schema["enum"])

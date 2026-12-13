@@ -30,6 +30,16 @@ WRITE_UPDATE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idem
 # sending the same content twice changes nothing the second time (no revision).
 WRITE_REPLACE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True)
 
+# validate_payloads caps. 50 items is a sample set, not a traffic capture (the
+# route allows 5000, which is more than a model context should carry).
+MAX_VALIDATE_PAYLOADS = 50
+# Under the 1 MiB floor of the instance's request body limit, so a 413 cannot
+# happen; measured as the CLI measures a batch.
+MAX_VALIDATE_BYTES = 200_000
+# The dependencies route does not limit its edge lists, and a busy variable can
+# list thousands of rows; the service puts direct, depth-1 edges first.
+DEPENDENCY_EDGE_LIMIT = 100
+
 # `title` is the human label create_event tells an agent to set; the last two
 # are the columns the has_open_questions and silent_since_days filters act on,
 # so a filtered row shows why it matched.
