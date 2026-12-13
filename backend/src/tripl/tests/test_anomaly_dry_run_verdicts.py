@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.signal_triage import SignalTriage
-from tripl.tests._anomaly_dry_run_support import run_new_job, seeded_database
+from tripl.tests._anomaly_dry_run_support import add_job, run_job, run_new_job, seeded_database
 from tripl.tests.test_detect_scoring_parity import _Fixture
 
 
@@ -97,6 +98,20 @@ def test_a_metric_scope_matches_a_verdict_stored_with_any_scan_config(seeded) ->
     row = next(r for r in first.signals or [] if r["scope_type"] == "metric")
     assert row["scope_ref"] in metric_ids
     assert row["scan_config_id"] is None
+    # A verdict stored with some scan config still matches the project-global scope.
+    with factory() as session:
+        session.add(_verdict(project_id, fixture.config.id, row, "false_positive"))
+        session.commit()
+    again = run_new_job(factory, project_id, draft=draft)
+    same = next(
+        r
+        for r in again.signals or []
+        if (r["scope_type"], r["scope_ref"], r["bucket"])
+        == (row["scope_type"], row["scope_ref"], row["bucket"])
+    )
+    assert same["verdict"] == "false_positive"
+    assert again.result_summary is not None
+    assert again.result_summary["verdicts"]["disappeared"]["false_positive"] >= 1
 
 
 def test_verdict_counts_cover_the_appeared_list_too(seeded) -> None:  # type: ignore[no-untyped-def]
@@ -106,3 +121,40 @@ def test_verdict_counts_cover_the_appeared_list_too(seeded) -> None:  # type: ig
     assert job.result_summary is not None
     appeared = job.result_summary["verdicts"]["appeared"]
     assert sum(appeared.values()) == job.result_summary["appeared"] > 0
+
+
+def test_a_verdict_on_the_first_floored_bucket_is_found(seeded) -> None:  # type: ignore[no-untyped-def]
+    """The request time is not on a bucket edge; the window is floored to one."""
+    factory, fixture = seeded
+    project_id = fixture.config.project_id
+    draft = {"sigma_threshold": 30.0}
+    first = run_new_job(factory, project_id, draft=draft)
+    rows = [
+        r
+        for r in first.signals or []
+        if r["change"] == "disappeared" and r["scope_type"] == "project_total"
+    ]
+    assert rows
+    target = min(rows, key=lambda r: str(r["bucket"]))
+    bucket = datetime.fromisoformat(str(target["bucket"]))
+    with factory() as session:
+        session.add(_verdict(project_id, fixture.config.id, target, "real_issue"))
+        session.commit()
+        job = add_job(session, project_id, draft=draft)
+        # The window opens mid-bucket: its floor is the target's bucket.
+        job.window_start = bucket + timedelta(minutes=20)
+        session.commit()
+        job_id = job.id
+
+    with factory() as session:
+        assert session.get(AnomalySettingsDryRunJob, job_id) is not None
+    finished = run_job(factory, job_id)
+
+    assert finished.result_summary is not None
+    assert finished.result_summary["verdicts"]["disappeared"]["real_issue"] == 1
+    hit = next(
+        r
+        for r in finished.signals or []
+        if r["bucket"] == target["bucket"] and r["scope_ref"] == target["scope_ref"]
+    )
+    assert hit["verdict"] == "real_issue"

@@ -550,6 +550,8 @@ describe('MonitoringTab — turning detection off', () => {
     renderTab()
 
     expect(await screen.findByText(/Detection is off for this project/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview impact' })).toBeNull()
+    expect(screen.getByText(/Turn anomaly detection on to preview/)).toBeInTheDocument()
   })
 })
 

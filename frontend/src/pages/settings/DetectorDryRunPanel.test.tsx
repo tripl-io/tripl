@@ -241,7 +241,7 @@ describe('DetectorDryRunPanel', () => {
 
     expect(
       await screen.findByText(
-        'Scored 312 of 498 series (the busiest) within 15 minutes; counts cover only these.',
+        'Scored 312 of 498 series (the busiest) within the time budget; counts cover only these.',
       ),
     ).toBeInTheDocument()
   })
@@ -274,6 +274,32 @@ describe('DetectorDryRunPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save these settings' }))
 
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ sigma_threshold: 5 }))
+  })
+
+  it('counts planned signals in the tab labels and blocks saving what was not previewed', async () => {
+    mockApi({
+      get: () =>
+        json(
+          job({
+            status: 'completed',
+            result_summary: summary({
+              planned: { ...ZERO, disappeared: 2, appeared: 1 },
+            }),
+          }),
+        ),
+    })
+    const { onSave } = renderPanel('/settings?dryRun=job-1')
+
+    expect(await screen.findByRole('tab', { name: 'Disappeared (123)' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Appeared (4)' })).toBeInTheDocument()
+
+    // The run scored sigma 5; the box now holds 6, which was never previewed.
+    setSigma('6')
+    expect(screen.getByRole('button', { name: 'Save these settings' })).toBeDisabled()
+    expect(screen.getByText(/Preview again to save them/)).toBeInTheDocument()
+    setSigma('5')
+    expect(screen.getByRole('button', { name: 'Save these settings' })).toBeEnabled()
+    expect(onSave).not.toHaveBeenCalled()
   })
 
   it('shows a failed run', async () => {

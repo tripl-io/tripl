@@ -118,7 +118,10 @@ function DryRunResult({ slug, job }: { slug: string; job: AnomalySettingsDryRunJ
   const summary = job.result_summary
   if (!summary) return null
   const partial = partialText(summary)
-  const historyShort = historyShortText(summary)
+  const historyShort = historyShortText(summary, {
+    saved: job.saved_settings,
+    draft: job.draft_settings,
+  })
   const scopeTypes = Object.entries(summary.by_scope_type)
   const lostReal = losesRealIssue(summary)
   const disappeared = summary.verdicts.disappeared
@@ -196,8 +199,8 @@ function DryRunResult({ slug, job }: { slug: string; job: AnomalySettingsDryRunJ
             onClick={() => setTab(change)}
           >
             {change === 'disappeared'
-              ? `Disappeared (${summary.disappeared})`
-              : `Appeared (${summary.appeared})`}
+              ? `Disappeared (${summary.disappeared + summary.planned.disappeared})`
+              : `Appeared (${summary.appeared + summary.planned.appeared})`}
           </Button>
         ))}
       </div>
@@ -264,6 +267,9 @@ export function DetectorDryRunPanel({
   const job = jobQuery.data
 
   const changes = changesOf(draft, settings)
+  // Saving writes the draft on screen, so only what the shown run scored may be saved.
+  const shownDraft = job && job.result_summary ? JSON.stringify(draftOf(job.draft_settings)) : null
+  const unpreviewed = shownDraft !== null && shownDraft !== JSON.stringify(draft)
   const active = !!job && !isFinalStatus(job.status)
   const canPreview = changes !== null && (Object.keys(changes).length > 0 || ignoreOverrides) && !active
 
@@ -388,13 +394,18 @@ export function DetectorDryRunPanel({
           <Button
             variant="outline"
             disabled={
-              !changes || Object.keys(changes).length === 0 || saveMut.isPending
+              !changes || Object.keys(changes).length === 0 || saveMut.isPending || unpreviewed
             }
             onClick={() => { if (changes) saveMut.mutate(changes as Partial<ProjectAnomalySettings>) }}
           >
             Save these settings
           </Button>
         </div>
+        {unpreviewed && (
+          <p className="text-caption text-fg-tertiary">
+            The fields changed since this preview. Preview again to save them.
+          </p>
+        )}
         {saveMut.isError && (
           <p role="alert" className="text-body-sm text-destructive">
             {getErrorMessage(saveMut.error)}

@@ -40,6 +40,17 @@ function summary(overrides: Partial<AnomalySettingsDryRunSummary> = {}): Anomaly
   }
 }
 
+const SAVED_KNOBS = {
+  sigma_threshold: 3,
+  min_expected_count: 10,
+  baseline_window_buckets: 14,
+  min_history_buckets: 336,
+  detect_project_total: true,
+  detect_event_types: true,
+  detect_events: true,
+  detect_metrics: true,
+}
+
 describe('dry run summary text', () => {
   it('writes the headline the design promises', () => {
     expect(dryRunHeadline(summary())).toBe('Last 2 weeks: 182 signals → 64 (121 disappear, 3 appear)')
@@ -64,7 +75,7 @@ describe('dry run summary text', () => {
     expect(partialText(summary())).toBeNull()
     const partial = summary({ scopes_scored: 312, scopes_unscored: 186, partial_reason: 'time_budget' })
     expect(partialText(partial)).toBe(
-      'Scored 312 of 498 series (the busiest) within 15 minutes; counts cover only these.',
+      'Scored 312 of 498 series (the busiest) within the time budget; counts cover only these.',
     )
     expect(partialText(summary({ scopes_scored: 10, scopes_unscored: 488, partial_reason: 'cancelled' })))
       .toContain('Cancelled after scoring 10 of 498 series')
@@ -88,6 +99,11 @@ describe('dry run summary text', () => {
       ],
     })
     expect(historyShortText(short)).toContain('1 scan (Events)')
+    const knobs = { ...SAVED_KNOBS }
+    expect(historyShortText(short, { saved: knobs, draft: knobs })).toContain('same buckets')
+    const shorter = historyShortText(short, { saved: knobs, draft: { ...knobs, min_history_buckets: 48 } })
+    expect(shorter).toContain('different amount of history')
+    expect(shorter).not.toContain('same buckets')
   })
 
   it('knows which statuses are final', () => {

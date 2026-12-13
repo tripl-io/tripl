@@ -686,8 +686,13 @@ export function MonitoringTab({ slug }: { slug: string }) {
         </Panel>
       )}
 
-      {canWrite && (
+      {canWrite && settings.anomaly_detection_enabled && (
         <DetectorDryRunPanel slug={slug} settings={settings} onSave={commit} />
+      )}
+      {canWrite && !settings.anomaly_detection_enabled && (
+        <p className="text-body-sm text-fg-tertiary">
+          Turn anomaly detection on to preview the impact of detector settings.
+        </p>
       )}
 
       <HolidayCalendarPanel slug={slug} country={settings.holiday_country ?? null} canWrite={canWrite} />

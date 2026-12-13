@@ -1,4 +1,5 @@
 import type {
+  DryRunKnobs,
   AnomalySettingsDryRunJob,
   AnomalySettingsDryRunSummary,
   DryRunVerdictTally,
@@ -57,7 +58,7 @@ export function partialText(summary: AnomalySettingsDryRunSummary): string | nul
   if (summary.partial_reason === 'cancelled') {
     return `Cancelled after scoring ${scored}; counts cover only these.`
   }
-  return `Scored ${scored} (the busiest) within 15 minutes; counts cover only these.`
+  return `Scored ${scored} (the busiest) within the time budget; counts cover only these.`
 }
 
 /** "Disappearing: 40 marked false positive, 2 marked real issue, 79 without a verdict." */
@@ -83,10 +84,20 @@ export function losesRealIssue(summary: AnomalySettingsDryRunSummary): boolean {
   return (summary.verdicts.disappeared?.real_issue ?? 0) > 0
 }
 
-export function historyShortText(summary: AnomalySettingsDryRunSummary): string | null {
+export function historyShortText(
+  summary: AnomalySettingsDryRunSummary,
+  knobs?: { saved: DryRunKnobs; draft: DryRunKnobs },
+): string | null {
   const short = summary.history_short ?? []
   if (short.length === 0) return null
   const names = short.map(item => item.scan_config_name).join(', ')
-  return `Not enough stored history for ${countOf(short.length, 'scan', 'scans')} (${names}). `
-    + 'Both sides skip the same buckets, so the comparison stays fair, but it covers less of the period.'
+  const head = `Not enough stored history for ${countOf(short.length, 'scan', 'scans')} (${names}). `
+  // The two sides skip the same buckets only while they ask for the same history.
+  const sameHistory = !knobs
+    || (knobs.saved.min_history_buckets === knobs.draft.min_history_buckets
+      && knobs.saved.baseline_window_buckets === knobs.draft.baseline_window_buckets)
+  return head + (sameHistory
+    ? 'Both sides skip the same buckets, so the comparison stays fair, but it covers less of the period.'
+    : 'The draft needs a different amount of history than the saved settings, so the two sides score '
+      + 'different buckets: part of any difference comes from history depth, not from the detector.')
 }

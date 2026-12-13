@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
@@ -101,6 +101,13 @@ async def start_dry_run(
             "per-scope overrides, to preview a difference."
         )
 
+    # Two simultaneous requests must not both pass the check below: serialise them
+    # per project until the insert commits. SQLite (tests) has no advisory locks.
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"anomaly_dry_run:{project_id}"},
+        )
     running = await session.scalar(
         select(AnomalySettingsDryRunJob)
         .where(

@@ -203,3 +203,76 @@ def test_the_claim_leaves_an_unknown_job_alone(seeded) -> None:  # type: ignore[
     factory, _ = seeded
     with factory() as session:
         assert dry_run.claim_job(session, uuid.uuid4()) == dry_run.BUSY
+
+
+@pytest.fixture
+def fresh(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[sessionmaker[Session], _Fixture]]:
+    """A database of its own: the module one holds jobs other tests left waiting."""
+    yield from seeded_database(tmp_path_factory)
+
+
+def test_setup_keeps_the_heartbeat_fresh(fresh, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """Enumerating scopes can be slow: it must beat between its queries."""
+    factory, fixture = fresh
+    real = dry_run._enumerate_scopes
+    beats: list[int] = []
+
+    def counting(session, job, contexts, sides, beat=lambda: None):  # type: ignore[no-untyped-def]
+        def counted() -> None:
+            beats.append(1)
+            beat()
+
+        return real(session, job, contexts, sides, beat=counted)
+
+    monkeypatch.setattr(dry_run, "_enumerate_scopes", counting)
+    run_new_job(factory, fixture.config.project_id, draft={"sigma_threshold": 30.0})
+
+    assert len(beats) >= 3
+
+
+def test_a_run_the_beat_already_failed_is_not_flipped_back(
+    fresh, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    factory, fixture = fresh
+    real = dry_run._score_scope
+    with factory() as session:
+        job_id = add_job(session, fixture.config.project_id, draft={"sigma_threshold": 30.0}).id
+
+    def strand_then_score(*args, **kwargs):  # type: ignore[no-untyped-def]
+        with factory() as other:
+            other.execute(
+                update(AnomalySettingsDryRunJob)
+                .where(AnomalySettingsDryRunJob.id == job_id)
+                .values(status=AnomalyDryRunStatus.failed.value, error_message="stranded")
+            )
+            other.commit()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dry_run, "_score_scope", strand_then_score)
+    job = run_job(factory, job_id)
+
+    assert job.status == AnomalyDryRunStatus.failed.value
+    assert job.error_message == "stranded"
+    assert job.result_summary is None
+
+
+def test_a_soft_limit_outside_scoring_still_ends_partial(
+    fresh, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    factory, fixture = fresh
+    real = dry_run._cancel_requested
+    calls = itertools.count(1)
+
+    def interrupted(*args, **kwargs):  # type: ignore[no-untyped-def]
+        if next(calls) == 3:
+            raise SoftTimeLimitExceeded
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dry_run, "_cancel_requested", interrupted)
+    job = run_new_job(factory, fixture.config.project_id, draft={"sigma_threshold": 30.0})
+
+    assert job.status == AnomalyDryRunStatus.partial.value
+    assert job.result_summary is not None
+    assert job.result_summary["scopes_scored"] == 2

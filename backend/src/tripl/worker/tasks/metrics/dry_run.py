@@ -311,8 +311,13 @@ def _enumerate_scopes(
     job: Job,
     contexts: Sequence[_ConfigContext],
     sides: Sequence[_Side],
+    beat: Callable[[], None] = lambda: None,
 ) -> list[_Scope]:
-    """Every scope either side would score, busiest first."""
+    """Every scope either side would score, busiest first.
+
+    ``beat`` is called between the slow per-config queries so a long setup keeps
+    the job's heartbeat fresh.
+    """
     scopes: list[_Scope] = []
     history_from = min(side.history_from for side in sides)
 
@@ -325,6 +330,7 @@ def _enumerate_scopes(
         for scope_type in (SCOPE_EVENT_TYPE, SCOPE_EVENT):
             if not either(scope_type):
                 continue
+            beat()
             maxima = _scope_max_counts(
                 session,
                 scan_config_id=ctx.config.id,
@@ -351,6 +357,7 @@ def _enumerate_scopes(
                 )
 
     if either(SCOPE_METRIC) and contexts:
+        beat()
         by_config = {ctx.config.id: ctx for ctx in contexts}
         metrics = list(
             session.scalars(
@@ -448,15 +455,17 @@ def _score_scope(
     )
 
 
-def _verdicts(session: Session, job: Job) -> dict[signal_triage_service.SignalKey, str]:
-    """Each signal's stored verdict in the window, keyed like the verdict reports."""
+def _verdicts(
+    session: Session, job: Job, *, window_start: datetime, window_end: datetime
+) -> dict[signal_triage_service.SignalKey, str]:
+    """Each signal's stored verdict in the bucket-floored window, keyed like the reports."""
     rows = session.scalars(
         select(SignalTriage)
         .where(
             SignalTriage.project_id == job.project_id,
             SignalTriage.action.in_(sorted(VERDICT_ACTIONS)),
-            SignalTriage.bucket >= job.window_start,
-            SignalTriage.bucket < job.window_end,
+            SignalTriage.bucket >= window_start,
+            SignalTriage.bucket < window_end,
         )
         .order_by(SignalTriage.updated_at, SignalTriage.created_at)
     )
@@ -527,11 +536,14 @@ def _refuse_flush(*_args: object, **_kwargs: object) -> None:
     raise RuntimeError("An anomaly settings dry run must not write to the database")
 
 
+def _set_read_only(session: Session) -> None:
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("SET TRANSACTION READ ONLY"))
+
+
 def _open_read_only(session: Session) -> None:
     """Make the scoring session unable to write: READ ONLY on PostgreSQL, plus a flush guard."""
-    bind = session.get_bind()
-    if bind.dialect.name == "postgresql":
-        session.execute(text("SET TRANSACTION READ ONLY"))
+    _set_read_only(session)
     event.listen(session, "before_flush", _refuse_flush)
 
 
@@ -541,8 +553,19 @@ def _close_read_only(session: Session) -> None:
     session.rollback()
 
 
-def _progress(job_session: Session, job_id: uuid.UUID, **values: object) -> None:
-    job_session.execute(update(Job).where(Job.id == job_id).values(**values))
+def _progress(
+    job_session: Session, job_id: uuid.UUID, *, only_running: bool = False, **values: object
+) -> None:
+    """Write job columns; every write is also a heartbeat.
+
+    ``only_running`` leaves a job alone once something else (the stranded-job
+    beat) has ended it, so a late write cannot flip it back.
+    """
+    values.setdefault("heartbeat_at", datetime.now(UTC))
+    stmt = update(Job).where(Job.id == job_id)
+    if only_running:
+        stmt = stmt.where(Job.status == AnomalyDryRunStatus.running.value)
+    job_session.execute(stmt.values(**values))
     job_session.commit()
 
 
@@ -579,8 +602,13 @@ def _run(
         )
         if not configs:
             raise ValueError("The project has no scan with an interval to score")
-        contexts = [_build_context(score_session, job, config, sides) for config in configs]
-        scopes = _enumerate_scopes(score_session, job, contexts, sides)
+        contexts = []
+        for config in configs:
+            contexts.append(_build_context(score_session, job, config, sides))
+            _progress(job_session, job_id)
+        scopes = _enumerate_scopes(
+            score_session, job, contexts, sides, beat=lambda: _progress(job_session, job_id)
+        )
         settling = _settling(score_session, job.project_id)
         window_start = min(ctx.window_start for ctx in contexts)
         window_end = max(ctx.window_end for ctx in contexts)
@@ -593,7 +621,7 @@ def _run(
                 )
             )
         )
-        verdicts = _verdicts(score_session, job)
+        verdicts = _verdicts(score_session, job, window_start=window_start, window_end=window_end)
         _progress(job_session, job_id, scopes_total=len(scopes))
 
         builder = SummaryBuilder(scopes_total=len(scopes))
@@ -611,53 +639,59 @@ def _run(
             )
             return planned.id if planned is not None else None
 
-        for index, scope in enumerate(scopes):
-            if _cancel_requested(job_session, job_id):
-                partial_reason = PARTIAL_CANCELLED
-                break
-            if clock() - started >= budget_seconds:
-                partial_reason = PARTIAL_BUDGET
-                break
-            try:
+        try:
+            for index, scope in enumerate(scopes):
+                if _cancel_requested(job_session, job_id):
+                    partial_reason = PARTIAL_CANCELLED
+                    break
+                if clock() - started >= budget_seconds:
+                    partial_reason = PARTIAL_BUDGET
+                    break
                 saved = _score_scope(score_session, scope, sides[0], settling=settling, memo=memo)
+                _progress(job_session, job_id)
                 draft = _score_scope(score_session, scope, sides[1], settling=settling, memo=memo)
-            except SoftTimeLimitExceeded:
-                partial_reason = PARTIAL_BUDGET
-                break
-            diff = diff_scope(saved, draft)
-            builder.add_scope(
-                scope.scope_type,
-                saved_total=diff.saved,
-                draft_total=diff.draft,
-                saved_planned=sum(1 for s in saved.values() if planned_id(s) is not None),
-                draft_planned=sum(1 for s in draft.values() if planned_id(s) is not None),
-            )
-            for change, signals in (
-                (CHANGE_APPEARED, diff.appeared),
-                (CHANGE_DISAPPEARED, diff.disappeared),
-            ):
-                for signal in signals:
-                    planned = planned_id(signal)
-                    verdict = verdicts.get(
-                        signal_triage_service.signal_key(
-                            signal.scan_config_id,
-                            signal.scope_type,
-                            signal.scope_ref,
-                            signal.bucket,
+                diff = diff_scope(saved, draft)
+                builder.add_scope(
+                    scope.scope_type,
+                    saved_total=diff.saved,
+                    draft_total=diff.draft,
+                    saved_planned=sum(1 for s in saved.values() if planned_id(s) is not None),
+                    draft_planned=sum(1 for s in draft.values() if planned_id(s) is not None),
+                )
+                for change, signals in (
+                    (CHANGE_APPEARED, diff.appeared),
+                    (CHANGE_DISAPPEARED, diff.disappeared),
+                ):
+                    for signal in signals:
+                        planned = planned_id(signal)
+                        verdict = verdicts.get(
+                            signal_triage_service.signal_key(
+                                signal.scan_config_id,
+                                signal.scope_type,
+                                signal.scope_ref,
+                                signal.bucket,
+                            )
                         )
-                    )
-                    builder.add_change(
-                        scope.scope_type, change, planned=planned is not None, verdict=verdict
-                    )
-                    rows.append(
-                        signal_row(signal, change=change, planned_event_id=planned, verdict=verdict)
-                    )
-            _progress(
-                job_session,
-                job_id,
-                scopes_done=index + 1,
-                heartbeat_at=datetime.now(UTC),
-            )
+                        builder.add_change(
+                            scope.scope_type, change, planned=planned is not None, verdict=verdict
+                        )
+                        rows.append(
+                            signal_row(
+                                signal, change=change, planned_event_id=planned, verdict=verdict
+                            )
+                        )
+                _progress(
+                    job_session,
+                    job_id,
+                    scopes_done=index + 1,
+                )
+        except SoftTimeLimitExceeded:
+            # The interrupted query may have left either session mid-statement:
+            # reset both so the summary queries below still run.
+            partial_reason = PARTIAL_BUDGET
+            job_session.rollback()
+            score_session.rollback()
+            _set_read_only(score_session)
 
         ordered = sort_rows(rows)
         stored = ordered[:MAX_STORED_SIGNALS]
@@ -683,8 +717,8 @@ def _run(
         job_session,
         job_id,
         status=status,
+        only_running=True,
         completed_at=datetime.now(UTC),
-        heartbeat_at=datetime.now(UTC),
         result_summary=summary,
         signals=stored,
     )

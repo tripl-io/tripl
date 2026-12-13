@@ -940,7 +940,7 @@ Before you save a different sigma threshold or window, **Detection settings › 
 **Caps.**
 
 - One running preview per instance; others wait and show "Waiting: N runs ahead". Only one preview runs per project at a time (a second start returns the running one).
-- A 15-minute budget. Series are scored busiest first. When the budget runs out, or you cancel, the result is marked **partial**: *Scored 312 of 498 series (the busiest) within 15 minutes; counts cover only these.* The unscored series are never counted as "no change".
+- A 15-minute budget. Series are scored busiest first. When the budget runs out, the result is marked **partial**: *Scored 312 of 498 series (the busiest) within the time budget; counts cover only these.* If you cancel, the run ends as **cancelled** and keeps the counts of the series scored before the cancel. Either way the unscored series are never counted as "no change"; read the scored and unscored counts.
 - The lists hold at most 5,000 differing signals; the counts above them stay complete and the panel says when the list is cut.
 - Results are kept for the preview retention period (7 days), then removed.
 
