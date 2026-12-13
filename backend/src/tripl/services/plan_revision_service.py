@@ -35,6 +35,7 @@ from tripl.models.variable_event_value_override import (
     copy_override_values,
 )
 from tripl.schemas.plan_revision import (
+    PlanChangelog,
     PlanDiff,
     PlanDiffEntry,
     PlanFieldChange,
@@ -46,6 +47,7 @@ from tripl.schemas.plan_revision import (
 )
 from tripl.services._origin_pairing import pair_rows, snapshot_id, snapshot_ref
 from tripl.services._plan_diff_housekeeping import note_references
+from tripl.services.plan_changelog import build_changelog, render_markdown
 from tripl.services.project_lookup import resolve_project
 
 PLAN_REVISIONS_DEFAULT_LIMIT = 50
@@ -1676,4 +1678,31 @@ async def diff_revisions(
         compare_to=old_rev.id,
         entries=entries,
         summary=_summary_counts(entries),
+    )
+
+
+def changelog_for_entries(
+    entries: list[PlanDiffEntry], *, revision_id: uuid.UUID, compare_to: uuid.UUID
+) -> PlanChangelog:
+    items, summary, housekeeping_count = build_changelog(entries)
+    return PlanChangelog(
+        revision_id=revision_id,
+        compare_to=compare_to,
+        summary=summary,
+        housekeeping_count=housekeeping_count,
+        items=items,
+        markdown=render_markdown(items, summary, housekeeping_count=housekeeping_count),
+    )
+
+
+async def changelog_revisions(
+    session: AsyncSession,
+    slug: str,
+    revision_id: uuid.UUID,
+    compare_to: uuid.UUID,
+) -> PlanChangelog:
+    """The diff between two revisions of main, as a readable changelog."""
+    diff = await diff_revisions(session, slug, revision_id, compare_to)
+    return changelog_for_entries(
+        diff.entries, revision_id=diff.revision_id, compare_to=diff.compare_to
     )

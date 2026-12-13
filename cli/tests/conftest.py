@@ -763,6 +763,10 @@ class FakeInstance:
         return f"{API_BASE}/projects/{slug}/revisions"
 
     @staticmethod
+    def changelog_url(slug: str, revision_id: str) -> str:
+        return f"{API_BASE}/projects/{slug}/revisions/{revision_id}/changelog"
+
+    @staticmethod
     def search_url(slug: str) -> str:
         return f"{API_BASE}/projects/{slug}/search"
 
@@ -955,6 +959,12 @@ class FakeInstance:
             status,
             {"items": rows, "total": len(rows) if total is None else total},
         )
+
+    def changelog(
+        self, slug: str, revision_id: str, payload: Any, status: int = 200
+    ) -> respx.Route:
+        """``PlanChangelog``; a failing status sends ``payload`` as the body."""
+        return self._respond(self.changelog_url(slug, revision_id), status, payload)
 
     def search(
         self,

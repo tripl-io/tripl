@@ -1,6 +1,6 @@
 """``tripl plan`` — read the tracking plan.
 
-The verbs: types, fields, properties, branches, revisions, search.
+The verbs: types, fields, properties, branches, revisions, changelog, search.
 
 READ ONLY. Every write route behind these reads either edits the live plan or
 needs a branch to land on, and both decisions stay with a human in the tripl UI
@@ -29,6 +29,9 @@ second document shape for one verb, are both worse than not shipping it yet.
 from __future__ import annotations
 
 import argparse
+import json
+import sys
+import uuid
 from dataclasses import replace
 
 import httpx
@@ -52,7 +55,15 @@ from tripl_cli.commands._plan import MAIN, add_branch, begin, emit, resolve_bran
 from tripl_cli.commands._resolve import resolve_one
 from tripl_cli.config import Config
 from tripl_cli.errors import EXIT_OK
-from tripl_cli.model import PlanRead, as_dict, as_list, names_by_id, page_items, page_total
+from tripl_cli.model import (
+    JsonDict,
+    PlanRead,
+    as_dict,
+    as_list,
+    names_by_id,
+    page_items,
+    page_total,
+)
 from tripl_cli.render import (
     branch_rows,
     event_type_rows,
@@ -73,7 +84,8 @@ def register(
         "plan",
         parents=[parent],
         help=(
-            "read the tracking plan: event types, fields, properties, branches, revisions, search"
+            "read the tracking plan: event types, fields, properties, branches, revisions, "
+            "changelog, search"
         ),
         description=(
             "Read the structure a project's events are described by. Needs a tk_r_ key. "
@@ -87,6 +99,7 @@ def register(
     _register_variables(verbs, parent)
     _register_branches(verbs, parent)
     _register_revisions(verbs, parent)
+    _register_changelog(verbs, parent)
     _register_search(verbs, parent)
     parser.set_defaults(handler=group_help(parser))
 
@@ -239,6 +252,52 @@ def _register_revisions(
     add_json(parser)
     add_timeout(parser)
     parser.set_defaults(handler=run_revisions)
+
+
+def _register_changelog(
+    verbs: argparse._SubParsersAction[argparse.ArgumentParser],
+    parent: argparse.ArgumentParser,
+) -> None:
+    parser = verbs.add_parser(
+        "changelog",
+        parents=[parent],
+        help="print what changed between two plan revisions, as Markdown",
+        description=(
+            "Print a readable changelog from the older revision (--compare-to) to REVISION: "
+            "renamed, deprecated, removed, added and changed events, fields and properties, "
+            "in a fixed order. Revision ids come from `tripl plan revisions`. The Markdown is "
+            "printed exactly as the server renders it, with nothing around it, so it can be "
+            "piped into a file or a pull request comment; --json prints the whole response "
+            "instead."
+        ),
+    )
+    parser.add_argument(
+        "revision",
+        metavar="REVISION",
+        type=_revision_id,
+        help="the newer revision's ID",
+    )
+    parser.add_argument(
+        "--compare-to",
+        dest="compare_to",
+        metavar="ID",
+        required=True,
+        type=_revision_id,
+        help="the older revision's ID to compare against",
+    )
+    add_project(parser, single=True)
+    add_json(parser)
+    add_timeout(parser)
+    parser.set_defaults(handler=run_changelog)
+
+
+def _revision_id(value: str) -> str:
+    try:
+        return str(uuid.UUID(value.strip()))
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a revision ID; `tripl plan revisions` lists them"
+        ) from None
 
 
 def _register_search(
@@ -470,6 +529,27 @@ def run_revisions(args: argparse.Namespace, config: Config) -> int:
         as_json=bool(args.as_json),
         human=render_plan_read(read, revision_rows(read.items), empty="no revisions"),
     )
+    return EXIT_OK
+
+
+def run_changelog(args: argparse.Namespace, config: Config) -> int:
+    slug = require_single_project(args)
+    revision: str = args.revision
+    compare_to: str = args.compare_to
+    context = begin(config)
+
+    async def body(client: httpx.AsyncClient) -> JsonDict:
+        reader = context.reader(client)
+        return as_dict(
+            await reader.send(plan_revisions_api.changelog(slug, revision, compare_to=compare_to))
+        )
+
+    payload = run_async(config, body, timeout=float(args.timeout))
+    if args.as_json:
+        json.dump(payload, sys.stdout)
+        sys.stdout.write("\n")
+    else:
+        sys.stdout.write(str(payload.get("markdown") or "No changes.\n"))
     return EXIT_OK
 
 

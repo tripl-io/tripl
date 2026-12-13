@@ -805,7 +805,7 @@ def _query(path: str, w: World) -> dict[str, str] | None:
         ("/top-movers", "/seasonality", "/breakdown-timeline", "/distribution-drifts")
     ):
         return {"scope_type": "event", "scope_ref": w.a.ids["event_id"]}
-    if path.endswith("/revisions/{revision_id}/diff"):
+    if path.endswith(("/revisions/{revision_id}/diff", "/revisions/{revision_id}/changelog")):
         return {"compare_to": w.a.ids["plan_revision_id"]}
     return None
 
