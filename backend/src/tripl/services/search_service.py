@@ -20,9 +20,11 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 
+import regex
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core import safe_regex
 from tripl.core.name_template import NAME_FORMAT_PATTERN, apply_name_format, format_keys
 from tripl.models.event import Event
 from tripl.models.project import Project
@@ -666,7 +668,7 @@ class _VariantBucket:
         return self.others[: self.position] + (placeholder,) + self.others[self.position :]
 
 
-def _name_format_regex(name_format: str) -> re.Pattern[str] | None:
+def _name_format_regex(name_format: str) -> regex.Pattern[str] | None:
     """A matcher that reads a name back into its placeholder values, or ``None``.
 
     ``None`` for a format that cannot be read back unambiguously enough to
@@ -682,7 +684,7 @@ def _name_format_regex(name_format: str) -> re.Pattern[str] | None:
     if not "".join(literals) or any(not literal for literal in literals[1:-1]):
         return None
     pattern = "(.*?)".join(re.escape(literal) for literal in literals)
-    return re.compile(pattern, re.DOTALL)
+    return safe_regex.compile_pattern(pattern, re.DOTALL)
 
 
 def _parse_is_unambiguous(name_format: str, values: Sequence[str]) -> bool:
@@ -718,14 +720,20 @@ def _parse_default_name(name: str) -> _ParsedName | None:
 
 def _parse_event_name(
     name: str,
-    formats: Sequence[tuple[str, re.Pattern[str]]],
+    formats: Sequence[tuple[str, regex.Pattern[str]]],
 ) -> list[_ParsedName]:
     parsed: list[_ParsedName] = []
     default = _parse_default_name(name)
     if default is not None:
         parsed.append(default)
-    for name_format, regex in formats:
-        match = regex.fullmatch(name)
+    for name_format, pattern in formats:
+        # Lazy groups between recurring literals backtrack polynomially; a name
+        # that cannot be read back in time is left ungrouped, like one of
+        # another shape.
+        try:
+            match = safe_regex.fullmatch(pattern, name)
+        except TimeoutError:
+            continue
         if match is not None and _parse_is_unambiguous(name_format, match.groups()):
             parsed.append(
                 _ParsedName(
@@ -793,9 +801,9 @@ def group_event_variants(
     still in rank order.
     """
     formats = [
-        (name_format, regex)
+        (name_format, pattern)
         for name_format in dict.fromkeys(name_formats)
-        if (regex := _name_format_regex(name_format)) is not None
+        if (pattern := _name_format_regex(name_format)) is not None
     ]
     buckets: dict[_VariantBucket, list[int]] = {}
     buckets_by_index: dict[int, list[_VariantBucket]] = {}

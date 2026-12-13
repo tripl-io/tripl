@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 
 from tripl.api.deps import (
     CurrentUserDep,
+    OrgMemberUserDep,
     OwnerUserDep,
     SessionDep,
     get_editor_user,
@@ -111,7 +112,7 @@ def _visible_to(ds: DataSourceResponse, is_admin: bool) -> DataSourceResponse:
 
 @router.get("", response_model=list[DataSourceResponse])
 async def list_data_sources(
-    session: SessionDep, current_user: CurrentUserDep
+    session: SessionDep, current_user: OrgMemberUserDep
 ) -> list[DataSourceResponse]:
     sources = await datasource_service.list_data_sources(
         session, visible_project_ids=await member_project_ids(session, current_user)
@@ -170,7 +171,7 @@ async def test_unsaved_data_source_connection(
 
 @router.get("/{ds_id}", response_model=DataSourceResponse)
 async def get_data_source(
-    session: SessionDep, ds_id: uuid.UUID, current_user: CurrentUserDep
+    session: SessionDep, ds_id: uuid.UUID, current_user: OrgMemberUserDep
 ) -> DataSourceResponse:
     ds = await datasource_service.get_data_source(
         session, ds_id, visible_project_ids=await member_project_ids(session, current_user)

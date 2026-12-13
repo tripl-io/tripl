@@ -118,6 +118,8 @@ interface ConnectionErrorContext {
   baseline: ConnectionSettingsForm
   /** Whether the source being edited stores a password; false on create. */
   passwordSet: boolean
+  /** The saved host and port the stored password is sent to; absent on create. */
+  stored?: { host: string; port: number }
 }
 
 const CREATE_CONTEXT: ConnectionErrorContext = {
@@ -133,10 +135,10 @@ function connectionErrors(
   dbType: DbType,
   core: ConnectionCoreForm,
   settings: ConnectionSettingsForm,
-  { mode, baseline, passwordSet }: ConnectionErrorContext,
+  { mode, baseline, passwordSet, stored }: ConnectionErrorContext,
 ): ConnectionErrors {
   return {
-    secret: connectionCoreSecretError(dbType, core, { httpScheme: settings.httpScheme, passwordSet }),
+    secret: connectionCoreSecretError(dbType, core, { httpScheme: settings.httpScheme, passwordSet, stored }),
     settings: editedSettingsErrors(dbType, settings, baseline, REQUIRED_MESSAGE),
     missing: connectionCoreMissing(dbType, core, mode, REQUIRED_MESSAGE, settings.authType),
   }
@@ -530,6 +532,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
       mode: 'edit',
       baseline,
       passwordSet: editingDs.password_set,
+      stored: { host: editingDs.host, port: editingDs.port },
     })
     setEditErrors(errors)
     if (hasConnectionErrors(errors)) {

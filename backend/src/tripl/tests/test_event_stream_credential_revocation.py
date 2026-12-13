@@ -16,10 +16,13 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from tripl.api.v1 import events_stream
+from tripl.models.api_key import ApiKey
+from tripl.models.user import User
 from tripl.models.user_session import UserSession
+from tripl.services import auth_service
 from tripl.tests.conftest import TestSessionLocal
 
 SLUG = "sse-creds"
@@ -125,5 +128,78 @@ async def test_revoking_the_api_key_ends_the_stream(
 
     revoked = await client.delete(f"/api/v1/me/api-keys/{uuid.UUID(key['id'])}")
     assert revoked.status_code == 204, revoked.text
+    clock.now += 1.0
+    assert await guard() is True
+
+
+async def _issue_key(client: AsyncClient) -> dict[str, str]:
+    issued = await client.post(
+        "/api/v1/me/api-keys", json={"name": "agent", "scope": "read", "project_slug": SLUG}
+    )
+    assert issued.status_code == 201, issued.text
+    key: dict[str, str] = issued.json()
+    return key
+
+
+async def _reset_password() -> None:
+    async with TestSessionLocal() as session:
+        email = await session.scalar(select(User.email))
+        assert email is not None
+        issued = await auth_service.request_password_reset(session, email)
+        assert issued is not None
+        raw_token = issued[1]
+    async with TestSessionLocal() as session:
+        await auth_service.confirm_password_reset(session, raw_token, "Another-Password456!")
+
+
+async def test_a_live_api_key_keeps_its_stream(
+    client: AsyncClient, project: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await _issue_key(client)
+    bearer = {"Authorization": f"Bearer {key['token']}"}
+    guard, clock = await _open_stream_guard(client, monkeypatch, headers=bearer)
+    for _ in range(3):
+        clock.now += 1.0
+        assert await guard() is False
+
+
+async def test_an_expired_api_key_ends_the_stream(
+    client: AsyncClient, project: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await _issue_key(client)
+    bearer = {"Authorization": f"Bearer {key['token']}"}
+    guard, clock = await _open_stream_guard(client, monkeypatch, headers=bearer)
+    async with TestSessionLocal() as session:
+        await session.execute(
+            update(ApiKey).values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+        )
+        await session.commit()
+
+    clock.now += 1.0
+    assert await guard() is True
+
+
+async def test_a_password_reset_ends_a_session_stream(
+    client: AsyncClient, project: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard, clock = await _open_stream_guard(client, monkeypatch)
+    clock.now += 1.0
+    assert await guard() is False
+
+    await _reset_password()
+    clock.now += 1.0
+    assert await guard() is True
+
+
+async def test_a_password_reset_ends_an_api_key_stream(
+    client: AsyncClient, project: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await _issue_key(client)
+    bearer = {"Authorization": f"Bearer {key['token']}"}
+    guard, clock = await _open_stream_guard(client, monkeypatch, headers=bearer)
+    clock.now += 1.0
+    assert await guard() is False
+
+    await _reset_password()
     clock.now += 1.0
     assert await guard() is True

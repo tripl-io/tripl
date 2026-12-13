@@ -134,7 +134,9 @@ DIGEST_WINDOW_DAYS = 7
 # that ceiling the POST is REJECTED rather than truncated, and
 # check_deprecated_sunset_events turns the raise into a logger.warning and a
 # "failed" tally — so the alert would stop arriving and say so nowhere its
-# reader looks.
+# reader looks. The Slack sender escapes ``&``, ``<`` and ``>`` after this
+# message is built, which can grow it, so it shortens an escaped message that
+# still exceeds the limit (``alerts_channels._fit_slack_text``).
 _SUNSET_ALERT_MAX_EVENTS = 50
 
 _AI_EXPLANATION_MAX_ITEMS = 10

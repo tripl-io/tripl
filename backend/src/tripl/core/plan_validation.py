@@ -28,7 +28,7 @@ Two ideas carry the module:
 
 Contract checks mirror the warehouse contracts the schema-drift job runs
 (``worker.tasks.metrics.schema_drift``): ``enum_options`` for an enum field,
-``contract_regex`` as a PARTIAL match (``re.search``, which is what
+``contract_regex`` as a PARTIAL match (a search, which is what
 ``REGEXP_CONTAINS``, ClickHouse ``match()`` and the fallback adapter do), and
 ``contract_min_value`` / ``contract_max_value`` with a non-numeric value
 counting as out of range, as the fallback adapter counts it.
@@ -46,6 +46,9 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+import regex
+
+from tripl.core import safe_regex
 from tripl.core.event_properties import EventProperty, event_properties, kind_of, type_accepts
 from tripl.core.name_template import (
     NAME_FORMAT_PATTERN,
@@ -68,11 +71,18 @@ CODE_DYNAMIC_VALUE: Final = "dynamic_value"
 CODE_TOO_DYNAMIC: Final = "too_dynamic"
 CODE_WRONG_TYPE: Final = "wrong_type"
 CODE_POLICY_VIOLATION: Final = "policy_violation"
+CODE_UNEVALUABLE_CONTRACT: Final = "unevaluable_contract"
 
 #: The most ``${...}`` holes one query identity may carry. Every hole is a lazy
 #: ``(.*?)`` group, and a pattern with many of them backtracks badly against a
 #: long identity; a call that dynamic identifies next to nothing anyway.
 MAX_HOLES_PER_QUERY: Final = 10
+
+#: The most time one request may spend matching patterns, all of them together.
+#: Each query identity with holes is a new pattern, so a per-pattern budget
+#: alone would still let 5000 items run 5000 patterns to their timeout. An
+#: ordinary request spends a small fraction of this.
+REQUEST_PATTERN_BUDGET_SECONDS: Final = 10.0
 
 FindingCode = Literal[
     "unknown_event_type",
@@ -85,6 +95,7 @@ FindingCode = Literal[
     "too_dynamic",
     "wrong_type",
     "policy_violation",
+    "unevaluable_contract",
 ]
 
 STATUS_DEPRECATED: Final = "deprecated"
@@ -212,11 +223,11 @@ def longest_literal(template: str) -> str:
 
 
 @functools.lru_cache(maxsize=8192)
-def template_regex(template: str) -> tuple[re.Pattern[str], tuple[str, ...]]:
+def template_regex(template: str) -> tuple[regex.Pattern[str], tuple[str, ...]]:
     """``template`` as an anchored regex whose groups are its ``${...}`` holes.
 
     Literal text is escaped; each hole matches any text, lazily, so the groups
-    come back in template order. Callers use ``fullmatch``.
+    come back in template order. Callers use :func:`template_fullmatch`.
     """
     names: list[str] = []
     parts: list[str] = []
@@ -227,7 +238,35 @@ def template_regex(template: str) -> tuple[re.Pattern[str], tuple[str, ...]]:
         names.append(match.group(1))
         last = match.end()
     parts.append(re.escape(template[last:]))
-    return re.compile("".join(parts), re.DOTALL), tuple(names)
+    return safe_regex.compile_pattern("".join(parts), re.DOTALL), tuple(names)
+
+
+def template_fullmatch(
+    pattern: regex.Pattern[str],
+    subject: str,
+    *,
+    guard: safe_regex.PatternGuard | None = None,
+) -> regex.Match[str] | None:
+    """``pattern`` (a :func:`template_regex`) over all of ``subject``.
+
+    Lazy holes separated by a literal backtrack polynomially when the literal
+    recurs: ``a_${x}_${y}_${z}_b`` against a subject made of many ``_`` tries
+    every way to place the three holes. A match that runs out of time counts
+    as no match, as for a subject of the wrong shape. With ``guard``, a
+    template that ran out of time once is not run again for that guard's
+    request, so many distinct subjects cost one timeout, not one each.
+    """
+    if guard is not None:
+        return guard.fullmatch(pattern, subject)
+    try:
+        return safe_regex.fullmatch(pattern, subject)
+    except TimeoutError:
+        return None
+
+
+def request_pattern_guard() -> safe_regex.PatternGuard:
+    """A fresh guard for the patterns of one validation request."""
+    return safe_regex.PatternGuard(total_budget_seconds=REQUEST_PATTERN_BUDGET_SECONDS)
 
 
 def literal_prefix(template: str) -> str:
@@ -295,9 +334,15 @@ class IdentityIndex:
     ``match`` answers a query identity in three steps, cheapest first: exact
     identity, exact display name, then the hole-aware comparisons. Results are
     memoised per query because a scan reports the same call many times.
+
+    ``guard`` times the template matches; ``PlanSnapshot`` hands every index of
+    a request the same one, so a template given up on is given up on in all.
     """
 
-    def __init__(self, events: Iterable[PlanEvent]) -> None:
+    def __init__(
+        self, events: Iterable[PlanEvent], *, guard: safe_regex.PatternGuard | None = None
+    ) -> None:
+        self._guard = guard if guard is not None else request_pattern_guard()
         self._by_identity: dict[str, list[PlanEvent]] = {}
         self._by_name: dict[str, list[PlanEvent]] = {}
         self._templated: list[PlanEvent] = []
@@ -333,7 +378,7 @@ class IdentityIndex:
             if longest_literal(event.identity) not in subject:
                 continue
             pattern, names = template_regex(event.identity)
-            hit = pattern.fullmatch(subject)
+            hit = template_fullmatch(pattern, subject, guard=self._guard)
             if hit is None:
                 continue
             captures = tuple(
@@ -361,7 +406,7 @@ class IdentityIndex:
             candidates = (identity for identity in self._sorted if segment in identity)
         found: list[IdentityMatch] = []
         for identity in candidates:
-            if pattern.fullmatch(identity):
+            if template_fullmatch(pattern, identity, guard=self._guard):
                 found.extend(IdentityMatch(event) for event in self._by_identity[identity])
         return found
 
@@ -396,6 +441,12 @@ class PlanSnapshot:
     variable_tokens: Mapping[uuid.UUID, tuple[str, ...]] = field(default_factory=dict)
     # Every token above -> its variable's (variable_type, json_schema) (F23).
     variable_types: Mapping[str, tuple[str, Mapping[str, Any] | None]] = field(default_factory=dict)
+    # Contract and template patterns already too slow for this request: a
+    # snapshot lives for one request, so a pattern given up on is given up on
+    # for its other items.
+    pattern_guard: safe_regex.PatternGuard = field(
+        default_factory=request_pattern_guard, compare=False, repr=False
+    )
     by_type: dict[uuid.UUID, IdentityIndex] = field(init=False)
     everything: IdentityIndex = field(init=False)
     types_by_id: dict[uuid.UUID, PlanEventType] = field(init=False)
@@ -405,8 +456,9 @@ class PlanSnapshot:
         grouped: dict[uuid.UUID, list[PlanEvent]] = {et_id: [] for et_id in self.types_by_id}
         for event in self.events:
             grouped.setdefault(event.event_type_id, []).append(event)
-        self.by_type = {et_id: IdentityIndex(rows) for et_id, rows in grouped.items()}
-        self.everything = IdentityIndex(self.events)
+        guard = self.pattern_guard
+        self.by_type = {et_id: IdentityIndex(rows, guard=guard) for et_id, rows in grouped.items()}
+        self.everything = IdentityIndex(self.events, guard=guard)
 
 
 # ---------------------------------------------------------------------------
@@ -438,8 +490,15 @@ def collect_values(item: ValidationItem) -> dict[str, str | None]:
     return values
 
 
-def check_field_contract(fd: PlanField, value: str) -> list[Finding]:
-    """``enum_options`` / ``contract_regex`` / min-max for one literal value."""
+def check_field_contract(
+    fd: PlanField, value: str, *, guard: safe_regex.PatternGuard | None = None
+) -> list[Finding]:
+    """``enum_options`` / ``contract_regex`` / min-max for one literal value.
+
+    ``guard`` carries the patterns already given up on across a request's
+    items (``PlanSnapshot.pattern_guard``); without one, the check starts a
+    fresh guard.
+    """
     findings: list[Finding] = []
     if fd.field_type == "enum" and fd.enum_options and value not in fd.enum_options:
         allowed = ", ".join(fd.enum_options)
@@ -451,9 +510,22 @@ def check_field_contract(fd: PlanField, value: str) -> list[Finding]:
                 f"'{value}' is not one of the allowed values of '{fd.name}' ({allowed})",
             )
         )
-    if fd.regex:
-        pattern = _compile_contract(fd.regex)
-        if pattern is not None and pattern.search(value) is None:
+    pattern = _compile_contract(fd.regex) if fd.regex else None
+    if pattern is not None:
+        found = (guard if guard is not None else safe_regex.PatternGuard()).search(pattern, value)
+        if found is None:
+            # Too slow to decide: an error would claim the value is wrong and a
+            # pass would claim it is right, and neither is known.
+            findings.append(
+                Finding(
+                    CODE_UNEVALUABLE_CONTRACT,
+                    "warning",
+                    fd.name,
+                    f"The contract pattern of '{fd.name}' ({fd.regex}) took too long to "
+                    f"evaluate, so '{value}' was not checked against it",
+                )
+            )
+        elif not found:
             findings.append(
                 Finding(
                     CODE_VALUE_NOT_ALLOWED,
@@ -512,16 +584,15 @@ def _num(bound: float) -> str:
     return str(int(number)) if number.is_integer() else str(number)
 
 
-@functools.lru_cache(maxsize=1024)
-def _compile_contract(regex: str) -> re.Pattern[str] | None:
+def _compile_contract(pattern: str) -> regex.Pattern[str] | None:
     """A contract pattern, or ``None`` when Python cannot compile it.
 
     The warehouse dialects differ from Python's; a pattern only they accept is
     skipped here rather than reported against every value.
     """
     try:
-        return re.compile(regex)
-    except re.error:
+        return safe_regex.compile_pattern(pattern)
+    except safe_regex.PatternError:
         return None
 
 
@@ -563,17 +634,19 @@ def check_template_value(
     *,
     ctx: EventContext | None,
     variable_allowed: Mapping[str, tuple[str, ...]],
+    guard: safe_regex.PatternGuard | None = None,
 ) -> tuple[list[Finding], set[str]]:
     """A literal value against the plan's stored ``${variable}`` template.
 
     Returns the findings and the variables checked. A stored literal, or a
     value that does not have the template's shape, is not judged here: stored
-    values of scanned events are representative samples, not rules.
+    values of scanned events are representative samples, not rules. ``guard``
+    is the request's (``PlanSnapshot.pattern_guard``).
     """
     if not VARIABLE_TOKEN_PATTERN.search(template):
         return [], set()
     pattern, names = template_regex(template)
-    hit = pattern.fullmatch(value)
+    hit = template_fullmatch(pattern, value, guard=guard)
     if hit is None:
         return [], set()
     findings: list[Finding] = []
@@ -763,11 +836,16 @@ def check_item(
                     findings.append(_dynamic(key))
                 continue
             assert value is not None  # narrowed by has_holes
-            findings.extend(check_field_contract(fd, value))
+            findings.extend(check_field_contract(fd, value, guard=plan.pattern_guard))
             template = ctx.field_values.get(key) if ctx is not None else None
             if template:
                 found, checked = check_template_value(
-                    key, template, value, ctx=ctx, variable_allowed=plan.variable_allowed
+                    key,
+                    template,
+                    value,
+                    ctx=ctx,
+                    variable_allowed=plan.variable_allowed,
+                    guard=plan.pattern_guard,
                 )
                 findings.extend(found)
                 checked_variables |= checked
@@ -908,7 +986,12 @@ def _property_findings(
             continue
         if prop.template is not None and text is not None:
             found, variables = check_template_value(
-                path, prop.template, text, ctx=ctx, variable_allowed=plan.variable_allowed
+                path,
+                prop.template,
+                text,
+                ctx=ctx,
+                variable_allowed=plan.variable_allowed,
+                guard=plan.pattern_guard,
             )
             findings.extend(found)
             checked |= variables

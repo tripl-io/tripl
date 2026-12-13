@@ -233,7 +233,9 @@ async def register_user(session: AsyncSession, data: RegisterRequest) -> tuple[U
     admin, so the instance always has someone who can manage members and the
     operator settings. Every later user joins as ``member``. Every account is
     recorded as email-verified at creation: there may be no SMTP to verify
-    with, and nothing enforces it self-hosted anyway.
+    with, and nothing enforces it self-hosted anyway. It is not recorded as
+    PROVEN (``users.email_proven_at``), so the first provider-verified sign-in
+    for the address takes a non-admin account over (``oidc.accounts``).
 
     The advisory lock closes the TOCTOU window: taken before the empty-table
     check and held until this registration's commit, so a concurrent first
@@ -267,7 +269,9 @@ async def register_user(session: AsyncSession, data: RegisterRequest) -> tuple[U
         password_hash=await asyncio.to_thread(hash_password, data.password),
         is_platform_admin=bootstrap,
     )
-    email_verification_service.mark_verified(user)
+    # Verified, as every self-hosted account is, but nobody showed they read the
+    # address: the first provider sign-in for it takes the account over.
+    email_verification_service.mark_verified(user, proven=False)
     session.add(user)
     await session.flush()
     add_organization_membership(
@@ -393,6 +397,19 @@ async def authenticate_user(session: AsyncSession, data: LoginRequest) -> tuple[
         verify_password, data.password, user.password_hash if user else _DUMMY_PASSWORD_HASH
     )
     if user is None or not valid_password:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    # The password was checked without a lock. A provider takeover
+    # (``oidc.accounts.reclaim``) or a password reset may have committed since;
+    # re-read the hash under a share lock (it waits for one in flight) so a
+    # session, or the rehash below, is never minted from a replaced password.
+    current_hash = await session.scalar(
+        select(User.password_hash).where(User.id == user.id).with_for_update(read=True)
+    )
+    if current_hash != user.password_hash:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -579,7 +596,9 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
     account may be compromised). The address counts as verified: a mailed link
     reached it, an organization owner's or admin's link is only ever issued to
     an account already verified, and ``tripl-admin``'s operator vouches for it
-    (``password_reset_links``). That grants nothing further (no
+    (``password_reset_links``). A mailed or ``tripl-admin`` link also records
+    the address as proven (``users.email_proven_at``); an owner's or admin's
+    does not. That grants nothing further (no
     ``PLATFORM_ADMIN_EMAILS`` promotion: see ``email_verification_service``).
     Password strength is enforced upstream at the schema boundary (same policy
     as register), so an invalid password never reaches here.
@@ -624,7 +643,9 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
     user.password_hash = await asyncio.to_thread(hash_password, new_password)
     # The address is proven or vouched for (see the docstring). No
     # platform-admin grant here: only a confirmed verification link does that.
-    email_verification_service.mark_verified(user, now=now)
+    # A link an owner or admin handed over reached whoever they gave it to,
+    # not necessarily the address, so it proves nothing about the address.
+    email_verification_service.mark_verified(user, now=now, proven=row.issued_by_id is None)
     row.used_at = now
     await session.execute(_reset_tokens_of(user.id, exclude_id=row.id))
     # A password reset invalidates existing sessions: whoever reset the password

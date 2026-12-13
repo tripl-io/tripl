@@ -23,6 +23,42 @@ def validate_csp(value: str) -> str:
     return value
 
 
+_IMAGE_MIME = re.compile(r"^image/[a-z0-9][a-z0-9.+-]*$")
+
+
+def refused_photo_mime(items: list[str]) -> list[str]:
+    """The entries of a photo allow-list that are not raster image types.
+
+    Uploads are served from the app's own origin with the type they were
+    stored with, so anything a browser would run there is refused: every
+    non-image type (``text/html``) and SVG or any other XML image, which can
+    carry script. Entries are compared lowercased and stripped.
+    """
+    refused: list[str] = []
+    for item in items:
+        normalized = item.strip().lower()
+        if not normalized:
+            continue
+        if (
+            not _IMAGE_MIME.fullmatch(normalized)
+            or "svg" in normalized
+            or normalized.endswith("+xml")
+        ):
+            refused.append(normalized)
+    return refused
+
+
+def validate_photo_mime_list(value: str) -> str:
+    refused = refused_photo_mime(value.split(","))
+    if refused:
+        msg = (
+            "photo_allowed_mime accepts raster image types only (no SVG, HTML or "
+            f"non-image types); refused: {', '.join(refused)}"
+        )
+        raise ValueError(msg)
+    return value
+
+
 # Credential fragments shipped in the dev-default connection URLs. If any of
 # these survive into a non-debug deploy, the operator forgot to set real
 # secrets — refuse to start. See the `*_url` defaults below.
@@ -145,6 +181,12 @@ class Settings(BaseSettings):
     # the credential check, so this only caps automated churn. Env-only (not an
     # admin-UI setting), read once at startup.
     rate_limit_sso_per_minute: int = 100
+    # Event attachment uploads, per signed-in USER (not per IP, so colleagues
+    # behind one NAT never share a quota). Six full events' worth of
+    # screenshots an hour (MAX_ATTACHMENTS_PER_EVENT is 50), so dropping a
+    # folder of images is never refused; a script looping on the upload route
+    # is. 0 disables. Env-only (not an admin-UI setting), read once at startup.
+    rate_limit_photo_upload_per_hour: int = Field(default=300, ge=0)
     # Whether to derive the client IP from proxy-supplied headers
     # (rate_limit_client_ip_header when set, then X-Real-IP, then the rightmost
     # X-Forwarded-For entry, the one the nearest proxy appended) for rate-limit
@@ -218,6 +260,12 @@ class Settings(BaseSettings):
     photo_storage_backend: str = "local"
     photo_local_dir: str = "./var/photos"
     photo_max_size_mb: int = 10
+    # The most attachment bytes one organization may hold, summed over its
+    # stored photos (a blob shared by branch twins counts once). The per-file
+    # and per-event caps alone let one editor script uploads until the shared
+    # volume or bucket is full. 0 means unlimited. Env-only (not an admin-UI or
+    # organization setting).
+    photo_org_quota_mb: int = Field(default=5120, ge=0)
     max_request_body_mb: int = Field(default=2, ge=1, le=100)
     # Daily retention of operational history. Active scans are never pruned.
     scan_job_retention_days: int = Field(default=90, ge=1)
@@ -233,6 +281,8 @@ class Settings(BaseSettings):
     # Uploaded tripl check runs (check_runs): every run but the latest
     # default-branch run of each repository, which "used in code" shows.
     check_run_retention_days: int = Field(default=90, ge=1)
+    # Raster image types only (validate_photo_mime_list): uploads are served
+    # from the app's own origin, so a scriptable type would run there.
     photo_allowed_mime: str = "image/jpeg,image/png,image/gif,image/webp"
     gcs_photo_bucket: str = ""
     # Path to a service-account JSON. Empty falls back to Application Default
@@ -259,6 +309,10 @@ class Settings(BaseSettings):
     # default so dev runs stay quiet; production / staging should turn it on
     # behind an internal-only ingress path.
     prometheus_metrics_enabled: bool = False
+    # Optional bearer token for `/metrics`. Empty keeps the endpoint open (for
+    # an internal-only ingress path); when set, a scrape must send
+    # `Authorization: Bearer <token>`.
+    prometheus_metrics_token: str = ""
 
     # Hybrid knowledge search. Lexical/fuzzy search is local to PostgreSQL;
     # embeddings are opt-in because indexed text may include internal tracking
@@ -461,6 +515,11 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_content_security_policy(cls, value: str) -> str:
         return validate_csp(value)
+
+    @field_validator("photo_allowed_mime")
+    @classmethod
+    def _validate_photo_allowed_mime(cls, value: str) -> str:
+        return validate_photo_mime_list(value)
 
     @field_validator("smtp_from_address")
     @classmethod

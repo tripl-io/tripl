@@ -743,6 +743,7 @@ def _send_email_message(
     recipients: list[str],
     subject: str,
     body: str,
+    smtp_host_guarded: bool = False,
 ) -> None:
     _channel_send_email_message(
         smtp_module=smtplib,
@@ -755,6 +756,7 @@ def _send_email_message(
         recipients=recipients,
         subject=subject,
         body=body,
+        smtp_host_guarded=smtp_host_guarded,
     )
 
 
@@ -1332,6 +1334,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                 recipients=recipients,
                 subject=subject,
                 body=text,
+                smtp_host_guarded=email_config.smtp_host_guarded,
             )
         elif destination.type == AlertDestinationType.jira:
             try:

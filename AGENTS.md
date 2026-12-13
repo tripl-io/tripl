@@ -129,7 +129,9 @@ Identity and secrets:
 Edge / hardening:
 - `CORS_ALLOW_ORIGINS` — comma-separated origins. Empty + DEBUG=true → `*`; empty + DEBUG=false derives from `APP_BASE_URL`, else denies all.
 - `SECURITY_HEADERS_ENABLED`, `HSTS_ENABLED`, `HSTS_MAX_AGE_SECONDS`, `CONTENT_SECURITY_POLICY`.
-- `RATE_LIMIT_ENABLED`, `RATE_LIMIT_LOGIN_PER_MINUTE`, `RATE_LIMIT_REGISTER_PER_HOUR`.
+- `RATE_LIMIT_ENABLED`, `RATE_LIMIT_LOGIN_PER_MINUTE`, `RATE_LIMIT_REGISTER_PER_HOUR`, `RATE_LIMIT_PHOTO_UPLOAD_PER_HOUR`.
+- `PHOTO_ORG_QUOTA_MB` — event-attachment storage cap per organization (0 = unlimited).
+- `PROMETHEUS_METRICS_TOKEN` — optional bearer token for `/metrics`.
 
 Observability:
 - `LOG_LEVEL`, `LOG_JSON`, `REQUEST_ID_HEADER`.

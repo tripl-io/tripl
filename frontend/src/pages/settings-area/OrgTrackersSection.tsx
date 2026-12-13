@@ -15,6 +15,7 @@ import {
   buildTrackerUpdate,
   savedTrackerValue,
   jiraGroupWarning,
+  jiraTokenReentryError,
   secretConfigured,
   trackerDisplayValue,
   trackerDraftInvalid,
@@ -104,6 +105,7 @@ function OrgTrackersForm({ org }: { org: string }) {
       setDraft(current => withTrackerEdit(defaults, current, key, value)),
   }
   const jiraWarning = jiraGroupWarning(defaults, draft)
+  const jiraTokenError = jiraTokenReentryError(defaults, draft)
 
   return (
     <div className="min-w-0 space-y-5">
@@ -116,7 +118,7 @@ function OrgTrackersForm({ org }: { org: string }) {
         note="Projects of this organization use the saved defaults from their next ticket on."
         error={saveMut.isError ? getErrorMessage(saveMut.error) : undefined}
         dirty={dirty}
-        invalid={trackerDraftInvalid(draft)}
+        invalid={trackerDraftInvalid(draft) || jiraTokenError !== null}
         pending={saveMut.isPending}
         onDiscard={() => setDraft({})}
         onSave={() => saveMut.mutate(draft)}
@@ -138,7 +140,7 @@ function OrgTrackersForm({ org }: { org: string }) {
           hint="https only, and it must be a public address."
         />
         <TrackerTextField {...fieldProps} field="jira.auth_email" label="Account email" placeholder="e.g. bot@acme.com" />
-        <TrackerSecretField {...fieldProps} field="jira.api_token" label="API token" />
+        <TrackerSecretField {...fieldProps} field="jira.api_token" label="API token" error={jiraTokenError} />
         <TrackerTextField
           {...fieldProps}
           field="jira.project_key"
@@ -225,19 +227,30 @@ function TrackerTextField({
   )
 }
 
-function TrackerSecretField({ defaults, draft, setValue, field, label, last }: TrackerFieldProps) {
+function TrackerSecretField({
+  defaults,
+  draft,
+  setValue,
+  field,
+  label,
+  last,
+  error = null,
+}: TrackerFieldProps & { error?: string | null }) {
   const configured = secretConfigured(defaults, field)
   const cleared = draft[field] === null
+  // A moved site needs the token again: the field turns required and says why.
   return (
     <Field
       label={label}
       labelRight={<OrgSourceBadge source={trackerSource(defaults, field)} />}
+      required={error !== null}
+      error={error ?? undefined}
       hint={
         cleared ? (
           <ClearedHint onKeep={() => setValue(field, '')} />
         ) : configured ? (
           <span>
-            Stored; leave blank to keep it.{' '}
+            {error === null ? 'Stored; leave blank to keep it.' : 'Or send none to the new site:'}{' '}
             <button
               type="button"
               className="font-medium text-accent hover:underline"
@@ -255,7 +268,11 @@ function TrackerSecretField({ defaults, draft, setValue, field, label, last }: T
         autoComplete="off"
         value={cleared ? '' : trackerDisplayValue(defaults, draft, field)}
         onChange={next => setValue(field, next)}
-        placeholder={configured ? 'Configured — leave blank to keep' : 'Not configured'}
+        placeholder={
+          error !== null
+            ? 'Enter it again for the new site'
+            : configured ? 'Configured — leave blank to keep' : 'Not configured'
+        }
       />
     </Field>
   )

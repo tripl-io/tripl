@@ -17,8 +17,11 @@ where it lands, and the cookie is cleared on the way out.
 Who signs in, given an address the provider verified:
 
 * an account with that address signs in. One nobody ever proved the address of
-  (a hosted sign-up still unverified) is first taken over clean
-  (``oidc_accounts.reclaim_if_unclaimed``);
+  (a hosted sign-up still unverified; self-hosted, a password sign-up or an
+  invitation never followed by a provider sign-in, a verification link or a
+  mailed password reset) is first taken over clean
+  (``oidc_accounts.reclaim_if_unproven``), and the address counts as proven
+  from then on;
 * otherwise an account is created, when the provider creates accounts, sign-up
   is open and the address is in the provider's allowed domains (when it lists
   any). Self-hosted it joins the default organization as the password sign-up
@@ -264,7 +267,7 @@ async def sign_in_verified(
         bypass = provider.admins_bypass_domains and user.is_platform_admin
         if not _domain_allowed(provider, email) and not bypass:
             raise SignInFlowError(ERR_DOMAIN)
-        await oidc_accounts.reclaim_if_unclaimed(session, user)
+        await oidc_accounts.reclaim_if_unproven(session, user)
     else:
         if not _domain_allowed(provider, email):
             raise SignInFlowError(ERR_DOMAIN)
@@ -273,7 +276,8 @@ async def sign_in_verified(
         user = await _create_account(session, email=email, name=name)
     # The provider proved the address: the verification a hosted sign-up waits
     # for, and with it the PLATFORM_ADMIN_EMAILS grant that verification carries.
-    email_verification_service.mark_verified(user)
+    # Recorded as proof, so a later provider sign-in leaves the account alone.
+    email_verification_service.mark_verified(user, proven=True)
     email_verification_service.grant_listed_platform_admin(user)
     await tenancy.policy().after_verified_sign_in(session, user)
     await session.flush()

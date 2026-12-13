@@ -23,7 +23,7 @@ from tripl.alerting_validation import (
 )
 from tripl.core.alert_schedule import next_fire_at
 from tripl.core.event_references import plan_alert_filter_change
-from tripl.crypto import encrypt_value
+from tripl.crypto import InvalidToken, decrypt_value, encrypt_value
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_pending_item import AlertPendingItem
@@ -55,6 +55,7 @@ from tripl.services._alerting_health import (
 from tripl.services._alerting_monitors import is_rule_muted
 from tripl.services._id_chunks import chunked
 from tripl.services.project_lookup import resolve_project as _get_project
+from tripl.services.secret_origin import require_secret_for_new_origin, url_origin
 
 
 def _encrypt_secret(value: str | None) -> str | None:
@@ -833,6 +834,73 @@ async def get_destination_response(
     return await build_destination_response(session, destination)
 
 
+def _decrypt_or_none(encrypted: str | None) -> str | None:
+    """The stored value, or None when there is none or it cannot be read.
+
+    An unreadable target URL compares as "no origin", so a moved endpoint still
+    asks for the secret rather than failing the whole save.
+    """
+    if not encrypted:
+        return None
+    try:
+        return decrypt_value(encrypted)
+    except InvalidToken:
+        return None
+
+
+def _refuse_secret_moving_to_new_origin(
+    destination: AlertDestination, update_dict: dict[str, Any]
+) -> None:
+    """422 when an edit points a stored secret at a new origin without resending it.
+
+    The save-side twin of the draft test's ``_check_secret_stays_home``: without
+    it, "save the new host, then press Test" sent what the draft test refused.
+    Only the two channels whose endpoint and secret are separate fields can be
+    affected. Slack, Teams and the Telegram bot token carry their secret in the
+    endpoint itself (the URL or the token is the credential), so changing one
+    replaces the other. Linear and PagerDuty post to fixed hosts, and email has
+    no per-destination credential at all.
+
+    Each message opens with the backend field name, which is how the dialog
+    files a refusal under the input it is about.
+    """
+    # A null base URL is ignored by the write below (the stored site stays), so
+    # only a URL actually sent can move the token.
+    if (
+        destination.type == AlertDestinationType.jira
+        and update_dict.get("jira_base_url") is not None
+    ):
+        require_secret_for_new_origin(
+            secret_stored=bool(destination.jira_api_token_encrypted),
+            secret_given=update_dict.get("jira_api_token") is not None,
+            stored_origin=url_origin(destination.jira_base_url),
+            new_origin=url_origin(update_dict["jira_base_url"]),
+            detail=(
+                "Jira api_token must be entered again: the stored token is only sent "
+                "to the Jira site it was saved for."
+            ),
+        )
+    if (
+        destination.type == AlertDestinationType.webhook
+        and update_dict.get("target_url") is not None
+        # A request that removes the header removes its secret with it, so
+        # there is nothing left to send to the new host.
+        and update_dict.get("webhook_header_name", destination.webhook_header_name) is not None
+    ):
+        # The stored target URL is itself a secret, so the message does not
+        # name the host it is compared with.
+        require_secret_for_new_origin(
+            secret_stored=bool(destination.webhook_header_value_encrypted),
+            secret_given=update_dict.get("webhook_header_value") is not None,
+            stored_origin=url_origin(_decrypt_or_none(destination.target_url_encrypted)),
+            new_origin=url_origin(update_dict["target_url"]),
+            detail=(
+                "Webhook header value must be entered again: the stored value is only "
+                "sent to the webhook host it was saved for."
+            ),
+        )
+
+
 async def update_destination(
     session: AsyncSession,
     slug: str,
@@ -896,6 +964,8 @@ async def update_destination(
         await _assert_public_destination_host(
             update_dict.get("teams_webhook_url"), field="Teams webhook_url"
         )
+    # Also before the first assignment, for the same reason.
+    _refuse_secret_moving_to_new_origin(destination, update_dict)
     if "name" in update_dict:
         destination.name = update_dict["name"]
     if "plan_changes_enabled" in update_dict:

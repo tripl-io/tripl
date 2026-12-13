@@ -1,5 +1,6 @@
 import { ArrowUpRight, Ticket } from 'lucide-react'
 import { Chip } from '@/components/primitives/chip'
+import { safeAnnotationUrl } from '@/lib/chartAnnotations'
 import type { ImplementationTicket } from '@/types/tracker'
 
 /** One tracker ticket, as a row.
@@ -18,6 +19,8 @@ export function ImplementationTicketRow({ ticket }: { ticket: ImplementationTick
   // The tracker can answer without an issue key (and then without a URL); show
   // what we have as plain text rather than a link that goes nowhere.
   const label = ticket.external_key || 'Ticket'
+  // The URL comes from the tracker's response; only http(s) may become an href.
+  const href = safeAnnotationUrl(ticket.external_url)
 
   return (
     <div
@@ -27,9 +30,9 @@ export function ImplementationTicketRow({ ticket }: { ticket: ImplementationTick
         className="size-3.5 shrink-0 text-fg-tertiary"
         aria-hidden="true"
       />
-      {ticket.external_url ? (
+      {href ? (
         <a
-          href={ticket.external_url}
+          href={href}
           target="_blank"
           rel="noopener noreferrer"
           className="shrink-0 text-body-sm font-medium underline text-accent"

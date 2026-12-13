@@ -191,18 +191,33 @@ def _fact_operand_measure(operand: _FactOperand) -> str | None:
     return operand.measure_column
 
 
+def _checked_fragment(fragment: str, label: str) -> str:
+    """``fragment`` after the read-only gate, its refusal raised as a ``ScanError``.
+
+    The gate only gets stricter, so a fragment saved under an older one can fail
+    here. Its message is tripl-authored English naming what it refused; a bare
+    ``ValueError`` would surface as "Scan failed due to an internal error." on a
+    filter the user can fix.
+    """
+    try:
+        return validate_sql_fragment(fragment)
+    except ValueError as exc:
+        msg = f"{label}: {exc}"
+        raise ScanError(msg) from exc
+
+
 def _resolve_named_filter_fragment(fact_table: FactTable, name: str) -> str:
     """Resolve one named row filter to its validated boolean WHERE fragment.
 
     ``name`` must match one of the fact table's stored row filters by NAME; the
     associated fragment is re-validated here as defence in depth. Raises a
-    ``ScanError`` for an unknown name.
+    ``ScanError`` for an unknown name or a fragment the gate refuses.
     """
     for row_filter in fact_table.row_filters or []:
         if isinstance(row_filter, Mapping) and row_filter.get("name") == name:
             fragment = row_filter.get("sql")
             if isinstance(fragment, str) and fragment:
-                return validate_sql_fragment(fragment)
+                return _checked_fragment(fragment, f"row filter {name!r}")
     msg = f"row filter {name!r} is not defined on fact table {fact_table.id}"
     raise ScanError(msg)
 
@@ -537,7 +552,7 @@ def _resolve_combined_filter(
     """
     fragments = [_resolve_named_filter_fragment(fact_table, name) for name in row_filters]
     if filter_sql is not None:
-        fragments.append(validate_sql_fragment(filter_sql))
+        fragments.append(_checked_fragment(filter_sql, "filter_sql"))
     column_types = _fact_column_types(fact_table)
     native_column_types = _fact_native_column_types(fact_table)
     fragments.extend(

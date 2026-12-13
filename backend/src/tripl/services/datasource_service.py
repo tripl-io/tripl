@@ -36,6 +36,7 @@ from tripl.schemas.data_source import (
 )
 from tripl.services.project_lookup import owning_org_id
 from tripl.services.search_service import reindex_main_branch
+from tripl.services.secret_origin import normalize_host, secret_would_move
 from tripl.services.warehouse_failure import probe_failure_kind
 
 # Defensive cap on ``GET /data-sources``, per organization (it was one global
@@ -339,6 +340,47 @@ def _require_warehouse(db_type: str, stored: dict[str, Any] | None) -> None:
         )
 
 
+_CREDENTIAL_STAYS_HOME = (
+    "Enter the password again: the stored password or key is only sent to the "
+    "host it was saved for."
+)
+# Warehouses whose password goes to the host and port typed on the source.
+_HOST_AND_PORT_TYPES = frozenset(
+    {
+        DBType.clickhouse.value,
+        DBType.postgres.value,
+        DBType.greenplum.value,
+        DBType.redshift.value,
+        DBType.trino.value,
+    }
+)
+
+
+def _credential_origin(db_type: str, host: str, port: int) -> tuple[str, ...]:
+    """Where a source's stored password is sent, as the adapters reach it.
+
+    * ClickHouse, the PostgreSQL family and Trino connect to ``host:port``.
+    * Databricks connects to the workspace ``host`` on 443 whatever the row's
+      port says, so the port is pinned rather than read.
+    * Snowflake turns ``host`` (the account) into its
+      ``*.snowflakecomputing.com`` name on 443: a different account is a
+      different recipient even though the domain is fixed.
+    * Athena signs requests with the secret key (it is never sent) and only ever
+      reaches AWS; ``host`` is just the region. BigQuery's service-account key
+      names its own token endpoint, and ``host`` is the GCP project id. Neither
+      field decides who receives the credential, so neither moves it.
+    * The demo types ignore the row's connection columns altogether.
+    """
+    if db_type in _HOST_AND_PORT_TYPES:
+        return ("net", normalize_host(host), str(port))
+    if db_type == DBType.databricks.value:
+        return ("net", normalize_host(host), "443")
+    if db_type == DBType.snowflake.value:
+        return ("snowflake", normalize_host(host))
+    # athena, bigquery, synthetic, demo: one fixed recipient per type.
+    return (db_type,)
+
+
 def _settings_to_storage(
     settings: BaseModel | None, *, previous: dict[str, Any] | None
 ) -> dict[str, Any] | None:
@@ -431,6 +473,22 @@ async def update_data_source(
         and await _name_taken(session, organization_id, update_dict["name"], exclude_id=ds.id)
     ):
         raise HTTPException(status_code=409, detail="Data source with this name already exists")
+
+    # Before the password, settings or columns are touched: a refusal must leave
+    # the row exactly as it was.
+    if secret_would_move(
+        # ``encrypt_value("")`` stores "", so this is set only for a real password.
+        secret_stored=bool(ds.password_encrypted),
+        # "" removes the stored password, which leaves nothing to send either.
+        secret_given=update_dict.get("password") is not None,
+        stored_origin=_credential_origin(str(ds.db_type), ds.host, ds.port),
+        new_origin=_credential_origin(
+            str(update_dict.get("db_type") or ds.db_type),
+            update_dict.get("host") or ds.host,
+            update_dict.get("port") or ds.port,
+        ),
+    ):
+        raise _field_refusal("password", _CREDENTIAL_STAYS_HOME)
 
     # Handle password separately
     if "password" in update_dict:

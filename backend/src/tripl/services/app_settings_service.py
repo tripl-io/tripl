@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from tripl import crypto
-from tripl.config import Settings, settings
+from tripl.config import Settings, refused_photo_mime, settings
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
 from tripl.observability.metrics import settings_read_failures_total
 from tripl.services._app_settings_ai import (
@@ -432,6 +432,32 @@ async def get_registration_mode(session: AsyncSession) -> str:
     return str(values["registration_mode"])
 
 
+def _without_refused_photo_mime(overrides: dict[str, Any]) -> dict[str, Any]:
+    """``overrides`` with the non-raster entries of a stored photo allow-list dropped.
+
+    An allow-list saved before only raster image types were accepted may hold
+    SVG or HTML. Left in, it fails the validation below and takes every other
+    startup override (cookie, CORS, CSP, storage) down with it, so only the
+    refused entries go, and the field itself when nothing is left.
+    """
+    stored = overrides.get("photo_allowed_mime")
+    if not isinstance(stored, str):
+        return overrides
+    refused = refused_photo_mime(stored.split(","))
+    if not refused:
+        return overrides
+    logger.warning(
+        "Ignoring stored photo_allowed_mime entries that are not raster image types: %s",
+        ", ".join(refused),
+    )
+    kept = [
+        item.strip()
+        for item in stored.split(",")
+        if item.strip() and item.strip().lower() not in refused
+    ]
+    return {**overrides, "photo_allowed_mime": ",".join(kept) or None}
+
+
 def apply_startup_service_overrides(session: Session | None = None) -> list[str]:
     """Apply persisted Security/Storage/Observability overrides onto ``settings``.
 
@@ -460,6 +486,7 @@ def apply_startup_service_overrides(session: Session | None = None) -> list[str]
         )
         return []
 
+    overrides = _without_refused_photo_mime(overrides)
     candidate_values = {
         field: overrides[field]
         for field in STARTUP_APPLIED_FIELDS

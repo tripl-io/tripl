@@ -3,11 +3,12 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 
 from tripl.api.deps import EditorUserDep, SessionDep, refuse_on_public_demo
 from tripl.middleware.org_context import current_org
+from tripl.middleware.rate_limit import photo_upload_rate_limiter, retry_after_for_key
 from tripl.schemas.event_photo import (
     EventPhotoCommentCreate,
     EventPhotoCommentResponse,
@@ -58,11 +59,11 @@ async def list_event_photos(
 
 
 # On a public demo every visitor is an editor of their own demos, and an upload
-# is up to PHOTO_MAX_SIZE_MB of the operator's disk with no count or per-org cap:
-# a script could fill the photos volume, and only the idle-organization purge
-# would ever give the space back. The demo's own spec is a Figma link (a URL, no
-# file), so attaching one, browsing and commenting stay open; only storing a
-# visitor's file is refused.
+# is up to PHOTO_MAX_SIZE_MB of the operator's disk: scripted visitors could
+# fill the photos volume, and only the idle-organization purge would ever give
+# the space back. The demo's own spec is a Figma link (a URL, no file), so
+# attaching one, browsing and commenting stay open; only storing a visitor's
+# file is refused.
 _uploads_refused = Depends(
     refuse_on_public_demo("store uploaded images; attach a Figma link instead")
 )
@@ -81,6 +82,15 @@ async def upload_event_photo(
     current_user: EditorUserDep,
     file: Annotated[UploadFile, File()],
 ) -> EventPhotoResponse:
+    # Per user, not per address: each upload is storage the organization pays
+    # for, and colleagues behind one NAT must not share a quota.
+    retry_after = await retry_after_for_key(photo_upload_rate_limiter, str(current_user.id))
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many uploads; please retry shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
     # The project's organization's limits and storage (F20 PR11): checked while
     # the file is read, so a refused upload is never buffered whole.
     policy = await event_photo_service.policy_for_slug(session, slug)
@@ -181,10 +191,18 @@ async def download_event_photo(
         # Figma-kind attachments have no blob to stream.
         return Response(status_code=204)
     data = await event_photo_service.read_blob(session, photo)
+    # Served from the app's own origin, so the response itself says what the
+    # bytes may do, whatever the security-headers middleware is set to (it
+    # never replaces a header the route set).
     return Response(
         content=data,
         media_type=photo.content_type or "application/octet-stream",
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "Content-Disposition": event_photo_service.content_disposition(photo),
+            "Content-Security-Policy": event_photo_service.DOWNLOAD_CSP,
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

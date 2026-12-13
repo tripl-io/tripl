@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import tenancy
 from tripl.alerting_validation import reject_private_host
-from tripl.config import settings
+from tripl.config import refused_photo_mime, settings
 from tripl.services import app_settings_service, embedding_service, org_storage_csp
 from tripl.services._celery_dispatch import dispatch
 from tripl.services._org_settings_merge import (
@@ -291,10 +291,15 @@ async def org_settings_payload(
 def _check_public_url(value: Any, field: str) -> None:
     if not value:
         return
-    hostname = urlparse(str(value)).hostname
-    if not hostname:
+    parsed = urlparse(str(value))
+    # An organization's AI and embedding endpoints are only ever called over
+    # the pinned TLS connection, which refuses http at use time; refuse it here
+    # too, so the admin hears it on save rather than from a silent failure.
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"{field} must be an https URL")
+    if not parsed.hostname:
         raise ValueError(f"{field} must name a host")
-    reject_private_host(hostname, field=field)
+    reject_private_host(parsed.hostname, field=field)
 
 
 def _check_public_hosts(changes: Mapping[str, Any]) -> None:
@@ -392,6 +397,15 @@ def _check_allowed_mime(changes: Mapping[str, Any], operator: ResolvedSettings) 
     if not wanted:
         raise HTTPException(
             status_code=422, detail="List at least one content type, or clear the field."
+        )
+    # On its own, not only through the operator's list: an operator override
+    # stored in the database is not re-validated when it is read.
+    unsafe = refused_photo_mime(wanted)
+    if unsafe:
+        raise HTTPException(
+            status_code=422,
+            detail="Only raster image types can be allowed (no SVG, HTML or non-image "
+            "types): " + ", ".join(unsafe),
         )
     allowed = set(split_list(operator.values["photo_allowed_mime"]))
     refused = [item for item in wanted if item not in allowed]

@@ -3031,3 +3031,48 @@ class TestFactPreview:
 
         assert resp.status_code == 403, resp.text
         assert adapter.calls == []
+
+
+class TestMetricOwnerMembershipAndSearch:
+    async def test_owner_must_be_a_project_member(
+        self, client: AsyncClient, project: dict, data_source: dict
+    ):
+        outsider = str(uuid.uuid4())
+        url = _metrics_url(project["slug"])
+        payload = {
+            "kind": "sql",
+            "name": "owned_by_nobody",
+            "display_name": "Owned",
+            "data_source_id": data_source["id"],
+            "interval": "1d",
+            "config": {"metric_sql": "SELECT 1 AS value, now() AS t", "time_column": "t"},
+        }
+        refused = await client.post(url, json={**payload, "owner_id": outsider})
+        assert refused.status_code == 422, refused.text
+
+        metric = await _create_sql_metric(client, project["slug"], data_source["id"], "plain")
+        patched = await client.patch(f"{url}/{metric['id']}", json={"owner_id": outsider})
+        assert patched.status_code == 422, patched.text
+        bulk = await client.post(
+            f"{url}/bulk-update", json={"metric_ids": [metric["id"]], "owner_id": outsider}
+        )
+        assert bulk.status_code == 422, bulk.text
+
+        me = (await client.get("/api/v1/auth/me")).json()["id"]
+        owned = await client.patch(f"{url}/{metric['id']}", json={"owner_id": me})
+        assert owned.status_code == 200, owned.text
+        cleared = await client.patch(f"{url}/{metric['id']}", json={"owner_id": None})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["owner_id"] is None
+
+    async def test_search_treats_wildcards_as_text(
+        self, client: AsyncClient, project: dict, data_source: dict
+    ):
+        await _create_sql_metric(client, project["slug"], data_source["id"], "rev_total")
+        await _create_sql_metric(client, project["slug"], data_source["id"], "revxtotal")
+
+        found = await client.get(_metrics_url(project["slug"]), params={"search": "v_t"})
+        assert found.status_code == 200, found.text
+        assert [row["name"] for row in found.json()["items"]] == ["rev_total"]
+        none = await client.get(_metrics_url(project["slug"]), params={"search": "%"})
+        assert none.json()["items"] == []

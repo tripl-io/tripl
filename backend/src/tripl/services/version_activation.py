@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 
+from tripl.core import safe_regex
 from tripl.semver import is_prerelease
 
 logger = logging.getLogger(__name__)
@@ -48,28 +49,59 @@ def compile_prerelease_pattern(pattern: str | None) -> re.Pattern[str] | None:
 
     An invalid regex is treated as "no pattern" so a bad config value can never
     crash a scan — selection just falls back to the SemVer prerelease-tag default.
+    Invalid means either library refuses it: ``is_prerelease_version`` matches
+    through ``core.safe_regex``, the ``re`` object only carries the pattern there.
     """
     if not pattern:
         return None
     try:
+        safe_regex.compile_pattern(pattern)
         return re.compile(pattern)
-    except re.error:
+    except safe_regex.PatternError:
         logger.warning("Invalid prerelease pattern in saved scan config: %r", pattern)
         return None
 
 
 def is_prerelease_version(
-    version: str, *, prerelease_pattern: re.Pattern[str] | None = None
+    version: str,
+    *,
+    prerelease_pattern: re.Pattern[str] | None = None,
+    guard: safe_regex.PatternGuard | None = None,
 ) -> bool:
     """Whether ``version`` is a prerelease/dev build ineligible to be latest/active.
 
     True when the string carries a SemVer prerelease tag (the always-on default)
     or, when a per-scan ``prerelease_pattern`` is supplied, when the raw string
-    matches that pattern.
+    matches that pattern. App versions come from event data, so the pattern runs
+    with a timeout; one that cannot decide in time reads as no match, the same
+    fallback to the SemVer default an invalid pattern gets. A caller checking
+    many versions passes one ``guard`` so a pattern that timed out is not run
+    again for the rest of them.
     """
     if is_prerelease(version):
         return True
-    return prerelease_pattern is not None and prerelease_pattern.search(version) is not None
+    if prerelease_pattern is None:
+        return False
+    try:
+        # From the text alone: inline flags travel with it, and the ``re`` object's
+        # own ``flags`` (``re.ASCII`` for an inline ``(?a)``) are not all numbered
+        # the same way in ``regex``.
+        pattern = safe_regex.compile_pattern(prerelease_pattern.pattern)
+    except safe_regex.PatternError:
+        return False
+    guard = guard if guard is not None else safe_regex.PatternGuard()
+    already_given_up = guard.gave_up(pattern)
+    found = guard.search(pattern, version)
+    if found is None:
+        if not already_given_up:
+            logger.warning(
+                "Prerelease pattern %r took too long on version %r; it is treated as "
+                "no match for this and the remaining versions",
+                prerelease_pattern.pattern,
+                version,
+            )
+        return False
+    return found
 
 
 def released_versions(
@@ -81,10 +113,11 @@ def released_versions(
     any string matching it. Prereleases stay visible as their own series
     elsewhere; this gate only governs latest-selection and retention priority.
     """
+    guard = safe_regex.PatternGuard()
     return {
         version
         for version in versions
-        if not is_prerelease_version(version, prerelease_pattern=prerelease_pattern)
+        if not is_prerelease_version(version, prerelease_pattern=prerelease_pattern, guard=guard)
     }
 
 

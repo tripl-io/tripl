@@ -216,6 +216,7 @@ def _send_email(target: ChannelTarget, message: PlainMessage, session: Session |
         recipients=recipients,
         subject=message.subject,
         body=message.text,
+        smtp_host_guarded=email_config.smtp_host_guarded,
     )
 
 

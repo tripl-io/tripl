@@ -117,7 +117,9 @@ and its latest anomaly **signal** state. An event type with open drift gets one
 every row of it; the events table on an event type's settings page shows that
 type's badge above its toolbar. Under a per-column field or meta filter the
 heading's **Total** becomes **Matching**: the matches among the rows checked so
-far, as the table footer counts them. Controls include free-text search, status and tag filters, a
+far, as the table footer counts them. Controls include free-text search (`%` and `_` are searched as literal
+characters, as in the metrics catalog, fact table and chart searches, and in the
+field and meta value filters), status and tag filters, a
 "silent since N days" filter, a **Verified** filter (Any / Yes / No,
 carried in the URL as `?reviewed=true|false`; **Verified** is a flag of its own,
 separate from the **In review** status), an **Owner** filter whose **Me** keeps
@@ -722,6 +724,17 @@ threads stay open. A [public demo](../run/public-demo.md#storage) stores no
 uploaded image: the panel offers only **Attach Figma link**, and an upload
 through the API answers `403`.
 
+Uploads are checked against the file's leading bytes (JPEG, PNG, GIF, WebP): a
+WebP saved as `.jpg` is stored and served under its real type when the
+organization allows it, and a file whose bytes are no known image gets `415`.
+Only raster image types can be allowed; SVG and other non-image types are
+refused. Each organization may hold at most `PHOTO_ORG_QUOTA_MB` (5 GB by default)
+of attachments, and a user may upload 300 a hour (`RATE_LIMIT_PHOTO_UPLOAD_PER_HOUR`);
+over either, the upload answers `413` or `429`. A Figma link must be an `https`
+link on `figma.com` to a file, prototype, design or board; a link with spaces or
+unencoded punctuation answers `422`. See
+[Event attachments](../run/security.md#event-attachments-uploads-and-storage).
+
 ### Event types
 
 **Where:** More › Plan › Event types, then open a type.
@@ -1220,7 +1233,12 @@ returned — the settings answer only whether one is stored — and it is never
 written to the audit log. Switching the tracker between Jira and Linear replaces
 the stored credential: the old tracker's token or key (and Jira's project key) is
 cleared, because it must never be sent to the other vendor, so enter the new
-tracker's credential when you switch.
+tracker's credential when you switch. Moving a Jira project's **base URL** to
+another origin while a token is stored is refused with `422` until the token is
+entered again, since a stored token is only sent to the site it was saved for
+(case, a trailing dot, an explicit `:443` and a different path are the same
+origin). The token field turns required in the dialog as soon as the site
+differs, and a request that carries a new token or clears it is accepted.
 
 **Organization defaults.** An organization's owners and admins can set Jira and
 Linear defaults once for every project, under **Settings → Organization →
@@ -1234,7 +1252,10 @@ the automation and choosing Jira or Linear stay per project. The project's
 tracker settings report which fields come from the organization
 (`inherited_fields`). Organization tokens are encrypted at rest, never returned
 and never audited; the Jira base URL must be `https` and must not point at a
-private address, checked on save and again before every call.
+private address, checked on save and again before every call. Changing the
+Jira base URL to another origin while a token is stored also needs the token
+entered again (**API token** turns required and **Save** stays disabled until it
+is, or the token is removed).
 
 When enabled, a successful merge best-effort creates one implementation ticket —
 a Jira issue or a Linear issue — for the added/changed events, and a scheduled
@@ -1251,7 +1272,8 @@ it does. This is branch workflow automation, distinct from the Jira and Linear
 two are configured separately and share no credentials.
 
 The merged branch's detail then carries an **Implementation ticket** panel: the
-ticket key links straight to the issue in the tracker, next to the ticket
+ticket key links straight to the issue in the tracker (only an `http` or `https`
+URL becomes a link; any other scheme shows as plain text), next to the ticket
 summary and a status chip that reads `Open` until the sync sees the issue done.
 The panel is hidden — not shown empty — on branches that opened no ticket, which
 is every branch until it merges with the tracker enabled. API clients read the
@@ -3688,6 +3710,18 @@ Snowflake warehouse is required, an Athena query result location must be an `s3:
 not a URL, and PostgreSQL certificates and keys must be PEM blocks
 (`-----BEGIN …-----` to `-----END …-----`), not file paths. Credential fields
 are excluded from browser autofill, password managers and spell check.
+
+A stored password or key is only sent to the host it was saved for. If you edit
+a source so the recipient changes (ClickHouse, PostgreSQL, Greenplum, Redshift
+and Trino: host or port; Databricks: host; Snowflake: account host) without
+entering the password again, the save is refused with `422` on the `password`
+field: "Enter the password again: the stored password or key is only sent to the
+host it was saved for." Athena and BigQuery are never affected: AWS signs
+requests and never sends the secret, and a BigQuery key names its own endpoint.
+Case, a trailing dot and an explicit default port do not count as a move, and
+saving with a new password, or an empty one to clear it, is accepted. Changing
+`db_type` through the API counts as a move when the recipient changes. The edit
+dialog shows the message when you press **Save**.
 
 **Runtime controls.** Every source takes a **query timeout** (default 300s),
 applied to the connect handshake and to the query itself. Per-warehouse

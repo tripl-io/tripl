@@ -67,6 +67,7 @@ from tripl.services.metrics_service import (
     _signal_from_anomaly,
 )
 from tripl.services.monitoring_utils import classify_signal_state, scan_interval_to_timedelta
+from tripl.services.owner_membership import require_project_member_owners
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_main_branch
 
@@ -637,11 +638,10 @@ def _metric_search_clause(search: str | None) -> ColumnElement[bool] | None:
     term = (search or "").strip()
     if not term:
         return None
-    pattern = f"%{term}%"
     return or_(
-        MetricDefinition.name.ilike(pattern),
-        MetricDefinition.display_name.ilike(pattern),
-        MetricDefinition.description.ilike(pattern),
+        MetricDefinition.name.icontains(term, autoescape=True),
+        MetricDefinition.display_name.icontains(term, autoescape=True),
+        MetricDefinition.description.icontains(term, autoescape=True),
     )
 
 
@@ -1206,6 +1206,8 @@ async def create_metric_definition(
         await _verify_composition_refs(session, project_id, data)
     await _reject_dialect_mismatches(session, data.to_definition_values())
 
+    await require_project_member_owners(session, project_id, [data.owner_id])
+
     create_values = data.to_create_values()
     if not create_values.get("order"):
         # Omitted (None) or 0 — what older clients still send —
@@ -1508,6 +1510,8 @@ async def update_metric_definition(
     # explicitly sent. ``definition`` is applied separately below; ``name`` has no
     # update field and so can never be touched here.
     update_data = data.model_dump(exclude_unset=True, exclude={"definition"})
+    if "owner_id" in update_data and update_data["owner_id"] != metric.owner_id:
+        await require_project_member_owners(session, metric.project_id, [update_data["owner_id"]])
     for key, value in update_data.items():
         setattr(metric, key, value)
     if data.definition is not None:
@@ -1980,6 +1984,8 @@ async def bulk_update_metric_definitions(
 ) -> None:
     project_id = await resolve_project_id(session, slug)
     metric_ids = set(data.metric_ids)
+    if "owner_id" in data.model_fields_set:
+        await require_project_member_owners(session, project_id, [data.owner_id])
 
     present = await session.scalar(
         select(func.count(MetricDefinition.id)).where(

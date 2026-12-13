@@ -2051,7 +2051,7 @@ async def _branch_filtered_metric_event_ids(
     if event_type_id:
         criteria.append(Event.event_type_id == event_type_id)
     if search:
-        criteria.append(Event.name.ilike(f"%{search}%"))
+        criteria.append(Event.name.icontains(search, autoescape=True))
     if status:
         criteria.append(Event.status.in_(status))
     if tag:
@@ -2103,7 +2103,7 @@ async def get_events_metrics(
             metrics_type_id = await _main_branch_event_type_id(session, project.id, event_type_id)
             conditions.append(Event.event_type_id == metrics_type_id)
         if search:
-            conditions.append(Event.name.ilike(f"%{search}%"))
+            conditions.append(Event.name.icontains(search, autoescape=True))
         if status:
             conditions.append(Event.status.in_(status))
         if tag:

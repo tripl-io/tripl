@@ -46,8 +46,8 @@ logger = logging.getLogger(__name__)
 # GCP project ids allow letters/digits/hyphens; dataset ids allow
 # letters/digits/underscores. Validate the model-derived identifiers before
 # interpolating them into the catalog query as defense-in-depth.
-_BQ_PROJECT_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9-]*$")
-_BQ_DATASET_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+_BQ_PROJECT_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9-]*")
+_BQ_DATASET_RE = re.compile(r"[a-zA-Z0-9_]+")
 # Sane upper bound so a pathologically long identifier can't reach logs/SQL.
 # This does not tighten the character class above; currently-valid ids still pass.
 _BQ_IDENTIFIER_MAX_LEN = 1024
@@ -1017,7 +1017,9 @@ class BigQueryAdapter(BaseAdapter):
         same rule as the default dataset — the allowlist is a new way to *reach* the
         interpolation, so it must not be a new way to *weaken* it.
         """
-        if len(self._project) > _BQ_IDENTIFIER_MAX_LEN or not _BQ_PROJECT_RE.match(self._project):
+        if len(self._project) > _BQ_IDENTIFIER_MAX_LEN or not _BQ_PROJECT_RE.fullmatch(
+            self._project
+        ):
             raise ValueError(f"Invalid BigQuery project id: {self._project!r}")
 
         ordered: list[str] = [self._dataset] if self._dataset else []
@@ -1025,7 +1027,7 @@ class BigQueryAdapter(BaseAdapter):
             sorted({name for name in (self._dataset_allowlist or ()) if name != self._dataset})
         )
         for name in ordered:
-            if len(name) > _BQ_IDENTIFIER_MAX_LEN or not _BQ_DATASET_RE.match(name):
+            if len(name) > _BQ_IDENTIFIER_MAX_LEN or not _BQ_DATASET_RE.fullmatch(name):
                 raise ValueError(f"Invalid BigQuery dataset id: {name!r}")
         if not ordered:
             msg = "BigQuery: no dataset configured — set a default dataset or a dataset allowlist"
@@ -1079,7 +1081,7 @@ class BigQueryAdapter(BaseAdapter):
                 f"FROM `{self._project}.{dataset}.INFORMATION_SCHEMA.COLUMNS` "
                 f"ORDER BY table_name, ordinal_position LIMIT {budget}"
             )
-            logger.debug("BQ schema introspection query: %s", sql)
+            logger.debug("BQ schema introspection query: %s", truncate_sql(sql))
             try:
                 _, rows = self._query_rows(sql, timeout_cap=SCHEMA_QUERY_TIMEOUT_SECONDS)
             except Exception as exc:

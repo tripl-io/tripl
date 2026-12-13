@@ -3,6 +3,7 @@ import { orgTrackerDefaultsFixture } from '@/test/orgTrackerDefaults'
 import {
   buildTrackerUpdate,
   jiraGroupWarning,
+  jiraTokenReentryError,
   trackerDisplayValue,
   trackerDraftInvalid,
   trackerFieldError,
@@ -65,5 +66,27 @@ describe('orgTrackersModel (F20 PR12)', () => {
     })
     expect(jiraGroupWarning(empty, {})).toBeNull()
     expect(jiraGroupWarning(empty, { 'jira.base_url': 'https://acme.atlassian.net' })).toMatch(/go together/)
+  })
+
+  it('asks for the stored Jira token again when the site moves to another origin', () => {
+    const defaults = orgTrackerDefaultsFixture()
+    expect(jiraTokenReentryError(defaults, { 'jira.base_url': 'https://evil.example.com' })).toMatch(
+      /Enter the API token again/,
+    )
+    // Same site, spelled differently: the stored token stays.
+    expect(jiraTokenReentryError(defaults, { 'jira.base_url': 'https://ACME.atlassian.net.:443/' })).toBeNull()
+    // A new token, or removing the token, moves nothing; nor does clearing the site.
+    expect(
+      jiraTokenReentryError(defaults, { 'jira.base_url': 'https://evil.example.com', 'jira.api_token': 'new' }),
+    ).toBeNull()
+    expect(
+      jiraTokenReentryError(defaults, { 'jira.base_url': 'https://evil.example.com', 'jira.api_token': null }),
+    ).toBeNull()
+    expect(jiraTokenReentryError(defaults, { 'jira.base_url': null })).toBeNull()
+    // Nothing stored, nothing to ask for.
+    const tokenless = orgTrackerDefaultsFixture({
+      jira: { base_url: 'https://acme.atlassian.net', auth_email: '', api_token_configured: false, project_key: '' },
+    })
+    expect(jiraTokenReentryError(tokenless, { 'jira.base_url': 'https://evil.example.com' })).toBeNull()
   })
 })

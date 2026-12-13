@@ -40,6 +40,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import time
 import zlib
@@ -111,6 +112,38 @@ def directory_from(flag_value: str | Path | None) -> Path:
     if configured:
         return Path(configured).expanduser()
     return default_directory()
+
+
+def untrusted_reason(directory: Path) -> str | None:
+    """Why an existing cache ``directory`` (or its database file) must not be used, else None.
+
+    A directory chosen with ``--cache-dir`` / ``TRIPL_CACHE_DIR`` may be shared
+    or pre-created by another local user, who could plant rows that hide
+    findings. So what exists must belong to the current user and be writable by
+    nobody else. Only checked where POSIX ownership exists; a path not there
+    yet is made by us, with mode 0700.
+    """
+    if not hasattr(os, "getuid"):
+        return None
+    uid = os.getuid()
+    # SQLite also reads the WAL, shared-memory and journal files beside the
+    # database, so a file planted under one of those names is as hostile as a
+    # planted database.
+    members = [directory / f"{FILE_NAME}{suffix}" for suffix in ("", "-wal", "-shm", "-journal")]
+    for path, follow in ((directory, True), *((member, False) for member in members)):
+        try:
+            info = path.stat() if follow else path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            return f"{path} cannot be inspected ({error.strerror or error})"
+        if not follow and not stat.S_ISREG(info.st_mode):
+            return f"{path} is not a regular file"
+        if info.st_uid != uid:
+            return f"{path} is owned by another user"
+        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return f"{path} is writable by group or others"
+    return None
 
 
 # --- digests ------------------------------------------------------------------------
@@ -390,8 +423,25 @@ class ScanCache:
         return cls()
 
     @classmethod
-    def open(cls, directory: Path) -> ScanCache:
-        """A cache backed by ``directory``; one for this run alone when that cannot be used."""
+    def open(cls, directory: Path, warn: Callable[[str], None] | None = None) -> ScanCache:
+        """A cache backed by ``directory``; one for this run alone when that cannot be used.
+
+        A directory that fails ``untrusted_reason`` is not used, and ``warn``
+        (when given) is told why, once.
+        """
+        try:
+            # Created first, so a directory someone else makes in between fails the check.
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError:
+            return cls()
+        reason = untrusted_reason(directory)
+        if reason is not None:
+            if warn is not None:
+                warn(
+                    f"scan cache not used: {reason}; "
+                    "fix its owner and mode or pick another --cache-dir"
+                )
+            return cls()
         try:
             store = _Store(directory / FILE_NAME)
             store.connect()

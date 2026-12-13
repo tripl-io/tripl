@@ -1,3 +1,4 @@
+import { normalizeHost } from '@/lib/urlOrigin'
 import type {
   DataSource,
   DatabricksAuthType,
@@ -317,20 +318,64 @@ export function serverCoreErrors(
   return { fields, rest: rest.length > 0 ? rest.join('; ') : null }
 }
 
+/** What an edit that moves a stored password to another host gets. */
+export const PASSWORD_STAYS_HOME =
+  'Enter the password again: the stored password or key is only sent to the host it was saved for.'
+
+/**
+ * Where a source's stored password is sent, mirroring the backend's
+ * `datasource_service._credential_origin`: host and port for ClickHouse, the
+ * PostgreSQL family and Trino; the workspace host on 443 for Databricks; the
+ * account for Snowflake. Athena only ever reaches AWS (the secret key signs,
+ * it is never sent) and BigQuery's key names its own token endpoint, so their
+ * host field moves nothing.
+ */
+export function credentialOrigin(dbType: DbType, host: string, port: number): string {
+  switch (dbType) {
+    case 'clickhouse':
+    case 'postgres':
+    case 'greenplum':
+    case 'redshift':
+    case 'trino':
+      return `net ${normalizeHost(host)} ${port}`
+    case 'databricks':
+      return `net ${normalizeHost(host)} ${DATABRICKS_PORT}`
+    case 'snowflake':
+      return `snowflake ${normalizeHost(host)}`
+    default:
+      return dbType
+  }
+}
+
 /**
  * Inline error for the core secret field, or null: a BigQuery key that is not
  * a service-account key file, or a Trino password with the HTTP scheme, which
  * the adapter would never send, so the source could never connect. On edit a
- * stored password counts too, unless the operator asked to remove it.
+ * stored password counts too, unless the operator asked to remove it — and an
+ * edit that moves the host (or port) the stored password is sent to must type
+ * it again (`stored`: the saved host and port), as the API refuses to keep it.
  */
 export function connectionCoreSecretError(
   dbType: DbType,
   form: ConnectionCoreForm,
-  { httpScheme, passwordSet }: { httpScheme: TrinoHttpScheme; passwordSet: boolean },
+  {
+    httpScheme,
+    passwordSet,
+    stored,
+  }: { httpScheme: TrinoHttpScheme; passwordSet: boolean; stored?: { host: string; port: number } },
 ): string | null {
   if (dbType === 'bigquery') return serviceAccountKeyError(form.secret)
   const hasPassword = form.secret !== '' || (passwordSet && !form.clearSecret)
   if (dbType === 'trino' && httpScheme === 'http' && hasPassword) return TRINO_PASSWORD_OVER_HTTP
+  if (
+    stored
+    && passwordSet
+    && form.secret === ''
+    && !form.clearSecret
+    && credentialOrigin(dbType, stored.host, stored.port) !== credentialOrigin(dbType, form.host, form.port)
+  ) {
+    return PASSWORD_STAYS_HOME
+  }
   return null
 }
 

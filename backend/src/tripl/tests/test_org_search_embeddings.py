@@ -44,7 +44,7 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
-from tripl.services import app_settings_service, embedding_service, org_settings_service
+from tripl.services import app_settings_service, embedding_service, org_settings_service, safe_http
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.app_settings_service import ai_config_for, resolve_settings
 from tripl.services.embedding_service import embedding_provenance
@@ -208,33 +208,38 @@ class _Response:
         return json.dumps({"data": [{"index": 0, "embedding": [0.01] * self.width}]}).encode()
 
 
-def test_an_org_endpoint_never_follows_a_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
-    config = ai_config_for(resolve_settings(_operator(), _alpha(), org_scope=ORG_A_ID))
-    via_opener: list[str] = []
+def _pinned_answer(width: int) -> Any:
+    def send_pinned(*_args: object, **_kwargs: object) -> safe_http.HttpResponse:
+        return safe_http.HttpResponse(status=200, body=_Response(width).read())
 
-    def opener(request: Any, timeout: float | None = None) -> _Response:
-        via_opener.append(request.full_url)
-        return _Response(4)
+    return send_pinned
+
+
+def test_an_org_endpoint_never_follows_a_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It goes through ``safe_http.send_pinned``: vetted address, no redirect followed."""
+    config = ai_config_for(resolve_settings(_operator(), _alpha(), org_scope=ORG_A_ID))
+    via_pinned: list[str] = []
+
+    def send_pinned(_method: str, url: str, *_args: object, **_kwargs: object) -> Any:
+        via_pinned.append(url)
+        return safe_http.HttpResponse(status=200, body=_Response(4).read())
 
     def plain(*_args: object, **_kwargs: object) -> _Response:
-        raise AssertionError("an organization's endpoint went through the redirecting opener")
+        raise AssertionError("an organization's endpoint went through urllib")
 
-    monkeypatch.setattr(embedding_service.NO_REDIRECT_OPENER, "open", opener)
+    monkeypatch.setattr(safe_http, "send_pinned", send_pinned)
+    monkeypatch.setattr(embedding_service.NO_REDIRECT_OPENER, "open", plain)
     monkeypatch.setattr(embedding_service.urllib.request, "urlopen", plain)
     assert embedding_service.embed_texts(["hello"], config=config) == [[0.01] * 4]
-    assert via_opener == [f"{ALPHA_URL}/embeddings"]
+    assert via_pinned == [f"{ALPHA_URL}/embeddings"]
 
 
 def test_the_dimension_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     config = ai_config_for(resolve_settings(_operator(), _alpha(), org_scope=ORG_A_ID))
-    monkeypatch.setattr(
-        embedding_service.NO_REDIRECT_OPENER, "open", lambda *a, **k: _Response(768)
-    )
+    monkeypatch.setattr(safe_http, "send_pinned", _pinned_answer(768))
     problem = embedding_service.probe_embedding_dimensions(config)
     assert problem is not None and "768" in problem and "1536" in problem
-    monkeypatch.setattr(
-        embedding_service.NO_REDIRECT_OPENER, "open", lambda *a, **k: _Response(1536)
-    )
+    monkeypatch.setattr(safe_http, "send_pinned", _pinned_answer(1536))
     assert embedding_service.probe_embedding_dimensions(config) is None
     keyless = replace(config, search_embedding_api_key="")
     assert embedding_service.probe_embedding_dimensions(keyless) is not None

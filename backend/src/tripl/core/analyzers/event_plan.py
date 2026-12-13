@@ -38,7 +38,10 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from tripl.core.analyzers._event_generator_merge import apply_event_group_rules
+from tripl.core.analyzers._event_generator_merge import (
+    apply_event_group_rules,
+    group_rule_guard,
+)
 from tripl.core.analyzers._event_generator_variables import (
     VariableObservation,
     sample_variable_values,
@@ -650,6 +653,7 @@ def plan_events(
     # Which of ``json_format_keys`` some row of this analysis actually carried.
     # The complement is reported below; see ``absent_json_path_detail``.
     carried_json_keys: set[str] = set()
+    group_guard = group_rule_guard()
 
     for row in analysis.rows:
         if max_events is not None and len(distinct_names) >= max_events:
@@ -784,6 +788,7 @@ def plan_events(
             event_name,
             raw_values_by_field,
             event_group_rules,
+            guard=group_guard,
         )
         if group_match.matched_rule_name is not None:
             plan.events_grouped += 1

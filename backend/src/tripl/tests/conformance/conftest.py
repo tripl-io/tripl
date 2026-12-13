@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
+import psycopg
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
@@ -146,8 +147,13 @@ def seeding_cursor(adapter: PostgresAdapter) -> Iterator[Any]:
     genuinely means to write turn it off. A fixture is such a session. No
     ``base_query`` can be: the shared SQL gate admits a single statement, so
     there is no room for a ``SET`` in front of a ``SELECT``.
+
+    The adapter's own cursors re-send its pins before every statement (and
+    refuse ``executemany``), which would put the read-only pin straight back,
+    so the seeding cursor is a plain one on the same connection.
     """
-    with adapter._conn.cursor() as cur:  # noqa: SLF001 — seed on the adapter's own session
+    conn = adapter._conn  # noqa: SLF001 — seed on the adapter's own session
+    with psycopg.Cursor(conn) as cur:
         cur.execute("SET default_transaction_read_only = off")
         try:
             yield cur

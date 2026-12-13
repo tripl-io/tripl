@@ -87,6 +87,9 @@ RULE_TEXT: dict[str, str] = {
     "missing_required_field": "A field the plan marks required is missing from the payload.",
     "value_not_allowed": "The value is outside the field's allowed values or contract.",
     "dynamic_value": "The value is only known at runtime, so it could not be checked.",
+    "unevaluable_contract": (
+        "The field's contract pattern took too long to check, so the value was not checked."
+    ),
     "too_dynamic": "The name has too many runtime parts to look up in the plan.",
     "wrong_type": "A property's value is not of the type the plan gives it.",
     "policy_violation": "The call breaks a plan rule the server adds (an organization policy).",

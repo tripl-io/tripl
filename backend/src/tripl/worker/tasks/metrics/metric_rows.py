@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.base import ReadOnlyColumnCollection
 from sqlalchemy.sql.elements import ColumnElement, KeyedColumnElement
 
+from tripl.core import safe_regex
 from tripl.core.adapters.base import BaseAdapter
+from tripl.core.analyzers._event_generator_merge import group_rule_guard
 from tripl.core.analyzers.distribution_drift import TopShift, compute_psi
 from tripl.core.analyzers.event_generator import (
     GenerationResult,
@@ -87,6 +89,7 @@ class _EventNameMemo:
         self._n_reg = n_reg
         self._json_value_names = json_value_names
         self._names: dict[tuple[object, ...], str | None] = {}
+        self._group_guard = group_rule_guard()
 
     def __call__(
         self, data_row: Sequence[object], col_meta: dict[str, dict[str, object]]
@@ -113,6 +116,7 @@ class _EventNameMemo:
             config.event_group_rules,
             event_type_column=config.event_type_column,
             time_column=config.time_column,
+            group_guard=self._group_guard,
         )
 
 
@@ -128,6 +132,7 @@ def _build_event_name_from_row(
     *,
     event_type_column: str | None = None,
     time_column: str | None = None,
+    group_guard: safe_regex.PatternGuard | None = None,
 ) -> str | None:
     """Build event name from a CH row using col_meta (same logic as generate_events).
 
@@ -237,7 +242,9 @@ def _build_event_name_from_row(
     res = truncate_event_name(res)
     raw_values_by_field["__event_name"] = res
     raw_values_by_field.setdefault("event_name", res)
-    group_match = apply_event_group_rules(res, raw_values_by_field, event_group_rules)
+    group_match = apply_event_group_rules(
+        res, raw_values_by_field, event_group_rules, guard=group_guard
+    )
     res = group_match.event_name
     return res
 

@@ -33,7 +33,7 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
-from tripl.services import _alerting_test_send, app_settings_service
+from tripl.services import _alerting_test_send, app_settings_service, safe_smtp
 from tripl.services._alerting_from_policy import assert_from_override_allowed
 from tripl.services.app_settings_service import email_sender_for, resolve_settings
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
@@ -215,6 +215,9 @@ class _CapturingSmtplib:
 def smtp(monkeypatch: pytest.MonkeyPatch) -> _CapturingSmtplib:
     fake = _CapturingSmtplib()
     monkeypatch.setattr(alerts_task, "smtplib", fake)
+    # An organization's own relay is connected to through ``safe_smtp`` (the
+    # vetted address) rather than the module above; the stand-in takes it too.
+    monkeypatch.setattr(safe_smtp, "open_pinned", lambda *_a, **_k: fake.SMTP())
     return fake
 
 

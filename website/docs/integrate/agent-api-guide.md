@@ -894,7 +894,11 @@ Which fields you **send** is what the request means, not what values they hold.
 A field you leave out is left alone across the whole selection. An explicit
 `null` for `sunset_at` or `owner_id` clears that field across the whole
 selection — `{"event_ids": [...], "owner_id": null}` is how you unassign a
-selection, and it is the only way to do it. `status` and `reviewed` are NOT NULL
+selection, and it is the only way to do it. A non-null `owner_id` must be a
+member of the project, on create, PATCH, bulk and bulk-update alike, for events
+and metrics: otherwise the request is refused with `422` "Owner must be a member
+of this project". A PATCH that leaves `owner_id` unchanged is not checked, and
+duplicating an event, which creates one, always is. `status` and `reviewed` are NOT NULL
 columns: an explicit `null` for either is refused with 422. A body that sends
 nothing but `event_ids` is refused with 422 as well. The web UI spells the same
 unassign as an **Unassign** entry in the bulk bar's owner picker.
@@ -2507,6 +2511,7 @@ findings. `summary` counts items by status. The finding codes are:
 | `unknown_field` | warning | A `fields` or `properties` key that the event type does not define. |
 | `missing_required_field` | error | Only for `complete: true`: a required field of the type is absent. |
 | `value_not_allowed` | error | A literal value is outside the field's enum options, outside the documented `allowed_values` of the property the field refers to, or fails the field's contract regex or min/max. |
+| `unevaluable_contract` | warning | The field's contract regex took longer than 0.1 s on a value, or the request has used up its matching time (2 s per pattern, 10 s in all), so the value was not checked. Simplify the pattern: avoid nested repetition such as `(x+)+`. |
 | `dynamic_value` | info | Only with `"strict": true`: a field was sent as `null` or with a hole, or the identity has holes. |
 | `too_dynamic` | info | The identity has more than 10 holes, too many to match. |
 | `policy_violation` | error, or warning | The call breaks a rule of an installed extension (an Enterprise [plan governance](../enterprise/governance.md) policy). `rule` names it. Community reports none. |

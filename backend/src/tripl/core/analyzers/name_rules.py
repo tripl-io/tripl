@@ -20,6 +20,9 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 
+import regex
+
+from tripl.core import safe_regex
 from tripl.core.name_template import NAME_FORMAT_PATTERN
 
 
@@ -34,15 +37,24 @@ class NameRule:
 
     name_format: str
     parts: tuple[tuple[bool, str], ...]
-    pattern: re.Pattern[str]
+    pattern: regex.Pattern[str]
 
     @property
     def slots(self) -> tuple[str, ...]:
         return tuple(text for is_slot, text in self.parts if is_slot)
 
     def split(self, name: str) -> tuple[str, ...] | None:
-        """The slot values of ``name``, or None when it does not follow the rule."""
-        match = self.pattern.fullmatch(name or "")
+        """The slot values of ``name``, or None when it does not follow the rule.
+
+        The lazy slot groups backtrack polynomially on a name in which the
+        separators recur (``{a}_{b}_{c}_tap`` against a long run of ``x_``), and
+        names come from warehouse data; a name that cannot be split in time is
+        treated as not following the rule.
+        """
+        try:
+            match = safe_regex.fullmatch(self.pattern, name or "")
+        except TimeoutError:
+            return None
         return match.groups() if match else None
 
     def render(self, values: tuple[str, ...]) -> str:
@@ -78,9 +90,9 @@ def compile_rule(name_format: str | None) -> NameRule | None:
         parts.append((False, name_format[position:]))
     if not any(is_slot for is_slot, _ in parts):
         return None
-    regex = "".join("(.+?)" if is_slot else re.escape(text) for is_slot, text in parts)
+    source = "".join("(.+?)" if is_slot else re.escape(text) for is_slot, text in parts)
     return NameRule(
         name_format=name_format,
         parts=tuple(parts),
-        pattern=re.compile(regex, re.IGNORECASE | re.DOTALL),
+        pattern=safe_regex.compile_pattern(source, re.IGNORECASE | re.DOTALL),
     )

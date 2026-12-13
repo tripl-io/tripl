@@ -91,8 +91,28 @@ describe('Organization › Trackers', () => {
     await screen.findByDisplayValue('https://acme.atlassian.net')
 
     fireEvent.change(screen.getByLabelText('Site URL'), { target: { value: 'https://jira.acme.example' } })
+    // A new site needs the stored token again before the request can go out.
+    fireEvent.change(screen.getByLabelText('API token'), { target: { value: 'new-token' } })
     fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
 
     expect(await screen.findByText(/private address/)).toBeInTheDocument()
+  })
+
+  it('asks for the stored token again when the site moves, and not for the same site', async () => {
+    const { update } = renderSection()
+    await screen.findByDisplayValue('https://acme.atlassian.net')
+
+    fireEvent.change(screen.getByLabelText('Site URL'), { target: { value: 'https://jira.acme.example' } })
+
+    const token = screen.getByLabelText('API token')
+    expect(token).toHaveAttribute('aria-required', 'true')
+    expect(token).toHaveAccessibleDescription(/only sent to the Jira site it was saved for/)
+    expect(screen.getByRole('button', { name: /Save changes/ })).toBeDisabled()
+
+    // Another spelling of the saved site is the same site: blank keeps the token.
+    fireEvent.change(screen.getByLabelText('Site URL'), { target: { value: 'https://ACME.atlassian.net:443/' } })
+    expect(screen.getByLabelText('API token')).not.toHaveAttribute('aria-required')
+    expect(screen.getByRole('button', { name: /Save changes/ })).toBeEnabled()
+    expect(update).not.toHaveBeenCalled()
   })
 })

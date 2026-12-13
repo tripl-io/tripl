@@ -1,9 +1,9 @@
-import re
 import uuid
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from tripl.core.safe_regex import PatternError, compile_pattern
 from tripl.models.domain_enums import FieldDefinitionType, Sensitivity
 from tripl.schemas.integers import Int32
 from tripl.schemas.not_null_update import reject_explicit_nulls
@@ -40,7 +40,10 @@ class FieldDefinitionCreate(BaseModel):
         Python's ``re`` catches what an operator actually mistypes — an unclosed
         ``[``, a dangling quantifier — and that is all this promises. The pattern
         is evaluated by whichever warehouse holds the data: RE2 on ClickHouse and
-        BigQuery, POSIX ARE on PostgreSQL, ``re`` only in the in-memory fallback.
+        BigQuery, POSIX ARE on PostgreSQL, Python only in the in-memory fallback
+        and in plan validation, which match through ``core.safe_regex`` — so the
+        screen compiles there too, and a pattern that matcher cannot read is
+        refused here rather than skipped later.
         Each accepts syntax the others reject, so a pattern can save here and be
         one an engine refuses; that is contained where the engine is known, in
         the adapters, which ask the engine before compiling a pattern into a
@@ -58,8 +61,8 @@ class FieldDefinitionCreate(BaseModel):
         if value is None:
             return None
         try:
-            re.compile(value)
-        except re.error as exc:
+            compile_pattern(value)
+        except PatternError as exc:
             raise ValueError(f"Invalid regex: {exc}") from exc
         return value
 
@@ -127,8 +130,8 @@ class FieldDefinitionUpdate(BaseModel):
         if value is None:
             return None
         try:
-            re.compile(value)
-        except re.error as exc:
+            compile_pattern(value)
+        except PatternError as exc:
             raise ValueError(f"Invalid regex: {exc}") from exc
         return value
 

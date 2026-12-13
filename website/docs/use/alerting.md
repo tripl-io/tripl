@@ -89,6 +89,18 @@ readers).
 | **Microsoft Teams** | Workflows / incoming-webhook URL (SSRF-guarded) | plain (Adaptive Card) |
 
 :::note
+In a **plain** Slack message `&`, `<` and `>` are escaped, so text such as
+`<!channel>` or `<@U123>` in an event name or a sampled value shows as literal
+text instead of pinging anyone. That includes the weekly digest and sunset
+alerts. A custom plain template that deliberately contains Slack syntax such as
+`<!here>` shows it literally too; use the **Slack mrkdwn** format for deliberate
+Slack markup. In mrkdwn messages a `|` in a link URL is sent as `%7C`. A plain
+message that is over 40,000 characters after escaping is cut at a line break and
+ends with "message shortened to fit Slack's size limit" instead of being rejected
+by Slack. Telegram, webhook and email messages are not escaped this way.
+:::
+
+:::note
 **Jira** and **Linear** create **one ticket per delivery** (with a dedup guard so
 the same delivery doesn't open duplicates). The chat channels (Slack, Telegram,
 Microsoft Teams) post a message; **Webhook** POSTs a JSON payload; **PagerDuty**
@@ -115,6 +127,31 @@ needs its value. To stop sending a stored header, use **Remove secret header**
 in the edit dialog; it removes the stored secret value too. Over the API, sending
 `webhook_header_name: null` in the update does the same. A null or blank
 `webhook_header_value` next to a kept name keeps the stored secret.
+
+A stored secret is only ever sent to the endpoint it was saved for. If you change
+a webhook's **target URL** to another origin (scheme, host or port; case, a
+trailing dot, an explicit `:443` and a different path or query count as the same
+origin) while a secret header is stored, or a Jira destination's site while an
+API token is stored, the save is refused with `422` until you enter the secret
+again: "Webhook header value must be entered again: the stored value is only sent
+to the webhook host it was saved for." (for Jira, "Jira api_token must be entered
+again: …"). Nothing in the request is applied. A request that carries a new
+secret, or removes it (header removed, token `""` or `null`), is accepted, and
+changing only the Jira account e-mail keeps the token. The edit dialog shows the
+requirement as soon as you type: the Jira token field turns required when the site
+differs, and, because the stored webhook URL is never shown, any newly typed
+target URL makes the header value required unless you are removing the header.
+Slack and Teams (the URL is the secret), Telegram (fixed API host), Linear,
+PagerDuty and email are not affected. The draft **Send test** applies the same
+comparison.
+
+:::note Webhooks on shared hosts
+The check compares origins, not paths. On a shared multi-tenant host (Zapier,
+Make, Azure Logic Apps, webhook.site) where the path picks the recipient, someone
+who can edit the destination could point it at another path on the same host and
+keep the stored secret header. Do not rely on the secret header alone to
+authenticate tripl on such a host.
+:::
 
 ### Delivery schedule — send now, or collect into a digest {#delivery-schedule}
 

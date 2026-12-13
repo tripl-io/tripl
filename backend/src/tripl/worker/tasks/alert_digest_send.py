@@ -376,6 +376,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                             rule_name_override=override,
                         ),
                         body=body,
+                        smtp_host_guarded=email_config.smtp_host_guarded,
                     )
                 else:  # pragma: no cover - routing keeps other channels out
                     raise ValueError(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Mapping
@@ -55,13 +56,15 @@ _MEASURE_REQUIRED: frozenset[MetricAggregation] = frozenset(
 # What it is NOT, and must not be described as: a write barrier. It is a keyword
 # blocklist, so it only catches writes that are spelled with one of these words.
 # It does not stop a write reached through a function call (``setval``,
-# ``nextval``, ``lo_create``), a lock clause (``FOR SHARE``), or session mutation
-# (``set_config``) — all of which pass today. Widening the list is not the answer
-# either: bare words like ``for`` and ``share`` would reject ordinary SQL
-# (``FROM sales_for_2026``) and ordinary values. The barrier is the warehouse
-# credential's own privileges, which is the posture ClickHouse states for itself
-# in ``ClickHouseAdapter.get_schema_tables``; on PostgreSQL the adapter also pins
-# ``default_transaction_read_only=on`` on the connection as defence in depth.
+# ``nextval``) or a lock clause (``FOR SHARE``), which pass today; the function
+# list below names the calls that leave the bound source (``lo_create``,
+# ``set_config``, ...). Widening this list is not the answer either: bare words
+# like ``for`` and ``share`` would reject ordinary SQL (``FROM sales_for_2026``)
+# and ordinary values. The barrier is the warehouse credential's own
+# privileges, which is the posture ClickHouse states for itself in
+# ``ClickHouseAdapter.get_schema_tables``; on PostgreSQL the adapter also pins
+# ``default_transaction_read_only=on`` (and its other session settings) before
+# every statement as defence in depth.
 _FORBIDDEN_SQL_KEYWORDS: tuple[str, ...] = (
     "union",
     "insert",
@@ -116,8 +119,74 @@ _FORBIDDEN_SQL_FUNCTION_PATTERNS: tuple[str, ...] = (
     r"cortex\s*\.\s*\w+",
     r"ai_\w+",
 )
+# Calls that leave the bound source or the read-only contract on one engine
+# family, refused on every source because the gate does not know which engine
+# a statement is for (and none of these names means anything else elsewhere).
+#
+# PostgreSQL, Greenplum and Redshift: ``set_config`` changes a session setting
+# for the statements after this one; ``dblink`` opens another database; the
+# large-object and server-file functions read the server's disk; the
+# ``*_to_xml`` family and ``ts_stat`` / ``ts_rewrite`` run a query given as a
+# string, which no scan of the text can read. The hosted demo refuses a longer
+# list of its own (``_DEMO_FORBIDDEN_SQL_FUNCTION_PATTERNS``).
+#
+# ClickHouse table functions that read (or write) somewhere other than the
+# bound database: another server, a URL, object storage, a local file, a
+# process, another database engine, or every table of another database
+# (``merge``). ``URLHierarchy(`` and friends are not matched: a pattern ends
+# where the call's parenthesis must begin.
+#
+# BigQuery's ``EXTERNAL_QUERY`` runs SQL on a Cloud SQL / Spanner connection.
+_ENGINE_ESCAPE_FUNCTION_PATTERNS: tuple[str, ...] = (
+    r"set_config",
+    r"dblink\w*",
+    r"lo_\w+",
+    r"lo(?:read|write)",
+    r"pg_read_(?:binary_)?file",
+    r"pg_ls_\w+",
+    r"pg_stat_file",
+    r"(?:query|cursor|table|schema|database)_to_xml\w*",
+    r"ts_stat",
+    r"ts_rewrite",
+    r"url(?:cluster)?",
+    r"file(?:cluster)?",
+    r"s3\w*",
+    r"remote(?:secure)?",
+    r"cluster(?:allreplicas)?",
+    r"mysql",
+    r"postgresql",
+    r"mongodb",
+    r"executable",
+    r"hdfs\w*",
+    r"jdbc",
+    r"odbc",
+    r"azureblobstorage\w*",
+    r"gcs",
+    r"sqlite",
+    r"redis",
+    r"input",
+    r"deltalake\w*",
+    r"iceberg\w*",
+    r"hudi\w*",
+    r"paimon\w*",
+    r"oss",
+    r"cosn",
+    r"hive",
+    r"arrowflight",
+    r"ytsaurus",
+    r"merge",
+    r"external_query",
+)
 _FORBIDDEN_FUNCTION_RE = re.compile(
-    r"\b(" + "|".join((*_FORBIDDEN_SQL_FUNCTIONS, *_FORBIDDEN_SQL_FUNCTION_PATTERNS)) + r")\s*\(",
+    r"\b("
+    + "|".join(
+        (
+            *_FORBIDDEN_SQL_FUNCTIONS,
+            *_FORBIDDEN_SQL_FUNCTION_PATTERNS,
+            *_ENGINE_ESCAPE_FUNCTION_PATTERNS,
+        )
+    )
+    + r")\s*\(",
     re.IGNORECASE,
 )
 # Databricks' ``IDENTIFIER(<string expression>)`` names a function too:
@@ -130,10 +199,14 @@ _FORBIDDEN_FUNCTION_RE = re.compile(
 # a table or a column, ``FROM IDENTIFIER('cat.sch.t')``, passes. Comments are
 # refused before this runs, so none can sit between ``)`` and ``(``.
 _IDENTIFIER_CALL_RE = re.compile(r"\b(identifier)\s*\((?=.*\)\s*\()", re.IGNORECASE | re.DOTALL)
-# A quoted plain name in code (`` `ai_query` ``, ``"SYSTEM$CANCEL_ALL_QUERIES"``)
-# names the same function, but the masker blanks the inside of every quoted span,
-# so ``_forbidden_function`` puts these names back before the denylist is matched.
-_QUOTED_NAME_SPAN_RE = re.compile(r'([`"])([A-Za-z_][A-Za-z0-9_$]*)\1')
+# A quoted plain name in code (`` `ai_query` ``, ``"SYSTEM$CANCEL_ALL_QUERIES"``,
+# `` `system`.users ``) names the same function or database, but the masker
+# blanks the inside of every quoted span, so ``_code_view`` puts these names back
+# before the denylists are matched. Only a name that is called or qualifies
+# another (a ``(`` or a ``.`` follows) is put back: a quoted keyword anywhere
+# else is an identifier (or, on BigQuery and Databricks, a string such as
+# ``"delete"``) and cannot act as the keyword.
+_QUOTED_NAME_SPAN_RE = re.compile(r'([`"])([A-Za-z_][A-Za-z0-9_$]*)\1(?=\s*[.(])')
 
 # Functions the DEMO WAREHOUSE's reader may not call, on top of the list above.
 # Every visitor of a public demo shares one reader role on a database that sits
@@ -232,8 +305,10 @@ _FORBIDDEN_FRAGMENT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Comment markers that can hide trailing injection from a naive scan.
-_COMMENT_MARKERS: tuple[str, ...] = ("--", "/*", "*/", "#")
+# Comment markers that can hide trailing injection from a naive scan. ``//``
+# starts a line comment on Snowflake: a quote after it opens no literal there,
+# but it does for the masker, which would then blank the code on the next line.
+_COMMENT_MARKERS: tuple[str, ...] = ("--", "/*", "*/", "#", "//")
 
 # String and quoted-identifier delimiters, shared by the two scanners below
 # (``_find_top_level_keyword`` and ``_mask_quoted_spans``) so they cannot drift
@@ -651,6 +726,29 @@ def _find_top_level_keyword(sql: str, keyword: str, *, start: int = 0) -> int | 
     return None
 
 
+def _clickhouse_heredoc_starts(sql: str) -> frozenset[int]:
+    """The offsets of every ``$`` in ``sql`` that ClickHouse reads as a heredoc.
+
+    ClickHouse's lexer takes ANY text from a ``$`` to the next ``$`` as the tag,
+    digits, spaces and punctuation included (``$1$``, ``$x y$``, ``$ $``), and
+    opens a heredoc when that tag occurs again after it. ``_DOLLAR_QUOTE_RE``
+    only knows PostgreSQL's tags, so ``$1$'$1$`` was a lone quote to the gate and
+    a one-character heredoc to ClickHouse. A tag holds no ``$`` of its own, so
+    its later occurrence also runs from one ``$`` to the very next: comparing the
+    spans between consecutive ``$`` finds every heredoc in one pass. The answer
+    counts every ``$``, those inside literals too, as ClickHouse's search for
+    the closing tag does; callers only ask about a ``$`` outside a literal.
+    """
+    dollars = [index for index, char in enumerate(sql) if char == "$"]
+    tags = [sql[start : end + 1] for start, end in itertools.pairwise(dollars)]
+    last_seen = {tag: position for position, tag in enumerate(tags)}
+    # The closing tag is searched for after the opening one ends, so the span
+    # that starts at the opening tag's own closing ``$`` does not count.
+    return frozenset(
+        dollars[position] for position, tag in enumerate(tags) if last_seen[tag] >= position + 2
+    )
+
+
 def _mask_quoted_spans(sql: str) -> str:
     """Blank the INSIDE of every closed quoted span, preserving length.
 
@@ -674,14 +772,18 @@ def _mask_quoted_spans(sql: str) -> str:
     An UNTERMINATED span is deliberately left unmasked and scanned raw: nothing
     can be hidden behind a quote that never closes.
 
-    A BACKSLASH inside a span stops the masking there, and everything from that
-    span on is scanned raw. The engines disagree about it: ClickHouse, BigQuery
-    and Databricks read ``\\'`` as an escaped quote, PostgreSQL reads a backslash
-    followed by the closing quote. Each reading can end the span where the other
-    does not, so the text after it may be code for one of them. Under the
-    doubling rule alone, ``'x\\'' ; DROP TABLE t ; SELECT 'y'`` was masked whole
-    while the backslash engines ran ``; DROP TABLE t ;`` as code. A value holding
-    both a backslash and a keyword is now refused, which is the safe direction.
+    A span's own quote after an ODD run of backslashes stops the masking there,
+    and everything from that span on is scanned raw. The engines disagree about
+    it: ClickHouse, BigQuery and Databricks read ``\\'`` as an escaped quote,
+    PostgreSQL reads a backslash followed by the closing quote. Each reading can
+    end the span where the other does not, so the text after it may be code for
+    one of them. Under the doubling rule alone, ``'x\\'' ; DROP TABLE t ; SELECT
+    'y'`` was masked whole while the backslash engines ran ``; DROP TABLE t ;``
+    as code. Any other backslash run ends the span where a plain one ends on
+    every engine (an even run escapes itself in pairs, and one before another
+    character escapes that character), so the masking goes on past it: a regex
+    literal such as ``r'\\d+'`` does not expose a later ``'https://...'`` to the
+    comment scan.
 
     The gate is dialect-agnostic, so the doubled-delimiter rule has to be right
     for a dialect that does NOT have it (BigQuery reads ``'a''b'`` as two adjacent
@@ -694,19 +796,26 @@ def _mask_quoted_spans(sql: str) -> str:
 
     Two more quotes stop the masking the same way, because the doubling rule
     does not know them: a DOLLAR QUOTE outside a span (``$$...$$``,
-    ``$tag$...$tag$`` on PostgreSQL, Greenplum, Redshift and Snowflake) and a
+    ``$tag$...$tag$`` on PostgreSQL, Greenplum, Redshift and Snowflake, and any
+    ClickHouse heredoc, see ``_clickhouse_heredoc_starts``) and a
     run of THREE OR MORE of one delimiter (BigQuery's triple-quoted strings,
     ``'''...'''`` and the double-quote form). Inside either, a lone ``'``
     opened a mask span that ran to the next ``'``, so ``SELECT $$'$$ AS v) AS a;
     DELETE FROM t; SELECT * FROM (SELECT $$'$$ AS v`` was masked across the ``;``
     and the ``DELETE`` while the engine ran three statements.
+
+    Scanning the rest raw keeps the keyword, ``;`` and comment scans honest, and
+    their messages name what they found. The gates then refuse every one of
+    these constructs anyway (``_literal_bounds_problem``), because a raw scan
+    cannot say which parentheses are code.
     """
     chars = list(sql)
     length = len(sql)
+    heredocs = _clickhouse_heredoc_starts(sql)
     i = 0
     while i < length:
         if sql[i] not in _QUOTE_CHARS:
-            if sql[i] == "$" and _DOLLAR_QUOTE_RE.match(sql, i):
+            if sql[i] == "$" and (i in heredocs or _DOLLAR_QUOTE_RE.match(sql, i)):
                 # A dollar quote: where it ends is a rule this scan does not
                 # follow, so the rest is scanned raw.
                 break
@@ -723,8 +832,14 @@ def _mask_quoted_spans(sql: str) -> str:
         ambiguous = False
         while i < length:
             if sql[i] == "\\":
-                ambiguous = True
-                break
+                run_end = i
+                while run_end < length and sql[run_end] == "\\":
+                    run_end += 1
+                if (run_end - i) % 2 and run_end < length and sql[run_end] == quote:
+                    ambiguous = True
+                    break
+                i = run_end
+                continue
             if sql[i] != quote:
                 i += 1
                 continue
@@ -749,15 +864,20 @@ def _mask_quoted_spans(sql: str) -> str:
     return "".join(chars)
 
 
-def _forbidden_function(sql: str, masked: str) -> re.Match[str] | None:
-    """The first denylisted function call in ``sql``, quoted names included.
+def _code_view(sql: str, masked: str) -> str:
+    """``masked`` with every called or qualifying quoted plain name unquoted.
 
     ``masked`` is ``_mask_quoted_spans(sql)`` (same length). A quoted plain name
     whose opening delimiter survived the mask is code, not text inside a string
-    literal, so it is unquoted before the match: Databricks resolves
-    `` `ai_query`(...) `` and Snowflake ``"SYSTEM$CANCEL_ALL_QUERIES"(...)`` to the
-    functions the list refuses. A called ``IDENTIFIER(...)`` is refused as well
-    (see ``_IDENTIFIER_CALL_RE``).
+    literal, so it is unquoted before the denylists are matched: Databricks
+    resolves `` `ai_query`(...) `` and Snowflake ``"SYSTEM$CANCEL_ALL_QUERIES"(...)``
+    to the functions the list refuses, and ClickHouse reads `` `system`.users ``
+    as ``system.users``. The result is for matching only; its offsets do not
+    line up with ``sql``.
+
+    The name goes back between spaces: engines split ``FROM`system`.users`` and
+    ``SELECT"set_config"(...)`` at the quote, and without the spaces the view
+    would read ``FROMsystem`` and ``SELECTset_config``, where no ``\\b`` matches.
     """
     pieces: list[str] = []
     last = 0
@@ -765,11 +885,153 @@ def _forbidden_function(sql: str, masked: str) -> re.Match[str] | None:
         if masked[match.start()] != match.group(1):
             continue  # inside a string literal: data, not a name
         pieces.append(masked[last : match.start()])
-        pieces.append(match.group(2))
+        pieces.append(f" {match.group(2)} ")
         last = match.end()
     pieces.append(masked[last:])
-    code = "".join(pieces)
-    return _FORBIDDEN_FUNCTION_RE.search(code) or _IDENTIFIER_CALL_RE.search(code)
+    return "".join(pieces)
+
+
+def _forbidden_code(code: str, keywords: re.Pattern[str]) -> re.Match[str] | None:
+    """The first denylisted keyword or function call in ``code`` (a ``_code_view``).
+
+    A called ``IDENTIFIER(...)`` is refused as well (see ``_IDENTIFIER_CALL_RE``).
+    """
+    return (
+        keywords.search(code)
+        or _FORBIDDEN_FUNCTION_RE.search(code)
+        or _IDENTIFIER_CALL_RE.search(code)
+    )
+
+
+# The reasons ``_literal_bounds_problem`` gives, worded for the person who wrote
+# the SQL: each says why the construct is refused and what to write instead.
+_DISAGREE = "warehouses disagree on where it ends, so its text cannot be told from code."
+_TRIPLE = "BigQuery opens a triple-quoted string there and other warehouses do not."
+_QUOTE_IN_STRING = (
+    "Write a quote inside a string doubled ('it''s'), or on BigQuery and Databricks "
+    'inside the other kind of quote ("it\'s").'
+)
+# ``'\'`` reads as an escaped quote on half the warehouses, so a string that
+# ends in a backslash is refused with the escaped quote; say how to write one.
+_BACKSLASH_AT_END = (
+    "For a string that ends in a backslash (ESCAPE '\\', replace(x, '\\', '/')), "
+    "build the backslash with chr(92) (char(92) on ClickHouse) or pick another "
+    "escape character, such as ESCAPE '!'."
+)
+_UNBALANCED = "parentheses outside string literals must balance."
+_ESCAPED_NAME = (
+    "ClickHouse and BigQuery decode escapes in quoted names (`sys\\x74em` is system), "
+    "so the read-only check cannot read the name. Spell it without a backslash."
+)
+# What follows a called or qualifying name: ``"db".t``, ``"fn"(...)``.
+_QUALIFIER_OR_CALL_RE = re.compile(r"\s*[.(]")
+
+
+def _literal_bounds_problem(sql: str) -> str | None:
+    """What makes engines disagree about where ``sql``'s literals end, else ``None``.
+
+    The text gates read ``_mask_quoted_spans``' view, which takes a closed quoted
+    span for data. That is only sound where every warehouse ends the span at the
+    same character, because the gate does not know which warehouse a statement
+    is for. So the constructs that move a literal's end from one engine to
+    another are refused outright rather than read one way:
+
+    * A quote preceded by an ODD run of backslashes. ClickHouse, BigQuery,
+      Databricks, Snowflake and Redshift read ``\\'`` as an escaped quote;
+      PostgreSQL (``standard_conforming_strings``), Greenplum, Trino and Athena
+      read a backslash and then the closing quote; ``E'...'`` and raw ``r'...'``
+      strings flip the rule per literal. An EVEN run consumes itself in pairs
+      on the escaping engines, so the quote after it means the same everywhere:
+      ``'\\\\d+'`` and ``'C:\\\\'`` are fine.
+    * A run of three of the same quote: BigQuery opens a triple-quoted string
+      there, which a lone quote inside does not end; every other engine reads
+      doubled quotes. A doubled pair on its own is safe: BigQuery reads ``'a''b'``
+      as two adjacent literals, the others as one, and no character between the
+      pair is code under either reading.
+    * A dollar quote or ClickHouse heredoc (``$$...$$``, ``$tag$...$tag$``,
+      ``$1$...$1$``) outside a literal: a lone quote inside it would open a span
+      for the masker that the engine never sees.
+    * A backslash in a back-quoted name, or in a double-quoted one that is
+      called or qualifies another (``"x".t``, ``"f"(...)``). ClickHouse decodes
+      escapes in both kinds of quoted name and BigQuery in back-quoted ones, so
+      `` `sys\\x74em`.users `` reads ``system.users`` while the denylists see
+      no such name. A double-quoted value elsewhere (a BigQuery or Databricks
+      string such as ``"\\\\d+"``) is data and passes.
+    * An unterminated literal: whatever follows it is a matter of opinion (the
+      adapter appends text with quotes of its own after the user's SQL).
+    * A Unicode-escape identifier (``U&"..."``): it spells a name no pattern
+      sees. A ``U&'...'`` string is data and passes.
+    * A NUL character, which a C client library reads as the end of the text.
+
+    Prefixes that only change how a literal is DECODED (``N''``, ``B''``,
+    ``X''``, ``b''``) end it where a plain literal ends, so they pass. Comments
+    are refused by the callers before this runs.
+
+    It also refuses parentheses outside literals that do not balance, so a
+    ``)`` cannot close the ``SELECT * FROM (<sql>) AS _src`` the adapters wrap
+    a statement in, nor the ``(<filter>)`` a fragment is wrapped in, and put the
+    rest of the user's text after the wrapper's window and row cap.
+    """
+    if "\x00" in sql:
+        return "a NUL character: a client library would end the text there"
+    heredocs = _clickhouse_heredoc_starts(sql)
+    depth = 0
+    length = len(sql)
+    i = 0
+    while i < length:
+        char = sql[i]
+        if char == "$" and (i in heredocs or _DOLLAR_QUOTE_RE.match(sql, i)):
+            return (
+                "a dollar-quoted string or ClickHouse heredoc ($$...$$, $tag$...$tag$, "
+                f"$1$...$1$): {_DISAGREE} Use a '...' string instead."
+            )
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return f"a ')' without its '(': {_UNBALANCED}"
+        if char not in _QUOTE_CHARS:
+            i += 1
+            continue
+        if sql.startswith(char * 3, i):
+            return f"three {char} quotes in a row: {_TRIPLE} {_QUOTE_IN_STRING}"
+        if char == '"' and sql[max(0, i - 2) : i].lower() == "u&":
+            return 'a U&"..." identifier: it spells a name the read-only check cannot read'
+        i += 1
+        backslash = False
+        while True:
+            if i >= length:
+                return f"an unterminated quoted string or identifier: {_DISAGREE}"
+            if sql[i] == "\\":
+                end = i
+                while end < length and sql[end] == "\\":
+                    end += 1
+                if (end - i) % 2 and end < length and sql[end] == char:
+                    return (
+                        f"a {char} escaped with a backslash, or a string that ends in "
+                        f"one: {_DISAGREE} {_QUOTE_IN_STRING} {_BACKSLASH_AT_END}"
+                    )
+                if char == "`":
+                    return f"a backslash in a `...` identifier: {_ESCAPED_NAME}"
+                backslash = True
+                i = end
+                continue
+            if sql[i] != char:
+                i += 1
+                continue
+            if sql.startswith(char * 3, i):
+                return f"three {char} quotes in a row: {_TRIPLE} {_QUOTE_IN_STRING}"
+            if sql.startswith(char * 2, i):
+                i += 2
+                continue
+            i += 1
+            break
+        if char == '"' and backslash and _QUALIFIER_OR_CALL_RE.match(sql, i):
+            return f'a backslash in a called or qualifying "..." name: {_ESCAPED_NAME}'
+    if depth:
+        return f"a '(' without its ')': {_UNBALANCED}"
+    return None
 
 
 def _read_only_select_start(sql: str) -> int | None:
@@ -1064,10 +1326,14 @@ def validate_sql_fragment(text: str) -> str:
 
     Intended for boolean filter expressions, not full statements. OUTSIDE string
     and quoted-identifier literals, it rejects comment markers
-    (``--``/``/*``/``*/``/``#``), an embedded ``;``, and any forbidden
+    (``--``/``/*``/``*/``/``#``/``//``), an embedded ``;``, and any forbidden
     DDL/DML/session/``UNION`` keyword plus ``SELECT``/``WITH`` (matched on word
     boundaries, case-insensitively), so a fragment can never embed a correlated
-    subquery (``user_id IN (SELECT ...)``) or a CTE. Returns ``text`` unchanged.
+    subquery (``user_id IN (SELECT ...)``) or a CTE. Like the statement gate it
+    also refuses a denylisted function call, a literal whose end the warehouses
+    disagree on, and unbalanced parentheses (``_literal_bounds_problem``), so the
+    fragment cannot close the ``(...)`` it is wrapped in. Returns ``text``
+    unchanged.
 
     "Outside literals" is load-bearing in both directions. Legitimate filters
     pass: ``status IN ('a','b') AND created_at > '2026-01-01'`` (``created_at``
@@ -1085,9 +1351,13 @@ def validate_sql_fragment(text: str) -> str:
     if ";" in masked:
         msg = "Filter must not contain ';' separators"
         raise ValueError(msg)
-    forbidden = _FORBIDDEN_FRAGMENT_RE.search(masked) or _forbidden_function(text, masked)
+    forbidden = _forbidden_code(_code_view(text, masked), _FORBIDDEN_FRAGMENT_RE)
     if forbidden is not None:
         msg = f"Filter must be read-only; disallowed keyword: {forbidden.group(1).upper()}"
+        raise ValueError(msg)
+    problem = _literal_bounds_problem(text)
+    if problem is not None:
+        msg = f"Filter must not contain {problem}"
         raise ValueError(msg)
     return text
 
@@ -1168,11 +1438,15 @@ def validate_select_sql_safety(sql: str) -> str:
     * a single leading ``SELECT`` or top-level ``WITH ... SELECT`` CTE,
     * at most one optional trailing ``;`` and no other ``;`` (no stacked /
       injected second statements),
-    * no comment markers (``--``/``#``/``/* */``),
+    * no comment markers (``--``/``#``/``/* */``/``//``),
     * no DDL/DML/session keyword and no ``UNION`` (INSERT/UPDATE/DELETE/DROP/
-      ALTER/CREATE/TRUNCATE/GRANT/COPY/UNION/...).
+      ALTER/CREATE/TRUNCATE/GRANT/COPY/UNION/...), and no call to a function
+      that leaves the bound source (``_FORBIDDEN_FUNCTION_RE``); a called or
+      qualifying quoted name (`` `system`.users ``) counts as the bare name,
+    * no literal whose end the warehouses disagree on and no unbalanced
+      parentheses (``_literal_bounds_problem``).
 
-    The last three are checked OUTSIDE string and quoted-identifier literals, so
+    These are checked OUTSIDE string and quoted-identifier literals, so
     ``WHERE event_name != 'System Heartbeat'`` and ``WHERE label = 'Copy of X'``
     are statements about data rather than rejected keywords. A keyword or ``;``
     that a literal closed before is still caught.
@@ -1208,11 +1482,16 @@ def validate_select_sql_safety(sql: str) -> str:
         msg = "Metric SQL must be a single read-only SELECT statement"
         raise ValueError(msg)
 
-    forbidden = _FORBIDDEN_SQL_RE.search(masked_without_trailing) or (
-        _forbidden_function(without_trailing, masked_without_trailing)
+    forbidden = _forbidden_code(
+        _code_view(without_trailing, masked_without_trailing), _FORBIDDEN_SQL_RE
     )
     if forbidden is not None:
         msg = f"Metric SQL must be read-only; disallowed keyword: {forbidden.group(1).upper()}"
+        raise ValueError(msg)
+
+    problem = _literal_bounds_problem(without_trailing)
+    if problem is not None:
+        msg = f"Metric SQL must not contain {problem}"
         raise ValueError(msg)
 
     return without_trailing

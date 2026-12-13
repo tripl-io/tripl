@@ -32,6 +32,7 @@ PlanValidationCode = Literal[
     "too_dynamic",
     "wrong_type",
     "policy_violation",
+    "unevaluable_contract",
 ]
 
 

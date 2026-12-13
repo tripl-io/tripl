@@ -66,6 +66,7 @@ def _send_email_message(
     recipients: list[str],
     subject: str,
     body: str,
+    smtp_host_guarded: bool = False,
 ) -> None:
     _channel_send_email_message(
         smtp_module=smtplib,
@@ -78,6 +79,7 @@ def _send_email_message(
         recipients=recipients,
         subject=subject,
         body=body,
+        smtp_host_guarded=smtp_host_guarded,
     )
 
 
