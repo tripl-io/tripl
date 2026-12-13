@@ -1852,7 +1852,8 @@ def test_a_normal_hour_of_a_launch_week_folds_into_its_run(hours_in: int) -> Non
     itself no earlier day has moved, and the trend's added amount lagged the
     launch by hours: 14:00 (977, against a rate of 988) alerted as a spike
     riding it. A run that rose from under the volume floor has no trustworthy
-    size there, and the row folds."""
+    size there, and the row folds unless it stands out from the hours before
+    it."""
     step_hour = 24 * 24  # a Thursday, counting day 0 as a Monday
     rng = random.Random(2)
     rates = [
@@ -2238,6 +2239,7 @@ def _standout_at_head(
     loaded_from: int,
     history: int,
     partner: float | None = None,
+    rising: bool = True,
 ) -> float | None:
     """``_standout`` for the last bucket, as a scan that loaded ``counts``
     from ``loaded_from`` on sees it, with ``history`` buckets guaranteed, its
@@ -2257,7 +2259,7 @@ def _standout_at_head(
         here,
         cycle=anomaly_detector._phase_level_window(interval, period),
         period=period,
-        rising=True,
+        rising=rising,
         min_level=0.0,
         noise_floor=1.0,
         earliest_slot=slots[here] - history,
@@ -2359,12 +2361,16 @@ def test_a_burst_on_a_quiet_lane_without_a_volume_floor_keeps_its_row() -> None:
     counts = _counts_around(rng, rates)
     assert _held_a_one_off_at(counts, head, rising=True)[0]
 
-    rows, verdicts = _production_scan(
-        counts, head + 3, settings=replace(PRODUCTION_SETTINGS, min_expected_count=0)
-    )
+    judged = []
+    for age in (3, 4, 5, 10, 12):
+        rows, verdicts = _production_scan(
+            counts, head + age, settings=replace(PRODUCTION_SETTINGS, min_expected_count=0)
+        )
+        assert head in rows, age
+        assert verdicts.get(head) is not True, age
+        judged.append(verdicts.get(head))
 
-    assert verdicts.get(head) is False
-    assert head in rows
+    assert False in judged
 
 
 @pytest.mark.parametrize("hours_in", [15, 17])
@@ -2387,24 +2393,28 @@ def test_an_ordinary_hour_of_a_drop_a_week_after_a_one_hour_spike_folds(hours_in
     counts = _counts_around(rng, rates)
     assert _held_a_one_off_at(counts, head, rising=False)[0]
 
-    rows, verdicts = _production_scan(counts, head + 3)
+    for age in (3, 4, 5, 10, 12):
+        rows, verdicts = _production_scan(counts, head + age)
+        assert verdicts.get(head, True) is True, age
+        assert head not in rows, age
 
-    assert verdicts.get(head, True) is True
-    assert head not in rows
 
-
-def test_the_standout_after_a_one_hour_outage_reads_the_typical_partner() -> None:
+def test_the_standout_after_a_one_hour_outage_leaves_the_outage_out() -> None:
     """Twelve hours into a doubling, the hour's partner a week before was a
     one-hour outage. Against that outage, an ordinary hour of the doubling
-    moves far further than the hours before it and clears the gate by far; against the hour's typical partner it moves as they do."""
+    moves far further than the hours before it and clears the gate by far.
+    Against the partner an unsized bucket is measured against
+    (``_standout_partner``), the hour's typical level, it moves as they do."""
     rng = random.Random(7)
     counts = [float(200 + rng.randint(-20, 20)) for _ in range(1_000)]
     head = len(counts) - 1
     for hour in range(head - 12, head + 1):
         counts[hour] *= 2
     counts[head - 168] = 0.0
-    held, typical = _held_a_one_off_at(counts, head, rising=True)
-    assert held
+    assert _held_a_one_off_at(counts, head, rising=True)[0]
+    typical = anomaly_detector._standout_partner(
+        counts[head - 168], (counts[head - 336], counts[head - 504]), rising=True
+    )
 
     def standout(partner: float | None) -> float | None:
         return _standout_at_head(
@@ -2419,6 +2429,87 @@ def test_the_standout_after_a_one_hour_outage_reads_the_typical_partner() -> Non
     raw, measured = standout(None), standout(typical)
     assert raw is not None and raw > anomaly_detector._STANDOUT_MIN_SPREAD
     assert measured is not None and measured < anomaly_detector._STANDOUT_MIN_SPREAD
+
+
+def test_a_burst_on_a_noisy_series_whose_earlier_week_ran_high_keeps_its_row() -> None:
+    """A series whose same hour wanders by about 50% from day to day burst to
+    12 times its level for an hour. Its partner a week before was an
+    ordinary hour, but the same hour two weeks before had run 60% high, so
+    the partner reads as having held a one-off and the bucket has no size.
+    Measured against that high week, the furthest of the three, the burst's
+    lift lost the whole of that noise and fell under the gate (about 4.1
+    against 4.5), and its row folded. The median of the three is the
+    ordinary partner, and the burst keeps its row in every scan."""
+    head = _BURST_HOUR
+    rng = random.Random(1)
+    level = 5 * _quiet_night_busy_day(head)
+    rates = [5 * _quiet_night_busy_day(hour) * exp(rng.gauss(0, 0.5)) for hour in range(head + 12)]
+    rates[head] = 12 * level
+    counts = _counts_around(rng, rates)
+    counts[head - 168] = float(round(level))
+    counts[head - 336] = float(round(level * 1.6))
+    counts[head - 504] = float(round(level * 1.1))
+    held, typical = _held_a_one_off_at(counts, head, rising=True)
+    assert held
+    against_typical = _standout_at_head(
+        counts[: head + 1],
+        interval=timedelta(hours=1),
+        period=168,
+        loaded_from=0,
+        history=anomaly_detector._MIN_PHASE_CYCLES * 168,
+        partner=typical,
+    )
+    assert against_typical is not None
+    assert against_typical < anomaly_detector._STANDOUT_MIN_SPREAD
+
+    for age in (3, 4, 5, 10):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
+def test_an_unsized_hour_whose_partner_ran_high_does_not_stand_out() -> None:
+    """A series of about 200 an hour halved twelve hours ago. The hour's
+    partner a week before ran high, at 258, just inside its counting noise
+    of the same hour in the two weeks before (200), so it held no one-off;
+    the hour itself came in a sigma low, at 90. Against that partner, the
+    ordinary hour of the halving fell further than the hours before it, by
+    more than the gate, and an unsized bucket kept its row. Measured
+    against the median of the three weeks, it moved as they did."""
+    rng = random.Random(3)
+    counts = [float(round(rng.gauss(200, sqrt(200)))) for _ in range(1_000)]
+    head = len(counts) - 1
+    for hour in range(head - 12, head + 1):
+        counts[hour] = float(round(counts[hour] / 2))
+    counts[head] = 90.0
+    counts[head - 168], counts[head - 336], counts[head - 504] = 258.0, 200.0, 200.0
+    assert not _held_a_one_off_at(counts, head, rising=False)[0]
+    partner = anomaly_detector._standout_partner(258.0, (200.0, 200.0), rising=False)
+
+    def standout(partner: float | None) -> float | None:
+        return _standout_at_head(
+            counts,
+            interval=timedelta(hours=1),
+            period=168,
+            loaded_from=0,
+            history=anomaly_detector._MIN_PHASE_CYCLES * 168,
+            partner=partner,
+            rising=False,
+        )
+
+    raw, measured = standout(None), standout(partner)
+    assert raw is not None and raw > anomaly_detector._STANDOUT_MIN_SPREAD
+    assert measured is not None and measured < anomaly_detector._STANDOUT_MIN_SPREAD
+
+
+def test_the_standout_partner_drops_the_odd_week_out() -> None:
+    """The partner a one-off sat on drops out, and so does a noisy earlier
+    week; the result never moves against the run's way, and with one
+    earlier week only it is the typical partner."""
+    standout_partner = anomaly_detector._standout_partner
+    assert standout_partner(0.0, (200.0, 210.0), rising=True) == 200.0
+    assert standout_partner(600.0, (200.0, 190.0), rising=False) == 200.0
+    assert standout_partner(100.0, (160.0, 105.0), rising=True) == 105.0
+    assert standout_partner(100.0, (60.0, 120.0), rising=True) == 100.0
+    assert standout_partner(100.0, (160.0,), rising=True) == 160.0
 
 
 def test_a_signed_series_sizes_no_bucket_of_its_run() -> None:

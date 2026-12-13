@@ -828,8 +828,8 @@ class Unsized(NamedTuple):
     """A bucket in a run that no size of the run's change can be trusted for:
     its partner held a one-off against the run's way (``_held_a_one_off``), or
     neither the run's raw moves nor the trend's move give a size. Only
-    ``standout`` is known, as on ``LevelShift``; for a partner that held a
-    one-off, it is measured against ``_typical_partner`` instead."""
+    ``standout`` is known, as on ``LevelShift``, with the bucket's own move
+    measured against ``_standout_partner`` instead of its raw partner."""
 
     standout: float | None = None
 
@@ -1005,10 +1005,10 @@ def _standout(
     as standing out.
 
     ``partner``, when given, stands in for the bucket's own partner in its own
-    move (the hours before it keep theirs): ``_typical_partner`` for a bucket
-    whose partner held a one-off. Against a partner that held an outage (on a
-    rise) or a spike (on a fall), an ordinary hour of the change moves far
-    further than the hours before it, and read as standing out.
+    move (the hours before it keep theirs): ``_standout_partner`` for an
+    ``Unsized`` bucket. Against a partner that held an outage (on a rise) or
+    a spike (on a fall), an ordinary hour of the change moves far further
+    than the hours before it, and read as standing out.
 
     Only counts at or before the bucket are read, and none before
     ``earliest_slot`` (the history every scan that judges the bucket loads),
@@ -1084,6 +1084,26 @@ def _typical_partner(partner: float, weeks: Sequence[float], *, rising: bool) ->
     moves a prediction towards folding."""
     furthest = (max if rising else min)((partner, *weeks))
     return furthest if _departs_from_pre_shift(furthest, partner) else partner
+
+
+def _standout_partner(partner: float, weeks: Sequence[float], *, rising: bool) -> float:
+    """What an ``Unsized`` bucket's own move is measured against in
+    ``_standout``: the median of its partner and its own hour in the two
+    periods before, but never further against the run's way than the partner.
+
+    A one-off on the partner itself (an outage a week before a rise, a spike
+    a week before a fall) is the odd one out of the three and drops out, so
+    an ordinary hour of the change moves as far as the hours before it. A
+    noisy week two or three periods back, which is what makes a partner on a
+    series that wanders read as having held a one-off, drops out too, and
+    the bucket is measured against its partner much as before; the furthest
+    of the three (``_typical_partner``) cut a genuine burst's lift by the
+    whole of that noise. With fewer than two earlier periods to tell which
+    one is odd, ``_typical_partner`` is taken. Either way the bucket's
+    standout is only ever lowered."""
+    if len(weeks) < 2:
+        return _typical_partner(partner, weeks, rising=rising)
+    return (max if rising else min)(partner, median((partner, *weeks)))
 
 
 def _held_a_one_off(
@@ -1542,16 +1562,20 @@ def _detect_trend_shift(
                 # A partner that held a one-off against the run's way (a promo
                 # a week before a drop) is carried by the per-bucket baseline
                 # and by the run's trend alike, and a normal hour of the change
-                # read as an incident: such a bucket has no size. Its standout
-                # is measured against the typical partner too, or a normal hour
-                # a week after a one-hour blip stood out from the hours before.
+                # read as an incident: such a bucket has no size. An unsized
+                # bucket's standout is measured against ``_standout_partner``,
+                # or a normal hour a week after a one-hour blip stood out from
+                # the hours before.
                 weeks = _partner_weeks(expanded, slots, index_by_slot, member.idx, period)
+                unsized = Unsized(
+                    standout
+                    if weeks is None
+                    else standout_against(partner=_standout_partner(*weeks, rising=rising))
+                )
                 if weeks is not None and _held_a_one_off(
                     *weeks, rising=rising, noise_floor=stddev_absolute_floor, poisson=poisson
                 ):
-                    shift_sizes[member.point.bucket] = Unsized(
-                        standout_against(partner=_typical_partner(*weeks, rising=rising))
-                    )
+                    shift_sizes[member.point.bucket] = unsized
                     continue
                 if raw is not None and raw.scatter <= _SHAPE_FIT_MAX_SCATTER:
                     shift_sizes[member.point.bucket] = raw._replace(
@@ -1571,7 +1595,7 @@ def _detect_trend_shift(
                     # is under it (a launch's first day). The trend's added
                     # amount lags a launch by hours, and a normal launch hour
                     # read as a spike. The row folds unless it stands out.
-                    shift_sizes[member.point.bucket] = Unsized(standout)
+                    shift_sizes[member.point.bucket] = unsized
 
     # A sustained shift spans many buckets; we collapse each contiguous shifted
     # run into a SINGLE row, and a run whose anchor lies before
