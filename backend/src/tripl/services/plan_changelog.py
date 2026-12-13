@@ -151,18 +151,61 @@ def _item(
     )
 
 
+_PAIR_SKIP_KEYS = frozenset({"name", "event_type_name"})
+
+
+def _pair_details(old: PlanDiffEntry, new: PlanDiffEntry) -> tuple[list[str], bool]:
+    """Detail lines for what else changed on a paired entity, and whether it was deprecated."""
+    before, after = old.before or {}, new.after or {}
+    details: list[str] = []
+    deprecated = False
+    for key in sorted(set(before) | set(after)):
+        if key in _PAIR_SKIP_KEYS or before.get(key) == after.get(key):
+            continue
+        if key == "status" and after.get(key) == "deprecated" and new.entity_type == "event":
+            deprecated = True
+            continue
+        details.append(
+            _change_detail(PlanFieldChange(field=key, before=before.get(key), after=after.get(key)))
+        )
+    return details, deprecated
+
+
+def _paired_items(
+    old: PlanDiffEntry, new: PlanDiffEntry, renamed_types: dict[str, str]
+) -> list[PlanChangelogItem]:
+    """The same entity (same id) on both sides: renamed, moved, or only re-parented."""
+    details, deprecated = _pair_details(old, new)
+    renamed = old.name != new.name
+    if old.parent != new.parent and renamed_types.get(old.parent or "") != new.parent:
+        details.insert(0, f"moved from {_single_line(old.parent, _NAME_MAX) or '(none)'}")
+    if not renamed:
+        # Only the parent's own rename moved it: nothing happened to this entity.
+        if not details and not deprecated:
+            return []
+        if deprecated:
+            return [_item(new, "deprecated", details=details)]
+        return [_item(new, "changed", details=details)]
+    previous = _single_line(old.name, _NAME_MAX)
+    return [
+        _item(
+            new, "deprecated" if deprecated else "renamed", previous_name=previous, details=details
+        )
+    ]
+
+
 def build_changelog(
     entries: Iterable[PlanDiffEntry],
 ) -> tuple[list[PlanChangelogItem], dict[str, int], int]:
     """Items in section, group and name order, the five counts, and the housekeeping count.
 
-    A rename is a removed and an added entry that share an entity type, a
-    parent and a non-null entity id (a merge renames the row in place, so main
+    A rename is a removed and an added entry that share an entity type and a
+    non-null entity id, whatever their parents (a merge renames the row in place, so main
     keeps its id). A deprecation is a changed event whose status ends at
     ``deprecated``.
     """
     housekeeping = 0
-    removed: dict[tuple[str, str | None, str], PlanDiffEntry] = {}
+    removed: dict[tuple[str, str], PlanDiffEntry] = {}
     added: list[PlanDiffEntry] = []
     others: list[PlanDiffEntry] = []
     for entry in entries:
@@ -170,20 +213,36 @@ def build_changelog(
             housekeeping += 1
             continue
         if entry.kind == "removed" and entry.entity_id is not None:
-            removed[(entry.entity_type, entry.parent, entry.entity_id)] = entry
+            removed[(entry.entity_type, entry.entity_id)] = entry
         elif entry.kind == "added":
             added.append(entry)
         else:
             others.append(entry)
 
-    items: list[PlanChangelogItem] = []
+    # Pair first, so a renamed event type is known before its children are read.
+    pairs: list[tuple[PlanDiffEntry, PlanDiffEntry]] = []
+    unpaired: list[PlanDiffEntry] = []
     for entry in added:
-        key = (entry.entity_type, entry.parent, entry.entity_id or "")
-        old = removed.pop(key, None) if entry.entity_id is not None else None
-        if old is not None:
-            items.append(_item(entry, "renamed", previous_name=_single_line(old.name, _NAME_MAX)))
+        old = (
+            removed.pop((entry.entity_type, entry.entity_id), None)
+            if entry.entity_id is not None
+            else None
+        )
+        if old is None:
+            unpaired.append(entry)
         else:
-            items.append(_item(entry, "added"))
+            pairs.append((old, entry))
+    renamed_types = {
+        old.name: new.name
+        for old, new in pairs
+        if new.entity_type == "event_type" and old.name != new.name
+    }
+
+    items: list[PlanChangelogItem] = []
+    for entry in unpaired:
+        items.append(_item(entry, "added"))
+    for old, new in pairs:
+        items.extend(_paired_items(old, new, renamed_types))
     for entry in removed.values():
         items.append(_item(entry, "removed"))
     # A removed entry with no id never entered ``removed`` above.

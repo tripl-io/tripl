@@ -424,6 +424,17 @@ def _row(factory: sessionmaker[Session], row_id: uuid.UUID) -> PlanChangeDeliver
         return row
 
 
+def test_webhook_items_are_capped_and_the_total_reported(
+    sync_factory: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(feed, "WEBHOOK_MAX_ITEMS", 0)
+    row_id = _delivery(sync_factory)
+    assert send_plan_change_delivery.run(str(row_id))["status"] == "sent"
+    [(_, body, _)] = posts.calls
+    assert body["items"] == []
+    assert (body["items_total"], body["items_truncated"]) == (1, True)
+
+
 def test_webhook_gets_the_changelog_with_the_idempotency_key_and_secret_header(
     sync_factory: sessionmaker[Session], posts: _Posts
 ) -> None:
@@ -500,6 +511,18 @@ def test_a_transient_error_is_retried_then_given_up_on(
         session.commit()
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
     assert len(retries) == 1
+
+
+def test_http_429_and_5xx_are_retried(
+    sync_factory: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    retries: list[Any] = []
+    monkeypatch.setattr(send_plan_change_delivery, "apply_async", lambda **k: retries.append(k))
+    for text in ("HTTP 429 from https://hooks.example.com/x", "HTTP 503 from https://x.example/y"):
+        posts.error = RuntimeError(text)
+        row_id = _delivery(sync_factory)
+        assert send_plan_change_delivery.run(str(row_id))["status"] == "retrying"
+    assert len(retries) == 2
 
 
 def test_a_non_transient_error_fails_without_retry(

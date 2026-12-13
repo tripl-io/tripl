@@ -14,6 +14,7 @@ cannot send twice from this side.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -87,6 +88,17 @@ def _heading(changelog: dict[str, Any]) -> str:
     return f"Plan changes: {branch} merged" + (f" by {who}" if who else "")
 
 
+#: ``alerts_channels`` words an HTTP failure as "HTTP 503 from <url>".
+_RETRYABLE_HTTP_RE = re.compile(r"\bHTTP (429|5\d\d) from\b")
+#: A webhook body carries at most this many ``items``; the rest are counted.
+WEBHOOK_MAX_ITEMS = 1000
+
+
+def _is_retryable(text: str) -> bool:
+    """A network blip, a rate limit (429) or a server error (5xx)."""
+    return is_transient_send_error(text) or bool(_RETRYABLE_HTTP_RE.search(text))
+
+
 def _truncate_markdown(markdown: str) -> str:
     if len(markdown) <= WEBHOOK_MARKDOWN_MAX_CHARS:
         return markdown
@@ -154,7 +166,9 @@ def _send(
             "url": url or None,
             "summary": summary,
             "housekeeping_count": housekeeping_count,
-            "items": [item.model_dump(mode="json") for item in items],
+            "items": [item.model_dump(mode="json") for item in items[:WEBHOOK_MAX_ITEMS]],
+            "items_total": len(items),
+            "items_truncated": len(items) > WEBHOOK_MAX_ITEMS,
             "markdown": _truncate_markdown(markdown),
         }
         alert_senders._send_webhook_message(
@@ -210,7 +224,7 @@ def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, objec
                 return {"status": "missing", "delivery_id": delivery_id}
             delivery = failed_row
             delivery.claimed_at = None
-            if is_transient_send_error(str(exc)) and delivery.attempts < MAX_ATTEMPTS:
+            if _is_retryable(str(exc)) and delivery.attempts < MAX_ATTEMPTS:
                 session.commit()
                 countdown = 30 * 2 ** (delivery.attempts - 1)
                 send_plan_change_delivery.apply_async(args=[delivery_id], countdown=countdown)

@@ -31,6 +31,8 @@ def _entry(
     entity_id: str | None = None,
     field_changes: list[PlanFieldChange] | None = None,
     housekeeping: str | None = None,
+    before: dict[str, Any] | None = None,
+    after: dict[str, Any] | None = None,
 ) -> PlanDiffEntry:
     return PlanDiffEntry.model_validate(
         {
@@ -41,6 +43,8 @@ def _entry(
             "entity_id": entity_id,
             "field_changes": field_changes or [],
             "housekeeping": housekeeping,
+            "before": before,
+            "after": after,
         }
     )
 
@@ -291,3 +295,83 @@ async def test_a_read_only_key_can_read_the_changelog(client: AsyncClient) -> No
             headers={"Authorization": f"Bearer {key.json()['token']}"},
         )
     assert resp.status_code == 200, resp.text
+
+
+def test_event_type_rename_does_not_report_its_children_as_removed_and_added() -> None:
+    entries = [
+        _entry("event_type", "removed", "checkout", entity_id="t1"),
+        _entry("event_type", "added", "purchase", entity_id="t1"),
+        _entry("event", "removed", "pay", parent="checkout", entity_id="e1"),
+        _entry("event", "added", "pay", parent="purchase", entity_id="e1"),
+        _entry("field_definition", "removed", "amount", parent="checkout", entity_id="f1"),
+        _entry("field_definition", "added", "amount", parent="purchase", entity_id="f1"),
+    ]
+    items, summary, _ = build_changelog(entries)
+    assert summary == {"renamed": 1, "deprecated": 0, "removed": 0, "added": 0, "changed": 0}
+    assert [(i.kind, i.name, i.previous_name) for i in items] == [
+        ("renamed", "purchase", "checkout")
+    ]
+
+
+def test_event_moved_to_another_type_is_one_changed_item() -> None:
+    items, summary, _ = build_changelog(
+        [
+            _entry("event", "removed", "pay", parent="cart", entity_id="e1"),
+            _entry("event", "added", "pay", parent="orders", entity_id="e1"),
+        ]
+    )
+    assert summary["removed"] == summary["added"] == 0
+    assert [(i.kind, i.parent, i.details) for i in items] == [
+        ("changed", "orders", ["moved from cart"])
+    ]
+
+
+def test_rename_and_deprecate_in_one_merge_keeps_both() -> None:
+    items, summary, _ = build_changelog(
+        [
+            _entry(
+                "event",
+                "removed",
+                "old_pay",
+                parent="cart",
+                entity_id="e1",
+                before={"status": "active", "title": "x"},
+            ),
+            _entry(
+                "event",
+                "added",
+                "pay",
+                parent="cart",
+                entity_id="e1",
+                after={"status": "deprecated", "title": "x"},
+            ),
+        ]
+    )
+    assert summary["deprecated"] == 1
+    assert summary["renamed"] == 0
+    assert (items[0].name, items[0].previous_name) == ("pay", "old_pay")
+
+
+def test_rename_carries_other_field_changes() -> None:
+    items, _, _ = build_changelog(
+        [
+            _entry(
+                "field_definition",
+                "removed",
+                "a",
+                parent="p",
+                entity_id="f1",
+                before={"field_type": "string"},
+            ),
+            _entry(
+                "field_definition",
+                "added",
+                "b",
+                parent="p",
+                entity_id="f1",
+                after={"field_type": "number"},
+            ),
+        ]
+    )
+    assert items[0].kind == "renamed"
+    assert items[0].details == ["field_type: string → number"]

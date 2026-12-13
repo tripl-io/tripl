@@ -69,5 +69,4 @@ def downgrade() -> None:
     op.drop_index("ix_plan_change_delivery_destination", table_name="plan_change_deliveries")
     op.drop_index("ix_plan_change_delivery_project", table_name="plan_change_deliveries")
     op.drop_table("plan_change_deliveries")
-    with op.batch_alter_table("alert_destinations") as batch:
-        batch.drop_column("plan_changes_enabled")
+    op.drop_column("alert_destinations", "plan_changes_enabled")
