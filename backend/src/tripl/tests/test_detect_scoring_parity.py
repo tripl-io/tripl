@@ -524,3 +524,73 @@ def test_the_override_is_what_keeps_the_tuned_event_quiet(
 
         tuned = [row[2:4] for row in _anomaly_rows(session, fixture) if row[0] == "event:tuned"]
         assert tuned == [(10, "spike"), (20, "drop")]
+
+
+def test_the_scorers_answer_what_the_live_path_writes_without_writing(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """The extracted scoring step reads only, and agrees with the stored rows."""
+    with sync_session_factory() as session:
+        fixture = _seed(session)
+        config = fixture.config
+        refs = {label: ref for ref, label in fixture.labels.items()}
+        project_settings = session.execute(select(ProjectAnomalySettings)).scalar_one()
+        settings = metrics_detect._build_anomaly_settings(project_settings)
+        overrides = metrics_detect._load_scope_overrides(
+            session, project_id=config.project_id, scan_config_id=config.id
+        )
+        stored_before = session.execute(select(MetricAnomaly.id)).scalars().all()
+        history_from = metrics_detect.volume_history_from(
+            config, settings, interval=_HOUR, evaluation_start=_EVAL_START
+        )
+
+        def volume(label: str, max_count: float | None = None) -> list[tuple[int, str]]:
+            score = metrics_detect.score_volume_scope(
+                session,
+                scan_config_id=config.id,
+                scope_type=SCOPE_EVENT,
+                scope_ref=refs[label],
+                settings=settings,
+                overrides=overrides,
+                interval=_HOUR,
+                history_from=history_from,
+                evaluation_start=_EVAL_START,
+                evaluation_end=_EVAL_END,
+                covered_buckets=None,
+                settling_buckets=0,
+                max_count=max_count,
+            )
+            return [(_offset(a.bucket), str(a.direction)) for a in score.result.anomalies]
+
+        assert volume("event:busy") == [(10, "spike"), (20, "drop")]
+        assert volume("event:tuned") == []
+        # The silent prefilter answers empty without loading the series.
+        assert volume("event:silent", max_count=2.0) == []
+
+        metric = session.get(MetricDefinition, uuid.UUID(refs["metric:ratio"]))
+        assert metric is not None
+        grid = metrics_detect._resolve_metric_grid(session, metric)
+        score = metrics_detect.score_catalog_metric(
+            session,
+            config,
+            metric=metric,
+            grid=grid,
+            settings=settings,
+            overrides=overrides,
+            evaluation_start=_EVAL_START,
+            evaluation_end=_EVAL_END,
+            scan_covered_buckets=None,
+            settling_delay=metrics_detect.NO_INGESTION_SETTLING,
+            coverage_memo={},
+        )
+        assert score is not None
+        assert score.evaluation_start == _EVAL_START
+        assert score.settings.min_expected_count == pytest.approx(1e-6)
+        assert [(_offset(a.bucket), str(a.kind)) for a in score.result.anomalies] == [
+            (12, "fractional")
+        ]
+
+        assert not session.new and not session.dirty and not session.deleted
+        assert session.execute(select(MetricAnomaly.id)).scalars().all() == stored_before
+        # Only the two stale baselines the fixture seeded.
+        assert len(session.execute(select(MetricBaseline.id)).scalars().all()) == 2
