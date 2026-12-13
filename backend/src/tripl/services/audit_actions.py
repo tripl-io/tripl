@@ -114,6 +114,7 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "plan_branch.resolution_save",
             "plan_branch.resolution_batch_save",
             "plan_branch.resolution_delete",
+            "plan_branch.set_target_version",
             "plan_branch_settings.update",
         ),
     ),

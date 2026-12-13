@@ -75,6 +75,8 @@ class PlanBranchResponse(BaseModel):
     merged_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    # The app version the branch is expected to ship in (release scorecard).
+    target_version: str | None = None
     # Diff counts for the branches list' ahead/behind badge. Only populated by
     # ``GET /branches?include_diff_counts=true``, which computes them for every
     # open (not merged or closed) feature branch off a single main snapshot;
