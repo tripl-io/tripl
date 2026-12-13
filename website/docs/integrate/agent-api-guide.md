@@ -2083,6 +2083,34 @@ POST /api/v1/me/notifications/read
 The response reports how many notifications changed and the unread count
 left: `{"updated": 2, "unread": 1}`.
 
+### Branch reviews waiting on you
+
+```http
+GET /api/v1/me/branch-reviews?limit=50
+```
+
+The open plan branches whose review is asked of the user, across every project
+of the organization they belong to, oldest request first (`limit` 1 to 200,
+default 50). Only branches the user was asked to review by name (a reviewer
+row) count; a branch they authored or have already approved does not. The
+answer is `{"items": [ … ], "total": 3}`, where `total` ignores `limit`. Each
+item carries:
+
+| Field | Meaning |
+|-------|---------|
+| `project_id`, `project_slug`, `project_name` | project the branch belongs to |
+| `branch_id`, `branch_name` | the branch |
+| `status` | `ready_for_review` or `approved` |
+| `author` | who opened the branch, as `{"id", "name", "email"}`, or `null` |
+| `requested_at` | when the review was last asked: the latest submit, or when the user was added as a reviewer while the branch was in review |
+| `waiting_seconds` | seconds since `requested_at` |
+| `can_approve` | whether the user's role in the project may approve (a viewer may be asked to review but cannot) |
+
+The route has no project in its path, so a key bound to one project gets
+`403`. A review that has waited 3 days is reminded as a notification of kind
+`branch_review_requested`, whose `url` ends in `?review_reminder=1`; a reminder
+repeats at most once every 3 days.
+
 ### Email preferences
 
 ```http

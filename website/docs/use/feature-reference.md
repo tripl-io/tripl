@@ -1001,6 +1001,8 @@ branch's diff, **Switch to** on an event from that branch) shows it read-only
 instead. Merging an owned event type re-checks ownership (see
 [Event types](#event-types)).
 
+A **Waiting on you** option joins **Open** and **Closed** when you were asked to review an open branch of this project; it filters the list to those branches. It disappears once nothing waits on you.
+
 The list is split into **Open** and **Closed** tabs, each showing its count, so
 landed work stops burying branches still in flight. `main` is listed on Open but
 not counted — it is the base you work from, notwithstanding that it is stored as
@@ -1536,7 +1538,13 @@ it. Until a scan has run the panel says nothing has been compared yet instead
 of an all-clear. Each signal row reads *&lt;actual&gt; vs &lt;expected&gt; expected*
 and names the bucket it counts. **Mine** follows: the events and event types
 you own or watch, each with its open signals, those with signals first, and an
-**Events I own** link to the Events list filtered to **Owner: me**.
+**Events I own** link to the Events list filtered to **Owner: me**. **Waiting on
+you** appears under it only when someone asked you to review a plan branch: the
+branches still open for review across every project you belong to, oldest
+request first, each with its status, project, author and how long it has
+waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
+show, with a count of the rest. Only reviews asked of you by name appear; being
+able to approve a branch as an editor does not put it there.
 
 Then a KPI strip shows Active events, Implemented, **In review**, **Open signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they

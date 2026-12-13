@@ -74,6 +74,7 @@ do not want to lose the subscription tripl gave you as author.
 | **Signal** on an event, event type or metric | the people watching it; a signal on an event also reaches the watchers of its event type |
 | **Lifecycle finding** opened on an event | the people watching the event or its event type |
 | **Branch review requested** | the reviewers you asked |
+| A **reminder** that a branch review is still waiting | a reviewer who was asked and has not approved: after the request has waited 3 days, then at most once every 3 days. Never for a branch that is merged, closed or back in draft, never to someone removed as a reviewer or no longer a member of the project, and never for a muted branch |
 | **Branch approved**, **branch merged** | the branch's author, its reviewers and everyone watching the branch |
 | **You were added to a project** | the person someone else added to a project as an editor or a viewer |
 
