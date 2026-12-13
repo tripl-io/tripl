@@ -73991,6 +73991,10 @@
       "name": "dependencies"
     },
     {
+      "description": "Which app version a branch ships in, and how that release is doing.",
+      "name": "releases"
+    },
+    {
       "description": "Committed plan revisions and history.",
       "name": "plan-revisions"
     },

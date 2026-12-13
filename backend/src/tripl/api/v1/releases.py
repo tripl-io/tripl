@@ -1,9 +1,11 @@
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Query
 
 from tripl.api.deps import SessionDep
 from tripl.schemas.release import ReleaseList, ReleaseScorecardResponse, ScorecardFormat
+from tripl.schemas.text_filters import FreeTextFilter
 from tripl.services import release_scorecard_service
 from tripl.services.project_lookup import resolve_project_id
 
@@ -23,7 +25,7 @@ async def list_releases(session: SessionDep, slug: str) -> ReleaseList:
 async def get_release_scorecard(
     session: SessionDep,
     slug: str,
-    version: str | None = Query(default=None, max_length=500),
+    version: Annotated[FreeTextFilter | None, Query(max_length=500)] = None,
     branch_id: uuid.UUID | None = None,
     format: ScorecardFormat = "json",  # noqa: A002 - the public query parameter name
 ) -> ReleaseScorecardResponse:
