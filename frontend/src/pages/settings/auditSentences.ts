@@ -181,6 +181,7 @@ const ACTION_SENTENCE: Record<string, string> = {
   // Accept on an inbox row the plan already had an event for: nothing created.
   'shadow_event.link': 'Linked an undocumented event to an existing event',
   'metric_definition.bulk_update': 'Updated metrics in bulk',
+  'anomaly_settings.dry_run': 'Previewed the impact of detector settings',
   'metric.preview': 'Previewed a SQL metric',
   'metric.fact_preview': 'Previewed a metric filter on fact table',
   'metric.series_preview': 'Previewed a metric series',
