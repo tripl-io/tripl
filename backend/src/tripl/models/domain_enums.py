@@ -209,6 +209,22 @@ class SignalTriageAction(enum.StrEnum):
     real_issue = "real_issue"
 
 
+class AnomalyDryRunStatus(enum.StrEnum):
+    """Lifecycle of an anomaly settings dry run (``AnomalySettingsDryRunJob``).
+
+    ``partial`` is a finished run whose time budget ran out: it scored the
+    busiest scopes and says how many it left out. ``cancelled`` keeps what was
+    scored before the cancel.
+    """
+
+    pending = "pending"
+    running = "running"
+    completed = "completed"
+    partial = "partial"
+    cancelled = "cancelled"
+    failed = "failed"
+
+
 class SignalVerdict(enum.StrEnum):
     """The verdict half of ``SignalTriageAction``: what a signal turned out to be."""
 

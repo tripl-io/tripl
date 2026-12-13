@@ -4037,6 +4037,19 @@
         "title": "AnomalyDirection",
         "type": "string"
       },
+      "AnomalyDryRunStatus": {
+        "description": "Lifecycle of an anomaly settings dry run (``AnomalySettingsDryRunJob``).\n\n``partial`` is a finished run whose time budget ran out: it scored the\nbusiest scopes and says how many it left out. ``cancelled`` keeps what was\nscored before the cancel.",
+        "enum": [
+          "pending",
+          "running",
+          "completed",
+          "partial",
+          "cancelled",
+          "failed"
+        ],
+        "title": "AnomalyDryRunStatus",
+        "type": "string"
+      },
       "AnomalyResetCounts": {
         "properties": {
           "metric_anomalies": {
@@ -4160,6 +4173,514 @@
           "updated_at"
         ],
         "title": "AnomalyScopeOverrideResponse",
+        "type": "object"
+      },
+      "AnomalySettingsDraft": {
+        "description": "The detector knobs a dry run can try, with the bounds a real save enforces.\n\n``ProjectAnomalySettingsUpdate`` extends this class, so the two cannot drift:\na draft the dry run accepts is a patch the settings PATCH accepts.",
+        "properties": {
+          "baseline_window_buckets": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Window Buckets"
+          },
+          "detect_event_types": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detect Event Types"
+          },
+          "detect_events": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detect Events"
+          },
+          "detect_metrics": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detect Metrics"
+          },
+          "detect_project_total": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detect Project Total"
+          },
+          "min_expected_count": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Expected Count"
+          },
+          "min_history_buckets": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min History Buckets"
+          },
+          "sigma_threshold": {
+            "anyOf": [
+              {
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sigma Threshold"
+          }
+        },
+        "title": "AnomalySettingsDraft",
+        "type": "object"
+      },
+      "AnomalySettingsDryRunJobResponse": {
+        "properties": {
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draft_settings": {
+            "$ref": "#/components/schemas/DryRunKnobs"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ignore_overrides": {
+            "title": "Ignore Overrides",
+            "type": "boolean"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "queue_position": {
+            "title": "Queue Position",
+            "type": "integer"
+          },
+          "result_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnomalySettingsDryRunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "saved_settings": {
+            "$ref": "#/components/schemas/DryRunKnobs"
+          },
+          "scopes_done": {
+            "title": "Scopes Done",
+            "type": "integer"
+          },
+          "scopes_total": {
+            "title": "Scopes Total",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnomalyDryRunStatus"
+          },
+          "weeks": {
+            "title": "Weeks",
+            "type": "integer"
+          },
+          "window_end": {
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "status",
+          "weeks",
+          "ignore_overrides",
+          "window_start",
+          "window_end",
+          "saved_settings",
+          "draft_settings",
+          "scopes_total",
+          "scopes_done",
+          "cancel_requested",
+          "queue_position",
+          "stale",
+          "created_at"
+        ],
+        "title": "AnomalySettingsDryRunJobResponse",
+        "type": "object"
+      },
+      "AnomalySettingsDryRunRequest": {
+        "description": "The draft to try, over the window and the per-scope overrides to apply.",
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/AnomalySettingsDraft"
+          },
+          "ignore_overrides": {
+            "default": false,
+            "title": "Ignore Overrides",
+            "type": "boolean"
+          },
+          "weeks": {
+            "default": 2,
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "title": "Weeks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft"
+        ],
+        "title": "AnomalySettingsDryRunRequest",
+        "type": "object"
+      },
+      "AnomalySettingsDryRunSignal": {
+        "properties": {
+          "actual_count": {
+            "title": "Actual Count",
+            "type": "number"
+          },
+          "bucket": {
+            "format": "date-time",
+            "title": "Bucket",
+            "type": "string"
+          },
+          "change": {
+            "enum": [
+              "appeared",
+              "disappeared"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "detector_kind": {
+            "title": "Detector Kind",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "expected_count": {
+            "title": "Expected Count",
+            "type": "number"
+          },
+          "planned": {
+            "title": "Planned",
+            "type": "boolean"
+          },
+          "planned_event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Event Id"
+          },
+          "scan_config_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Config Id"
+          },
+          "scope_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Name"
+          },
+          "scope_ref": {
+            "title": "Scope Ref",
+            "type": "string"
+          },
+          "scope_type": {
+            "$ref": "#/components/schemas/MetricScopeType"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignalVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "z_score": {
+            "title": "Z Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "change",
+          "scope_type",
+          "scope_ref",
+          "bucket",
+          "direction",
+          "actual_count",
+          "expected_count",
+          "z_score",
+          "detector_kind",
+          "planned"
+        ],
+        "title": "AnomalySettingsDryRunSignal",
+        "type": "object"
+      },
+      "AnomalySettingsDryRunSignalPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalySettingsDryRunSignal"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "AnomalySettingsDryRunSignalPage",
+        "type": "object"
+      },
+      "AnomalySettingsDryRunSummary": {
+        "properties": {
+          "appeared": {
+            "title": "Appeared",
+            "type": "integer"
+          },
+          "by_scope_type": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DryRunScopeTypeCounts"
+            },
+            "title": "By Scope Type",
+            "type": "object"
+          },
+          "disappeared": {
+            "title": "Disappeared",
+            "type": "integer"
+          },
+          "history_short": {
+            "items": {
+              "$ref": "#/components/schemas/DryRunHistoryShort"
+            },
+            "title": "History Short",
+            "type": "array"
+          },
+          "ignore_overrides": {
+            "title": "Ignore Overrides",
+            "type": "boolean"
+          },
+          "partial_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial Reason"
+          },
+          "planned": {
+            "$ref": "#/components/schemas/DryRunScopeTypeCounts"
+          },
+          "scopes_scored": {
+            "title": "Scopes Scored",
+            "type": "integer"
+          },
+          "scopes_total": {
+            "title": "Scopes Total",
+            "type": "integer"
+          },
+          "scopes_unscored": {
+            "title": "Scopes Unscored",
+            "type": "integer"
+          },
+          "signals_draft": {
+            "title": "Signals Draft",
+            "type": "integer"
+          },
+          "signals_saved": {
+            "title": "Signals Saved",
+            "type": "integer"
+          },
+          "signals_truncated": {
+            "title": "Signals Truncated",
+            "type": "integer"
+          },
+          "stored_signals_reference": {
+            "title": "Stored Signals Reference",
+            "type": "integer"
+          },
+          "verdicts": {
+            "$ref": "#/components/schemas/DryRunVerdicts"
+          },
+          "weeks": {
+            "title": "Weeks",
+            "type": "integer"
+          },
+          "window_end": {
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "weeks",
+          "window_start",
+          "window_end",
+          "ignore_overrides",
+          "signals_saved",
+          "signals_draft",
+          "appeared",
+          "disappeared",
+          "by_scope_type",
+          "planned",
+          "verdicts",
+          "scopes_total",
+          "scopes_scored",
+          "scopes_unscored",
+          "signals_truncated",
+          "stored_signals_reference"
+        ],
+        "title": "AnomalySettingsDryRunSummary",
         "type": "object"
       },
       "ApiKeyCreate": {
@@ -11291,6 +11812,164 @@
           "distribution_drifts"
         ],
         "title": "DriftResetCounts",
+        "type": "object"
+      },
+      "DryRunHistoryShort": {
+        "description": "A scan whose stored history starts after the minimum the window needs.",
+        "properties": {
+          "first_bucket": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Bucket"
+          },
+          "needed_from": {
+            "format": "date-time",
+            "title": "Needed From",
+            "type": "string"
+          },
+          "scan_config_id": {
+            "format": "uuid",
+            "title": "Scan Config Id",
+            "type": "string"
+          },
+          "scan_config_name": {
+            "title": "Scan Config Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scan_config_id",
+          "scan_config_name",
+          "needed_from"
+        ],
+        "title": "DryRunHistoryShort",
+        "type": "object"
+      },
+      "DryRunKnobs": {
+        "description": "The detector knobs one side of a dry run was scored with.",
+        "properties": {
+          "baseline_window_buckets": {
+            "title": "Baseline Window Buckets",
+            "type": "integer"
+          },
+          "detect_event_types": {
+            "title": "Detect Event Types",
+            "type": "boolean"
+          },
+          "detect_events": {
+            "title": "Detect Events",
+            "type": "boolean"
+          },
+          "detect_metrics": {
+            "title": "Detect Metrics",
+            "type": "boolean"
+          },
+          "detect_project_total": {
+            "title": "Detect Project Total",
+            "type": "boolean"
+          },
+          "min_expected_count": {
+            "title": "Min Expected Count",
+            "type": "integer"
+          },
+          "min_history_buckets": {
+            "title": "Min History Buckets",
+            "type": "integer"
+          },
+          "sigma_threshold": {
+            "title": "Sigma Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "sigma_threshold",
+          "min_expected_count",
+          "baseline_window_buckets",
+          "min_history_buckets",
+          "detect_project_total",
+          "detect_event_types",
+          "detect_events",
+          "detect_metrics"
+        ],
+        "title": "DryRunKnobs",
+        "type": "object"
+      },
+      "DryRunScopeTypeCounts": {
+        "description": "Flagged buckets of one scope type on each side, and what changed.\n\nSignals inside a planned event's window are not counted here; they are\ncounted under ``planned`` in the summary.",
+        "properties": {
+          "appeared": {
+            "default": 0,
+            "title": "Appeared",
+            "type": "integer"
+          },
+          "disappeared": {
+            "default": 0,
+            "title": "Disappeared",
+            "type": "integer"
+          },
+          "draft": {
+            "default": 0,
+            "title": "Draft",
+            "type": "integer"
+          },
+          "saved": {
+            "default": 0,
+            "title": "Saved",
+            "type": "integer"
+          }
+        },
+        "title": "DryRunScopeTypeCounts",
+        "type": "object"
+      },
+      "DryRunVerdictTally": {
+        "description": "Stored verdicts on the signals of one list; ``none`` is the unjudged.",
+        "properties": {
+          "expected": {
+            "default": 0,
+            "title": "Expected",
+            "type": "integer"
+          },
+          "false_positive": {
+            "default": 0,
+            "title": "False Positive",
+            "type": "integer"
+          },
+          "none": {
+            "default": 0,
+            "title": "None",
+            "type": "integer"
+          },
+          "real_issue": {
+            "default": 0,
+            "title": "Real Issue",
+            "type": "integer"
+          },
+          "tracking_bug": {
+            "default": 0,
+            "title": "Tracking Bug",
+            "type": "integer"
+          }
+        },
+        "title": "DryRunVerdictTally",
+        "type": "object"
+      },
+      "DryRunVerdicts": {
+        "properties": {
+          "appeared": {
+            "$ref": "#/components/schemas/DryRunVerdictTally"
+          },
+          "disappeared": {
+            "$ref": "#/components/schemas/DryRunVerdictTally"
+          }
+        },
+        "title": "DryRunVerdicts",
         "type": "object"
       },
       "DuplicateCandidateIn": {
@@ -44235,6 +44914,459 @@
           }
         ],
         "summary": "Update Project Anomaly Settings",
+        "tags": [
+          "anomaly-settings"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs": {
+      "post": {
+        "description": "Score the last 1, 2 or 4 weeks under the saved and a draft setting; saves nothing.\n\n202 and the job to poll. 422 when detection is off, the project has no scan\nwith an interval, the draft equals the saved settings (with overrides\napplied) or a real save would refuse it. 409, with the running job's id in\n``detail.job_id``, while the project already has a preview pending or running.",
+        "operationId": "start_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnomalySettingsDryRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalySettingsDryRunJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Start Anomaly Settings Dry Run",
+        "tags": [
+          "anomaly-settings"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}": {
+      "get": {
+        "operationId": "get_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalySettingsDryRunJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Get Anomaly Settings Dry Run",
+        "tags": [
+          "anomaly-settings"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}/cancel": {
+      "post": {
+        "description": "A waiting job is cancelled at once; a running one stops between scopes.",
+        "operationId": "cancel_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalySettingsDryRunJobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Cancel Anomaly Settings Dry Run",
+        "tags": [
+          "anomaly-settings"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}/signals": {
+      "get": {
+        "operationId": "list_anomaly_settings_dry_run_signals_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__signals_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "change",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "appeared",
+                    "disappeared"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Change"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "expected",
+                    "tracking_bug",
+                    "false_positive",
+                    "real_issue",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verdict"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MetricScopeType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "planned",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Planned"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalySettingsDryRunSignalPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session or API key, or the API key is invalid, expired or revoked."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Signed in, but this account or API key may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such project (or the caller is not a member of it), or no such object in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "List Anomaly Settings Dry Run Signals",
         "tags": [
           "anomaly-settings"
         ]

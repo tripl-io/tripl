@@ -1851,6 +1851,85 @@ export interface paths {
         patch: operations["update_project_anomaly_settings_api_v1_projects__slug__anomaly_settings_patch"];
         trace?: never;
     };
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Anomaly Settings Dry Run
+         * @description Score the last 1, 2 or 4 weeks under the saved and a draft setting; saves nothing.
+         *
+         *     202 and the job to poll. 422 when detection is off, the project has no scan
+         *     with an interval, the draft equals the saved settings (with overrides
+         *     applied) or a real save would refuse it. 409, with the running job's id in
+         *     ``detail.job_id``, while the project already has a preview pending or running.
+         */
+        post: operations["start_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Anomaly Settings Dry Run */
+        get: operations["get_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Anomaly Settings Dry Run
+         * @description A waiting job is cancelled at once; a running one stops between scopes.
+         */
+        post: operations["cancel_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/anomaly-settings/dry-runs/{job_id}/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Anomaly Settings Dry Run Signals */
+        get: operations["list_anomaly_settings_dry_run_signals_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/anomaly-settings/holiday-countries": {
         parameters: {
             query?: never;
@@ -7745,6 +7824,16 @@ export interface components {
          * @enum {string}
          */
         AnomalyDirection: "spike" | "drop";
+        /**
+         * AnomalyDryRunStatus
+         * @description Lifecycle of an anomaly settings dry run (``AnomalySettingsDryRunJob``).
+         *
+         *     ``partial`` is a finished run whose time budget ran out: it scored the
+         *     busiest scopes and says how many it left out. ``cancelled`` keeps what was
+         *     scored before the cancel.
+         * @enum {string}
+         */
+        AnomalyDryRunStatus: "pending" | "running" | "completed" | "partial" | "cancelled" | "failed";
         /** AnomalyResetCounts */
         AnomalyResetCounts: {
             /** Metric Anomalies */
@@ -7801,6 +7890,190 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * AnomalySettingsDraft
+         * @description The detector knobs a dry run can try, with the bounds a real save enforces.
+         *
+         *     ``ProjectAnomalySettingsUpdate`` extends this class, so the two cannot drift:
+         *     a draft the dry run accepts is a patch the settings PATCH accepts.
+         */
+        AnomalySettingsDraft: {
+            /** Baseline Window Buckets */
+            baseline_window_buckets?: number | null;
+            /** Detect Event Types */
+            detect_event_types?: boolean | null;
+            /** Detect Events */
+            detect_events?: boolean | null;
+            /** Detect Metrics */
+            detect_metrics?: boolean | null;
+            /** Detect Project Total */
+            detect_project_total?: boolean | null;
+            /** Min Expected Count */
+            min_expected_count?: number | null;
+            /** Min History Buckets */
+            min_history_buckets?: number | null;
+            /** Sigma Threshold */
+            sigma_threshold?: number | null;
+        };
+        /** AnomalySettingsDryRunJobResponse */
+        AnomalySettingsDryRunJobResponse: {
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /** Completed At */
+            completed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            draft_settings: components["schemas"]["DryRunKnobs"];
+            /** Error Message */
+            error_message?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ignore Overrides */
+            ignore_overrides: boolean;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Queue Position */
+            queue_position: number;
+            result_summary?: components["schemas"]["AnomalySettingsDryRunSummary"] | null;
+            saved_settings: components["schemas"]["DryRunKnobs"];
+            /** Scopes Done */
+            scopes_done: number;
+            /** Scopes Total */
+            scopes_total: number;
+            /** Stale */
+            stale: boolean;
+            /** Started At */
+            started_at?: string | null;
+            status: components["schemas"]["AnomalyDryRunStatus"];
+            /** Weeks */
+            weeks: number;
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
+        /**
+         * AnomalySettingsDryRunRequest
+         * @description The draft to try, over the window and the per-scope overrides to apply.
+         */
+        AnomalySettingsDryRunRequest: {
+            draft: components["schemas"]["AnomalySettingsDraft"];
+            /**
+             * Ignore Overrides
+             * @default false
+             */
+            ignore_overrides: boolean;
+            /**
+             * Weeks
+             * @default 2
+             * @enum {integer}
+             */
+            weeks: 1 | 2 | 4;
+        };
+        /** AnomalySettingsDryRunSignal */
+        AnomalySettingsDryRunSignal: {
+            /** Actual Count */
+            actual_count: number;
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "appeared" | "disappeared";
+            /** Detector Kind */
+            detector_kind: string;
+            /** Direction */
+            direction: string;
+            /** Expected Count */
+            expected_count: number;
+            /** Planned */
+            planned: boolean;
+            /** Planned Event Id */
+            planned_event_id?: string | null;
+            /** Scan Config Id */
+            scan_config_id?: string | null;
+            /** Scope Name */
+            scope_name?: string | null;
+            /** Scope Ref */
+            scope_ref: string;
+            scope_type: components["schemas"]["MetricScopeType"];
+            verdict?: components["schemas"]["SignalVerdict"] | null;
+            /** Z Score */
+            z_score: number;
+        };
+        /** AnomalySettingsDryRunSignalPage */
+        AnomalySettingsDryRunSignalPage: {
+            /** Items */
+            items: components["schemas"]["AnomalySettingsDryRunSignal"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total: number;
+        };
+        /** AnomalySettingsDryRunSummary */
+        AnomalySettingsDryRunSummary: {
+            /** Appeared */
+            appeared: number;
+            /** By Scope Type */
+            by_scope_type: {
+                [key: string]: components["schemas"]["DryRunScopeTypeCounts"];
+            };
+            /** Disappeared */
+            disappeared: number;
+            /** History Short */
+            history_short?: components["schemas"]["DryRunHistoryShort"][];
+            /** Ignore Overrides */
+            ignore_overrides: boolean;
+            /** Partial Reason */
+            partial_reason?: string | null;
+            planned: components["schemas"]["DryRunScopeTypeCounts"];
+            /** Scopes Scored */
+            scopes_scored: number;
+            /** Scopes Total */
+            scopes_total: number;
+            /** Scopes Unscored */
+            scopes_unscored: number;
+            /** Signals Draft */
+            signals_draft: number;
+            /** Signals Saved */
+            signals_saved: number;
+            /** Signals Truncated */
+            signals_truncated: number;
+            /** Stored Signals Reference */
+            stored_signals_reference: number;
+            verdicts: components["schemas"]["DryRunVerdicts"];
+            /** Weeks */
+            weeks: number;
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
         };
         /** ApiKeyCreate */
         ApiKeyCreate: {
@@ -10746,6 +11019,113 @@ export interface components {
             distribution_drifts: number;
             /** Schema Drifts */
             schema_drifts: number;
+        };
+        /**
+         * DryRunHistoryShort
+         * @description A scan whose stored history starts after the minimum the window needs.
+         */
+        DryRunHistoryShort: {
+            /** First Bucket */
+            first_bucket?: string | null;
+            /**
+             * Needed From
+             * Format: date-time
+             */
+            needed_from: string;
+            /**
+             * Scan Config Id
+             * Format: uuid
+             */
+            scan_config_id: string;
+            /** Scan Config Name */
+            scan_config_name: string;
+        };
+        /**
+         * DryRunKnobs
+         * @description The detector knobs one side of a dry run was scored with.
+         */
+        DryRunKnobs: {
+            /** Baseline Window Buckets */
+            baseline_window_buckets: number;
+            /** Detect Event Types */
+            detect_event_types: boolean;
+            /** Detect Events */
+            detect_events: boolean;
+            /** Detect Metrics */
+            detect_metrics: boolean;
+            /** Detect Project Total */
+            detect_project_total: boolean;
+            /** Min Expected Count */
+            min_expected_count: number;
+            /** Min History Buckets */
+            min_history_buckets: number;
+            /** Sigma Threshold */
+            sigma_threshold: number;
+        };
+        /**
+         * DryRunScopeTypeCounts
+         * @description Flagged buckets of one scope type on each side, and what changed.
+         *
+         *     Signals inside a planned event's window are not counted here; they are
+         *     counted under ``planned`` in the summary.
+         */
+        DryRunScopeTypeCounts: {
+            /**
+             * Appeared
+             * @default 0
+             */
+            appeared: number;
+            /**
+             * Disappeared
+             * @default 0
+             */
+            disappeared: number;
+            /**
+             * Draft
+             * @default 0
+             */
+            draft: number;
+            /**
+             * Saved
+             * @default 0
+             */
+            saved: number;
+        };
+        /**
+         * DryRunVerdictTally
+         * @description Stored verdicts on the signals of one list; ``none`` is the unjudged.
+         */
+        DryRunVerdictTally: {
+            /**
+             * Expected
+             * @default 0
+             */
+            expected: number;
+            /**
+             * False Positive
+             * @default 0
+             */
+            false_positive: number;
+            /**
+             * None
+             * @default 0
+             */
+            none: number;
+            /**
+             * Real Issue
+             * @default 0
+             */
+            real_issue: number;
+            /**
+             * Tracking Bug
+             * @default 0
+             */
+            tracking_bug: number;
+        };
+        /** DryRunVerdicts */
+        DryRunVerdicts: {
+            appeared?: components["schemas"]["DryRunVerdictTally"];
+            disappeared?: components["schemas"]["DryRunVerdictTally"];
         };
         /** DuplicateCandidateIn */
         DuplicateCandidateIn: {
@@ -25905,6 +26285,252 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectAnomalySettingsResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnomalySettingsDryRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnomalySettingsDryRunJobResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnomalySettingsDryRunJobResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnomalySettingsDryRunJobResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_anomaly_settings_dry_run_signals_api_v1_projects__slug__anomaly_settings_dry_runs__job_id__signals_get: {
+        parameters: {
+            query?: {
+                change?: ("appeared" | "disappeared") | null;
+                verdict?: ("expected" | "tracking_bug" | "false_positive" | "real_issue" | "none") | null;
+                scope_type?: components["schemas"]["MetricScopeType"] | null;
+                planned?: boolean | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnomalySettingsDryRunSignalPage"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */

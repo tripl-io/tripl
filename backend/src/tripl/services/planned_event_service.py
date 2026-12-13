@@ -16,7 +16,7 @@ function of the two tables, so running it twice changes nothing.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -24,6 +24,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
@@ -103,6 +104,39 @@ def retag_planned_anomalies(session: Session, project_id: uuid.UUID) -> int:
         )
         tagged += result.rowcount or 0  # type: ignore[attr-defined]
     return tagged
+
+
+def planned_event_for(
+    events: Sequence[PlannedEvent],
+    *,
+    scope_type: str,
+    scope_ref: str,
+    bucket: datetime,
+    direction: str,
+) -> PlannedEvent | None:
+    """The planned event that would tag a signal, decided in memory.
+
+    The pure twin of :func:`retag_planned_anomalies` for a signal that is not a
+    stored row (a detector dry run). Same rule and same order: of the events whose
+    window ``[starts_at, ends_at)`` holds the bucket, whose direction matches (a
+    NULL direction expects either) and whose series matches (a NULL scope covers
+    the project), the one that sorts first by ``(starts_at, created_at, id)``
+    wins. ``events`` must all belong to the signal's project.
+    """
+    moment = to_utc(bucket)
+    matching = [
+        event
+        for event in events
+        if to_utc(event.starts_at) <= moment < to_utc(event.ends_at)
+        and (event.direction is None or event.direction == direction)
+        and (
+            event.scope_type is None
+            or (str(event.scope_type) == str(scope_type) and event.scope_ref == scope_ref)
+        )
+    ]
+    if not matching:
+        return None
+    return min(matching, key=lambda event: (to_utc(event.starts_at), event.created_at, event.id))
 
 
 async def _retag(session: AsyncSession, project_id: uuid.UUID) -> None:

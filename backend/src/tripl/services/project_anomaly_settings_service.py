@@ -72,9 +72,14 @@ _PAIRED_TIMING_FIELDS = ("anomaly_ingestion_settling_minutes", "recent_signal_wi
 _PAIRED_HISTORY_FIELDS = ("min_history_buckets", "baseline_window_buckets")
 
 
+# Either the stored row or the response read of a project that never saved one;
+# the checks below read the same attributes from both.
+_SettingsLike = ProjectAnomalySettings | ProjectAnomalySettingsResponse
+
+
 def _reject_incoherent_timings(
     patch: Mapping[str, Any],
-    settings: ProjectAnomalySettings,
+    settings: _SettingsLike,
 ) -> None:
     """Refuse a patch that would leave the two timing dials cancelling out.
 
@@ -103,7 +108,7 @@ def _reject_incoherent_timings(
         raise HTTPException(status_code=422, detail=conflict)
 
 
-def _reject_incoherent_history(patch: Mapping[str, Any], settings: ProjectAnomalySettings) -> None:
+def _reject_incoherent_history(patch: Mapping[str, Any], settings: _SettingsLike) -> None:
     if not any(field in patch for field in _PAIRED_HISTORY_FIELDS):
         return
     minimum = patch.get("min_history_buckets", settings.min_history_buckets)
@@ -119,6 +124,50 @@ def _reject_incoherent_history(patch: Mapping[str, Any], settings: ProjectAnomal
         )
 
 
+def validate_patch(patch: Mapping[str, Any], settings: _SettingsLike) -> None:
+    """The checks a real save runs on a patch over ``settings``; raises 422.
+
+    Shared by the settings PATCH and the detector dry run, so a draft the dry
+    run accepts is one a save would accept.
+    """
+    _reject_incoherent_timings(patch, settings)
+    _reject_incoherent_history(patch, settings)
+
+
+# The knobs a dry run compares: the v1 scope of the preview.
+DRY_RUN_KNOBS = (
+    "sigma_threshold",
+    "min_expected_count",
+    "baseline_window_buckets",
+    "min_history_buckets",
+    "detect_project_total",
+    "detect_event_types",
+    "detect_events",
+    "detect_metrics",
+)
+
+
+def knobs_of(settings: _SettingsLike) -> dict[str, Any]:
+    return {name: getattr(settings, name) for name in DRY_RUN_KNOBS}
+
+
+def merged_knobs(saved: _SettingsLike, patch: Mapping[str, Any]) -> dict[str, Any]:
+    """The dry-run knobs of ``saved`` with ``patch`` laid over them, in memory."""
+    return {**knobs_of(saved), **{k: v for k, v in patch.items() if k in DRY_RUN_KNOBS}}
+
+
+async def saved_settings(
+    session: AsyncSession, project_id: uuid.UUID
+) -> ProjectAnomalySettingsResponse:
+    """The project's settings, or the defaults when it never saved any. No write."""
+    row = await session.scalar(
+        select(ProjectAnomalySettings).where(ProjectAnomalySettings.project_id == project_id)
+    )
+    if row is None:
+        return _defaults_response(project_id)
+    return ProjectAnomalySettingsResponse.model_validate(row)
+
+
 async def update_project_anomaly_settings(
     session: AsyncSession,
     slug: str,
@@ -127,8 +176,7 @@ async def update_project_anomaly_settings(
     project_id = await resolve_project_id(session, slug)
     settings = await get_or_create_project_row(session, ProjectAnomalySettings, project_id)
     patch = data.model_dump(exclude_unset=True, exclude_none=True)
-    _reject_incoherent_timings(patch, settings)
-    _reject_incoherent_history(patch, settings)
+    validate_patch(patch, settings)
     # The one field null means something for: it turns the calendar off.
     calendar_set = "holiday_country" in data.model_fields_set
     patch.pop("holiday_country", None)

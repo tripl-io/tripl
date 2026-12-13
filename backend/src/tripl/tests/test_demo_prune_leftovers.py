@@ -39,6 +39,7 @@ from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
+from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricKind
@@ -324,6 +325,21 @@ def _seed_project(session: Session, user: User, *, is_demo: bool) -> Seeded:
             bucket[f"{'old' if when is OLD else 'recent'} {label}"] = job.id
 
     for when, bucket in ((OLD, pruned), (RECENT, kept)):
+        detector_run = AnomalySettingsDryRunJob(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            status="completed",
+            weeks=2,
+            window_start=when - timedelta(days=14),
+            window_end=when,
+            created_at=when,
+            updated_at=when,
+            completed_at=when,
+        )
+        session.add(detector_run)
+        bucket[f"{'old' if when is OLD else 'recent'} detector dry run"] = detector_run.id
+
+    for when, bucket in ((OLD, pruned), (RECENT, kept)):
         note = Notification(
             id=uuid.uuid4(),
             user_id=user.id,
@@ -370,6 +386,8 @@ _MODELS: dict[str, type[Base]] = {
     "recent preview": ScanPreviewJob,
     "old dry run": ScanDryRunJob,
     "recent dry run": ScanDryRunJob,
+    "old detector dry run": AnomalySettingsDryRunJob,
+    "recent detector dry run": AnomalySettingsDryRunJob,
     "old notification": Notification,
     "recent notification": Notification,
 }
