@@ -829,6 +829,7 @@ class Unsized(NamedTuple):
     far it stands out from the hours before it (``_standout``) is known."""
 
     standout: float | None = None
+    one_off: bool = False
 
 
 class PhaseShift(NamedTuple):
@@ -1526,6 +1527,7 @@ def _detect_trend_shift(
                 if weeks is not None and _held_a_one_off(
                     *weeks, rising=rising, noise_floor=stddev_absolute_floor, poisson=poisson
                 ):
+                    shift_sizes[member.point.bucket] = Unsized(standout, one_off=True)
                     continue
                 if raw is not None and raw.scatter <= _SHAPE_FIT_MAX_SCATTER:
                     shift_sizes[member.point.bucket] = raw._replace(
