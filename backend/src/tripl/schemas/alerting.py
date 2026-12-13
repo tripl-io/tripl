@@ -490,6 +490,8 @@ class AlertDestinationCreate(BaseModel):
     # Also send this destination the weekly plan digest (Slack and email only;
     # other types never receive it, whatever this says).
     weekly_digest_enabled: bool = True
+    # Opt in to the plan change feed (Slack and webhook only; 422 otherwise).
+    plan_changes_enabled: bool = False
     # Hold this destination's alerts and deliver them on a cadence instead of
     # after every metrics collection. NULL/omitted means IMMEDIATE — today's
     # behaviour, and what every existing destination keeps. A 5-field cron
@@ -697,7 +699,9 @@ class AlertDestinationCreate(BaseModel):
 # — null there means IMMEDIATE and is how a cadence is removed — as do
 # ``linear_label_ids``, ``linear_state_id`` and the rest of the optional channel
 # config, where null clears the stored value. Same guard test as the rule set.
-_DESTINATION_NOT_NULLABLE_ON_UPDATE = frozenset({"name", "enabled", "weekly_digest_enabled"})
+_DESTINATION_NOT_NULLABLE_ON_UPDATE = frozenset(
+    {"name", "enabled", "weekly_digest_enabled", "plan_changes_enabled"}
+)
 
 
 class AlertDestinationUpdate(BaseModel):
@@ -705,6 +709,7 @@ class AlertDestinationUpdate(BaseModel):
     name: str | None = Field(None, max_length=255)
     enabled: bool | None = None
     weekly_digest_enabled: bool | None = None
+    plan_changes_enabled: bool | None = None
     # Hold this destination's alerts and deliver them on a cadence instead of
     # after every metrics collection. NULL/omitted means IMMEDIATE — today's
     # behaviour, and what every existing destination keeps. A 5-field cron
@@ -935,6 +940,8 @@ class AlertDestinationResponse(BaseModel):
     enabled: bool
     # Whether the weekly plan digest goes here as well as the alerts.
     weekly_digest_enabled: bool = True
+    # Whether merged plan changes are posted here (Slack and webhook only).
+    plan_changes_enabled: bool = False
     webhook_set: bool
     bot_token_set: bool
     chat_id: str | None

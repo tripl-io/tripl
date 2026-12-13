@@ -32,6 +32,11 @@ export function receivesWeeklyDigest(type: AlertDestinationType): boolean {
   return type === 'slack' || type === 'email'
 }
 
+/** Whether a destination of this type can opt in to the plan change feed. */
+export function receivesPlanChanges(type: AlertDestinationType): boolean {
+  return type === 'slack' || type === 'webhook'
+}
+
 /** The form a stored destination opens the edit dialog with. Secrets start empty: they are write-only. */
 export function destinationToForm(destination: AlertDestination): DestinationFormState {
   return {
@@ -62,6 +67,7 @@ export function destinationToForm(destination: AlertDestination): DestinationFor
     teams_webhook_url: '',
     delivery_schedule_cron: destination.delivery_schedule_cron ?? '',
     weekly_digest_enabled: destination.weekly_digest_enabled,
+    plan_changes_enabled: destination.plan_changes_enabled,
   }
 }
 
@@ -118,6 +124,12 @@ export function destinationFormToPayload(
     // Only Slack and email destinations are sent the weekly digest, so only
     // they carry its switch.
     ...(receivesWeeklyDigest(form.type) ? { weekly_digest_enabled: form.weekly_digest_enabled } : {}),
+    // Slack and webhook destinations can opt in to plan changes. A new
+    // destination is opted out already, so only an opt-in is sent on create;
+    // an edit always sends it, so the opt-in can be withdrawn.
+    ...(receivesPlanChanges(form.type) && (existing !== null || form.plan_changes_enabled)
+      ? { plan_changes_enabled: form.plan_changes_enabled }
+      : {}),
   }
   const channel = channelFields(form, existing, removeWebhookHeader)
   if (existing) return { ...common, ...channel }
@@ -155,7 +167,10 @@ function channelFields(
   form: DestinationFormState,
   existing: AlertDestination | null,
   removeWebhookHeader: boolean,
-): Omit<UpdateDestinationBody, 'name' | 'enabled' | 'delivery_schedule_cron' | 'weekly_digest_enabled'> {
+): Omit<
+  UpdateDestinationBody,
+  'name' | 'enabled' | 'delivery_schedule_cron' | 'weekly_digest_enabled' | 'plan_changes_enabled'
+> {
   const editing = existing !== null
   switch (form.type) {
     case 'slack':
@@ -256,6 +271,7 @@ export const DESTINATION_FIELD_LABELS: Readonly<Record<string, string>> = {
   enabled: 'Destination enabled',
   delivery_schedule_cron: 'Delivery schedule',
   weekly_digest_enabled: 'Weekly digest',
+  plan_changes_enabled: 'Plan changes',
   webhook_url: 'Webhook URL',
   bot_token: 'Bot token',
   chat_id: 'Chat ID',

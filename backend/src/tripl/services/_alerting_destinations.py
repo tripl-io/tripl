@@ -360,6 +360,7 @@ def destination_to_response(
         name=destination.name,
         enabled=destination.enabled,
         weekly_digest_enabled=destination.weekly_digest_enabled,
+        plan_changes_enabled=destination.plan_changes_enabled,
         webhook_set=bool(destination.webhook_url_encrypted),
         bot_token_set=bool(destination.bot_token_encrypted),
         chat_id=destination.chat_id,
@@ -703,6 +704,19 @@ async def list_destinations(session: AsyncSession, slug: str) -> list[AlertDesti
     ]
 
 
+PLAN_CHANGE_DESTINATION_TYPES = frozenset(
+    {AlertDestinationType.slack, AlertDestinationType.webhook}
+)
+
+
+def _reject_plan_changes_on_unsupported_type(destination_type: str, enabled: bool) -> None:
+    if enabled and destination_type not in PLAN_CHANGE_DESTINATION_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail="Plan changes can only be posted to a Slack or webhook destination",
+        )
+
+
 async def create_destination(
     session: AsyncSession,
     slug: str,
@@ -749,6 +763,7 @@ async def create_destination(
         await assert_from_override_allowed(
             session, project.organization_id, data.email_from_address
         )
+    _reject_plan_changes_on_unsupported_type(data.type, data.plan_changes_enabled)
     slack = data.type == AlertDestinationType.slack
     telegram = data.type == AlertDestinationType.telegram
     webhook = data.type == AlertDestinationType.webhook
@@ -763,6 +778,7 @@ async def create_destination(
         name=data.name,
         enabled=data.enabled,
         weekly_digest_enabled=data.weekly_digest_enabled,
+        plan_changes_enabled=data.plan_changes_enabled,
         webhook_url_encrypted=_encrypt_secret(data.webhook_url) if slack else None,
         bot_token_encrypted=_encrypt_secret(data.bot_token) if telegram else None,
         chat_id=data.chat_id if telegram else None,
@@ -882,6 +898,11 @@ async def update_destination(
         )
     if "name" in update_dict:
         destination.name = update_dict["name"]
+    if "plan_changes_enabled" in update_dict:
+        _reject_plan_changes_on_unsupported_type(
+            destination.type, update_dict["plan_changes_enabled"]
+        )
+        destination.plan_changes_enabled = update_dict["plan_changes_enabled"]
     if "weekly_digest_enabled" in update_dict:
         destination.weekly_digest_enabled = update_dict["weekly_digest_enabled"]
     if "delivery_schedule_cron" in update_dict:

@@ -14,7 +14,9 @@ you by email, one at a time or as a daily or weekly digest.
 This page covers what you watch and why, what notifies you, how to quiet a
 thread, how @mentions work and how email delivery is set. Alert rules are a
 separate mechanism for routing signals to team channels; see
-[Alerting rules](./alerting.md).
+[Alerting rules](./alerting.md). A Slack or webhook destination can also post a
+changelog whenever a branch is merged, see
+[plan changes](./alerting.md#plan-change-feed).
 
 ## Watching
 

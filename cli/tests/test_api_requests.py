@@ -48,6 +48,7 @@ def _templated(path: str) -> str:
         ("evt-1", "{event_id}"),
         ("var-1", "{variable_id}"),
         ("br-1", "{branch_id}"),
+        ("rev-2", "{revision_id}"),
     ):
         path = path.replace(concrete, placeholder)
     return path
@@ -102,6 +103,7 @@ def _every_builder() -> list[ApiRequest]:
         check_runs.upload("prod", {"repository": "shop/ios", "calls": []}),
         plan_export.export("prod", plan_export.FORMAT_JSONSCHEMA),
         plan_revisions.list_revisions("prod"),
+        plan_revisions.changelog("prod", "rev-2", compare_to="rev-1"),
         docs.list_docs("prod"),
         docs.read_doc("prod", "project", "guides/setup.md"),
         docs.write_doc("prod", "project", "guides/setup.md", "# Setup"),

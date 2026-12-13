@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.schemas.pagination import Offset
 from tripl.schemas.plan_revision import (
+    PlanChangelog,
     PlanDiff,
     PlanRevisionCreate,
     PlanRevisionDetail,
@@ -62,3 +63,14 @@ async def diff_revision(
     compare_to: Annotated[uuid.UUID, Query()],
 ) -> PlanDiff:
     return await plan_revision_service.diff_revisions(session, slug, revision_id, compare_to)
+
+
+@router.get("/{revision_id}/changelog", response_model=PlanChangelog)
+async def changelog_revision(
+    session: SessionDep,
+    slug: str,
+    revision_id: uuid.UUID,
+    compare_to: Annotated[uuid.UUID, Query()],
+) -> PlanChangelog:
+    """The same comparison as ``/diff``, grouped and rendered as Markdown."""
+    return await plan_revision_service.changelog_revisions(session, slug, revision_id, compare_to)

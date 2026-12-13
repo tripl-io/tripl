@@ -59,6 +59,7 @@ from tripl.models.plan_branch_approval import PlanBranchApproval
 from tripl.models.plan_branch_comment import PlanBranchComment
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
+from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.planned_event import PlannedEvent
 from tripl.models.platform_step_in import PlatformStepIn
@@ -148,6 +149,7 @@ __all__ = [
     "PlanBranchComment",
     "PlanBranchMergeResolution",
     "PlanBranchReviewer",
+    "PlanChangeDelivery",
     "PlanRevision",
     "PlannedEvent",
     "ProjectAnomalySettings",

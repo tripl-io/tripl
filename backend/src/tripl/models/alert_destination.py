@@ -54,6 +54,13 @@ class AlertDestination(UUIDMixin, TimestampMixin, Base):
     weekly_digest_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true"
     )
+    # Whether this destination receives the plan change feed: a short changelog
+    # posted when a branch merges (Slack and webhook only). Off by default, and
+    # separate from alert rules: opting in never routes alerts, and an alert
+    # rule never routes plan changes.
+    plan_changes_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     # Demo-only, and only on a ``demo_sink``: the FIRST send attempt of each
     # delivery fails with a labelled simulated error, so a demo can show a
     # failed delivery and its Retry without reaching anything real (the second

@@ -5086,6 +5086,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/revisions/{revision_id}/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Changelog Revision
+         * @description The same comparison as ``/diff``, grouped and rendered as Markdown.
+         */
+        get: operations["changelog_revision_api_v1_projects__slug__revisions__revision_id__changelog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/revisions/{revision_id}/diff": {
         parameters: {
             query?: never;
@@ -6779,6 +6799,11 @@ export interface components {
             pagerduty_routing_key?: string | null;
             /** Pagerduty Severity */
             pagerduty_severity?: string | null;
+            /**
+             * Plan Changes Enabled
+             * @default false
+             */
+            plan_changes_enabled: boolean;
             /** Target Url */
             target_url?: string | null;
             /** Teams Webhook Url */
@@ -6934,6 +6959,11 @@ export interface components {
             /** Pagerduty Severity */
             pagerduty_severity: string | null;
             /**
+             * Plan Changes Enabled
+             * @default false
+             */
+            plan_changes_enabled: boolean;
+            /**
              * Project Id
              * Format: uuid
              */
@@ -7032,6 +7062,8 @@ export interface components {
             pagerduty_routing_key?: string | null;
             /** Pagerduty Severity */
             pagerduty_severity?: string | null;
+            /** Plan Changes Enabled */
+            plan_changes_enabled?: boolean | null;
             /** Target Url */
             target_url?: string | null;
             /** Teams Webhook Url */
@@ -15385,6 +15417,56 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** PlanChangelog */
+        PlanChangelog: {
+            /**
+             * Compare To
+             * Format: uuid
+             */
+            compare_to: string;
+            /**
+             * Housekeeping Count
+             * @default 0
+             */
+            housekeeping_count: number;
+            /** Items */
+            items: components["schemas"]["PlanChangelogItem"][];
+            /** Markdown */
+            markdown: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+            /** Summary */
+            summary: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * PlanChangelogItem
+         * @description One line of a changelog: a single entity and what happened to it.
+         */
+        PlanChangelogItem: {
+            /** Details */
+            details?: string[];
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "event_type" | "field_definition" | "event" | "variable" | "meta_field" | "relation";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "renamed" | "deprecated" | "removed" | "added" | "changed";
+            /** Name */
+            name: string;
+            /** Parent */
+            parent?: string | null;
+            /** Previous Name */
+            previous_name?: string | null;
         };
         /**
          * PlanCsvChange
@@ -38871,6 +38953,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanRevisionDetail"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    changelog_revision_api_v1_projects__slug__revisions__revision_id__changelog_get: {
+        parameters: {
+            query: {
+                compare_to: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanChangelog"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */

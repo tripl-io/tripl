@@ -134,3 +134,31 @@ class PlanDiff(BaseModel):
     compare_to: uuid.UUID
     entries: list[PlanDiffEntry]
     summary: dict[str, int]
+
+
+PlanChangeKind = Literal["renamed", "deprecated", "removed", "added", "changed"]
+
+
+class PlanChangelogItem(BaseModel):
+    """One line of a changelog: a single entity and what happened to it."""
+
+    entity_type: PlanEntityType
+    kind: PlanChangeKind
+    name: str
+    parent: str | None = None
+    # Set on ``renamed`` items: the name the entity had before.
+    previous_name: str | None = None
+    # Short, single-line, plain-text facts ("field_type: string → number").
+    # Free-text fields are named but never quoted.
+    details: list[str] = Field(default_factory=list)
+
+
+class PlanChangelog(BaseModel):
+    revision_id: uuid.UUID
+    compare_to: uuid.UUID
+    summary: dict[str, int]
+    # Entries the machine made rather than the author (see ``PlanDiffEntry.housekeeping``);
+    # left out of ``items`` and ``markdown`` and only counted.
+    housekeeping_count: int = 0
+    items: list[PlanChangelogItem]
+    markdown: str

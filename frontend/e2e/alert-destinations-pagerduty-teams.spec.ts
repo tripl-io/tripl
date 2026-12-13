@@ -114,6 +114,7 @@ function toDestination(projectId: string, body: Record<string, unknown>): AlertD
     pagerduty_severity: body.type === 'pagerduty' ? String(body.pagerduty_severity ?? 'error') : null,
     teams_webhook_set: body.type === 'teams',
     weekly_digest_enabled: true,
+    plan_changes_enabled: false,
     delivery_schedule_cron: null,
     project_timezone: 'UTC',
     last_digest_at: null,
