@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import ColumnElement, ColumnExpressionArgument, delete, select
@@ -22,6 +22,7 @@ from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
     BaselinePoint,
     DetectedAnomaly,
+    DetectionResult,
     SeriesPoint,
     SuppressedRange,
     detect_anomalies,
@@ -279,6 +280,77 @@ def _load_scope_points(
         .order_by(EventMetric.bucket)
     ).all()
     return [SeriesPoint(bucket=to_utc(bucket), count=count) for bucket, count in rows]
+
+
+@dataclass(frozen=True)
+class ScopeScore:
+    """One scope scored under given settings, before anything is written.
+
+    ``settings`` are the scope's effective settings (any per-scope override and,
+    for a fractional metric, its volume floor applied). ``evaluation_start`` is
+    the window start the scope was scored from: the caller's for a volume scope,
+    widened onto the metric's own grid for a catalog metric. ``result`` is the
+    detector's answer, before the write step's drop hold.
+    """
+
+    settings: AnomalyDetectionSettings
+    evaluation_start: datetime
+    result: DetectionResult
+
+
+def score_volume_scope(
+    session: Session,
+    *,
+    scan_config_id: uuid.UUID,
+    scope_type: str,
+    scope_ref: str,
+    settings: AnomalyDetectionSettings,
+    overrides: ScopeOverrides,
+    interval: timedelta,
+    history_from: datetime,
+    evaluation_start: datetime,
+    evaluation_end: datetime,
+    covered_buckets: set[datetime] | None,
+    settling_buckets: int,
+    max_count: float | None = None,
+) -> ScopeScore:
+    """Score one volume scope (project total, event type or event). Reads only.
+
+    Resolves the scope's settings from ``settings`` and ``overrides``, loads its
+    points from ``history_from`` (see :func:`volume_history_from`) and runs the
+    detector over ``[evaluation_start, evaluation_end)``. ``max_count`` is the
+    scope's stored MAX(count) from :func:`_scope_max_counts`; when it shows the
+    series is provably silent under the resolved settings, nothing is loaded and
+    the result is empty, which the write step still uses to clear the window.
+
+    Never writes, flushes or alerts: the window rewrite, the drop hold and the
+    detection counter belong to :func:`_replace_scope_anomalies`.
+    """
+    scope_settings = _scope_settings(settings, overrides, scope_type, scope_ref)
+    if max_count is not None and is_provably_silent(max_count, scope_settings.min_expected_count):
+        return ScopeScore(
+            settings=scope_settings,
+            evaluation_start=evaluation_start,
+            result=DetectionResult(anomalies=[]),
+        )
+    points = _load_scope_points(
+        session,
+        scan_config_id=scan_config_id,
+        scope_type=scope_type,
+        scope_ref=scope_ref,
+        history_from=history_from,
+        time_to=evaluation_end,
+    )
+    result = detect_anomalies(
+        points,
+        interval=interval,
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
+        settings=scope_settings,
+        covered_buckets=covered_buckets,
+        settling_buckets=settling_buckets,
+    )
+    return ScopeScore(settings=scope_settings, evaluation_start=evaluation_start, result=result)
 
 
 # Direction of the anomalies a late source withholds (#269).
@@ -1136,6 +1208,10 @@ def _metric_source_config_ids(
     return sorted(row for row in rows if row is not None)
 
 
+# (source config, delta, history_from) -> covered buckets, see _metric_covered_buckets.
+CoverageMemo = dict[tuple[uuid.UUID, timedelta, datetime], set[datetime]]
+
+
 def _metric_covered_buckets(
     session: Session,
     config: ScanConfig,
@@ -1146,7 +1222,7 @@ def _metric_covered_buckets(
     history_from: datetime,
     evaluation_end: datetime,
     scan_covered_buckets: set[datetime] | None,
-    memo: dict[tuple[uuid.UUID, timedelta], set[datetime]],
+    memo: CoverageMemo,
 ) -> set[datetime] | None:
     """Scan-job coverage for ONE catalog metric, on THAT metric's own grid.
 
@@ -1187,9 +1263,10 @@ def _metric_covered_buckets(
     ``None`` set would otherwise let the other sources' coverage silently
     exclude buckets nobody vouched against.
 
-    ``memo`` keys on (source config, delta), which is enough: ``history_from``
-    is a pure function of the delta and the run's evaluation window, so two
-    metrics sharing both share a set.
+    ``memo`` keys on (source config, delta, history_from): the set read from
+    the scan jobs depends on how far back the history reaches, and that differs
+    between settings (baseline window, minimum history) and per metric (an
+    interval edit clamps it). Two metrics share a set only when all three match.
     """
     if metric.kind != MetricKind.event_composition:
         return None
@@ -1211,7 +1288,7 @@ def _metric_covered_buckets(
                 return None
             covered |= scan_covered_buckets
             continue
-        key = (source_id, delta)
+        key = (source_id, delta, history_from)
         cached = memo.get(key)
         if cached is None:
             cached = covered_buckets_from_scan_jobs(
@@ -1340,6 +1417,97 @@ def _purge_disabled_metric_scope(
         )
 
 
+def score_catalog_metric(
+    session: Session,
+    config: ScanConfig,
+    *,
+    metric: MetricDefinition,
+    grid: MetricGrid | None,
+    settings: AnomalyDetectionSettings,
+    overrides: ScopeOverrides,
+    evaluation_start: datetime,
+    evaluation_end: datetime,
+    scan_covered_buckets: set[datetime] | None,
+    settling_delay: timedelta,
+    coverage_memo: CoverageMemo,
+) -> ScopeScore | None:
+    """Score one catalog metric on its own grid. Reads only.
+
+    ``None`` when the metric has no resolvable grid and is not scored at all.
+    Otherwise the window is widened onto the metric's grid (see
+    ``ANOMALY_TRAILING_REEVAL_BUCKETS``), the history is read from there, and
+    the result's ``evaluation_start`` is that widened start, which is the window
+    the write step must rewrite. ``evaluation_start``, ``evaluation_end`` and
+    ``scan_covered_buckets`` must already be aware UTC (see
+    :func:`_canonical_window`). ``coverage_memo`` is an in-memory cache shared
+    across the metrics of one pass (:func:`_metric_covered_buckets`).
+
+    Never writes, flushes or alerts.
+    """
+    if grid is None or grid.interval is None:
+        return None
+    interval_spec = get_interval(grid.interval)
+    count_shaped = is_count_shaped(metric)
+    # The scope override lands FIRST, so a fractional metric still drops the
+    # count gate afterwards: ratcheting a ratio's min_expected_count would
+    # re-introduce exactly the volume gate that was removed for it. Its
+    # sigma ratchet still applies.
+    scoped = _scope_settings(settings, overrides, SCOPE_METRIC, str(metric.id))
+    metric_settings = (
+        scoped
+        if count_shaped
+        else replace(scoped, min_expected_count=_FRACTIONAL_MIN_EXPECTED_COUNT)
+    )
+    metric_evaluation_start = min(
+        evaluation_start,
+        evaluation_end - interval_spec.delta * ANOMALY_TRAILING_REEVAL_BUCKETS,
+    )
+    history_from = metric_evaluation_start - interval_spec.delta * required_history_buckets(
+        interval_spec.delta, settings
+    )
+    history_from = _metric_current_grid_history_from(
+        session,
+        metric_definition_id=metric.id,
+        grid=grid,
+        history_from=history_from,
+        time_to=evaluation_end,
+    )
+    points = _load_metric_value_points(
+        session,
+        metric_definition_id=metric.id,
+        # The grid this loop already resolved, so the population predicate
+        # costs no second query here.
+        grid=grid,
+        history_from=history_from,
+        time_to=evaluation_end,
+    )
+    result = detect_anomalies(
+        points,
+        interval=interval_spec.delta,
+        evaluation_start=metric_evaluation_start,
+        evaluation_end=evaluation_end,
+        settings=metric_settings,
+        fill_gaps=count_shaped,
+        covered_buckets=_metric_covered_buckets(
+            session,
+            config,
+            metric=metric,
+            grid=grid,
+            delta=interval_spec.delta,
+            history_from=history_from,
+            evaluation_end=evaluation_end,
+            scan_covered_buckets=scan_covered_buckets,
+            memo=coverage_memo,
+        ),
+        # Per-metric grid: a 1d ratio needs a whole bucket withheld for
+        # the same allowance that withholds two hourly ones.
+        settling_buckets=settling_buckets_for(interval_spec.delta, settling_delay),
+    )
+    return ScopeScore(
+        settings=metric_settings, evaluation_start=metric_evaluation_start, result=result
+    )
+
+
 def _recalculate_project_metric_anomalies(
     session: Session,
     config: ScanConfig,
@@ -1397,7 +1565,7 @@ def _recalculate_project_metric_anomalies(
     # Coverage recomputed for a source config that is not the running scan,
     # memoized so a project whose metrics share a source pays one pair of
     # queries rather than one per metric.
-    source_coverage: dict[tuple[uuid.UUID, timedelta], set[datetime]] = {}
+    source_coverage: CoverageMemo = {}
     # Every monitored metric's grid in ONE window-function query — the batch
     # ``metric_grid_stmt`` exists for — rather than one per metric.
     # Same population as ``metrics`` above, so every metric
@@ -1412,77 +1580,32 @@ def _recalculate_project_metric_anomalies(
         ).all()
     )
     for metric in metrics:
-        grid = grids.get(metric.id)
-        if grid is None or grid.interval is None:
-            continue
-        interval_spec = get_interval(grid.interval)
-        count_shaped = is_count_shaped(metric)
-        # The scope override lands FIRST, so a fractional metric still drops the
-        # count gate afterwards: ratcheting a ratio's min_expected_count would
-        # re-introduce exactly the volume gate that was removed for it. Its
-        # sigma ratchet still applies.
-        scoped = _scope_settings(settings, overrides or {}, SCOPE_METRIC, str(metric.id))
-        metric_settings = (
-            scoped
-            if count_shaped
-            else replace(scoped, min_expected_count=_FRACTIONAL_MIN_EXPECTED_COUNT)
-        )
-        metric_evaluation_start = min(
-            evaluation_start,
-            evaluation_end - interval_spec.delta * ANOMALY_TRAILING_REEVAL_BUCKETS,
-        )
-        history_from = metric_evaluation_start - interval_spec.delta * required_history_buckets(
-            interval_spec.delta, settings
-        )
-        history_from = _metric_current_grid_history_from(
+        score = score_catalog_metric(
             session,
-            metric_definition_id=metric.id,
-            grid=grid,
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        points = _load_metric_value_points(
-            session,
-            metric_definition_id=metric.id,
-            # The grid this loop already resolved, so the population predicate
-            # costs no second query here.
-            grid=grid,
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        result = detect_anomalies(
-            points,
-            interval=interval_spec.delta,
-            evaluation_start=metric_evaluation_start,
+            config,
+            metric=metric,
+            grid=grids.get(metric.id),
+            settings=settings,
+            overrides=overrides or {},
+            evaluation_start=evaluation_start,
             evaluation_end=evaluation_end,
-            settings=metric_settings,
-            fill_gaps=count_shaped,
-            covered_buckets=_metric_covered_buckets(
-                session,
-                config,
-                metric=metric,
-                grid=grid,
-                delta=interval_spec.delta,
-                history_from=history_from,
-                evaluation_end=evaluation_end,
-                scan_covered_buckets=scan_covered_buckets,
-                memo=source_coverage,
-            ),
-            # Per-metric grid: a 1d ratio needs a whole bucket withheld for
-            # the same allowance that withholds two hourly ones.
-            settling_buckets=settling_buckets_for(interval_spec.delta, settling_delay),
+            scan_covered_buckets=scan_covered_buckets,
+            settling_delay=settling_delay,
+            coverage_memo=source_coverage,
         )
+        if score is None:
+            continue
         detected += _replace_scope_anomalies(
             session,
             scan_config_id=None,
             scope_type=SCOPE_METRIC,
             scope_ref=str(metric.id),
-            evaluation_start=metric_evaluation_start,
+            evaluation_start=score.evaluation_start,
             evaluation_end=evaluation_end,
             event_id=None,
             event_type_id=None,
-            anomalies=result.anomalies,
-            suppressed_ranges=result.suppressed_ranges,
+            anomalies=score.result.anomalies,
+            suppressed_ranges=score.result.suppressed_ranges,
         )
     return detected
 
@@ -1595,6 +1718,22 @@ def _current_grid_history_from(config: ScanConfig, history_from: datetime) -> da
     return max(to_utc(history_from), grid_start)
 
 
+def volume_history_from(
+    config: ScanConfig,
+    settings: AnomalyDetectionSettings,
+    *,
+    interval: timedelta,
+    evaluation_start: datetime,
+) -> datetime:
+    """Oldest bucket the volume scopes load for ``evaluation_start``.
+
+    History depth is driven by the baseline/min-history buckets, which no
+    override touches, so one value serves every scope scored under ``settings``.
+    """
+    history_from = evaluation_start - interval * required_history_buckets(interval, settings)
+    return _current_grid_history_from(config, history_from)
+
+
 def _metric_current_grid_history_from(
     session: Session,
     *,
@@ -1686,31 +1825,26 @@ def _recalculate_metric_anomalies(
     settling_buckets = settling_buckets_for(interval_spec.delta, settling_delay)
     # History depth is driven by the baseline/min-history buckets, which no
     # override touches, so one window serves every scope.
-    history_from = evaluation_start - interval_spec.delta * required_history_buckets(
-        interval_spec.delta, settings
+    history_from = volume_history_from(
+        config, settings, interval=interval_spec.delta, evaluation_start=evaluation_start
     )
-    history_from = _current_grid_history_from(config, history_from)
     anomalies_detected = 0
 
     if project_settings.detect_project_total:
-        total_settings = _scope_settings(settings, overrides, SCOPE_PROJECT_TOTAL, str(config.id))
-        points = _load_scope_points(
+        total_result = score_volume_scope(
             session,
             scan_config_id=config.id,
             scope_type=SCOPE_PROJECT_TOTAL,
             scope_ref=str(config.id),
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        total_result = detect_anomalies(
-            points,
+            settings=settings,
+            overrides=overrides,
             interval=interval_spec.delta,
+            history_from=history_from,
             evaluation_start=evaluation_start,
             evaluation_end=evaluation_end,
-            settings=total_settings,
             covered_buckets=covered_buckets,
             settling_buckets=settling_buckets,
-        )
+        ).result
         anomalies_detected += _replace_scope_anomalies(
             session,
             scan_config_id=config.id,
@@ -1761,45 +1895,25 @@ def _recalculate_metric_anomalies(
             scope_type=SCOPE_EVENT_TYPE,
         ):
             scope_ref = str(event_type_id)
-            scope_settings = _scope_settings(settings, overrides, SCOPE_EVENT_TYPE, scope_ref)
-            # Provably silent: the detector would early-exit on
-            # this series anyway, so skip loading its history — but still run
-            # the replace with no anomalies so stale window rows age out.
-            if is_provably_silent(
-                type_max_counts.get(event_type_id, 0.0), scope_settings.min_expected_count
-            ):
-                anomalies_detected += _replace_scope_anomalies(
-                    session,
-                    scan_config_id=config.id,
-                    scope_type=SCOPE_EVENT_TYPE,
-                    scope_ref=scope_ref,
-                    evaluation_start=evaluation_start,
-                    evaluation_end=evaluation_end,
-                    event_id=None,
-                    event_type_id=event_type_id,
-                    anomalies=[],
-                    hold_drops=hold_drops,
-                    held=held,
-                    baselines=(),
-                )
-                continue
-            points = _load_scope_points(
+            # Provably silent: the detector would early-exit on this series
+            # anyway, so the scorer skips loading its history and returns no
+            # anomalies — the replace below still runs so stale window rows age
+            # out.
+            type_result = score_volume_scope(
                 session,
                 scan_config_id=config.id,
                 scope_type=SCOPE_EVENT_TYPE,
                 scope_ref=scope_ref,
-                history_from=history_from,
-                time_to=evaluation_end,
-            )
-            type_result = detect_anomalies(
-                points,
+                settings=settings,
+                overrides=overrides,
                 interval=interval_spec.delta,
+                history_from=history_from,
                 evaluation_start=evaluation_start,
                 evaluation_end=evaluation_end,
-                settings=scope_settings,
                 covered_buckets=covered_buckets,
                 settling_buckets=settling_buckets,
-            )
+                max_count=type_max_counts.get(event_type_id, 0.0),
+            ).result
             anomalies_detected += _replace_scope_anomalies(
                 session,
                 scan_config_id=config.id,
@@ -1850,43 +1964,22 @@ def _recalculate_metric_anomalies(
             scope_type=SCOPE_EVENT,
         ):
             scope_ref = str(event_id)
-            scope_settings = _scope_settings(settings, overrides, SCOPE_EVENT, scope_ref)
             # Provably silent: see the event-type loop above.
-            if is_provably_silent(
-                event_max_counts.get(event_id, 0.0), scope_settings.min_expected_count
-            ):
-                anomalies_detected += _replace_scope_anomalies(
-                    session,
-                    scan_config_id=config.id,
-                    scope_type=SCOPE_EVENT,
-                    scope_ref=scope_ref,
-                    evaluation_start=evaluation_start,
-                    evaluation_end=evaluation_end,
-                    event_id=event_id,
-                    event_type_id=None,
-                    anomalies=[],
-                    hold_drops=hold_drops,
-                    held=held,
-                    baselines=(),
-                )
-                continue
-            points = _load_scope_points(
+            event_result = score_volume_scope(
                 session,
                 scan_config_id=config.id,
                 scope_type=SCOPE_EVENT,
                 scope_ref=scope_ref,
-                history_from=history_from,
-                time_to=evaluation_end,
-            )
-            event_result = detect_anomalies(
-                points,
+                settings=settings,
+                overrides=overrides,
                 interval=interval_spec.delta,
+                history_from=history_from,
                 evaluation_start=evaluation_start,
                 evaluation_end=evaluation_end,
-                settings=scope_settings,
                 covered_buckets=covered_buckets,
                 settling_buckets=settling_buckets,
-            )
+                max_count=event_max_counts.get(event_id, 0.0),
+            ).result
             anomalies_detected += _replace_scope_anomalies(
                 session,
                 scan_config_id=config.id,
