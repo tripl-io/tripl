@@ -272,6 +272,12 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute="*"),
         "options": {"expires": 60},
     },
+    "send-branch-review-reminders": {
+        "task": "tripl.worker.tasks.review_reminders.send_review_reminders",
+        # Before the 07:00 daily digest, so a reminder written now rides today's digest.
+        "schedule": crontab(hour=6, minute=50),
+        "options": {"expires": 60 * 60},
+    },
     "send-notification-digest-daily": {
         "task": "tripl.worker.tasks.notification_email.send_notification_digest",
         "schedule": crontab(hour=7, minute=0),
@@ -351,6 +357,7 @@ import tripl.worker.tasks.metrics  # noqa: F401, E402
 import tripl.worker.tasks.metrics.freshness_sweep  # noqa: F401, E402
 import tripl.worker.tasks.notification_email  # noqa: F401, E402
 import tripl.worker.tasks.org_delete  # noqa: F401, E402
+import tripl.worker.tasks.review_reminders  # noqa: F401, E402
 import tripl.worker.tasks.scan  # noqa: F401, E402
 import tripl.worker.tasks.scan_dry_run  # noqa: F401, E402
 import tripl.worker.tasks.search  # noqa: F401, E402
