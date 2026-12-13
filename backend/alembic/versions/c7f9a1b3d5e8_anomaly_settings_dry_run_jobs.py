@@ -7,7 +7,7 @@ differing signals. Rows are short-lived; the scan preview retention prunes them.
 Downgrade drops the table; a preview in flight is lost, nothing else.
 
 Revision ID: c7f9a1b3d5e8
-Revises: c6e8a0b2d4f7
+Revises: d8a0c2e4f6b9
 Create Date: 2026-12-13 15:00:00.000000
 
 """
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7f9a1b3d5e8"
-down_revision: str | None = "c6e8a0b2d4f7"
+down_revision: str | None = "d8a0c2e4f6b9"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
