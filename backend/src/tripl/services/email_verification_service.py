@@ -10,6 +10,14 @@ self-hosted instance records every new account as verified at creation: it
 enforces nothing, and may have no SMTP to verify with. Every path goes through
 :func:`mark_verified`.
 
+Being verified is not the same as having PROVEN the address
+(``users.email_proven_at``): a self-hosted sign-up, an invitation redeemed into
+a new account and a reset link an owner or admin handed over are verified
+without proof. Proof is a provider-verified sign-in, a confirmed verification
+link, or a confirmed reset link that was mailed (or printed by ``tripl-admin``).
+Self-hosted, an account never proven is taken over clean by the first
+provider-verified sign-in for its address (``oidc.accounts.is_unproven``).
+
 ``users.email_verified_at`` is stored in both deployment modes but ENFORCED only
 when ``DEPLOYMENT_MODE=hosted`` (:func:`verification_required`): there a
 session whose address is unverified is refused everywhere except
@@ -75,16 +83,26 @@ def build_verification_link(app_base_url: str, raw_token: str) -> str:
     return f"{app_base_url.rstrip('/')}/verify-email?token={raw_token}"
 
 
-def mark_verified(user: User, *, now: datetime | None = None) -> bool:
+def mark_verified(user: User, *, now: datetime | None = None, proven: bool = True) -> bool:
     """Record that ``user`` owns their address, if not already recorded. No flush.
+
+    ``proven`` also records that someone showed they read the address
+    (``users.email_proven_at``). Pass ``proven=False`` where the address is
+    only taken on trust: a self-hosted sign-up, an invitation redeemed into a
+    new account (the inviter holds the link), or a reset link an owner or admin
+    handed over. An address never proven is taken over by the first
+    provider-verified sign-in for it (``oidc.accounts.is_unproven``).
 
     Grants nothing else: ``PLATFORM_ADMIN_EMAILS`` is honoured only where the
     address owner proved the address (see :func:`grant_listed_platform_admin`).
     Returns whether the account changed from unverified to verified.
     """
+    at = now or datetime.now(UTC)
+    if proven and user.email_proven_at is None:
+        user.email_proven_at = at
     if user.email_verified_at is not None:
         return False
-    user.email_verified_at = now or datetime.now(UTC)
+    user.email_verified_at = at
     return True
 
 

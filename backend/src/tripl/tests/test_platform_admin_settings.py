@@ -348,10 +348,12 @@ async def test_platform_admin_without_membership(stand: Stand) -> None:
 
     assert (await stand.operator.get("/api/v1/projects/private")).status_code == 404
     assert (await stand.operator.get("/api/v1/projects")).json() == []
+    # The data source catalog is for members of the organization only.
     listed = await stand.operator.get("/api/v1/data-sources")
-    assert listed.status_code == 200, listed.text
-    assert [row["host"] for row in listed.json()] == [""]
+    assert listed.status_code == 403, listed.text
     assert "internal.example.com" not in listed.text
+    single = await stand.operator.get(f"/api/v1/data-sources/{source.json()['id']}")
+    assert single.status_code == 403, single.text
 
     # ...while the org admin, who is not a platform admin, reads it unredacted.
     admin_view = await stand.admin.get("/api/v1/data-sources")

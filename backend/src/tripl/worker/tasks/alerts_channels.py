@@ -17,6 +17,7 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
+    escape_slack_plain_text,
 )
 from tripl.alerting_validation import (
     reject_private_host,
@@ -28,7 +29,7 @@ from tripl.config import SMTP_SECURITY_IMPLICIT_TLS, SMTP_SECURITY_STARTTLS, set
 from tripl.crypto import decrypt_value
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
-from tripl.services import app_settings_service, safe_http
+from tripl.services import app_settings_service, safe_http, safe_smtp
 from tripl.worker.tasks.alerts_messages import _build_jira_adf_body, single_line
 
 PostJson = Callable[..., dict[str, object] | None]
@@ -308,6 +309,32 @@ def _get_json(
     return _request_json("GET", url, None, headers)[1]
 
 
+# Slack refuses a ``text`` field past this many characters rather than cutting
+# it. Escaping ``&``, ``<`` and ``>`` can grow a message up to five times, so a
+# plain message that fit before escaping may not after.
+_SLACK_TEXT_MAX_CHARS = 40_000
+_SLACK_SHORTENED_NOTE = "\n… (message shortened to fit Slack's size limit)"
+
+
+def _fit_slack_text(text: str) -> str:
+    """Shorten escaped plain text to Slack's limit at a line break, with a note.
+
+    A shortened message that says so beats one Slack rejects whole and the
+    worker only logs.
+    """
+    if len(text) <= _SLACK_TEXT_MAX_CHARS:
+        return text
+    budget = _SLACK_TEXT_MAX_CHARS - len(_SLACK_SHORTENED_NOTE)
+    cut = text.rfind("\n", 0, budget)
+    if cut <= 0:
+        cut = budget
+        # Never leave half an entity (``&am``) at the cut.
+        amp = text.rfind("&", 0, cut)
+        if amp != -1 and ";" not in text[amp:cut]:
+            cut = amp
+    return text[:cut] + _SLACK_SHORTENED_NOTE
+
+
 def _send_slack_message(
     post_json: PostJson,
     webhook_url: str,
@@ -316,6 +343,8 @@ def _send_slack_message(
     message_format: str,
 ) -> None:
     mrkdwn = message_format == ALERT_MESSAGE_FORMAT_SLACK_MRKDWN
+    if not mrkdwn:
+        text = _fit_slack_text(escape_slack_plain_text(text))
     post_json(webhook_url, {"text": text, "mrkdwn": mrkdwn})
 
 
@@ -400,7 +429,15 @@ def _send_email_message(
     recipients: list[str],
     subject: str,
     body: str,
+    smtp_host_guarded: bool = False,
 ) -> None:
+    """Send one message through the relay these arguments describe.
+
+    ``smtp_host_guarded`` (``EmailConfig.smtp_host_guarded``: an organization's
+    own relay) connects through :func:`safe_smtp.open_pinned` instead of
+    ``smtp_module``: the host is resolved and vetted once more and the socket
+    opened to that address, with the certificate checked against the name.
+    """
     msg = EmailMessage()
     msg["From"] = from_address
     msg["To"] = ", ".join(recipients)
@@ -414,8 +451,15 @@ def _send_email_message(
     # STARTTLS is the opposite order — connect in the clear, read the greeting,
     # then upgrade — so asking for it here would be too late to help.
     implicit_tls = smtp_security == SMTP_SECURITY_IMPLICIT_TLS
-    smtp_cls = smtp_module.SMTP_SSL if implicit_tls else smtp_module.SMTP
-    with smtp_cls(smtp_host, smtp_port, timeout=SMTP_TIMEOUT_SECONDS) as conn:
+    connection: smtplib.SMTP
+    if smtp_host_guarded:
+        connection = safe_smtp.open_pinned(
+            smtp_host, smtp_port, implicit_tls=implicit_tls, timeout=SMTP_TIMEOUT_SECONDS
+        )
+    else:
+        smtp_cls = smtp_module.SMTP_SSL if implicit_tls else smtp_module.SMTP
+        connection = smtp_cls(smtp_host, smtp_port, timeout=SMTP_TIMEOUT_SECONDS)
+    with connection as conn:
         if smtp_security == SMTP_SECURITY_STARTTLS:
             conn.starttls()
         if smtp_username:
@@ -465,6 +509,7 @@ def send_with_config(
         recipients=recipients,
         subject=subject,
         body=body,
+        smtp_host_guarded=email_config.smtp_host_guarded,
     )
 
 
@@ -537,6 +582,7 @@ def _send_digest_to_destination(
             recipients=recipients,
             subject=f"[{project.name}] {subject_title}",
             body=message,
+            smtp_host_guarded=email_config.smtp_host_guarded,
         )
 
 

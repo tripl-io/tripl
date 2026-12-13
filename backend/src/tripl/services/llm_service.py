@@ -9,7 +9,6 @@ from email.message import Message
 from typing import IO, Any
 from urllib.parse import urlparse
 
-from tripl.alerting_validation import reject_private_host
 from tripl.config import settings  # noqa: F401 - kept for test monkeypatching
 from tripl.services.app_settings_service import AiConfig
 
@@ -18,6 +17,11 @@ logger = logging.getLogger(__name__)
 _MAX_USER_PROMPT_CHARS = 24_000
 # One attempt plus one per parameter _adjust_payload_for_error can drop.
 _MAX_PARAM_RETRIES = 4
+# How much of an organization's endpoint's answer is read; a chat completion
+# capped at the configured output tokens is far smaller.
+_MAX_PINNED_RESPONSE_BYTES = 8 * 1024 * 1024
+# How much of an error body is logged and parsed for the provider's error.
+_MAX_ERROR_BODY_CHARS = 2000
 
 
 def is_enabled(config: AiConfig) -> bool:
@@ -31,21 +35,19 @@ def is_enabled(config: AiConfig) -> bool:
 
 
 def _host_allowed(cfg: AiConfig) -> bool:
-    """The use-time half of the SSRF guard for an organization's endpoint.
+    """Whether an organization's endpoint may be sent to at all.
 
-    Only for a config that says so (an organization's ``ai_base_url`` on a
-    hosted instance). Re-resolving right before the request catches a name that
-    pointed somewhere public when it was saved and at a private address now.
+    Only for a config that says so (``host_guard``: the ``ai_base_url`` came
+    from an organization). Such an endpoint must be https: its request goes
+    through :func:`_post_pinned_chat_completions`, which resolves the name right
+    before the request, refuses a private address and connects to the vetted
+    one, and only speaks TLS, which also keeps the key off the wire.
     """
     if not cfg.host_guard:
         return True
-    hostname = urlparse(cfg.ai_base_url).hostname
-    if not hostname:
-        return False
-    try:
-        reject_private_host(hostname, field="AI base URL")
-    except ValueError:
-        logger.warning("AI request refused: the organization's AI host is not public")
+    parsed = urlparse(cfg.ai_base_url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        logger.warning("AI request refused: the organization's AI endpoint is not an https URL")
         return False
     return True
 
@@ -111,6 +113,21 @@ def _provider_error(parsed: object) -> dict[str, Any]:
     return {}
 
 
+def _request_headers(url: str, api_key: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        **_provider_headers(url),
+    }
+
+
+def _parsed_provider_error(error_body: str) -> dict[str, Any]:
+    try:
+        return _provider_error(json.loads(error_body))
+    except json.JSONDecodeError:
+        return {}
+
+
 def _post_chat_completions(
     url: str, payload: dict[str, Any], api_key: str, timeout: float
 ) -> tuple[str | None, dict[str, Any] | None]:
@@ -123,11 +140,7 @@ def _post_chat_completions(
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            **_provider_headers(url),
-        },
+        headers=_request_headers(url, api_key),
         method="POST",
     )
     try:
@@ -135,7 +148,7 @@ def _post_chat_completions(
             return response.read().decode("utf-8"), None
     except urllib.error.HTTPError as exc:
         try:
-            error_body = exc.read().decode("utf-8", errors="replace")[:2000]
+            error_body = exc.read().decode("utf-8", errors="replace")[:_MAX_ERROR_BODY_CHARS]
         except OSError, http.client.HTTPException:
             error_body = "<unreadable>"
         logger.warning(
@@ -146,13 +159,61 @@ def _post_chat_completions(
             url,
             error_body,
         )
-        try:
-            return None, _provider_error(json.loads(error_body))
-        except json.JSONDecodeError:
-            return None, {}
+        return None, _parsed_provider_error(error_body)
     except OSError, http.client.HTTPException, UnicodeError, TimeoutError:
         logger.exception("AI completion request failed")
         return None, None
+
+
+def _post_pinned_chat_completions(
+    url: str, payload: dict[str, Any], api_key: str, timeout: float
+) -> tuple[str | None, dict[str, Any] | None]:
+    """:func:`_post_chat_completions` for an organization's endpoint (``host_guard``).
+
+    Sent through ``safe_http.send_pinned``: the name is resolved once, every
+    address it gives is vetted, and the connection goes to the vetted one, so a
+    short-TTL name cannot answer publicly for the check and privately for the
+    connection. A redirect is never followed; it comes back as an error status.
+    """
+    # Imported here because ``safe_http`` imports this module at its top.
+    from tripl.services import safe_http
+
+    try:
+        answer = safe_http.send_pinned(
+            "POST",
+            url,
+            _request_headers(url, api_key),
+            json.dumps(payload).encode("utf-8"),
+            field="AI base URL",
+            timeout=timeout,
+            max_response_bytes=_MAX_PINNED_RESPONSE_BYTES,
+        )
+    except safe_http.PrivateHostError:
+        logger.warning("AI request refused: the organization's AI host is not public")
+        return None, None
+    except OSError, ValueError:
+        logger.exception("AI completion request failed")
+        return None, None
+    if 200 <= answer.status < 300:
+        if len(answer.body) > _MAX_PINNED_RESPONSE_BYTES:
+            logger.warning(
+                "AI completion response is larger than %s bytes", _MAX_PINNED_RESPONSE_BYTES
+            )
+            return None, None
+        try:
+            return answer.body.decode("utf-8"), None
+        except UnicodeError:
+            logger.exception("AI completion request failed")
+            return None, None
+    error_body = answer.body.decode("utf-8", errors="replace")[:_MAX_ERROR_BODY_CHARS]
+    logger.warning(
+        "AI completion request failed with HTTP %s; model=%s url=%s body=%s",
+        answer.status,
+        payload.get("model"),
+        url,
+        error_body,
+    )
+    return None, _parsed_provider_error(error_body)
 
 
 # Words a provider's message uses when it refuses a parameter rather than the
@@ -244,9 +305,10 @@ def complete(
         payload["response_format"] = response_format
 
     url = cfg.ai_base_url.rstrip("/") + "/chat/completions"
+    post = _post_pinned_chat_completions if cfg.host_guard else _post_chat_completions
     body: str | None = None
     for _ in range(_MAX_PARAM_RETRIES):
-        body, error = _post_chat_completions(url, payload, api_key, cfg.ai_timeout_seconds)
+        body, error = post(url, payload, api_key, cfg.ai_timeout_seconds)
         if body is not None:
             break
         if error is None or not _adjust_payload_for_error(payload, error):

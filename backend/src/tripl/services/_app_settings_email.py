@@ -41,6 +41,11 @@ class EmailConfig:
     #: through the operator's relay: the operator's server must not send under
     #: a sender the organization picked, so the configured sender is used.
     from_override_allowed: bool = True
+    #: Whether ``smtp_host`` is an organization's own host that passed the
+    #: private-address guard (``_guard_smtp_host``). Such a relay is connected
+    #: to through ``services.safe_smtp``: the name is resolved and vetted again
+    #: right before the connection, which goes to the vetted address.
+    smtp_host_guarded: bool = False
 
 
 def env_email_config() -> EmailConfig:
@@ -107,7 +112,9 @@ def _guard_smtp_host(resolved: ResolvedSettings, config: EmailConfig) -> EmailCo
 
     Blocking (DNS): async callers run it in a thread. A refused host leaves the
     organization without a relay rather than failing the caller: mail is off,
-    which every sender already handles.
+    which every sender already handles. A host that passes is marked
+    ``smtp_host_guarded``, so the send checks it again and connects to the
+    address it vetted rather than letting smtplib resolve the name anew.
     """
     if "smtp_host" not in resolved.guarded_hosts or not config.smtp_host:
         return config
@@ -119,7 +126,7 @@ def _guard_smtp_host(resolved: ResolvedSettings, config: EmailConfig) -> EmailCo
             resolved.org_scope,
         )
         return replace(config, smtp_host="", smtp_password="")
-    return config
+    return replace(config, smtp_host_guarded=True)
 
 
 def _normalized_host(host: str) -> str:

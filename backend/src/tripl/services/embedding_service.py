@@ -9,8 +9,8 @@ import urllib.request
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from tripl.alerting_validation import reject_private_host
 from tripl.config import settings
+from tripl.services import safe_http
 from tripl.services.app_settings_service import AiConfig
 from tripl.services.llm_service import NO_REDIRECT_OPENER
 
@@ -22,6 +22,10 @@ OPENAI_EMBEDDINGS_BASE_URL = "https://api.openai.com/v1"
 
 #: What the save-time probe embeds (F20 PR10). Any short text would do.
 _PROBE_TEXT = "tripl embedding dimension check"
+
+#: How much of an organization's endpoint's answer is read: room for a large
+#: batch of 1536-dimension vectors written out as JSON text.
+_MAX_PINNED_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
 def embedding_provenance(config: AiConfig) -> str:
@@ -86,23 +90,45 @@ def embeddings_url(config: AiConfig | None = None) -> str:
 
 
 def _host_allowed(cfg: AiConfig) -> bool:
-    """The use-time half of the SSRF guard for an organization's endpoint.
+    """Whether an organization's endpoint may be sent to at all.
 
     Only for a config that says so (``embedding_host_guard``: the endpoint came
-    from an organization). Re-resolving right before the request catches a name
-    that pointed somewhere public when it was saved and at a private address now.
+    from an organization). Such an endpoint must be https: its request goes
+    through :func:`_post_pinned`, which resolves the name right before the
+    request, refuses a private address and connects to the vetted one, and only
+    speaks TLS.
     """
     if not cfg.embedding_host_guard:
         return True
-    hostname = urlparse(cfg.search_embedding_base_url).hostname
-    if not hostname:
-        return False
-    try:
-        reject_private_host(hostname, field="Search embedding base URL")
-    except ValueError:
-        logger.warning("Embedding request refused: the organization's host is not public")
+    parsed = urlparse(cfg.search_embedding_base_url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        logger.warning("Embedding request refused: the organization's endpoint is not an https URL")
         return False
     return True
+
+
+def _post_pinned(url: str, data: bytes, headers: dict[str, str], timeout: float) -> bytes:
+    """POST to an organization's endpoint through ``safe_http.send_pinned``.
+
+    The name is resolved once, every address vetted, and the connection made to
+    the vetted one; a redirect is not followed. A non-2xx answer or one larger
+    than :data:`_MAX_PINNED_RESPONSE_BYTES` raises ``OSError``, like urllib's
+    ``HTTPError`` on the other path.
+    """
+    answer = safe_http.send_pinned(
+        "POST",
+        url,
+        headers,
+        data,
+        field="Search embedding base URL",
+        timeout=timeout,
+        max_response_bytes=_MAX_PINNED_RESPONSE_BYTES,
+    )
+    if not 200 <= answer.status < 300:
+        raise OSError(f"the embedding endpoint answered HTTP {answer.status}")
+    if len(answer.body) > _MAX_PINNED_RESPONSE_BYTES:
+        raise OSError(f"the embedding response is larger than {_MAX_PINNED_RESPONSE_BYTES} bytes")
+    return answer.body
 
 
 def _refuses_redirects(cfg: AiConfig) -> bool:
@@ -203,22 +229,25 @@ def embed_texts(texts: list[str], *, config: AiConfig, timeout: float = 30) -> l
     # mid-body raises ``IncompleteRead`` out of ``read()``, after the 200 has
     # already been accepted, so nothing downstream would catch it. ``ValueError``
     # is what ``Request`` raises for a URL it cannot use.
+    request_body = json.dumps(payload).encode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
     try:
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        if _refuses_redirects(cfg):
-            with NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
-                body = response.read()
+        if cfg.embedding_host_guard:
+            body = _post_pinned(url, request_body, headers, timeout)
         else:
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-                body = response.read()
+            request = urllib.request.Request(url, data=request_body, headers=headers, method="POST")
+            if _refuses_redirects(cfg):
+                with NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
+                    body = response.read()
+            else:
+                with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+                    body = response.read()
+    except safe_http.PrivateHostError:
+        logger.warning("Embedding request refused: the organization's host is not public")
+        return []
     except OSError, http.client.HTTPException, ValueError:
         logger.exception("Search embedding request failed")
         return []

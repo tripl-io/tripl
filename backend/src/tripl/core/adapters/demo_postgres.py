@@ -23,21 +23,20 @@ It also refuses, before sending, any statement that calls what the shared
 reader must not (``check_demo_warehouse_sql``): another session's queries,
 advisory locks, ``set_config`` and the like.
 
-Both happen in ``Cursor.execute`` only, so every other way psycopg sends a
-statement (``executemany``, ``stream``, ``copy``, a named server-side cursor)
-raises instead: a method added to ``PostgresAdapter`` later that used one would
-otherwise skip the check and the pins without anything noticing.
+Both happen in ``Cursor.execute`` only (``postgres.rearming_cursor``, the
+mechanism every PostgreSQL-family adapter re-arms its own pins with), so every
+other way psycopg sends a statement (``executemany``, ``stream``, ``copy``, a
+named server-side cursor) raises instead: a method added to ``PostgresAdapter``
+later that used one would otherwise skip the check and the pins without
+anything noticing.
 """
 
 from __future__ import annotations
 
-from typing import Any, NoReturn
-
-import psycopg
 from psycopg import sql
 
 from tripl.core.adapters.measure_validator import check_demo_warehouse_sql
-from tripl.core.adapters.postgres import PostgresAdapter
+from tripl.core.adapters.postgres import PostgresAdapter, rearming_cursor
 from tripl.core.demo_warehouse import schema
 
 #: The reader's statement timeout, also set on the role (provision.py).
@@ -51,53 +50,6 @@ READER_RESOURCE_PINS: tuple[tuple[str, str], ...] = (
     ("max_parallel_workers", "0"),
     ("idle_in_transaction_session_timeout", "30s"),
 )
-
-
-def _bypass(method: str) -> psycopg.NotSupportedError:
-    return psycopg.NotSupportedError(
-        f"the demo reader runs statements through execute() only: {method} would skip "
-        "its SQL check and session pins"
-    )
-
-
-class _RefusingServerCursor(psycopg.ServerCursor[Any]):
-    """A named cursor's statements would skip the check and the pins."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        raise _bypass("a server-side cursor")
-
-
-def _rearming_cursor(pins: str) -> type[psycopg.Cursor[Any]]:
-    class RearmingCursor(psycopg.Cursor[Any]):
-        """Runs the session pins, then the statement, on every ``execute``."""
-
-        def executemany(self, *args: Any, **kwargs: Any) -> NoReturn:
-            raise _bypass("executemany()")
-
-        def stream(self, *args: Any, **kwargs: Any) -> NoReturn:
-            raise _bypass("stream()")
-
-        def copy(self, *args: Any, **kwargs: Any) -> NoReturn:
-            raise _bypass("copy()")
-
-        def execute(
-            self,
-            query: Any,
-            params: Any = None,
-            *,
-            prepare: bool | None = None,
-            binary: bool | None = None,
-        ) -> RearmingCursor:
-            text = query.as_string(self.connection) if isinstance(query, sql.Composable) else query
-            check_demo_warehouse_sql(text.decode() if isinstance(text, bytes) else str(text))
-            # Never prepared: the pins are several statements, which only the
-            # simple query protocol runs (psycopg would prepare a string it
-            # has seen five times, and a prepared statement holds one).
-            super().execute(pins, prepare=False)
-            super().execute(query, params, prepare=prepare, binary=binary)
-            return self
-
-    return RearmingCursor
 
 
 class DemoPostgresAdapter(PostgresAdapter):
@@ -140,5 +92,6 @@ class DemoPostgresAdapter(PostgresAdapter):
                 *READER_RESOURCE_PINS,
             )
         )
-        self._conn.cursor_factory = _rearming_cursor(pins)
-        self._conn.server_cursor_factory = _RefusingServerCursor
+        # PostgresAdapter already refuses server-side cursors and re-arms its own
+        # pins; the reader's cursor re-arms the longer list and checks first.
+        self._conn.cursor_factory = rearming_cursor(pins, check=check_demo_warehouse_sql)

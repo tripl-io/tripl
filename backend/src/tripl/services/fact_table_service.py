@@ -246,9 +246,9 @@ async def list_fact_tables(
 
     if search:
         search_clause = or_(
-            FactTable.name.ilike(f"%{search}%"),
-            FactTable.display_name.ilike(f"%{search}%"),
-            FactTable.description.ilike(f"%{search}%"),
+            FactTable.name.icontains(search, autoescape=True),
+            FactTable.display_name.icontains(search, autoescape=True),
+            FactTable.description.icontains(search, autoescape=True),
         )
         query = query.where(search_clause)
         count_query = count_query.where(search_clause)

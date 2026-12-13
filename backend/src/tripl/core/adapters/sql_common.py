@@ -17,9 +17,12 @@ from decimal import Decimal
 from tripl.core.bucketing import to_utc
 
 #: The adapters' identifier grammar: a column, optionally dot-qualified.
-IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.]*$")
-#: One path segment (or one plain column name).
-IDENTIFIER_PART_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+#: Anchored with ``\A`` / ``\Z``, not ``^`` / ``$``: callers use ``.match``, and
+#: ``$`` also matches before a trailing newline, which would let ``"col\n"``
+#: through into the SQL text.
+IDENTIFIER_RE = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_.]*\Z")
+#: One path segment (or one plain column name), anchored the same way.
+IDENTIFIER_PART_RE = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z")
 
 #: Hard cap on catalog rows pulled for SQL-editor autocomplete, so a warehouse
 #: with thousands of wide tables cannot blow up the response. Introspection

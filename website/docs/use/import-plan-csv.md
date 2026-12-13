@@ -21,7 +21,7 @@ few example rows.
 | `event` | yes | The event name, as it lands in your warehouse. |
 | `event_type` | yes | The event type. An existing type is matched by its name, then by its display name; a new one is created. |
 | `description` | no | The event's description. |
-| `owner` | no | The email of the event's owner. It must belong to a member of the project's organization. |
+| `owner` | no | The email of the event's owner. It must belong to a member of the project. An address of an organization member who is not a project member is rejected on that row: "No member of this project has the email …". |
 | `property` | no | A property of the event. An existing property is matched by name; a new one needs a name of lowercase letters, digits and underscores, and not one another property already claims as its scan name or a binding. |
 | `property_type` | no | `string`, `number`, `boolean`, `date`, `datetime`, `json`, `string_array` or `number_array`. New properties without a type are `string`. |
 | `required` | no | `true` or `false` (`yes`/`no` also work): whether the event must send the property. |

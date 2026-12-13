@@ -1,4 +1,5 @@
 import type { alertingApi } from '@/api/alerting'
+import { urlOriginChanged } from '@/lib/urlOrigin'
 import type { AlertDestination, AlertDestinationDraftTestRequest, AlertDestinationType } from '@/types'
 
 import { DEFAULT_PAGERDUTY_SEVERITY, type DestinationFormState } from './constants'
@@ -231,6 +232,55 @@ function channelFields(
   }
 }
 
+/** The write-only secrets an edit can be asked to carry again. */
+export type ReenteredSecret = 'jira_api_token' | 'webhook_header_value'
+
+/**
+ * The stored secrets this edit must send again, each with why, keyed by field.
+ *
+ * A blank secret on edit means "keep the stored one", but the API keeps it only
+ * for the endpoint it was saved for: a save that moves the Jira site, or the
+ * webhook target, without the secret is refused (a stored secret must never
+ * follow an endpoint someone else typed). The dialog asks first instead.
+ *
+ * The Jira site is shown, so only a change of ORIGIN asks (case, a trailing dot
+ * or slash and the default port are the same site). The webhook target URL is
+ * write-only and itself a secret, so the form cannot tell whether a newly typed
+ * URL keeps the host: any typed URL asks for the header value again, unless the
+ * header is being removed with it.
+ */
+export function destinationSecretsToReenter(
+  form: DestinationFormState,
+  existing: AlertDestination | null,
+  { removeWebhookHeader = false }: { removeWebhookHeader?: boolean } = {},
+): Partial<Record<ReenteredSecret, string>> {
+  if (!existing) return {}
+  if (
+    form.type === 'jira'
+    && existing.jira_api_token_set
+    && !form.jira_api_token.trim()
+    && urlOriginChanged(existing.jira_base_url, form.jira_base_url)
+  ) {
+    return {
+      jira_api_token: 'Enter the API token again: the stored one is only sent to the Jira site it was saved for.',
+    }
+  }
+  if (
+    form.type === 'webhook'
+    && !removeWebhookHeader
+    && existing.webhook_header_name
+    && form.webhook_header_name.trim()
+    && form.target_url.trim()
+    && !form.webhook_header_value.trim()
+  ) {
+    return {
+      webhook_header_value:
+        'Enter the header value again: the stored one is only sent to the host it was saved for.',
+    }
+  }
+  return {}
+}
+
 /**
  * Client-side checks the inputs' own `required` cannot express, keyed by the
  * payload field they belong beside.
@@ -238,12 +288,21 @@ function channelFields(
  * The webhook header is a PAIR — the API refuses a name without a value on
  * create — and nothing on the form said so: a name typed alone failed as a raw
  * 422, and on edit a new name with no value and nothing stored was sent and
- * silently produced a header with no secret.
+ * silently produced a header with no secret. A stored secret whose endpoint
+ * moved must be typed again ({@link destinationSecretsToReenter}).
  */
 export function destinationFormProblems(
   form: DestinationFormState,
   existing: AlertDestination | null,
-  { removeWebhookHeader = false }: { removeWebhookHeader?: boolean } = {},
+  options: { removeWebhookHeader?: boolean } = {},
+): Partial<Record<keyof DestinationFormState, string>> {
+  return { ...webhookHeaderProblems(form, existing, options), ...destinationSecretsToReenter(form, existing, options) }
+}
+
+function webhookHeaderProblems(
+  form: DestinationFormState,
+  existing: AlertDestination | null,
+  { removeWebhookHeader = false }: { removeWebhookHeader?: boolean },
 ): Partial<Record<keyof DestinationFormState, string>> {
   if (form.type !== 'webhook' || removeWebhookHeader) return {}
   const name = form.webhook_header_name.trim()

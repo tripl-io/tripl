@@ -25579,7 +25579,8 @@
               "dynamic_value",
               "too_dynamic",
               "wrong_type",
-              "policy_violation"
+              "policy_violation",
+              "unevaluable_contract"
             ],
             "title": "Code",
             "type": "string"
@@ -37464,7 +37465,7 @@
     },
     "/api/v1/auth/verify-email/confirm": {
       "post": {
-        "description": "Redeem a verification link, signed in as the account it was issued to.\n\nNeeds a browser session (401 without one): the link alone proves only that\nsomeone read the mail, the session proves it is the account holder who\ndid. A session of a different account gets the same 400 as an unknown,\nexpired or used token, and the token stays usable. On success every other\nsession of the account is signed out, and on a hosted instance an address\nlisted in ``PLATFORM_ADMIN_EMAILS`` becomes a platform admin \u2014 the only\nplace that grant happens. On the login bucket, like the password reset\nconfirm, so guessing tokens costs what guessing passwords does.",
+        "description": "Redeem a verification link, signed in as the account it was issued to.\n\nNeeds a browser session (401 without one): the link alone proves only that\nsomeone read the mail, the session proves it is the account holder who\ndid. A session of a different account gets the same 400 as an unknown,\nexpired or used token, and the token stays usable. On success every other\nsession of the account is signed out, and on a hosted instance an address\nlisted in ``PLATFORM_ADMIN_EMAILS`` becomes a platform admin \u2014 the only\nplace that grant happens. On its own per-IP bucket, sized like\nthe login one, so guessing tokens costs what guessing passwords does.",
         "operationId": "confirm_email_verification_api_v1_auth_verify_email_confirm_post",
         "requestBody": {
           "content": {

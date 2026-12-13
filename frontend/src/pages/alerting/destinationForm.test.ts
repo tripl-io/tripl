@@ -7,6 +7,7 @@ import {
   destinationFormProblems,
   destinationFormToPayload,
   destinationFormToTestBody,
+  destinationSecretsToReenter,
   destinationToForm,
 } from './destinationForm'
 
@@ -295,6 +296,57 @@ describe('destinationFormProblems — the webhook header is a pair', () => {
         existing,
         { removeWebhookHeader: true },
       ),
+    ).toEqual({})
+  })
+})
+
+describe('destinationSecretsToReenter — a stored secret stays with its endpoint', () => {
+  const jira = makeDestination({
+    type: 'jira',
+    webhook_header_name: null,
+    target_url_set: false,
+    jira_base_url: 'https://acme.atlassian.net',
+    jira_auth_email: 'ops@acme.com',
+    jira_api_token_set: true,
+    jira_project_key: 'ENG',
+    jira_issue_type: 'Task',
+  })
+
+  it('asks for the Jira token again when the site moves', () => {
+    const form = { ...destinationToForm(jira), jira_base_url: 'https://evil.example.com' }
+    expect(destinationSecretsToReenter(form, jira)).toHaveProperty('jira_api_token')
+    // The same refusal blocks the save.
+    expect(destinationFormProblems(form, jira)).toHaveProperty('jira_api_token')
+    // Typed again, nothing is asked.
+    expect(destinationSecretsToReenter({ ...form, jira_api_token: 'new-token' }, jira)).toEqual({})
+  })
+
+  it('does not ask when the site is the same, spelled differently, or only the email changed', () => {
+    const form = {
+      ...destinationToForm(jira),
+      jira_base_url: 'https://ACME.atlassian.net.:443/',
+      jira_auth_email: 'bot@acme.com',
+    }
+    expect(destinationSecretsToReenter(form, jira)).toEqual({})
+    expect(destinationFormProblems(form, jira)).toEqual({})
+  })
+
+  it('asks for the webhook header value again when a new target URL is typed', () => {
+    const existing = makeDestination()
+    const form = { ...destinationToForm(existing), target_url: 'https://collector.example.org/hook' }
+    expect(destinationSecretsToReenter(form, existing)).toHaveProperty('webhook_header_value')
+    expect(destinationSecretsToReenter({ ...form, webhook_header_value: 'Bearer new' }, existing)).toEqual({})
+    // Removing the header with it leaves no secret to move.
+    expect(destinationSecretsToReenter(form, existing, { removeWebhookHeader: true })).toEqual({})
+    // An untouched target URL keeps the stored value.
+    expect(destinationSecretsToReenter(destinationToForm(existing), existing)).toEqual({})
+  })
+
+  it('never asks on create, or when nothing is stored', () => {
+    expect(destinationSecretsToReenter(filled('jira', { jira_base_url: 'https://x.atlassian.net' }), null)).toEqual({})
+    const bare = makeDestination({ webhook_header_name: null })
+    expect(
+      destinationSecretsToReenter({ ...destinationToForm(bare), target_url: 'https://elsewhere.example.com' }, bare),
     ).toEqual({})
   })
 })

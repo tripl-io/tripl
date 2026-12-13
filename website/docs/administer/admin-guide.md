@@ -474,6 +474,13 @@ The organization's own settings are in **Settings → Organization**:
   organization's, so the operator's key or password is never sent to the
   organization's server. Limits and AI timeouts cannot exceed the platform's,
   and the SMTP host and AI base URL must be public addresses.
+  An organization's own relay and AI and embedding endpoints are connected to
+  at the public address that was checked, redirects are never followed, and the
+  AI and embedding base URLs must be `https` (an `http://` one is refused when
+  used). The relay's certificate is verified against its host name, so a relay
+  with a self-signed or mismatched certificate fails; **Send test email** then
+  answers with a generic failure rather than the server's reply. See
+  [Outbound requests](../run/security.md#outbound-requests).
   **Send test email** and **Test AI** probe exactly what the
   organization would use. Alerts, digests, notification emails, AI
   descriptions and answers, alert explanations and incident summaries of the
@@ -513,7 +520,10 @@ The organization's own settings are in **Settings → Organization**:
   a Linear API key and default team. A project's own **Tracker** settings
   override each field, and a project still switches ticket automation on
   itself. A project that sets its own Jira site, account or token uses none of
-  the organization's three. Tokens are write-only.
+  the organization's three. Tokens are write-only. Changing the Jira site to
+  another origin while a token is stored needs the token entered again (or
+  removed) before **Save** is accepted: a stored token is only sent to the site
+  it was saved for.
 
 The operator's own settings — public URL, security, observability, the storage
 server paths (local directory, GCS credentials file), and the operator's
@@ -1241,6 +1251,12 @@ Where event photos are stored (`photo_storage_backend`: **The server's disk** or
 - **Uploads:** Largest photo (`photo_max_size_mb`, default 10 MB), Allowed
   content types (`photo_allowed_mime`, comma-separated).
 
+Allowed content types take raster image types only (`image/<subtype>`); SVG,
+other non-image types and wildcards are refused with `422`, and uploads are also
+checked against the file's leading bytes. The per-organization storage quota
+(`PHOTO_ORG_QUOTA_MB`) and the upload rate limit are environment settings; see
+[Event attachments](../run/security.md#event-attachments-uploads-and-storage).
+
 These are the platform's own store and ceilings: organizations without storage
 of their own use it (their files under `orgs/{organization id}/`), the size cap
 is every organization's maximum, and the MIME list is the most any organization
@@ -1259,7 +1275,8 @@ How tripl reports its own health.
   default INFO), JSON logs (`log_json`), Request ID header
   (`request_id_header`, default `X-Request-ID`).
 - **Metrics & tracing:** Prometheus metrics (`prometheus_metrics_enabled` —
-  exposes `/metrics`), OTLP endpoint (`otel_exporter_otlp_endpoint` — setting a
+  exposes `/metrics`; `PROMETHEUS_METRICS_TOKEN` in the environment makes it
+  require a bearer token), OTLP endpoint (`otel_exporter_otlp_endpoint` — setting a
   non-empty value opts the API and worker into OpenTelemetry auto-
   instrumentation; the production image includes the required packages), OTEL
   service name (`otel_service_name`, default `tripl`).

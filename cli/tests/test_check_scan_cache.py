@@ -314,8 +314,10 @@ def test_the_config_digest_ignores_set_order_and_follows_every_value() -> None:
 def test_a_corrupt_cache_file_is_replaced_and_the_run_is_unchanged(tmp_path: Path) -> None:
     config = _config(_repo(tmp_path / "repo"))
     directory = tmp_path / "cache"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
     (directory / cache_mod.FILE_NAME).write_bytes(b"not a database at all" * 100)
+    (directory / cache_mod.FILE_NAME).chmod(0o600)
     cache = ScanCache.open(directory)
     assert cache.persistent
     assert scan(config, cache=cache) == scan(config)
@@ -578,3 +580,79 @@ def test_a_cache_flag_is_refused_beside_payloads(
     (checkout / "events.ndjson").write_text('{"event": "x"}\n', encoding="utf-8")
     assert main(["check", "--payloads", "events.ndjson", *flags]) == 2
     assert f"{flags[0]} is about the cache of the source scan" in capsys.readouterr().err
+
+
+# --- a directory another user could have planted rows in is not used --------------------------
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership only")
+def test_an_own_private_cache_directory_is_used_without_a_warning(tmp_path: Path) -> None:
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    directory.chmod(0o700)
+    warnings: list[str] = []
+    assert ScanCache.open(directory, warn=warnings.append).persistent
+    assert warnings == []
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership only")
+@pytest.mark.parametrize("mode", [0o770, 0o707, 0o777])
+def test_a_group_or_world_writable_cache_directory_is_not_used(tmp_path: Path, mode: int) -> None:
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    directory.chmod(mode)
+    warnings: list[str] = []
+    cache = ScanCache.open(directory, warn=warnings.append)
+    assert not cache.persistent
+    assert len(warnings) == 1
+    assert "is writable by group or others" in warnings[0]
+    assert not (directory / cache_mod.FILE_NAME).exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership only")
+def test_a_world_writable_cache_file_is_not_used(tmp_path: Path) -> None:
+    directory = tmp_path / "cache"
+    first = ScanCache.open(directory)
+    scan(_config(_repo(tmp_path / "repo")), cache=first)
+    first.close()
+    (directory / cache_mod.FILE_NAME).chmod(0o666)
+    warnings: list[str] = []
+    assert not ScanCache.open(directory, warn=warnings.append).persistent
+    assert len(warnings) == 1
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership only")
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_a_writable_sidecar_file_makes_the_cache_unused(tmp_path: Path, suffix: str) -> None:
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    directory.chmod(0o700)
+    sidecar = directory / f"{cache_mod.FILE_NAME}{suffix}"
+    sidecar.write_bytes(b"planted")
+    sidecar.chmod(0o666)
+    reason = cache_mod.untrusted_reason(directory)
+    assert reason is not None
+    assert reason.endswith("is writable by group or others")
+    assert suffix in reason
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership only")
+def test_a_cache_directory_owned_by_another_user_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    directory.chmod(0o700)
+    monkeypatch.setattr(os, "getuid", lambda: directory.stat().st_uid + 1)
+    warnings: list[str] = []
+    assert not ScanCache.open(directory, warn=warnings.append).persistent
+    assert len(warnings) == 1
+    assert "owned by another user" in warnings[0]
+
+
+def test_ownership_is_not_checked_where_the_platform_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "cache"
+    directory.mkdir()
+    directory.chmod(0o777)
+    monkeypatch.delattr(os, "getuid", raising=False)
+    assert cache_mod.untrusted_reason(directory) is None

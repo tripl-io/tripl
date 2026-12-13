@@ -108,7 +108,7 @@ This is a fail-fast guard, not a substitute for the full checklist below. It onl
 
 ## TLS, HSTS, and security headers
 
-`SecurityHeadersMiddleware` (`backend/src/tripl/middleware/security_headers.py`) is added when `SECURITY_HEADERS_ENABLED=true` (the default). It appends the headers below to **every** response, including error responses, and never overrides a header a downstream handler already set.
+`SecurityHeadersMiddleware` (`backend/src/tripl/middleware/security_headers.py`) is added when `SECURITY_HEADERS_ENABLED=true` (the default). It appends the headers below to **every** response, including error responses, and never overrides a header a downstream handler already set. Responses under `/api/` that set no `Cache-Control` of their own, unhandled-error `500`s included, also get `Cache-Control: no-store`, so a shared cache or the browser's back button never keeps API data. Attachment bytes keep `private, max-age=300` and the live event stream keeps `no-cache`. The `no-store` default is sent only while `SECURITY_HEADERS_ENABLED=true`.
 
 Always applied:
 
@@ -151,13 +151,13 @@ The middleware reads `CONTENT_SECURITY_POLICY`, `SERVE_FRONTEND`, `HSTS_ENABLED`
 |---|---|---|
 | `POST /api/v1/auth/login` | `RATE_LIMIT_LOGIN_PER_MINUTE` | 5 / minute |
 | `POST /api/v1/auth/register` | `RATE_LIMIT_REGISTER_PER_HOUR` | 3 / hour |
-| `POST /api/v1/auth/password-reset/request` | `RATE_LIMIT_LOGIN_PER_MINUTE` | 5 / minute |
-| `POST /api/v1/auth/password-reset/confirm` | `RATE_LIMIT_LOGIN_PER_MINUTE` | 5 / minute |
+| `POST /api/v1/auth/password-reset/request` | `RATE_LIMIT_LOGIN_PER_MINUTE` — a password-reset limiter of its own, shared with the confirm route | 5 / minute |
+| `POST /api/v1/auth/password-reset/confirm` | The same password-reset limiter | 5 / minute |
 | `GET /api/v1/auth/status` | Shared status limiter (fixed, not configurable) | 300 / minute |
 | `GET /api/v1/auth/invitations/{token}` | Shared status limiter | 300 / minute |
 | `POST /api/v1/auth/invitations/{token}/accept` | Invitation-accept limiter (fixed, not configurable) | 30 / hour |
 | `POST /api/v1/auth/verify-email/request` | Own verification limiter (fixed, not configurable) | 10 / hour |
-| `POST /api/v1/auth/verify-email/confirm` | `RATE_LIMIT_LOGIN_PER_MINUTE` | 5 / minute |
+| `POST /api/v1/auth/verify-email/confirm` | `RATE_LIMIT_LOGIN_PER_MINUTE` — a limiter of its own | 5 / minute |
 | `GET /api/v1/auth/google/start` | `RATE_LIMIT_SSO_PER_MINUTE` — the sign-in limiter, shared by start and callback (and by OIDC and, on an Enterprise server, single sign-on) | 100 / minute |
 | `GET /api/v1/auth/google/callback` | The same sign-in limiter | 100 / minute |
 
@@ -173,13 +173,38 @@ The verification-link request has a bucket of its own, so resending a link does
 not use up the login or sign-up quota, and a signed-in caller cannot turn the
 operator's mail relay into a mail cannon.
 
-The two password-reset routes and the verification-link confirm reuse the
-**login** limiter (same bucket and setting), so they share its per-IP quota. Buckets are keyed per
-`(limiter name, client-IP)`, so routes on **different** limiters (login vs
-register) do not share quota, while routes that reuse a limiter (the password-reset
-routes on the login limiter) do. Exceeding a limit returns `429 Too Many Requests`
+The two password-reset routes share one bucket and the verification-link confirm
+has another; both take their size from `RATE_LIMIT_LOGIN_PER_MINUTE` but are
+separate from the **login** bucket. Resetting a password or confirming an
+address never uses up an address's sign-in attempts, and sign-in attempts never
+starve them. Buckets are keyed per `(limiter name, client-IP)`, so routes on
+**different** limiters (login vs register) do not share quota, while the two
+reset routes do. Exceeding a limit returns `429 Too Many Requests`
 with a `Retry-After` header. To turn rate limiting off entirely, set
 `RATE_LIMIT_ENABLED=false`.
+
+**Failed password sign-ins are also throttled per account.** The per-address
+login limit alone would let many addresses guess one account's password, so
+`POST /api/v1/auth/login` also counts wrong passwords against the target
+account, whatever address they come from. Two limits apply over 15 minutes:
+5 failures per account **and client address**, and 30 failures per account in
+total (after that one more every 30 seconds). Only wrong passwords count: a
+correct password from a free bucket costs nothing, and already signed-in
+sessions are unaffected. While a limit is used up, even the correct password
+gets `429` with `Retry-After`. The answer is the same for an e-mail with no
+account, so it reveals nothing. These limits are not configurable;
+`RATE_LIMIT_ENABLED=false` switches them off with the rest. They live in Redis
+when `REDIS_URL` is set. Without Redis they are per worker, in memory, and a
+flood of distinct e-mails can evict them, so the account-wide ceiling is firm
+only with Redis. A steady stream of failures from many addresses can keep an
+account's ceiling empty and so block its owner's sign-ins for as long as the
+stream lasts.
+
+Event attachment uploads have a limit of their own, per signed-in user rather
+than per address: `RATE_LIMIT_PHOTO_UPLOAD_PER_HOUR` (default 300 an hour; `0`
+disables it). Over it the upload gets `429` with `Retry-After`. It is read once
+at startup and shared through Redis when `REDIS_URL` is set. See
+[Event attachments](#event-attachments-uploads-and-storage) below.
 
 Set an individual route's limit to `0` to disable that route limiter while
 leaving the others active. Use `RATE_LIMIT_ENABLED=false` to disable all of them.
@@ -339,6 +364,7 @@ the flag and blocks nothing.
 | Rejection | Unknown, expired and used tokens, and tokens sent to another account than the signed-in one, return one identical `400`. |
 | Verified by construction | A self-hosted instance marks **every** account verified when it is created (sign-up, invitation, the first account), and never checks the flag. On a hosted instance an account that completes a password reset is marked verified, since the reset link was mailed to the address. Accounts that existed before verification was introduced were marked verified by the upgrade. |
 | Invitations | On a hosted instance, redeeming an invitation into a **new** account does not verify the address: the inviter received the raw link in the API response, so using it proves nothing about who reads that mailbox. The new account is sent a verification link (a failed send is logged) and must confirm it like a sign-up before it can use the app. A signed-in account accepts an invitation only once verified. |
+| Proven addresses | Separately from "verified", an account records whether its address was ever **proven**: someone showed they read that mailbox. Proof is a sign-in through Google or the instance OIDC provider for that address, a confirmed verification link, a confirmed password-reset link that was mailed to the address, or a reset link printed by `tripl-admin password-reset-link`. These are **not** proof: a self-service password sign-up, an account created by redeeming an invitation (the inviter holds the link too), a reset link an organization owner or admin created on the Members page, and the first account on an instance. On a self-hosted instance that has Google or OIDC sign-in enabled, the first time an address signs in through the provider, an existing account at that address whose address was never proven is **taken over clean**: its password stops working, its sessions end, its pending reset and verification links are dropped and its API keys are revoked, and the person who signed in through the provider gets the account with its memberships and project roles. To use a password again they set one with **Forgot your password?** Later provider sign-ins leave the account alone. This applies to anyone who signed up with a password and later uses **Sign in with Google**, a legitimate user included: they must create new API keys. A platform admin's account is never taken over. Upgrading counts every account that is verified at that moment as proven, so an account someone registered with another person's address before the upgrade is not covered. A hosted instance still decides by verification alone: an unverified sign-up is taken over, a verified one is not. |
 | Platform admin | Granted only when an account whose address is listed in `PLATFORM_ADMIN_EMAILS` confirms the emailed verification link while signed in as itself. Sign-up, invitations and password reset never grant it, so the grant always follows proof that the person controls both the address and the account. |
 
 ### Single sign-on and provisioning
@@ -372,8 +398,8 @@ Token handling mirrors session tokens and never trusts the raw value:
 
 - The token is `secrets.token_urlsafe(32)` (~256 bits). The **raw token is never stored** — only its HMAC-SHA256 digest keyed by `SECRET_KEY` (`auth_utils.hash_session_token`) lands in `password_reset_tokens`, so a leaked column is useless without the secret.
 - **Single-use and short-lived**: each token carries `expires_at` (1 hour, `auth_service.PASSWORD_RESET_TTL_HOURS`) and `used_at`. Confirming marks it used, drops any other outstanding token for that user, clears all of the user's active sessions (a reset ends other logins) and revokes all of the user's API keys, so a key minted by whoever held the old password stops working too. Keys have to be issued again after a reset.
-- **Marks the address verified, grants nothing else**: a mailed link reached the account's address; a [handed-over link](#reset-links-handed-over-by-hand) is only issued to an account whose address is already verified; and a link printed by `tripl-admin` is the operator vouching for the address. So a completed reset counts as email verification. It never grants platform admin, even for an address listed in `PLATFORM_ADMIN_EMAILS`; only the [verification link](#email-verification) does.
-- Both routes are **rate-limited** via the shared login limiter (see the rate-limiting table above), and email is sent through the existing alert email channel (`worker/tasks/alerts_channels.py`) as a background task — so a slow SMTP round-trip neither blocks the request nor becomes a timing oracle for whether the account exists.
+- **Marks the address verified, grants nothing else**: a mailed link reached the account's address; a [handed-over link](#reset-links-handed-over-by-hand) is only issued to an account whose address is already verified, and does not count as proof the address is [proven](#email-verification) because an owner or admin holds the link too; and a link printed by `tripl-admin` is the operator vouching for the address. So a completed reset counts as email verification. It never grants platform admin, even for an address listed in `PLATFORM_ADMIN_EMAILS`; only the [verification link](#email-verification) does.
+- Both routes are **rate-limited** (a password-reset bucket of their own, sized by the login limit; see the rate-limiting table above), and email is sent through the existing alert email channel (`worker/tasks/alerts_channels.py`) as a background task — so a slow SMTP round-trip neither blocks the request nor becomes a timing oracle for whether the account exists.
 
 ### Reset links handed over by hand
 
@@ -472,6 +498,7 @@ there is no row-level security in PostgreSQL. What holds the boundary:
   guard test fails the build on any other `Project.slug` comparison). Another
   organization's project, data source, audit entry or invitation answers `404`,
   as an unknown one does.
+- **Data sources need membership.** `GET /data-sources` and `GET /data-sources/{id}` answer `403` to an account that is not a member of the organization.
 - **Lists are per organization.** `GET /projects`, `GET /data-sources`, the
   member roster, a project's audit history, API keys and the notification bell
   (`/me/notifications`, its unread count and mark-read) show only the request
@@ -638,34 +665,84 @@ return to that viewer — the fact table's query, the metric's filters — and
 compiling it runs nothing, so it discloses no data and no credential.
 
 Every one of those statements — a scan's `base_query`, a fact table's `sql`, a
-metric's `metric_sql` — goes through the same read-only-SELECT gate
+metric's `metric_sql`, a fact metric's `filter_sql` and a fact table's named row
+filters, and the previews of each — goes through the same read-only-SELECT gate
 (`validate_select_sql_safety`): single statement,
-no stacked `;`, no comment markers, no DDL/DML/`UNION` — each of those three
-checked **outside** string and quoted-identifier literals, so a value such as
-`'Delete Account'` is data rather than a rejected keyword. A keyword or `;` after
-a literal that closed is still caught, and an unterminated literal is scanned as
-if it were code. So is everything after a literal that holds a backslash:
-ClickHouse, BigQuery and Databricks read `\'` as an escaped quote and PostgreSQL
-and Trino do not, so where such a literal ends depends on the engine. The same
-holds after a dollar-quoted string (`$$...$$`, `$tag$...$tag$`, a tag of any
-letters, non-ASCII ones included, as PostgreSQL reads it) and after three
-or more quotes in a row (BigQuery's triple-quoted strings): the gate does not
-follow where those end, so the text after them is checked as code. Calls that leave
-the warehouse from inside a `SELECT` — Databricks' `http_request`,
-`read_files`, `ai_query` and `remote_query`, the streaming readers, and
-`java_method` / `reflect` — are refused as well, also when the name is quoted
-(`` `ai_query`(...) ``) or spaced around a dot (`SNOWFLAKE.CORTEX . COMPLETE(...)`).
-A called Databricks `IDENTIFIER(...)` (`IDENTIFIER('ai_' || 'query')(...)`) is
-refused too, since its name is a string the gate cannot read; `IDENTIFIER`
-naming a table or a column still passes.
+no stacked `;`, no comment markers (`--`, `/* */`, `#` and Snowflake's `//`; a
+`//` inside a string such as `'https://…'` is fine), no DDL/DML/`UNION` — each of
+those checked **outside** string and quoted-identifier literals, so a value such
+as `'Delete Account'` is data rather than a rejected keyword.
+
+The gate does not know which engine a statement is for, and engines disagree
+about where a literal ends. So it refuses a statement outright, with a message
+that says what it found, rather than guessing, when the text contains:
+
+- A quote escaped with a backslash (`'it\'s'`, `E'\''`). Write the quote doubled
+  (`'it''s'`), or on BigQuery and Databricks put it inside the other kind of
+  quote (`"it's"`). A backslash that does not sit right before the closing
+  quote (`'\\d+'`, `r'\d+'`, `'C:\\'`) is fine.
+- Three of the same quote in a row (triple-quoted strings, `''''`).
+- A dollar-quoted string or ClickHouse heredoc: `$$...$$`, `$tag$...$tag$`, and
+  any ClickHouse heredoc tag, digits, spaces or punctuation included
+  (`$1$...$1$`). ClickHouse treats the text from one `$` to the next as a tag
+  whenever that same text appears again later. Snowflake positional columns
+  (`$1`, `$2`) still pass unless the exact text between two `$` repeats later in
+  the statement.
+- A backslash inside a back-quoted name, or inside a double-quoted name that is
+  called or qualifies another name (`"sys\x74em".users`): ClickHouse and
+  BigQuery decode escapes in quoted names. A double-quoted string *value* such
+  as BigQuery `"\\d+"` passes.
+- An unterminated string or quoted name, a `U&"..."` identifier, a NUL
+  character, or parentheses that do not balance outside string literals.
+
+Calls that leave the bound source are refused as well, on every warehouse type:
+
+- PostgreSQL family: `set_config`, `dblink*`, the large-object functions
+  (`lo_*`), `pg_read_file`, `pg_read_binary_file`, `pg_ls_*`, `pg_stat_file`,
+  `query_to_xml` and the other `*_to_xml` functions, `ts_stat`, `ts_rewrite`.
+- ClickHouse table functions: `url`, `file`, `s3*`, `remote`, `remoteSecure`,
+  `cluster`, `clusterAllReplicas`, `mysql`, `postgresql`, `mongodb`,
+  `executable`, `hdfs*`, `jdbc`, `odbc`, `azureBlobStorage*`, `gcs`, `sqlite`,
+  `redis`, `input`, `deltaLake*`, `iceberg*`, `hudi*`, `paimon*`, `oss`, `cosn`,
+  `hive`, `arrowFlight`, `ytsaurus` and `merge`.
+- BigQuery: `EXTERNAL_QUERY`.
+- Databricks: `http_request`, `read_files`, `ai_query` and `remote_query`, the
+  streaming readers, and `java_method` / `reflect`.
+
+A quoted database, schema or function name counts as the bare name when a `.` or
+`(` follows it, with or without a space before the quote: `` `system`.users ``,
+``FROM`system`.users``, `"system"."users"` and `` `ai_query`(...) `` are refused
+like `system.users` and `ai_query(...)`, and so is a spaced dot
+(`SNOWFLAKE.CORTEX . COMPLETE(...)`). A quoted schema named like a refused word
+(`system`, `use`, `copy`, `call`, `into`) is therefore refused when it is used as
+a qualifier. A called Databricks `IDENTIFIER(...)`
+(`IDENTIFIER('ai_' || 'query')(...)`) is refused too, since its name is a string
+the gate cannot read; `IDENTIFIER` naming a table or a column still passes.
+
+**Already-saved SQL that a rule now refuses** behaves like this. A scan base
+query or fact table SQL keeps running until someone edits it. A `sql` metric, or
+a fact metric whose `filter_sql` or named row filter is refused, fails its
+collection with the gate's message (a fact metric's is prefixed with
+`filter_sql:` or `row filter '<name>':`), and its preview shows the same message.
+A fact table with a refused stored row filter can still be opened, and saving it
+is refused with `422` ("Row filter '<name>': …") until the filter is fixed; a
+save that does not send `row_filters` is not affected. Before upgrading, search
+saved SQL for `\'`, `$$`, repeated `$…$`, triple quotes, `//`, backslashes inside
+quoted names and the functions above.
 
 The gate is an accident guard, not the write barrier. It is a keyword blocklist,
 so it stops only writes spelled with one of those words — not a write reached
-through a function call (`setval`, `lo_create`), a lock clause (`FOR SHARE`) or
-session mutation (`set_config`). The barrier is the warehouse credential's own
-privileges (and, on PostgreSQL, `default_transaction_read_only=on` pinned on the
-connection; Greenplum gets the same pin, Redshift has no such setting, so there the privileges alone;
-Trino and Athena have none either).
+through a function call (`setval`) or a lock clause (`FOR SHARE`). The barrier is
+the warehouse credential's own privileges, plus session settings the adapter
+pins on the connection. The PostgreSQL, Greenplum and Redshift adapters send
+those settings again before every statement, so a setting changed inside one
+query (`set_config`, say) cannot outlive that query: PostgreSQL and Greenplum
+send `timezone`, `standard_conforming_strings`, `default_transaction_read_only`,
+`statement_timeout` and `search_path`; Redshift has no read-only setting and
+sends `timezone`, `statement_timeout` and `search_path`, so there the privileges
+alone keep it read-only (Trino and Athena have no such pin either). The extra
+settings cost one more round trip per statement. The adapter also refuses
+`executemany`, `stream`, `copy` and server-side cursors on its own connection.
 
 It also places **no limit on which tables are read**. There is no table
 allowlist: a statement that passes is read-only and single, not narrow. Combined
@@ -761,6 +838,39 @@ embeddings included), and a BigQuery key may only exchange tokens with Google. T
 who configure these hosts must not reach the instance's own network: the
 database, the broker or a cloud metadata endpoint.
 
+**An organization's own endpoints.** An organization's own AI base URL, search
+embedding base URL and SMTP relay (its own `smtp_host`, in any deployment mode)
+are held to public addresses in every deployment mode, and each connection is
+made to the address that was vetted:
+
+- AI and embedding endpoints must be `https`. The host is resolved once, private
+  addresses are refused, redirects are never followed, and the request does not
+  go through an `HTTP_PROXY` / `HTTPS_PROXY` set in the environment, because
+  the pinned connection opens its own socket. An organization endpoint saved as
+  `http://` is refused when it is used: AI returns no answer, semantic search
+  gets no vectors and the embedding probe at save time fails. This applies to
+  every organization, non-default ones on a self-hosted multi-organization
+  instance included. The operator's own AI and embedding endpoints are
+  unchanged: they honour the proxy and may use `http` and private hosts on a
+  self-hosted instance.
+- An organization's SMTP relay is resolved, vetted and connected to by address,
+  and its certificate (implicit TLS and STARTTLS alike) is checked against the
+  configured host name. A relay with a self-signed or mismatched certificate
+  fails. The operator's relay (from the environment or platform settings, and
+  the default organization on a self-hosted instance) is unchanged and may be
+  private. The organization's **Send test email** answers with a generic "The
+  test message could not be sent through this SMTP relay. Check the host, port,
+  security mode and credentials." when the send fails on the wire, so the
+  server's reply or banner never reaches the caller; configuration errors
+  (missing host or From:, refused sender, private host) are still named.
+- ClickHouse sources on a hosted instance, or with `OUTBOUND_PUBLIC_HOSTS_ONLY`,
+  no longer follow HTTP redirects: an endpoint that answers `3xx` fails with an
+  error. These pinned connections use their own pool, so `HTTP_PROXY` and
+  `HTTPS_PROXY` do not apply to them. Self-hosted connections are unchanged.
+
+An IPv6 Teredo address is judged by the client IPv4 address it embeds, like the
+other embedded forms above.
+
 **Alert channels and trackers.** Slack, Telegram, webhook, Microsoft Teams,
 PagerDuty, Jira and Linear deliveries, **Test** sends, and implementation-ticket
 creation and polling share one policy. These requests are always `https`, and a
@@ -829,6 +939,88 @@ identifier is double-quoted with each `"` doubled, a JSON path is built only
 from identifier-safe segments, and a timestamp is formatted from a parsed
 `datetime`. Nothing user-supplied reaches the statement any other way.
 
+## Event attachments: uploads and storage
+
+Uploaded images and Figma links on events are checked on the way in and served
+defensively on the way out.
+
+- **Types.** `PHOTO_ALLOWED_MIME`, the instance **Storage** setting and an
+  organization's **Allowed content types** accept raster image types only
+  (`image/<subtype>`). `image/svg+xml` or any `+xml` image type, `text/html` or
+  any other non-image type, and wildcards such as `image/*` are refused: a bad
+  environment value stops startup with a validation error, and a bad value saved
+  in the admin UI or organization settings gets `422`. If an unsafe type was
+  saved earlier as an instance **Storage** override in the database, startup logs
+  "Ignoring invalid stored service overrides" and drops **all** instance
+  security, storage and observability overrides until the value is fixed in
+  **Settings → Instance → Storage**.
+- **Content.** The file's leading bytes are checked against the JPEG, PNG, GIF
+  and WebP signatures. When the declared type is one of these and the bytes are
+  another of them that the organization allows (a WebP saved as `.jpg`), the file
+  is stored and served under its real type and extension. When the bytes are no
+  known image format, or are an image type that is not allowed, the upload gets
+  `415` "The file's content is not <declared type>". Other image types an
+  operator allows (`image/avif`, say) are stored without a content check.
+- **Serving.** Bytes streamed by the API (`/photos/{id}/file`) carry
+  `Content-Disposition: inline` with a sanitized filename (and `filename*` with
+  the original), `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`.
+  Display in the app is unchanged. GCS signed or public URLs are served by Google
+  and do not carry these headers.
+- **Figma links.** The whole URL is validated: `https` on `figma.com` or
+  `www.figma.com`, no user, password or port, a path of
+  `/file|/proto|/design|/board/<key>[/…]` or `/community/file/<key>[/…]`, and any
+  query or fragment (`?node-id=…`). Non-ASCII letters in the file-name part are
+  fine (a decoded link copied from a chat client). Links with spaces, quotes,
+  angle brackets, control characters or other unencoded ASCII punctuation are
+  refused with `422`, as is any other host or scheme.
+- **Quota.** `PHOTO_ORG_QUOTA_MB` (default 5120) caps the storage one
+  organization may hold in uploaded attachments, counted once per stored blob
+  (branch copies share one; Figma links count nothing). An upload that would go
+  over gets `413` "Attachment storage quota reached: …". It applies to every
+  upload, including those to an organization's own GCS bucket. `0` means
+  unlimited. Uploads within one organization are serialized from the quota check
+  to commit. **Upgrade note:** the default applies to existing installs, so an
+  organization already holding more than 5 GB gets `413` on every new upload
+  until you raise the value or set `0`. Attachments uploaded before storage was
+  tracked per organization are not counted.
+- **Upload rate.** `RATE_LIMIT_PHOTO_UPLOAD_PER_HOUR` (default 300) limits
+  uploads per signed-in user; see [Rate limiting](#rate-limiting).
+
+## Patterns written by users
+
+A regular expression in a field's contract, an event-group rule, a name rule or a
+prerelease pattern is user input, so tripl evaluates it with the `regex` package
+under a time limit instead of `re`: 0.1 s per match. Patterns must still compile
+with Python `re` and regex-only syntax (`\p{L}`) is still refused when saved.
+For patterns both accept, a few characters match differently from `re`: `\w`
+(and `\b` beside it) counts combining marks such as U+0300–U+036F and no longer
+counts superscript digits or vulgar fractions; `\s` no longer matches
+U+001C–U+001F; `\d` matches U+11DE0–U+11DE9; `(?i)[a-z]` no longer matches the
+dotless `ı`; and POSIX classes such as `[[:alpha:]]` are real character classes.
+This affects plan validation and the in-memory fallback contract check, not
+warehouse-side evaluation. What happens on a timeout depends on where the
+pattern runs:
+
+- **Plan validation.** A pattern that times out is not run again in that request:
+  each later value checked against it gets an `unevaluable_contract` warning.
+  Patterns get 2 s each and 10 s in total per request. A field template with
+  `${var}` holes that times out is skipped for the rest of the request and counts
+  as no match, so an item it would have matched can be reported as
+  `unknown_event`.
+- **Fallback contract check in a scan.** The expectation is skipped for that scan
+  with a log warning, counted in `contract_expectations_skipped`, and the scan
+  continues. The limit is 2 s per pattern per expectation.
+- **Event-group conditions** in scans, metric row collection and the merge pass
+  give a pattern up after a timeout for the rest of that pass, and later rows are
+  not grouped by that rule. A fast pattern is never given up.
+- **Prerelease pattern.** A timeout counts as no match, so the SemVer default
+  decides; the pattern is skipped for the rest of the call and logged once.
+- **Name rule split** and the search name-format read-back count a timeout as no
+  match.
+
+Avoid nested or overlapping repetition such as `(a|aa)+` or `(x+)+` in patterns.
+
 ## CORS
 
 The effective allow-list is resolved by `Settings.cors_origins()`:
@@ -843,7 +1035,7 @@ Credentialed (cookie) requests require an explicit origin — browsers reject co
 
 - Unhandled exceptions return a generic `500 {"detail": "Internal server error", "request_id": ...}` — internal details are logged server-side with the request ID, never returned to the client (`main.py`).
 - The unauthenticated `/health` probe returns a generic body (`{"status": "error", "component": "database"}`, HTTP 503) on failure; the underlying DB error (which can leak the DSN, driver, and host) is logged server-side only.
-- `/metrics` is only mounted when `PROMETHEUS_METRICS_ENABLED=true`. Keep it on an internal-only ingress path; it is not authenticated by the app.
+- `/metrics` is only mounted when `PROMETHEUS_METRICS_ENABLED=true`. Set `PROMETHEUS_METRICS_TOKEN` to require `Authorization: Bearer <token>` on it (in a Prometheus scrape config: `authorization: {credentials: <token>}`); without the header the endpoint answers `401` with `WWW-Authenticate: Bearer`. Left empty, the app does not authenticate `/metrics`, so keep it on an internal-only ingress path either way.
 
 ## Pre-production hardening checklist
 

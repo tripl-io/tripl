@@ -364,8 +364,8 @@ export interface paths {
          *     expired or used token, and the token stays usable. On success every other
          *     session of the account is signed out, and on a hosted instance an address
          *     listed in ``PLATFORM_ADMIN_EMAILS`` becomes a platform admin — the only
-         *     place that grant happens. On the login bucket, like the password reset
-         *     confirm, so guessing tokens costs what guessing passwords does.
+         *     place that grant happens. On its own per-IP bucket, sized like
+         *     the login one, so guessing tokens costs what guessing passwords does.
          */
         post: operations["confirm_email_verification_api_v1_auth_verify_email_confirm_post"];
         delete?: never;
@@ -16373,7 +16373,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "unknown_event_type" | "unknown_event" | "deprecated_event" | "unknown_field" | "missing_required_field" | "value_not_allowed" | "dynamic_value" | "too_dynamic" | "wrong_type" | "policy_violation";
+            code: "unknown_event_type" | "unknown_event" | "deprecated_event" | "unknown_field" | "missing_required_field" | "value_not_allowed" | "dynamic_value" | "too_dynamic" | "wrong_type" | "policy_violation" | "unevaluable_contract";
             /** Field */
             field?: string | null;
             /** Message */

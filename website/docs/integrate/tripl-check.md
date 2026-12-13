@@ -2030,7 +2030,16 @@ directories that is set:
 4. `%LOCALAPPDATA%\tripl\Cache` on Windows, `~/.cache/tripl` elsewhere
    (macOS too).
 
-A directory tripl creates is readable only by you. One file serves every
+A directory tripl creates is readable only by you (mode `0700`). tripl
+ignores an existing cache directory, or a cache file (`check-v1.sqlite` and its
+`-wal`, `-shm` and `-journal` files), that is owned by another user or writable
+by group or others, whether it came from `--cache-dir`, `TRIPL_CACHE_DIR` or the
+default location. The run goes on as if `--no-cache` were set, the exit code is
+unchanged, and one line goes to stderr: `warning: scan cache not used: <path> is
+owned by another user | is writable by group or others | is not a regular file;
+fix its owner and mode or pick another --cache-dir`. To fix it, `chmod 700` the
+directory and remove any foreign files in it, or use a directory you own. The
+check is skipped on Windows. One file serves every
 repository; once it passes 256 MiB, the rows used longest ago are deleted.
 Runs at the same time share it, each waiting up to five seconds for the
 other's write. Values are stored as JSON and checked as they are read; tripl

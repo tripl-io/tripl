@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DataSource } from '@/types'
 import {
   EMPTY_CONNECTION_CORE_FORM,
+  PASSWORD_STAYS_HOME,
   TRINO_PASSWORD_OVER_HTTP,
   buildCoreUpdatePayload,
   connectionCoreMissing,
@@ -74,6 +75,41 @@ describe('Trino password over HTTP', () => {
     const scheme = { httpScheme: 'http' as const, passwordSet: true }
     expect(connectionCoreSecretError('trino', core, scheme)).toBe(TRINO_PASSWORD_OVER_HTTP)
     expect(connectionCoreSecretError('trino', { ...core, clearSecret: true }, scheme)).toBeNull()
+  })
+})
+
+describe('a stored password stays with its host', () => {
+  const stored = { host: 'db.example.com', port: 5432 }
+  const core = { ...EMPTY_CONNECTION_CORE_FORM, ...stored, databaseName: 'analytics' }
+  const context = { httpScheme: 'https' as const, passwordSet: true, stored }
+
+  it('asks for the password again when the host or port moves', () => {
+    expect(connectionCoreSecretError('postgres', { ...core, host: 'evil.example.org' }, context)).toBe(
+      PASSWORD_STAYS_HOME,
+    )
+    expect(connectionCoreSecretError('clickhouse', { ...core, port: 6543 }, context)).toBe(PASSWORD_STAYS_HOME)
+  })
+
+  it('keeps it for the same host spelled differently, a typed password, or a removal', () => {
+    expect(connectionCoreSecretError('postgres', { ...core, host: 'DB.Example.com.' }, context)).toBeNull()
+    expect(
+      connectionCoreSecretError('postgres', { ...core, host: 'evil.example.org', secret: 'n3w' }, context),
+    ).toBeNull()
+    expect(
+      connectionCoreSecretError('postgres', { ...core, host: 'evil.example.org', clearSecret: true }, context),
+    ).toBeNull()
+    expect(
+      connectionCoreSecretError('postgres', { ...core, host: 'evil.example.org' }, { ...context, passwordSet: false }),
+    ).toBeNull()
+  })
+
+  it('reads the recipient per warehouse', () => {
+    // Databricks and Snowflake ignore the port; Athena always reaches AWS.
+    expect(connectionCoreSecretError('databricks', { ...core, port: 443 }, context)).toBeNull()
+    expect(connectionCoreSecretError('snowflake', { ...core, host: 'other-account' }, context)).toBe(
+      PASSWORD_STAYS_HOME,
+    )
+    expect(connectionCoreSecretError('athena', { ...core, host: 'eu-west-1' }, context)).toBeNull()
   })
 })
 

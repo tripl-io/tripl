@@ -68,6 +68,7 @@ from tripl.services.event_comment_service import (
 )
 from tripl.services.event_field_observation_service import attach_event_field_observations
 from tripl.services.lifecycle_service import attach_event_findings, attach_list_warnings
+from tripl.services.owner_membership import require_project_member_owners
 from tripl.services.plan_branch_service import ensure_main_branch_id, resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.property_events_service import property_event_ids
@@ -802,9 +803,9 @@ async def list_events(
         # wiring it in here broke exact-match filtering whenever the search
         # index had not been (re)built for the project/branch yet.
         search_clause = or_(
-            Event.name.ilike(f"%{search}%"),
-            Event.description.ilike(f"%{search}%"),
-            Event.source_name.ilike(f"%{search}%"),
+            Event.name.icontains(search, autoescape=True),
+            Event.description.icontains(search, autoescape=True),
+            Event.source_name.icontains(search, autoescape=True),
         )
         query = query.where(search_clause)
         count_query = count_query.where(search_clause)
@@ -843,7 +844,7 @@ async def list_events(
     if field_value:
         fv_filter = (
             select(EventFieldValue.event_id)
-            .where(EventFieldValue.value.ilike(f"%{field_value}%"))
+            .where(EventFieldValue.value.icontains(field_value, autoescape=True))
             .correlate(None)
         )
         query = query.where(Event.id.in_(fv_filter))
@@ -851,7 +852,7 @@ async def list_events(
     if meta_value:
         mv_filter = (
             select(EventMetaValue.event_id)
-            .where(EventMetaValue.value.ilike(f"%{meta_value}%"))
+            .where(EventMetaValue.value.icontains(meta_value, autoescape=True))
             .correlate(None)
         )
         query = query.where(Event.id.in_(mv_filter))
@@ -1592,6 +1593,7 @@ async def create_event(
     is_main = branch_id is None
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
+    await require_project_member_owners(session, project_id, [data.owner_id])
     # First, before anything reads the type: a type from another branch has
     # field definitions of its own, so every later check would pass on it.
     await _guard_event_type_in_branch(
@@ -1840,6 +1842,10 @@ async def update_event(
     if "metric_breakdown_columns" in update_data:
         event.metric_breakdown_columns = update_data["metric_breakdown_columns"]
     if "owner_id" in update_data:
+        if update_data["owner_id"] != event.owner_id:
+            await require_project_member_owners(
+                session, event.project_id, [update_data["owner_id"]]
+            )
         event.owner_id = update_data["owner_id"]
     if "reviewed" in update_data:
         event.reviewed = update_data["reviewed"]
@@ -2094,6 +2100,8 @@ async def bulk_update_events(
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
     event_ids = set(data.event_ids)
+    if "owner_id" in data.model_fields_set:
+        await require_project_member_owners(session, project_id, [data.owner_id])
 
     present = await session.scalar(
         select(func.count(Event.id)).where(
@@ -2243,6 +2251,7 @@ async def bulk_create_events(
     is_main = branch_id is None
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
+    await require_project_member_owners(session, project_id, [d.owner_id for d in events_data])
 
     # Batched per-event-type validation: ONE SELECT across all referenced event
     # types (IN-list), grouped by event_type_id in Python, then a per-event

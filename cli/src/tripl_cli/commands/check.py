@@ -673,7 +673,10 @@ def _scan_cache(args: argparse.Namespace) -> ScanCache:
     """
     if getattr(args, "no_cache", False) or cache_mod.flag(cache_mod.ENV_DISABLE):
         return ScanCache.memory()
-    return ScanCache.open(cache_mod.directory_from(getattr(args, "cache_dir", None)))
+    return ScanCache.open(
+        cache_mod.directory_from(getattr(args, "cache_dir", None)),
+        warn=lambda message: _emit(f"warning: {message}", sys.stderr, primary=False),
+    )
 
 
 def _verify(what: str, cached: object, fresh: object) -> None:

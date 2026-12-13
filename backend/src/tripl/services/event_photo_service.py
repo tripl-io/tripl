@@ -5,11 +5,13 @@ import mimetypes
 import re
 import uuid
 from collections.abc import Iterable
+from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import ColumnElement, exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.config import refused_photo_mime, settings
 from tripl.models.domain_enums import EventPhotoKind
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
@@ -35,12 +37,16 @@ logger = logging.getLogger(__name__)
 PHOTO_KIND_PHOTO = EventPhotoKind.photo.value
 PHOTO_KIND_FIGMA = EventPhotoKind.figma.value
 
-# Match canonical figma.com URLs only — narrow on purpose so we don't render
-# arbitrary cross-origin iframes for users.
-_FIGMA_URL_RE = re.compile(
-    r"^https://(?:www\.)?figma\.com/(?:file|proto|design|board|community/file)/[A-Za-z0-9_\-]+",
-    re.IGNORECASE,
-)
+# Canonical figma.com URLs only — narrow on purpose so we don't render
+# arbitrary cross-origin iframes for users. The whole URL is checked, not a
+# prefix: it is stored verbatim, linked as "Open in Figma" and passed to
+# Figma's embed endpoint.
+_FIGMA_HOSTS = frozenset({"figma.com", "www.figma.com"})
+_FIGMA_FILE_KINDS = frozenset({"file", "proto", "design", "board"})
+_FIGMA_KEY = re.compile(r"[A-Za-z0-9_-]+")
+# The ASCII characters RFC 3986 never allows unencoded. Checked on the raw
+# string: ``urlsplit`` silently drops tabs and newlines.
+_URL_UNSAFE_CHARS = frozenset('"<>\\^`{|}')
 
 #: Ceilings that no real plan comes near and that keep one event's rows (and a
 #: public demo's) from growing without bound: attachments (images and Figma
@@ -65,6 +71,31 @@ _EXT_BY_MIME = {
     "image/gif": ".gif",
     "image/webp": ".webp",
 }
+
+_JPEG_MAGIC = (b"\xff\xd8\xff",)
+#: The leading bytes each common image type starts with (WebP, a RIFF
+#: container, is checked in ``content_matches_type``). An upload declaring
+#: one of these types must start with one of these signatures, so arbitrary
+#: bytes cannot be stored, and later served, as ``image/png``. Types an operator adds
+#: beyond these (``image/avif``...) are stored unchecked; the download is served
+#: with ``nosniff`` and a sandboxing policy either way.
+_MAGIC_BY_MIME: dict[str, tuple[bytes, ...]] = {
+    "image/jpeg": _JPEG_MAGIC,
+    "image/jpg": _JPEG_MAGIC,
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+}
+_DETECTABLE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+# ``image/jpg`` is a common non-standard spelling an allow-list may hold instead.
+_ALIASES_BY_TYPE: dict[str, tuple[str, ...]] = {"image/jpeg": ("image/jpeg", "image/jpg")}
+
+#: Served with every photo the API streams. ``sandbox`` gives a document opened
+#: from the URL an opaque origin with scripts off, ``default-src 'none'`` lets
+#: it load nothing; an ``<img>`` showing the photo is unaffected. The inline
+#: styles are the browser's own image viewer.
+DOWNLOAD_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+_UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 def _policy(policy: PhotoPolicy | None) -> PhotoPolicy:
@@ -110,12 +141,105 @@ def check_upload_content_type(content_type: str, policy: PhotoPolicy | None = No
     """The upload's content type, normalised — or 415 when it is not allowed."""
     allowed = set(_policy(policy).allowed_mime)
     normalized_ct = (content_type or "").lower().split(";", 1)[0].strip()
-    if normalized_ct not in allowed:
+    if normalized_ct not in allowed or refused_photo_mime([normalized_ct]):
         raise HTTPException(
             status_code=415,
             detail=f"Unsupported content type {content_type!r}. Allowed: {sorted(allowed)}",
         )
     return normalized_ct
+
+
+def content_matches_type(data: bytes, content_type: str) -> bool:
+    """Whether ``data`` starts the way files of ``content_type`` do.
+
+    True for a type with no signature on record. No decoding: the leading bytes
+    only, which is enough to refuse a file that is not the declared image.
+    """
+    if content_type == "image/webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    signatures = _MAGIC_BY_MIME.get(content_type)
+    if signatures is None:
+        return True
+    return any(data.startswith(signature) for signature in signatures)
+
+
+def detected_image_type(data: bytes) -> str | None:
+    """The signature-table type ``data`` starts with, or ``None`` when it has none."""
+    for content_type in _DETECTABLE_TYPES:
+        if content_matches_type(data, content_type):
+            return content_type
+    return None
+
+
+def check_upload_content(data: bytes, content_type: str, policy: PhotoPolicy | None = None) -> str:
+    """The type to store the upload under — or 415 when its bytes are no allowed image.
+
+    The declared type is the browser's guess from the file extension, so a real
+    WebP saved as ``shot.jpg`` arrives as ``image/jpeg``. Bytes that are a
+    different image of an allowed type are stored under the type they really
+    are; bytes that are no known image at all are refused.
+    """
+    if content_matches_type(data, content_type):
+        return content_type
+    detected = detected_image_type(data)
+    if detected is not None:
+        allowed = set(_policy(policy).allowed_mime)
+        for candidate in _ALIASES_BY_TYPE.get(detected, (detected,)):
+            if candidate in allowed:
+                return candidate
+    raise HTTPException(
+        status_code=415,
+        detail=f"The file's content is not {content_type}",
+    )
+
+
+async def org_attachment_bytes(session: AsyncSession, org_id: uuid.UUID | None) -> int:
+    """Bytes of attachment blobs stored for organization ``org_id``.
+
+    Counted per blob, not per row: a branch twin shares its main photo's blob
+    (and its size), so a plan with many branches is not charged once per
+    branch. ``None`` is the operator's legacy ``events/`` keys.
+    """
+    owner = (
+        EventPhoto.storage_org_id.is_(None)
+        if org_id is None
+        else EventPhoto.storage_org_id == org_id
+    )
+    blobs = (
+        select(func.max(EventPhoto.size_bytes).label("size_bytes"))
+        .where(owner, EventPhoto.kind == PHOTO_KIND_PHOTO, EventPhoto.storage_key.is_not(None))
+        .group_by(EventPhoto.storage_backend, EventPhoto.storage_key, EventPhoto.storage_config_id)
+        .subquery()
+    )
+    total = await session.scalar(select(func.coalesce(func.sum(blobs.c.size_bytes), 0)))
+    return int(total or 0)
+
+
+async def _ensure_quota_room(session: AsyncSession, org_id: uuid.UUID | None, size: int) -> None:
+    """413 when storing ``size`` more bytes would take the organization past its quota.
+
+    Uploads of one organization are serialised from this check to their commit,
+    so concurrent uploads cannot each see the same room and overshoot together.
+    SQLite (tests) has no advisory locks and serialises writers anyway.
+    """
+    quota_mb = settings.photo_org_quota_mb
+    if quota_mb <= 0:
+        return
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"event_photo_quota:{org_id or 'operator'}"},
+        )
+    used = await org_attachment_bytes(session, org_id)
+    if used + size > quota_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Attachment storage quota reached: the organization's quota is "
+                f"{quota_mb} MB and {used / (1024 * 1024):.1f} MB is in use. "
+                "Delete attachments you no longer need, or ask the operator to raise it."
+            ),
+        )
 
 
 async def read_upload(file: UploadFile, policy: PhotoPolicy | None = None) -> bytes:
@@ -250,9 +374,11 @@ async def upload_photo(
         raise HTTPException(status_code=422, detail="Empty upload")
     if len(data) > policy.max_size_bytes:
         raise upload_too_large(policy)
+    normalized_ct = check_upload_content(data, normalized_ct, policy)
 
     event = await _get_plan_writable_event(session, slug, event_id)
     await _ensure_attachment_room(session, event)
+    await _ensure_quota_room(session, policy.org_id, len(data))
     storage = driver_for_config(policy.storage)
     storage_config_id = await ensure_config_row(session, policy.storage)
 
@@ -458,6 +584,44 @@ async def delete_photo(
     await session.commit()
 
 
+def _unsafe_url_char(char: str) -> bool:
+    """Whitespace, a control or format character, or ASCII RFC 3986 never allows raw.
+
+    Non-ASCII letters pass: chat clients often show a file-name slug decoded, and
+    the host is pinned to ASCII by the host check anyway.
+    """
+    if ord(char) < 128:
+        return not 33 <= ord(char) <= 126 or char in _URL_UNSAFE_CHARS
+    return char.isspace() or not char.isprintable()
+
+
+def is_figma_url(url: str) -> bool:
+    """Whether ``url`` is, as a whole, a link to a Figma file, prototype, design or board.
+
+    ``https://`` on ``figma.com`` or ``www.figma.com`` (no credentials, no
+    port), a path of ``/{file,proto,design,board}/{key}`` or
+    ``/community/file/{key}`` with anything after the key, and any query or
+    fragment (``?node-id=...``): the shapes Figma's share links take.
+    """
+    if any(_unsafe_url_char(char) for char in url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # An unbalanced ``[`` in the host, or a host that normalises to a delimiter.
+        return False
+    if parts.scheme != "https" or parts.netloc.lower() not in _FIGMA_HOSTS:
+        return False
+    segments = parts.path.split("/")[1:]
+    if segments[:2] == ["community", "file"]:
+        segments = segments[1:]
+    return (
+        len(segments) >= 2
+        and segments[0].lower() in _FIGMA_FILE_KINDS
+        and _FIGMA_KEY.fullmatch(segments[1]) is not None
+    )
+
+
 async def attach_figma(
     session: AsyncSession,
     slug: str,
@@ -468,7 +632,7 @@ async def attach_figma(
     uploaded_by_user_id: uuid.UUID | None,
 ) -> EventPhoto:
     normalized_url = external_url.strip()
-    if not _FIGMA_URL_RE.match(normalized_url):
+    if not is_figma_url(normalized_url):
         raise HTTPException(
             status_code=422,
             detail="Only Figma URLs (figma.com/file, /design, /proto, /board) are supported",
@@ -719,6 +883,22 @@ async def _storage_of(session: AsyncSession | None, photo: EventPhoto) -> PhotoS
             exc_info=True,
         )
         return None
+
+
+def content_disposition(photo: EventPhoto) -> str:
+    """``inline`` with a filename no header or path can be smuggled through.
+
+    The quoted ``filename`` keeps letters, digits, ``.``, ``_`` and ``-`` of the
+    uploaded name; the RFC 5987 ``filename*`` carries the original, encoded.
+    """
+    original = (photo.original_filename or "")[:200]
+    fallback = _UNSAFE_FILENAME_CHARS.sub("_", original).strip("._")
+    if not fallback:
+        fallback = f"{photo.id}{_EXT_BY_MIME.get(photo.content_type or '', '')}"
+    value = f'inline; filename="{fallback}"'
+    if original and original != fallback:
+        value += f"; filename*=UTF-8''{quote(original, safe='')}"
+    return value
 
 
 async def read_blob(session: AsyncSession, photo: EventPhoto) -> bytes:

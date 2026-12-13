@@ -441,7 +441,8 @@ async def redeem_invitation(
     different identity than the one it was issued for.
 
     Self-hosted, the new account is email-verified at creation, as every
-    self-hosted account is. Hosted, it starts UNVERIFIED: the inviter receives
+    self-hosted account is, but its address is not recorded as proven
+    (``users.email_proven_at``). Hosted, it starts UNVERIFIED: the inviter receives
     the raw link in the response body, so redeeming it proves nothing about
     who reads the address; the caller mails a verification link.
     """
@@ -468,7 +469,9 @@ async def redeem_invitation(
         password_hash=await asyncio.to_thread(hash_password, password),
     )
     if not email_verification_service.verification_required():
-        email_verification_service.mark_verified(user)
+        # Not proven: the inviter holds the link too, so the first provider
+        # sign-in for the address takes the account over.
+        email_verification_service.mark_verified(user, proven=False)
     session.add(user)
     await session.flush()
     auth_service.add_organization_membership(

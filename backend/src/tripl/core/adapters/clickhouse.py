@@ -9,7 +9,10 @@ from typing import Any, override
 
 import clickhouse_connect
 from clickhouse_connect.datatypes.registry import get_from_name
+from clickhouse_connect.driver import httputil
 from clickhouse_connect.driver.exceptions import DatabaseError
+from urllib3 import PoolManager
+from urllib3.response import BaseHTTPResponse
 
 from tripl.core.adapters.base import (
     FIELD_CONTRACT_EXPECTATIONS_PER_QUERY,
@@ -68,6 +71,47 @@ _JSON_PATH_DISCOVERY_FUNCS = {"all": "JSONAllPaths", "dynamic": "JSONDynamicPath
 _DEFAULT_JSON_PATH_DISCOVERY = "dynamic"
 
 
+class _NoRedirectPoolManager(PoolManager):
+    """A urllib3 pool manager that returns a 3xx instead of following it.
+
+    clickhouse-connect sends every request through ``PoolManager.request``
+    without a ``redirect`` argument, and urllib3's ``PoolManager.urlopen``
+    follows a redirect by default, to whatever host the ``Location`` header
+    names, resolved afresh. A vetted public "ClickHouse" answering
+    ``307 Location: http://<internal host>/`` would then be followed to an
+    address nobody vetted. Returned instead, the 3xx is an error the driver
+    raises like any other non-2xx answer.
+    """
+
+    # urllib3 narrows this signature against its own base class the same way.
+    @override
+    def urlopen(  # type: ignore[override]
+        self, method: str, url: str, redirect: bool = True, **kw: Any
+    ) -> BaseHTTPResponse:
+        return super().urlopen(method, url, redirect=False, **kw)
+
+
+def _no_redirect_pool(server_host_name: str | None) -> _NoRedirectPoolManager:
+    """The pool a vetted connection uses, with the TLS options the driver would set.
+
+    The driver builds a pool with these options itself only when it is not
+    handed one: the certificate is checked against ``server_host_name`` (the
+    configured name) while the connection goes to the vetted address.
+    """
+    options: dict[str, Any] = {"verify": True}
+    if server_host_name:
+        options["assert_hostname"] = server_host_name
+        options["server_hostname"] = server_host_name
+    return _NoRedirectPoolManager(**httputil.get_pool_manager_options(**options))
+
+
+def _release_pool(pool: PoolManager) -> None:
+    # The driver records every pool manager it touches for its connection-age
+    # reset; a pool it did not create is never removed from there by the driver.
+    pool.clear()
+    httputil.all_managers.pop(pool, None)
+
+
 def _as_rows(rows: Sequence[Sequence[Any]]) -> list[tuple[object, ...]]:
     """clickhouse-connect yields rows as lists; the adapter contract is tuples."""
     return [tuple(row) for row in rows]
@@ -77,6 +121,9 @@ class ClickHouseAdapter(BaseAdapter):
     # ``_column_types`` (BaseAdapter's, empty until ``get_columns``) is what
     # :meth:`_nested_kind` reads to pick the nested-shape SQL; empty reads as JSON.
 
+    #: The client's own no-redirect pool, when it has one (``follow_redirects=False``).
+    _pool: PoolManager | None = None
+
     def __init__(
         self,
         host: str,
@@ -85,16 +132,28 @@ class ClickHouseAdapter(BaseAdapter):
         username: str = "",
         password: str = "",
         json_path_discovery: str | None = None,
+        follow_redirects: bool = True,
         **kwargs: Any,
     ) -> None:
-        self._client = clickhouse_connect.get_client(
-            host=host,
-            port=port,
-            database=database,
-            username=username or "default",
-            password=password or "",
-            **kwargs,
-        )
+        # ``follow_redirects=False`` for a connection to a vetted address: the
+        # client gets its own pool that never follows a redirect, released on
+        # ``close``.
+        if not follow_redirects:
+            self._pool = _no_redirect_pool(kwargs.get("server_host_name"))
+            kwargs = {**kwargs, "pool_mgr": self._pool}
+        try:
+            self._client = clickhouse_connect.get_client(
+                host=host,
+                port=port,
+                database=database,
+                username=username or "default",
+                password=password or "",
+                **kwargs,
+            )
+        except BaseException:
+            if self._pool is not None:
+                _release_pool(self._pool)
+            raise
         self._allowed_columns: set[str] = set()
         # Which path-enumeration function the JSON path discovery query uses.
         # Unknown/None falls back to the default ("dynamic").
@@ -105,7 +164,11 @@ class ClickHouseAdapter(BaseAdapter):
         )
 
     def close(self) -> None:
-        self._client.close()
+        try:
+            self._client.close()
+        finally:
+            if self._pool is not None:
+                _release_pool(self._pool)
 
     def test_connection(self) -> bool:
         result = self._client.query("SELECT 1")
@@ -182,7 +245,7 @@ class ClickHouseAdapter(BaseAdapter):
             f"WHERE database NOT IN ({excluded}) "
             f"ORDER BY database, table, position LIMIT {SCHEMA_ROW_LIMIT}"
         )
-        logger.debug("CH schema introspection query: %s", sql)
+        logger.debug("CH schema introspection query: %s", truncate_sql(sql))
         # No per-query settings: tripl connects with read-only ClickHouse users,
         # which reject setting overrides ("Setting ... is unknown or readonly").
         # The row LIMIT and the connection-level timeout bound the query instead.

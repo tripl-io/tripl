@@ -53,6 +53,7 @@ from tripl.alerting_validation import (
 from tripl.models.app_setting import TRACKER_DEFAULTS_KEY, AppSetting
 from tripl.models.project import Project
 from tripl.models.project_tracker_config import ProjectTrackerConfig
+from tripl.services.secret_origin import require_secret_for_new_origin, url_origin
 
 logger = logging.getLogger(__name__)
 
@@ -301,6 +302,21 @@ async def update_org_tracker_defaults(
         raise HTTPException(status_code=422, detail="Not a tracker default: " + ", ".join(unknown))
     row = await session.scalar(_document(org_id))
     stored = _stored(row)
+    # An omitted token keeps the stored one, which is right only while the site
+    # it was saved for stays. ``None`` / ``""`` for the token clear it, and a
+    # cleared site takes the token nowhere, so neither asks for it again.
+    new_site = changes.get("jira_base_url")
+    if new_site is not None and str(new_site).strip() != "":
+        require_secret_for_new_origin(
+            secret_stored=bool(stored.get("jira_api_token")),
+            secret_given="jira_api_token" in changes,
+            stored_origin=url_origin(stored.get("jira_base_url")),
+            new_origin=url_origin(str(new_site)),
+            detail=(
+                "Jira api_token must be entered again: the stored token is only sent "
+                "to the Jira site it was saved for."
+            ),
+        )
     for field in sorted(changes):
         value = changes[field]
         if value is None or str(value).strip() == "":

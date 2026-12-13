@@ -63,7 +63,7 @@ async def test_two_workers_draw_on_one_redis_bucket(monkeypatch: pytest.MonkeyPa
     assert exc.value.retry_after_seconds == pytest.approx(30.0)
     assert {call[0] for call in stub.calls} == {"tripl:ratelimit:login:10.0.0.1"}
     # capacity, refill rate per second, and a TTL just past a full refill.
-    assert stub.calls[0][1:] == ("2", repr(2 / 60.0), "61")
+    assert stub.calls[0][1:] == ("2", repr(2 / 60.0), "61", "0")
 
 
 async def test_without_redis_each_worker_keeps_its_own_bucket(

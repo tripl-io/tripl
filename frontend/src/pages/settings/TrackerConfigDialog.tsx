@@ -24,6 +24,7 @@ import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmente
 import { Switch } from '@/components/ui/switch'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { trackerConfigKey } from '@/lib/queryKeys'
+import { urlOriginChanged } from '@/lib/urlOrigin'
 import { getErrorMessage } from '@/lib/utils'
 import type { ProjectTrackerConfig, ProjectTrackerConfigUpdate, TrackerType } from '@/types'
 import { useIsOwner } from '@/lib/permissions'
@@ -104,6 +105,26 @@ function inheritedAfterSave(values: TrackerFormValues, saved: ProjectTrackerConf
   return inherited
 }
 
+const REENTER_TOKEN =
+  'Enter the API token again: the stored one is only sent to the Jira site it was saved for.'
+
+/**
+ * Whether the stored Jira token must be typed again: the site it was saved for
+ * is being replaced by another origin (case, a trailing dot or slash and the
+ * default port are the same site). The backend refuses to keep a token for a
+ * site someone else typed, so the form asks before it sends.
+ */
+function tokenMustBeReentered(values: TrackerFormValues, saved: ProjectTrackerConfig): boolean {
+  return (
+    values.trackerType === 'jira' &&
+    savedTrackerType(saved) === 'jira' &&
+    saved.api_token_set &&
+    values.apiToken.trim() === '' &&
+    values.baseUrl.trim() !== '' &&
+    urlOriginChanged(saved.base_url, values.baseUrl)
+  )
+}
+
 /**
  * What the form would save wrong, per field.
  *
@@ -150,6 +171,8 @@ function trackerConfigErrors(
   ) {
     errors.apiToken =
       "Enter an API token: this project now names its own Jira site or account, and the organization's token is never sent there."
+  } else if (tokenMustBeReentered(values, saved)) {
+    errors.apiToken = REENTER_TOKEN
   }
 
   if (values.trackerType === 'linear') {
@@ -387,7 +410,10 @@ function TrackerConfigForm({ slug, config, onClose }: TrackerConfigFormProps) {
     if (canEdit) document.getElementById(enabledId)?.focus()
   }, [canEdit, enabledId])
 
-  const tokenPlaceholder = secretStored
+  const reenterToken = tokenMustBeReentered(values, config)
+  const tokenPlaceholder = reenterToken
+    ? 'Enter it again for the new site'
+    : secretStored
     ? `${isLinear ? 'Key' : 'Token'} stored — leave blank to keep`
     : inherited.has('api_token')
       ? `The organization's ${secret} — leave blank to use it`
@@ -530,11 +556,14 @@ function TrackerConfigForm({ slug, config, onClose }: TrackerConfigFormProps) {
             onChange={(event) => setApiToken(event.target.value)}
             placeholder={tokenPlaceholder}
             disabled={!canEdit}
+            aria-required={reenterToken || undefined}
             {...fieldProps('apiToken', apiTokenErrorId)}
           />
           <FieldError id={apiTokenErrorId} message={shown.apiToken} />
           <p className="text-body-sm text-fg-tertiary">
-            {secretStored
+            {reenterToken
+              ? 'A new site needs the token again: the stored one stays with the site it was saved for.'
+              : secretStored
               ? `A ${isLinear ? 'key' : 'token'} is stored. Leave this blank to keep it, or paste a new one to replace it.`
               : inherited.has('api_token') && apiToken.trim() === ''
                 ? `The organization's ${secret} is used. Paste one to give this project its own.`

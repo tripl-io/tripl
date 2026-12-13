@@ -269,6 +269,38 @@ describe('TrackerConfigDialog', () => {
     })
   })
 
+  it('asks for the stored token again when the Jira site moves, and not for the same site', async () => {
+    vi.mocked(trackerConfigApi.get).mockResolvedValue(makeConfig({ api_token_set: true }))
+    vi.mocked(trackerConfigApi.update).mockResolvedValue(makeConfig())
+
+    renderDialog('owner')
+
+    const baseUrl = await screen.findByLabelText('Base URL')
+    fireEvent.change(baseUrl, { target: { value: 'https://evil.example.com' } })
+    const token = screen.getByLabelText('API token')
+    expect(token).toHaveAttribute('placeholder', 'Enter it again for the new site')
+    expect(token).toHaveAttribute('aria-required', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(
+      await screen.findByText(
+        'Enter the API token again: the stored one is only sent to the Jira site it was saved for.',
+      ),
+    ).toBeInTheDocument()
+    expect(token).toHaveAttribute('aria-invalid', 'true')
+    expect(trackerConfigApi.update).not.toHaveBeenCalled()
+
+    // The same site, spelled differently, keeps the stored token.
+    fireEvent.change(baseUrl, { target: { value: 'https://ACME.atlassian.net:443/' } })
+    expect(token).toHaveAttribute('placeholder', 'Token stored — leave blank to keep')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(trackerConfigApi.update).toHaveBeenCalledWith('demo', {
+        base_url: 'https://ACME.atlassian.net:443/',
+      }),
+    )
+  })
+
   it('lets an owner park an incomplete connection while it is disabled', async () => {
     vi.mocked(trackerConfigApi.get).mockResolvedValue(
       makeConfig({ enabled: false, base_url: '', project_key: '', auth_email: '' }),

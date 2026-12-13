@@ -34,7 +34,6 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urlparse
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +48,7 @@ from tripl.schemas.alerting import (
 )
 from tripl.services._alerting_destinations import get_destination
 from tripl.services.project_lookup import resolve_project as _get_project
+from tripl.services.secret_origin import secret_would_move, url_origin
 from tripl.worker.tasks.alerts_plain import ChannelTarget, PlainMessage, send_plain_message
 
 logger = logging.getLogger(__name__)
@@ -130,23 +130,6 @@ def _decrypt(encrypted: str | None) -> str | None:
     return decrypt_value(encrypted)
 
 
-def _url_origin(url: str | None) -> str | None:
-    """``scheme://host[:port]`` of ``url``, lowercased; None when it has neither."""
-    if not url:
-        return None
-    parsed = urlparse(url.strip())
-    if not parsed.scheme or not parsed.netloc:
-        return None
-    try:
-        port_number = parsed.port
-    except ValueError:
-        # An out-of-range port: the netloc as typed still names the target.
-        return f"{parsed.scheme.lower()}://{parsed.netloc.rsplit('@', 1)[-1].lower()}"
-    host = (parsed.hostname or "").lower()
-    port = f":{port_number}" if port_number is not None else ""
-    return f"{parsed.scheme.lower()}://{host}{port}"
-
-
 class _SecretBorrowRefused(ValueError):
     """A draft would carry a stored secret to a host it was never saved for."""
 
@@ -164,11 +147,11 @@ def _check_secret_stays_home(
     new host, exactly as they would have to know it to point a real destination
     there.
     """
-    if (
-        draft.type == AlertDestinationType.jira
-        and draft.jira_api_token is None
-        and stored.jira_api_token_encrypted
-        and _url_origin(draft.jira_base_url) != _url_origin(stored.jira_base_url)
+    if draft.type == AlertDestinationType.jira and secret_would_move(
+        secret_stored=bool(stored.jira_api_token_encrypted),
+        secret_given=draft.jira_api_token is not None,
+        stored_origin=url_origin(stored.jira_base_url),
+        new_origin=url_origin(draft.jira_base_url),
     ):
         raise _SecretBorrowRefused(
             "The stored Jira API token is only sent to the Jira site it was saved "
@@ -177,10 +160,13 @@ def _check_secret_stays_home(
     if (
         draft.type == AlertDestinationType.webhook
         and draft.webhook_header_name is not None
-        and draft.webhook_header_value is None
         and draft.target_url is not None
-        and stored.webhook_header_value_encrypted
-        and _url_origin(draft.target_url) != _url_origin(_decrypt(stored.target_url_encrypted))
+        and secret_would_move(
+            secret_stored=bool(stored.webhook_header_value_encrypted),
+            secret_given=draft.webhook_header_value is not None,
+            stored_origin=url_origin(_decrypt(stored.target_url_encrypted)),
+            new_origin=url_origin(draft.target_url),
+        )
     ):
         # The stored target URL is itself a secret, so the message does not
         # name the host it is compared with.
@@ -195,17 +181,17 @@ def _draft_target_origin(
 ) -> str | None:
     """Where a draft's free-form URL points, scheme and host only (for audit)."""
     if draft.type == AlertDestinationType.jira:
-        return _url_origin(draft.jira_base_url)
+        return url_origin(draft.jira_base_url)
     if draft.type == AlertDestinationType.webhook:
         if draft.target_url is not None:
-            return _url_origin(draft.target_url)
+            return url_origin(draft.target_url)
         if stored is not None:
-            return _url_origin(_decrypt(stored.target_url_encrypted))
+            return url_origin(_decrypt(stored.target_url_encrypted))
     if draft.type == AlertDestinationType.teams:
         if draft.teams_webhook_url is not None:
-            return _url_origin(draft.teams_webhook_url)
+            return url_origin(draft.teams_webhook_url)
         if stored is not None:
-            return _url_origin(_decrypt(stored.teams_webhook_url_encrypted))
+            return url_origin(_decrypt(stored.teams_webhook_url_encrypted))
     return None
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -370,6 +371,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
             extra={"method": request.method, "path": request.url.path},
         )
     headers = build_security_headers()
+    if settings.security_headers_enabled and request.url.path.startswith("/api/"):
+        # Same rule as SecurityHeadersMiddleware, which this 500 bypasses.
+        headers["cache-control"] = "no-store"
     if request_id is not None:
         # Omitted rather than sent as "-" when unknown (an exception from a
         # middleware layered outside RequestIDMiddleware): log shippers index on
@@ -410,6 +414,18 @@ async def health() -> JSONResponse:
 if settings.prometheus_metrics_enabled:
 
     @app.get("/metrics", include_in_schema=False)
-    async def metrics_endpoint() -> Response:
+    async def metrics_endpoint(request: Request) -> Response:
+        expected = settings.prometheus_metrics_token
+        if expected:
+            scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+            # Compared as bytes: compare_digest rejects non-ASCII str.
+            if scheme.lower() != "bearer" or not hmac.compare_digest(
+                supplied.strip().encode(), expected.encode()
+            ):
+                return Response(
+                    status_code=401,
+                    content="unauthorized",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
         body, content_type = render_metrics()
         return Response(content=body, media_type=content_type)

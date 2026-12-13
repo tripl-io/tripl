@@ -3,13 +3,15 @@ from __future__ import annotations
 import abc
 import logging
 import math
-import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Self
 
+import regex
+
+from tripl.core import safe_regex
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import build_aggregate_sql, validate_measure_column
 from tripl.core.adapters.sql_common import validate_identifier_column
@@ -416,7 +418,7 @@ class BaseAdapter(abc.ABC):
     The first is the regex dialect. A ``contract_regex`` is screened at save time
     by Python's ``re`` (``schemas/field_definition``) and then compiled by
     whichever engine holds the data: RE2 on ClickHouse and BigQuery, POSIX ARE on
-    PostgreSQL, ``re`` again in the fallback. No two of those accept quite the
+    PostgreSQL, Python again in the fallback. No two of those accept quite the
     same language — RE2 rejects the lookaround that ``re`` and ARE both accept,
     ARE rejects ``re``'s ``(?P<name>...)`` — so a pattern that saved cleanly can
     be one THIS engine refuses, and it used to refuse it from inside the contract
@@ -935,8 +937,8 @@ class BaseAdapter(abc.ABC):
     def _probe_contract_regex(self, pattern: str) -> None:
         """Ask this engine to compile ``pattern``; raise if it will not.
 
-        The default is Python's ``re``, and that is an answer rather than a stub:
-        the fallback below matches with ``re.search``, so ``re`` IS the regex
+        The default is Python's, and that is an answer rather than a stub: the
+        fallback below matches through ``core.safe_regex``, so that IS the regex
         engine of every adapter that does not override this. It also closes the
         fallback's own copy of the bug — ``re.compile`` of a stored pattern used
         to run unguarded inside the row loop, where it raises for a row that
@@ -945,7 +947,7 @@ class BaseAdapter(abc.ABC):
         SQL adapters override it with a table-less statement over the same
         function their contract SQL uses.
         """
-        re.compile(pattern)
+        safe_regex.compile_pattern(pattern)
 
     def validate_field_contracts(
         self,
@@ -1011,7 +1013,9 @@ class BaseAdapter(abc.ABC):
             bad_count = 0
             total_count = 0
             sample_value: str | None = None
-            regex: re.Pattern[str] | None = None
+            pattern: regex.Pattern[str] | None = None
+            guard = safe_regex.PatternGuard()
+            gave_up = False
             if expectation.drift_type == "regex_violation":
                 # The assert narrows the type; a pattern-less regex is inert above.
                 assert expectation.regex is not None
@@ -1026,7 +1030,7 @@ class BaseAdapter(abc.ABC):
                 # adapter — ``conformance/test_postgres_field_contracts_conformance``
                 # runs ``BaseAdapter.validate_field_contracts(adapter, ...)`` as
                 # its "Python fallback" — and there the compilability answer is
-                # the SERVER's while the matching below is still ``re.search``.
+                # the SERVER's while the matching below is still Python's.
                 # So that gate is NOT an independent second opinion about which
                 # patterns compile: a Python-style named group (``(?P<name>...)``,
                 # which the PostgresAdapter docstring names as invalid POSIX ARE)
@@ -1037,7 +1041,11 @@ class BaseAdapter(abc.ABC):
                 if not self.contract_regex_is_compilable(expectation.regex):
                     self._skip_field_contract(expectation)
                     continue
-                regex = re.compile(expectation.regex)
+                try:
+                    pattern = safe_regex.compile_pattern(expectation.regex)
+                except safe_regex.PatternError:
+                    self._skip_field_contract(expectation)
+                    continue
 
             for row in rows:
                 if group_index is not None:
@@ -1059,8 +1067,12 @@ class BaseAdapter(abc.ABC):
                     text = str(raw_value)
                     if expectation.drift_type == "enum_violation":
                         is_bad = text not in expectation.enum_options
-                    elif expectation.drift_type == "regex_violation" and regex is not None:
-                        is_bad = regex.search(text) is None
+                    elif expectation.drift_type == "regex_violation" and pattern is not None:
+                        found = guard.search(pattern, text)
+                        if found is None:
+                            gave_up = True
+                            break
+                        is_bad = not found
                     elif expectation.drift_type == "range_violation":
                         try:
                             numeric = float(text)
@@ -1079,6 +1091,20 @@ class BaseAdapter(abc.ABC):
                     bad_count += 1
                     if sample_value is None:
                         sample_value = "<NULL>" if raw_value is None else str(raw_value)
+
+            if gave_up:
+                # A pattern that backtracks past its time on these rows cannot
+                # judge them; it drops like a pattern this engine refuses, and the
+                # rest of the scan goes on.
+                logger.warning(
+                    "%s gave up on the contract pattern %r for %r: it took too long "
+                    "to evaluate, so the expectation is skipped in this scan.",
+                    type(self).__name__,
+                    expectation.regex,
+                    expectation.field_name,
+                )
+                self._skip_field_contract(expectation)
+                continue
 
             violation = field_contract_verdict(
                 expectation,

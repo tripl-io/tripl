@@ -305,6 +305,7 @@ def send_owner_email(
         recipients=[recipient],
         subject=subject,
         body=body,
+        smtp_host_guarded=email_config.smtp_host_guarded,
     )
 
 

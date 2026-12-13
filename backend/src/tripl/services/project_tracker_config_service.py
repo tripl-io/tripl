@@ -31,6 +31,7 @@ from tripl.services.org_tracker_defaults_service import (
     inherited_fields,
 )
 from tripl.services.project_lookup import resolve_project_id
+from tripl.services.secret_origin import require_secret_for_new_origin, url_origin
 
 DEFAULT_ENABLED = False
 DEFAULT_TRACKER_TYPE = "jira"
@@ -145,6 +146,25 @@ async def update_project_tracker_config(
     requested_tracker = payload.pop("tracker_type", None)
     tracker = requested_tracker or previous_tracker
     team_id = payload.pop("team_id", None)
+    # Before anything is assigned. A switch drops the stored token below, so
+    # only a Jira config that stays on Jira has one a new site could receive;
+    # the auth e-mail is not checked because the token still goes to its own
+    # site with it. A null base URL is skipped by the write loop, so only a URL
+    # actually sent can move the token.
+    if tracker == TRACKER_JIRA and previous_tracker == TRACKER_JIRA:
+        new_base_url = payload.get("base_url")
+        if new_base_url is not None:
+            require_secret_for_new_origin(
+                secret_stored=bool(config.api_token_encrypted),
+                # "" clears the token, which leaves nothing to send either.
+                secret_given=payload.get("api_token") is not None,
+                stored_origin=url_origin(config.base_url),
+                new_origin=url_origin(new_base_url),
+                detail=(
+                    "Jira api_token must be entered again: the stored token is only "
+                    "sent to the Jira site it was saved for."
+                ),
+            )
     if tracker != previous_tracker:
         # Switching vendors drops the stored credential and destination: a Jira
         # token must never be sent to Linear or the other way round, and a Jira

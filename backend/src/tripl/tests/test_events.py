@@ -2032,18 +2032,55 @@ async def test_bulk_create_events_answers_a_lost_identity_race_with_the_probe_s_
 
 
 @pytest.mark.asyncio
-async def test_create_event_does_not_dress_an_unrelated_constraint_as_an_identity_clash(
-    client: AsyncClient,
-):
-    """The 409 names a holder the re-probe FOUND, never one it assumed.
+async def test_create_event_refuses_an_owner_who_is_not_a_project_member(client: AsyncClient):
+    """An unknown user id is a 422, not a foreign-key error that confirms the id is unused.
 
-    ``owner_id`` reaches the INSERT unvalidated, so an unknown owner trips the
-    ``users`` foreign key — an IntegrityError that is not the identity key. The
-    identity is generated and probed again, nobody holds it, and the error
-    leaves exactly as it did before the handler existed.
+    Nothing is stored.
     """
     slug = "ev-identity-other-constraint"
     et_id, action_id = await _setup_ruled_event_type(client, slug)
+
+    resp = await client.post(
+        f"/api/v1/projects/{slug}/events",
+        json={
+            "event_type_id": et_id,
+            "name": "x",
+            "owner_id": str(uuid.uuid4()),
+            "field_values": [{"field_definition_id": action_id, "value": "sign_up"}],
+        },
+    )
+    assert resp.status_code == 422, resp.text
+
+    async with TestSessionLocal() as session:
+        held = await session.scalar(
+            select(func.count(Event.id)).where(Event.source_name == "sign_up")
+        )
+        assert held == 0
+
+
+@pytest.mark.asyncio
+async def test_create_event_does_not_dress_an_unrelated_constraint_as_an_identity_clash(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """The 409 names a holder the re-probe FOUND, never one it assumed.
+
+    The INSERT is refused by something other than the identity key; the identity
+    is probed again, nobody holds it, and the error leaves as it came.
+    """
+    from tripl.services import event_service
+
+    slug = "ev-identity-unrelated-constraint"
+    et_id, action_id = await _setup_ruled_event_type(client, slug)
+    original = event_service._get_next_event_order
+
+    async def _refusing(session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID) -> int:
+        async def _flush(*args: object, **kwargs: object) -> None:
+            raise IntegrityError("INSERT INTO events", {}, Exception("some other constraint"))
+
+        monkeypatch.setattr(session, "flush", _flush)
+        return await original(session, project_id, branch_id)
+
+    monkeypatch.setattr(event_service, "_get_next_event_order", _refusing)
 
     # The shared ``client`` transport re-raises app exceptions, so the error
     # that would become the 500 surfaces here as itself.
@@ -2053,16 +2090,9 @@ async def test_create_event_does_not_dress_an_unrelated_constraint_as_an_identit
             json={
                 "event_type_id": et_id,
                 "name": "x",
-                "owner_id": str(uuid.uuid4()),
                 "field_values": [{"field_definition_id": action_id, "value": "sign_up"}],
             },
         )
-
-    async with TestSessionLocal() as session:
-        held = await session.scalar(
-            select(func.count(Event.id)).where(Event.source_name == "sign_up")
-        )
-        assert held == 0
 
 
 @pytest.mark.asyncio

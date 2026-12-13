@@ -32,6 +32,7 @@ import {
   DESTINATION_FIELD_LABELS,
   DESTINATION_FIELD_MAX_LENGTH,
   destinationFormProblems,
+  destinationSecretsToReenter,
   destinationFormToPayload,
   destinationFormToTestBody,
   destinationToForm,
@@ -208,6 +209,9 @@ export function DestinationDialog({
   const dirty = useDirtySinceOpen(true, { form, removeWebhookHeader })
 
   const problems = destinationFormProblems(form, existing, { removeWebhookHeader })
+  // A stored secret whose endpoint was edited must be typed again: the field
+  // becomes required and its placeholder says why before Save is pressed.
+  const reenter = destinationSecretsToReenter(form, existing, { removeWebhookHeader })
   const serverKnownFields = ['name', 'delivery_schedule_cron', ...CHANNEL_FIELDS[form.type]] as const
   // In the form's words and under the input they are about, including the
   // plain-string refusals (the SSRF guard) that name a field.
@@ -248,6 +252,8 @@ export function DestinationDialog({
       teams: secretRequired(existing?.teams_webhook_set) ? ['teams_webhook_url' as const] : [],
       demo_sink: [],
     } satisfies Record<DestinationFormState['type'], (keyof DestinationFormState)[]>)[form.type],
+    ...(reenter.jira_api_token ? ['jira_api_token' as const] : []),
+    ...(reenter.webhook_header_value ? ['webhook_header_value' as const] : []),
   ]
   const missing = requiredFields.filter(field => !String(form[field] ?? '').trim())
   const errorFor = (field: keyof DestinationFormState) =>
@@ -434,8 +440,10 @@ export function DestinationDialog({
                         optional: true,
                       })}
                       {secretField('webhook_header_value', 'dest-header-value', 'Secret header value', {
-                        placeholder: existing?.webhook_header_name ? 'Leave empty to keep current value' : examplePlaceholder('Bearer …'),
-                        optional: true,
+                        placeholder: reenter.webhook_header_value
+                          ? 'Enter it again for the new URL'
+                          : existing?.webhook_header_name ? 'Leave empty to keep current value' : examplePlaceholder('Bearer …'),
+                        optional: !reenter.webhook_header_value,
                       })}
                     </div>
                     {/* The stored value could not be removed at all: an empty
@@ -488,7 +496,9 @@ export function DestinationDialog({
                   })}
                 </div>
                 {secretField('jira_api_token', 'dest-jira-api-token', 'API token', {
-                  placeholder: existing?.jira_api_token_set ? 'Leave empty to keep current token' : 'Atlassian API token',
+                  placeholder: reenter.jira_api_token
+                    ? 'Enter it again for the new site'
+                    : existing?.jira_api_token_set ? 'Leave empty to keep current token' : 'Atlassian API token',
                 })}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {textField('jira_project_key', 'dest-jira-project-key', 'Project key', {

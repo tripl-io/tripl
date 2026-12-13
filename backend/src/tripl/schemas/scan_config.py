@@ -1,4 +1,3 @@
-import re
 import uuid
 from datetime import datetime
 from typing import Literal
@@ -12,6 +11,7 @@ from tripl.core.json_string_columns import (
     check_json_string_columns_roles,
     normalize_json_string_columns,
 )
+from tripl.core.safe_regex import PatternError, compile_pattern
 from tripl.core.scan_setup_preset import ScanSetupPreset, apply_setup_preset
 from tripl.json_paths import (
     MAX_PROPERTY_FIELDS,
@@ -40,8 +40,8 @@ class EventGroupCondition(BaseModel):
     @classmethod
     def validate_regex(cls, value: str) -> str:
         try:
-            re.compile(value)
-        except re.error as exc:
+            compile_pattern(value)
+        except PatternError as exc:
             raise ValueError(f"invalid regex pattern: {exc}") from exc
         return value
 
@@ -123,8 +123,8 @@ def check_replay_chunk_against_interval(
 def validate_prerelease_pattern(value: str | None) -> str | None:
     if value is not None:
         try:
-            re.compile(value)
-        except re.error as exc:
+            compile_pattern(value)
+        except PatternError as exc:
             raise ValueError(f"invalid prerelease pattern: {exc}") from exc
     return value
 

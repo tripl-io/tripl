@@ -87,13 +87,30 @@ class FactTableRowFilter(BaseModel):
     comment markers, ``;`` separators, and DDL/DML/``UNION`` keywords).
     """
 
+    # The create and update payloads run ``sql`` through the validator
+    # (``_check_row_filter_sql``); this model does not, because
+    # ``FactTableResponse`` reads stored filters through it. The gate only gets
+    # stricter, and a filter saved under an older gate made every read of its
+    # fact table a 500, so the form could not load it to be fixed. The
+    # collector re-checks every fragment before it runs (``_fact_conditions``).
+    # The docstring above is the OpenAPI description, so it stays short.
     name: str = Field(min_length=1, max_length=255)
     sql: str = Field(min_length=1, max_length=32768)
 
-    @field_validator("sql")
-    @classmethod
-    def _check_sql(cls, value: str) -> str:
-        return validate_sql_fragment(value)
+
+def _check_row_filter_sql(
+    value: list[FactTableRowFilter] | None,
+) -> list[FactTableRowFilter] | None:
+    """Run every input row filter's ``sql`` through ``validate_sql_fragment``."""
+    if value is None:
+        return None
+    for row_filter in value:
+        try:
+            validate_sql_fragment(row_filter.sql)
+        except ValueError as exc:
+            msg = f"Row filter {row_filter.name!r}: {exc}"
+            raise ValueError(msg) from exc
+    return value
 
 
 def _reject_duplicate_filter_names(
@@ -178,6 +195,7 @@ class FactTableCreate(BaseModel):
     @field_validator("row_filters")
     @classmethod
     def _check_row_filter_names(cls, value: list[FactTableRowFilter]) -> list[FactTableRowFilter]:
+        _check_row_filter_sql(value)
         _reject_duplicate_filter_names(value)
         return value
 
@@ -271,7 +289,7 @@ class FactTableUpdate(BaseModel):
     ) -> list[FactTableRowFilter] | None:
         # ``None`` means the client did not send ``row_filters`` at all, which
         # ``exclude_unset`` drops at the service layer — leave it alone.
-        return _reject_duplicate_filter_names(value)
+        return _reject_duplicate_filter_names(_check_row_filter_sql(value))
 
 
 # ── Read models ──────────────────────────────────────────────────────────────

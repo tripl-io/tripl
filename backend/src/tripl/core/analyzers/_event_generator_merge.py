@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -10,6 +11,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from tripl.core import safe_regex
 from tripl.core.analyzers._event_generator_merge_refs import move_dangling_event_references
 from tripl.core.analyzers._event_generator_variables import (
     PendingVariableContexts,
@@ -107,12 +109,29 @@ def _format_value(raw_val: object) -> str:
     return str(raw_val)
 
 
+def group_rule_guard() -> safe_regex.PatternGuard:
+    """A guard for one pass of the group rules over a scan's rows.
+
+    Only a timeout gives a condition up, never time used in total: a pattern
+    that runs fast on every row of a large scan must keep grouping all of them,
+    or the rows past some point would land as separate events.
+    """
+    return safe_regex.PatternGuard(budget_seconds=math.inf)
+
+
 def apply_event_group_rules(
     event_name: str,
     values_by_field: Mapping[str, object],
     event_group_rules: Sequence[Mapping[str, object]] | None,
+    *,
+    guard: safe_regex.PatternGuard | None = None,
 ) -> EventGroupMatch:
-    """Return the grouped event name for the first matching scan group rule."""
+    """Return the grouped event name for the first matching scan group rule.
+
+    A caller applying the rules to many rows passes one ``guard``
+    (:func:`group_rule_guard`) so a condition pattern that timed out on one row
+    is not run again for the rest of them.
+    """
     if not event_group_rules:
         return EventGroupMatch(event_name=event_name)
 
@@ -134,16 +153,16 @@ def apply_event_group_rules(
                 # DOTALL so ``.`` spans newlines: some event values carry multi-line
                 # free text (e.g. a pasted notification body), and ``^...$`` anchored
                 # patterns must still match those against the whole value.
-                matched = (
-                    re.search(
-                        pattern,
-                        _format_value(values_by_field.get(field_name)),
-                        re.DOTALL,
-                    )
-                    is not None
-                )
-            except re.error:
+                compiled = safe_regex.compile_pattern(pattern, re.DOTALL)
+            except safe_regex.PatternError:
                 continue
+            # The value comes from the warehouse; a pattern that cannot decide on
+            # it in time does not group the event, rather than holding the scan.
+            matched = bool(
+                (guard if guard is not None else group_rule_guard()).search(
+                    compiled, _format_value(values_by_field.get(field_name))
+                )
+            )
             condition_results.append((field_name, pattern, matched))
 
         if not condition_results:
@@ -308,6 +327,7 @@ def _merge_existing_grouped_events(
         name for name, fd in field_definitions.items() if fd.field_type == FieldDefinitionType.json
     }
     merged = 0
+    guard = group_rule_guard()
 
     for identity, source in list(existing_by_identity.items()):
         if source.project_id != project_id or source.event_type_id != event_type_id:
@@ -319,7 +339,7 @@ def _merge_existing_grouped_events(
             # retire rather than drop.
             continue
         values = _event_values_for_group_matching(source, field_name_by_id)
-        match = apply_event_group_rules(identity, values, event_group_rules)
+        match = apply_event_group_rules(identity, values, event_group_rules, guard=guard)
         if match.matched_rule_name is None:
             continue
 

@@ -1,4 +1,5 @@
 import type { OrgSettingSource, OrgTrackerDefaults, OrgTrackerDefaultsUpdate } from '@/api/orgSettings'
+import { urlOriginChanged } from '@/lib/urlOrigin'
 
 /**
  * The pure half of Organization › Trackers (F20 PR12): the Jira and Linear
@@ -135,6 +136,26 @@ export function trackerDraftInvalid(draft: TrackerDraft): boolean {
   return (Object.entries(draft) as Array<[TrackerDefaultKey, string | null]>).some(
     ([key, value]) => trackerFieldError(key, value) !== null,
   )
+}
+
+/**
+ * Why the stored Jira token must be typed again, or null.
+ *
+ * A blank token keeps the stored one, but the backend keeps it only for the site
+ * it was saved for: saving another site (by origin — case, a trailing dot or
+ * slash and the default port are the same site) without the token is refused,
+ * so a token never follows a site someone else typed. Removing the token, or
+ * clearing the site, moves nothing.
+ */
+export function jiraTokenReentryError(defaults: OrgTrackerDefaults, draft: TrackerDraft): string | null {
+  if (!secretConfigured(defaults, 'jira.api_token')) return null
+  const token = draft['jira.api_token']
+  if (token === null || (token !== undefined && token.trim() !== '')) return null
+  const site = draft['jira.base_url']
+  if (site === undefined || site === null || site.trim() === '') return null
+  return urlOriginChanged(savedTrackerValue(defaults, 'jira.base_url'), site)
+    ? 'Enter the API token again: the stored one is only sent to the Jira site it was saved for.'
+    : null
 }
 
 /** The PATCH body: only what changed; `null` clears, a blank secret is left out. */

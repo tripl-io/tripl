@@ -2,7 +2,9 @@
 
 Alert channels and issue trackers (``worker.tasks.alerts_channels``) send through
 :func:`send_pinned` when outbound hosts must be public, and keep their own
-redirect-following urllib opener otherwise.
+redirect-following urllib opener otherwise. An organization's own AI and
+embedding endpoints (``llm_service``, ``embedding_service``) always send
+through :func:`send_pinned`, whatever the deployment; the operator's keep urllib.
 
 The rules every such request shares, in one place:
 

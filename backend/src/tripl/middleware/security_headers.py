@@ -123,6 +123,12 @@ class SecurityHeadersMiddleware:
         if self._per_org:
             await org_storage_csp.refresh_if_stale()
 
+        # An API response carries one user's data (or an error about it): a
+        # shared cache or a browser's back/forward cache must not keep it.
+        # Endpoints that choose their own policy (photo bytes, the SSE stream)
+        # keep it.
+        is_api = str(scope.get("path") or "").startswith("/api/")
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 # Decided at response time: the auth dependency has bound the
@@ -135,6 +141,8 @@ class SecurityHeadersMiddleware:
                 existing = message.get("headers") or []
                 existing_names = {name.lower() for name, _ in existing}
                 merged = list(existing)
+                if is_api and b"cache-control" not in existing_names:
+                    merged.append((b"cache-control", b"no-store"))
                 for name, value in chosen:
                     if name not in existing_names:
                         merged.append((name, value))

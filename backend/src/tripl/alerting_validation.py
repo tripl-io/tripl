@@ -70,12 +70,15 @@ _IPV4_COMPATIBLE_PREFIX = ipaddress.IPv6Network("::/96")
 
 
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
-    """The IPv4 address an IPv6 one stands for (mapped, 6to4, NAT64 or
-    IPv4-compatible), if any."""
+    """The IPv4 address an IPv6 one stands for (mapped, 6to4, Teredo, NAT64 or
+    IPv4-compatible), if any. For Teredo it is the client's address, the one a
+    relay delivers the traffic to."""
     if ip.ipv4_mapped is not None:
         return ip.ipv4_mapped
     if ip.sixtofour is not None:
         return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[1]
     if ip in _NAT64_PREFIX or (ip in _IPV4_COMPATIBLE_PREFIX and int(ip) > 1):
         return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return None
@@ -93,7 +96,9 @@ def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     carrying an IPv4 one is judged by that IPv4 address too, and IPv6
     site-local fec0::/10 and reserved space (``is_reserved``: ::/8, 4000::/2
     and other IETF-reserved blocks) are refused although Python counts much of
-    it global.
+    it global. The 6to4 (2002::/16) and Teredo (2001::/32) ranges are not
+    global at all, so they are refused whatever they carry; the embedded check
+    still runs first so that stays true if a later Python counts them global.
     """
     if isinstance(ip, ipaddress.IPv6Address):
         embedded = _embedded_ipv4(ip)

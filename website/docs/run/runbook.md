@@ -322,7 +322,8 @@ docker compose logs --tail=50 celery-beat
 
 The Prometheus `/metrics` endpoint is only mounted when
 `PROMETHEUS_METRICS_ENABLED=true` (off by default); expose it behind an
-internal-only path. The Compose stack shares a Prometheus multiprocess
+internal-only path, and set `PROMETHEUS_METRICS_TOKEN` to require
+`Authorization: Bearer <token>` from the scraper. The Compose stack shares a Prometheus multiprocess
 directory between the API and Celery worker and clears its old metric files
 before startup, so the endpoint includes worker-side scan, anomaly, drift,
 alert, and Celery task measurements. If you deploy the processes separately,

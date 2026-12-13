@@ -6,11 +6,13 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import override
+from typing import Any, NoReturn, override
 
 import psycopg
+from psycopg import sql as pg_sql
 
 from tripl.core.adapters.base import (
     FIELD_CONTRACT_EXPECTATIONS_PER_QUERY,
@@ -201,8 +203,9 @@ def _materialize_tls_files(pems: dict[str, str]) -> _TlsFiles:
 #: a legal Postgres identifier may contain ``$`` after the first character, and the
 #: two layers must accept exactly the same set or a config the API took would be
 #: rejected at connect time. A leading ``$`` is still out, so ``$user`` cannot slip
-#: through either.
-_SEARCH_PATH_PART_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_$]*$")
+#: through either. ``\Z`` rather than ``$``, which also matches before a trailing
+#: newline.
+_SEARCH_PATH_PART_RE = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_$]*\Z")
 
 
 def _validated_search_path(search_path: str) -> str:
@@ -226,6 +229,85 @@ def _validated_search_path(search_path: str) -> str:
         )
         raise WarehouseCapabilityError(msg)
     return ",".join(parts)
+
+
+# --- session pins ------------------------------------------------------------
+
+
+def set_statements(settings: Sequence[tuple[str, str]]) -> str:
+    """The settings as one ``SET name TO value; ...`` text (bare-token values only)."""
+    return "; ".join(f"SET {name} TO {value}" for name, value in settings)
+
+
+def _bypass(method: str) -> psycopg.NotSupportedError:
+    return psycopg.NotSupportedError(
+        f"the warehouse adapter runs statements through execute() only: {method} would "
+        "skip the session pins (and checks) it sends before every statement"
+    )
+
+
+class RefusingServerCursor(psycopg.ServerCursor[Any]):
+    """A named cursor's statements would skip the pins and checks."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        raise _bypass("a server-side cursor")
+
+
+def rearming_cursor(
+    pins: str, check: Callable[[str], None] | None = None
+) -> type[psycopg.Cursor[Any]]:
+    """A cursor class that sends ``pins``, then the statement, on every ``execute``.
+
+    A statement can change its own session's settings without a ``SET``:
+    ``SELECT set_config('statement_timeout', '0', false)`` is a plain query.
+    Settings pinned once on connect would then hold only until the first such
+    statement, and every statement after it on this connection (ours included,
+    whose string literals rely on ``standard_conforming_strings``) would run
+    without them. Sent before every statement, a setting changed inside one
+    statement cannot outlive it.
+
+    ``check``, when given, sees the statement text first and raises to refuse
+    it. The pins and the check happen in ``execute`` only, so every other way
+    psycopg sends a statement (``executemany``, ``stream``, ``copy``) raises
+    instead: a method added to an adapter later that used one would otherwise
+    skip both without anything noticing.
+    """
+
+    class RearmingCursor(psycopg.Cursor[Any]):
+        """Runs the session pins, then the statement, on every ``execute``."""
+
+        def executemany(self, *args: Any, **kwargs: Any) -> NoReturn:
+            raise _bypass("executemany()")
+
+        def stream(self, *args: Any, **kwargs: Any) -> NoReturn:
+            raise _bypass("stream()")
+
+        def copy(self, *args: Any, **kwargs: Any) -> NoReturn:
+            raise _bypass("copy()")
+
+        def execute(
+            self,
+            query: Any,
+            params: Any = None,
+            *,
+            prepare: bool | None = None,
+            binary: bool | None = None,
+        ) -> RearmingCursor:
+            if check is not None:
+                text = (
+                    query.as_string(self.connection)
+                    if isinstance(query, pg_sql.Composable)
+                    else query
+                )
+                check(text.decode() if isinstance(text, bytes) else str(text))
+            # Never prepared: the pins are several statements, which only the
+            # simple query protocol runs (psycopg would prepare a string it
+            # has seen five times, and a prepared statement holds one).
+            super().execute(pins, prepare=False)
+            super().execute(query, params, prepare=prepare, binary=binary)
+            return self
+
+    return RearmingCursor
 
 
 # --- field contracts ---------------------------------------------------------
@@ -485,6 +567,10 @@ class PostgresAdapter(BaseAdapter):
         # `ClickHouseAdapter.get_schema_tables`. Nothing of ours is affected — every
         # statement this adapter issues is a SELECT (grep `cur.execute` in this
         # file) and none of them writes a temp table.
+        #
+        # A SELECT can change a setting too (`set_config(...)`), so every pin is
+        # also sent again before every statement (`rearming_cursor`): one changed
+        # inside a statement cannot outlive it.
         session_settings = self._session_settings(connect_timeout, search_path)
         options = (
             " ".join(f"-c {name}={value}" for name, value in session_settings)
@@ -537,6 +623,8 @@ class PostgresAdapter(BaseAdapter):
             # A refused connection must not leave a private key on disk.
             self._remove_tls_files()
             raise
+        self._conn.cursor_factory = rearming_cursor(set_statements(session_settings))
+        self._conn.server_cursor_factory = RefusingServerCursor
         self._allowed_columns: set[str] = set()
         self._type_names: dict[int, str] = {}
 

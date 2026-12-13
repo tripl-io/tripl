@@ -403,10 +403,11 @@ def escape_alert_link_url(url: str, message_format: str) -> str:
     if message_format == ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2:
         # Only the two characters that would close the link early.
         return url.replace("\\", "%5C").replace(")", "%29")
-    if message_format in (
-        ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
-        ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
-    ):
+    if message_format == ALERT_MESSAGE_FORMAT_SLACK_MRKDWN:
+        # ``|`` separates the url from the label inside ``<url|label>``, so a
+        # bare one in the url would cut it short and turn the rest into label.
+        return escape_alert_value(url, message_format).replace("|", "%7C")
+    if message_format == ALERT_MESSAGE_FORMAT_TELEGRAM_HTML:
         return escape_alert_value(url, message_format)
     return url
 
@@ -598,6 +599,18 @@ def escape_alert_value(value: object, message_format: str) -> str:
     if message_format == ALERT_MESSAGE_FORMAT_SLACK_MRKDWN:
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return text
+
+
+def escape_slack_plain_text(text: str) -> str:
+    """Escape a finished plain-format message for Slack.
+
+    Slack treats ``&``, ``<`` and ``>`` as control characters (``<!channel>``,
+    ``<@U123>``, ``<url|label>``) and its docs give no exemption for
+    ``mrkdwn: false``. The plain format escapes nothing per value, so this runs
+    once on the whole message at send time, where the destination is known.
+    Mrkdwn messages are already escaped per value and must not go through here.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def render_alert_template(template: str, context: AlertTemplateContext) -> str:

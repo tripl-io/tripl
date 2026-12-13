@@ -26,6 +26,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tripl.core.safe_regex import PatternError, compile_pattern
+
 SCHEMA_MAX_BYTES = 16_384
 SCHEMA_MAX_DEPTH = 8
 PATTERN_MAX_LENGTH = 500
@@ -127,8 +129,8 @@ def _check_node(node: object, path: str, depth: int, *, top_level: bool) -> None
             if not isinstance(pattern, str) or not pattern or len(pattern) > PATTERN_MAX_LENGTH:
                 raise _fail(path, f"'pattern' must be a regex of 1 to {PATTERN_MAX_LENGTH} chars")
             try:
-                re.compile(pattern)
-            except re.error as exc:
+                compile_pattern(pattern)
+            except PatternError as exc:
                 raise _fail(path, f"'pattern' is not a valid regex: {exc}") from None
         _check_bounds(node, path, "minLength", "maxLength", count=True)
     elif schema_type in ("number", "integer"):

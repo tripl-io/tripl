@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import time
 from dataclasses import dataclass
@@ -13,14 +14,18 @@ from tripl.api.deps import (
     refuse_on_public_demo,
     require_browser_session,
 )
-from tripl.auth_utils import hash_session_token
+from tripl.auth_utils import hash_session_token, normalize_email
 from tripl.config import settings
 from tripl.middleware.rate_limit import (
     enforce,
     invitation_accept_rate_limiter,
     login_rate_limiter,
+    password_reset_rate_limiter,
     register_rate_limiter,
+    release_login_attempt,
+    reserve_login_attempt,
     status_rate_limiter,
+    verify_email_confirm_rate_limiter,
     verify_email_rate_limiter,
 )
 from tripl.models.domain_enums import OrganizationRole
@@ -433,14 +438,42 @@ async def _record_acceptance(
     )
 
 
+def login_account_key(email: str) -> str:
+    """Bucket key for one account's sign-ins: a digest of the normalised e-mail."""
+    return hashlib.sha256(normalize_email(email).encode()).hexdigest()
+
+
 @router.post(
     "/login",
     response_model=AuthUserResponse,
     status_code=status.HTTP_200_OK,
     dependencies=[Depends(enforce(login_rate_limiter))],
 )
-async def login(response: Response, session: SessionDep, data: LoginRequest) -> AuthUserResponse:
-    user, session_token = await auth_service.authenticate_user(session, data)
+async def login(
+    request: Request, response: Response, session: SessionDep, data: LoginRequest
+) -> AuthUserResponse:
+    # Failed-login throttle per account. A token is reserved before the
+    # password is verified, so a guess past the limit is refused even when it
+    # is right and concurrent guesses cannot all slip through one free token;
+    # it is kept only when the password is wrong. Same answer for an address
+    # with no account.
+    account = login_account_key(data.email)
+    retry_after = await reserve_login_attempt(request, account)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests; please retry shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    wrong_password = False
+    try:
+        user, session_token = await auth_service.authenticate_user(session, data)
+    except HTTPException as exc:
+        wrong_password = exc.status_code == status.HTTP_401_UNAUTHORIZED
+        raise
+    finally:
+        if not wrong_password:
+            await release_login_attempt(request, account)
     _set_session_cookie(response, session_token)
     return await auth_service.build_auth_user_response(session, user)
 
@@ -448,7 +481,7 @@ async def login(response: Response, session: SessionDep, data: LoginRequest) -> 
 @router.post(
     "/password-reset/request",
     response_model=PasswordResetRequestResponse,
-    dependencies=[Depends(enforce(login_rate_limiter))],
+    dependencies=[Depends(enforce(password_reset_rate_limiter))],
 )
 async def request_password_reset(
     session: SessionDep,
@@ -482,7 +515,7 @@ async def request_password_reset(
 @router.post(
     "/password-reset/confirm",
     response_model=PasswordResetConfirmResponse,
-    dependencies=[Depends(enforce(login_rate_limiter))],
+    dependencies=[Depends(enforce(password_reset_rate_limiter))],
 )
 async def confirm_password_reset(
     session: SessionDep, data: PasswordResetConfirmBody
@@ -534,7 +567,7 @@ async def request_email_verification(
 @router.post(
     "/verify-email/confirm",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(enforce(login_rate_limiter))],
+    dependencies=[Depends(enforce(verify_email_confirm_rate_limiter))],
 )
 async def confirm_email_verification(
     request: Request, session: SessionDep, data: VerifyEmailConfirmRequest
@@ -547,8 +580,8 @@ async def confirm_email_verification(
     expired or used token, and the token stays usable. On success every other
     session of the account is signed out, and on a hosted instance an address
     listed in ``PLATFORM_ADMIN_EMAILS`` becomes a platform admin — the only
-    place that grant happens. On the login bucket, like the password reset
-    confirm, so guessing tokens costs what guessing passwords does.
+    place that grant happens. On its own per-IP bucket, sized like
+    the login one, so guessing tokens costs what guessing passwords does.
     """
     cookie = request.cookies.get(settings.session_cookie_name)
     signed_in = await auth_service.get_user_by_session_token(session, cookie) if cookie else None

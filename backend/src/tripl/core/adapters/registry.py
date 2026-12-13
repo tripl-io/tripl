@@ -159,7 +159,8 @@ def _build_clickhouse(ds: DataSource, password: str) -> BaseAdapter:
     address = vetted_address(ds)
     if address is not None:
         # Connect to the vetted address; TLS still checks the certificate
-        # against the name the source was configured with.
+        # against the name the source was configured with. A redirect would
+        # lead to a host that was never vetted, so none is followed.
         kwargs["server_host_name"] = ds.host
 
     return ClickHouseAdapter(
@@ -169,6 +170,7 @@ def _build_clickhouse(ds: DataSource, password: str) -> BaseAdapter:
         username=ds.username,
         password=password,
         json_path_discovery=ds.json_path_discovery,
+        follow_redirects=address is None,
         **kwargs,
     )
 

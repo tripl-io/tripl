@@ -44,6 +44,7 @@ from tripl.services.event_service import (
     _subscribe_authors_and_owners,
 )
 from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.project_access import members_among
 from tripl.services.project_lookup import resolve_project
 from tripl.services.search_service import _queue_embedding_refresh, _reindex_branch_documents
 
@@ -182,7 +183,11 @@ async def _load_context(
                 func.lower(User.email).in_(emails),
             )
         )
-        owners_by_email = {email: user_id for email, user_id in result.all()}
+        found = {email: user_id for email, user_id in result.all()}
+        # Org membership alone is not enough: an owner the event form would
+        # refuse (no access to this project) must not arrive through a CSV.
+        allowed = await members_among(session, project.id, set(found.values()))
+        owners_by_email = {e: u for e, u in found.items() if u in allowed}
     entries: dict[tuple[uuid.UUID, uuid.UUID], VariableEventValueOverride] = {}
     event_ids = [event.id for event in events_by_key.values()]
     if event_ids:
@@ -262,7 +267,7 @@ def _plan_event(plan: _Plan, ctx: _Context, row: CsvRow, type_key: str) -> _Even
             plan.errors.append(
                 CsvProblem(
                     row.line,
-                    f"No member of this organization has the email '{row.owner}'.",
+                    f"No member of this project has the email '{row.owner}'.",
                 )
             )
             return None
