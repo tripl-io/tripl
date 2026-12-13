@@ -824,6 +824,13 @@ class LevelShift(NamedTuple):
     standout: float | None = None
 
 
+class Unsized(NamedTuple):
+    """A bucket in a run whose change no size could be trusted for. Only how
+    far it stands out from the hours before it (``_standout``) is known."""
+
+    standout: float | None = None
+
+
 class PhaseShift(NamedTuple):
     """Where a bucket's own raw counts say the run's change put it.
 
@@ -1247,7 +1254,7 @@ class TrendShiftResult:
     anomalies: list[DetectedAnomaly]
     shifted_buckets: frozenset[datetime]
     shift_directions: Mapping[datetime, str] = field(default_factory=dict)
-    shift_sizes: Mapping[datetime, LevelShift | PhaseShift] = field(default_factory=dict)
+    shift_sizes: Mapping[datetime, LevelShift | PhaseShift | Unsized] = field(default_factory=dict)
 
 
 def _explained_by_phase(
@@ -1290,7 +1297,7 @@ def _explained_by_phase(
 
 def _explained_by_shift(
     anomaly: DetectedAnomaly,
-    shift: LevelShift | PhaseShift | None,
+    shift: LevelShift | PhaseShift | Unsized | None,
     settings: AnomalyDetectionSettings,
 ) -> bool:
     """Whether a per-bucket row inside a same-direction trend run is that run's
@@ -1324,6 +1331,8 @@ def _explained_by_shift(
     """
     if shift is None or anomaly.effective_stddev <= 0:
         return True
+    if isinstance(shift, Unsized):
+        return not _stands_out(shift)
     if isinstance(shift, PhaseShift):
         fits = _explained_by_phase(anomaly, shift, settings)
     else:
@@ -1331,7 +1340,7 @@ def _explained_by_shift(
     return fits or not _stands_out(shift)
 
 
-def _stands_out(shift: LevelShift | PhaseShift) -> bool:
+def _stands_out(shift: LevelShift | PhaseShift | Unsized) -> bool:
     """Whether a row its run's change does not explain is another incident:
     the bucket stands out from the hours just before it by
     ``_STANDOUT_MIN_SPREAD`` times the series' own day-to-day scatter
@@ -1429,7 +1438,7 @@ def _detect_trend_shift(
     anomalies: list[DetectedAnomaly] = []
     shifted_buckets: set[datetime] = set()
     shift_directions: dict[datetime, str] = {}
-    shift_sizes: dict[datetime, LevelShift | PhaseShift] = {}
+    shift_sizes: dict[datetime, LevelShift | PhaseShift | Unsized] = {}
     cycle = _phase_level_window(interval, period)
     # The seasonal part of ``required_history_buckets``: every scan loads at
     # least this much before its window, whatever a scope's baseline override.
@@ -1530,6 +1539,8 @@ def _detect_trend_shift(
                     shift_sizes[member.point.bucket] = by_trend[member.idx]._replace(
                         floor=stddev_absolute_floor, standout=standout
                     )
+                else:
+                    shift_sizes[member.point.bucket] = Unsized(standout)
                 # Otherwise no size is trusted, and the row folds, as every
                 # same-way row did before: the trend gave no ratio over a level
                 # that clears the volume floor, or the bucket's own partner is
