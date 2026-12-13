@@ -554,6 +554,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/branch-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Branch Reviews
+         * @description Open branch reviews asked of the caller, oldest request first.
+         */
+        get: operations["list_my_branch_reviews_api_v1_me_branch_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/notification-prefs": {
         parameters: {
             query?: never;
@@ -8392,6 +8412,47 @@ export interface components {
             name: string;
             /** Parent */
             parent?: string | null;
+        };
+        /** BranchReviewQueue */
+        BranchReviewQueue: {
+            /** Items */
+            items: components["schemas"]["BranchReviewQueueItem"][];
+            /** Total */
+            total: number;
+        };
+        /** BranchReviewQueueItem */
+        BranchReviewQueueItem: {
+            author: components["schemas"]["NotificationActor"] | null;
+            /**
+             * Branch Id
+             * Format: uuid
+             */
+            branch_id: string;
+            /** Branch Name */
+            branch_name: string;
+            /** Can Approve */
+            can_approve: boolean;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Project Slug */
+            project_slug: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready_for_review" | "approved";
+            /** Waiting Seconds */
+            waiting_seconds: number;
         };
         /** BranchReviewerCreate */
         BranchReviewerCreate: {
@@ -21056,6 +21117,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_branch_reviews_api_v1_me_branch_reviews_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchReviewQueue"];
+                };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */
             401: {

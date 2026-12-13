@@ -35560,6 +35560,77 @@
         }
       }
     },
+    "/api/v1/me/branch-reviews": {
+      "get": {
+        "tags": [
+          "plan-branches"
+        ],
+        "summary": "List My Branch Reviews",
+        "description": "Open branch reviews asked of the caller, oldest request first.",
+        "operationId": "list_my_branch_reviews_api_v1_me_branch_reviews_get",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchReviewQueue"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or API key, or the API key is invalid, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but this account or API key may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs": {
       "get": {
         "tags": [
@@ -43084,6 +43155,98 @@
         ],
         "title": "BranchRevertRequest",
         "description": "Undo one entry of the branch's diff.\n\nThe entry is addressed the way the diff names it \u2014 entity type, natural name\nand parent \u2014 so the request describes a *change* rather than a row, plus\nthe entry's own ``entity_id`` where a name may be shared (events and\nrelations). ``field`` narrows the revert to one changed field; omitted, the\nwhole entity goes back to its base state."
+      },
+      "BranchReviewQueue": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BranchReviewQueueItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "BranchReviewQueue"
+      },
+      "BranchReviewQueueItem": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "project_slug": {
+            "type": "string",
+            "title": "Project Slug"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "branch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Branch Id"
+          },
+          "branch_name": {
+            "type": "string",
+            "title": "Branch Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready_for_review",
+              "approved"
+            ],
+            "title": "Status"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Requested At"
+          },
+          "waiting_seconds": {
+            "type": "integer",
+            "title": "Waiting Seconds"
+          },
+          "can_approve": {
+            "type": "boolean",
+            "title": "Can Approve"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "project_slug",
+          "project_name",
+          "branch_id",
+          "branch_name",
+          "status",
+          "author",
+          "requested_at",
+          "waiting_seconds",
+          "can_approve"
+        ],
+        "title": "BranchReviewQueueItem"
       },
       "BranchReviewerCreate": {
         "properties": {

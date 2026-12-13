@@ -67,6 +67,7 @@ test('a demo owner copies a colleague link and the colleague accepts into the in
     'GET /projects': () => ({ json: session.id === owner.id || accepted ? [project] : [] }),
     'GET /data-sources': () => ({ json: [] }),
     'GET /me/notifications/unread-count': () => ({ json: { unread: 0 } }),
+    'GET /me/branch-reviews': () => ({ json: { items: [], total: 0 } }),
     'GET /projects/demo-shared': () => ({ json: project }),
     'GET /projects/demo-shared/branches': () => ({ json: { items: [], total: 0 } }),
     'GET /projects/demo-shared/event-types': () => ({ json: [] }),

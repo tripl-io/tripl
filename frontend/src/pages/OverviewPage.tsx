@@ -28,6 +28,7 @@ import { Panel } from '@/components/settings/kit'
 import { OverviewPlanHealthPanel } from './OverviewPlanHealthPanel'
 import { OverviewBuckets } from './OverviewBuckets'
 import { OverviewMine } from './OverviewMine'
+import { OverviewWaitingOnYou } from './OverviewWaitingOnYou'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { EmptyState } from '@/components/empty-state'
@@ -340,6 +341,9 @@ export default function OverviewPage() {
       {slug && projectQuery.isSuccess && authUser && (
         <OverviewMine slug={slug} userId={authUser.id} signals={signals} />
       )}
+
+      {/* Plan-branch reviews asked of the reader; absent when there are none. */}
+      {slug && projectQuery.isSuccess && authUser && <OverviewWaitingOnYou currentSlug={slug} />}
 
       {/* KPI strip. The exception tiles link where the work is. */}
       {projectQuery.isError ? (

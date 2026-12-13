@@ -35,6 +35,10 @@ export type PlanBranchList = Schemas['PlanBranchList']
 
 export type PlanBranchReviewer = Schemas['BranchReviewerResponse']
 
+/** The caller's "waiting on you" queue: open branch reviews asked of them, oldest first. */
+export type BranchReviewQueue = Schemas['BranchReviewQueue']
+export type BranchReviewQueueItem = Schemas['BranchReviewQueueItem']
+
 /**
  * One approval. `stale` means the branch changed after it, so the merge gate
  * does not count it: counting rows without checking this shows a quota the

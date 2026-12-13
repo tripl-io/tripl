@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from mcp.server.mcpserver import MCPServer
 
-from tripl_mcp.tools import branches, docs, events, monitoring, plan, scans, search
+from tripl_mcp.tools import (
+    branches,
+    dependencies,
+    docs,
+    events,
+    monitoring,
+    plan,
+    scans,
+    search,
+    validation,
+)
 
 
 def register_all(mcp: MCPServer) -> None:
@@ -15,3 +25,5 @@ def register_all(mcp: MCPServer) -> None:
     scans.register(mcp)
     monitoring.register(mcp)
     docs.register(mcp)
+    validation.register(mcp)
+    dependencies.register(mcp)

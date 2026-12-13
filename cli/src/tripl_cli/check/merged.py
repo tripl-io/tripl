@@ -37,7 +37,7 @@ from tripl_cli.render import plural
 # for it takes several times longer than one that does not: on a large plan,
 # longer than the default per-request timeout. Those requests wait at least
 # this long; a larger ``--timeout`` still wins.
-MERGE_TIMEOUT_SECONDS = 60.0
+MERGE_TIMEOUT_SECONDS = plan_validation.MERGE_TIMEOUT_SECONDS
 
 # How many conflicting fields the text and Markdown outputs list; the JSON
 # document lists every one.

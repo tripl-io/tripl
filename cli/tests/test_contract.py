@@ -564,7 +564,15 @@ def test_the_declared_query_bounds_are_the_ones_the_routes_enforce(
     me". Both are silent, so the numbers are read out of the document rather
     than trusted.
     """
-    from tripl_cli.api import docs, events, monitoring, plan_revisions, search, variables
+    from tripl_cli.api import (
+        dependencies,
+        docs,
+        events,
+        monitoring,
+        plan_revisions,
+        search,
+        variables,
+    )
 
     expected = {
         (events.LIST, "limit", "maximum"): events.LIMIT_MAX,
@@ -582,6 +590,7 @@ def test_the_declared_query_bounds_are_the_ones_the_routes_enforce(
         (search.SEARCH, "limit", "maximum"): search.LIMIT_MAX,
         (search.SEARCH, "limit", "default"): search.LIMIT_DEFAULT,
         (search.SEARCH, "q", "maxLength"): search.QUERY_MAX_LENGTH,
+        (dependencies.DEPENDENCIES, "depth", "maximum"): dependencies.DEPTH_MAX,
         (docs.SEARCH, "limit", "maximum"): docs.SEARCH_LIMIT_MAX,
         (docs.SEARCH, "limit", "default"): docs.SEARCH_LIMIT_DEFAULT,
         (docs.SEARCH, "q", "maxLength"): docs.SEARCH_QUERY_MAX_LENGTH,
@@ -658,6 +667,23 @@ def test_the_check_item_limits_are_the_ones_the_validate_route_enforces(
         if declared != actual
     ]
     assert not wrong, "the CLI's check item limits are not the route's:\n  " + "\n  ".join(wrong)
+
+
+def test_the_validate_item_keys_are_the_ones_the_route_reads(openapi: dict[str, Any]) -> None:
+    """The route ignores any other key, so a mirrored set that lags would hide one."""
+    from tripl_cli.api import plan_validation
+
+    item = openapi["components"]["schemas"]["PlanValidationItemIn"]["properties"]
+    assert frozenset(item) == plan_validation.ITEM_KEYS
+
+
+def test_the_dependency_entity_kinds_are_the_ones_the_route_names(
+    openapi: dict[str, Any],
+) -> None:
+    from tripl_cli.api import dependencies
+
+    kinds = openapi["components"]["schemas"]["DependencyEntity"]["properties"]["kind"]["enum"]
+    assert tuple(kinds) == dependencies.ENTITY_KINDS
 
 
 def test_the_check_run_upload_limits_are_the_ones_the_route_enforces(

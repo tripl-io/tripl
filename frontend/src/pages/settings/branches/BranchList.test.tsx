@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PlanBranchSummary } from '@/types'
@@ -30,7 +30,11 @@ const FEATURE = makeBranch({
   status: 'draft',
 })
 
-function renderList(selectedId: string | null, activeBranchId: string | null) {
+function renderList(
+  selectedId: string | null,
+  activeBranchId: string | null,
+  waitingIds?: ReadonlySet<string>,
+) {
   render(
     <BranchList
       items={[MAIN, FEATURE]}
@@ -39,6 +43,7 @@ function renderList(selectedId: string | null, activeBranchId: string | null) {
       countsByBranch={new Map()}
       usersById={new Map()}
       onSelect={vi.fn()}
+      waitingIds={waitingIds}
     />,
   )
   return {
@@ -64,5 +69,25 @@ describe('BranchList current-branch badge', () => {
 
     expect(within(featureRow).getByText('Current')).toBeInTheDocument()
     expect(within(mainRow).queryByText('Current')).toBeNull()
+  })
+})
+
+describe('BranchList "Waiting on you" filter', () => {
+  it('has no such option while nothing waits on the reader', () => {
+    renderList(null, null, new Set())
+    expect(screen.queryByText(/Waiting on you/)).toBeNull()
+  })
+
+  it('counts the open branches waiting and filters the list to them', () => {
+    renderList(null, null, new Set(['feat-1']))
+    const option = screen.getByText('Waiting on you 1')
+    fireEvent.click(option)
+    expect(screen.getByRole('button', { name: /feature\/checkout-funnel/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^main/ })).toBeNull()
+  })
+
+  it('ignores ids of branches that are not open here', () => {
+    renderList(null, null, new Set(['somewhere-else']))
+    expect(screen.queryByText(/Waiting on you/)).toBeNull()
   })
 })

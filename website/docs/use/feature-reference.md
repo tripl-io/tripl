@@ -1014,6 +1014,8 @@ switcher's **New branch from main**. A branch name must start with a letter or
 digit, use only letters, digits and `-` `_` `/` `.`, and be at most 64
 characters; the API refuses any other name with a `422`.
 
+A **Waiting on you** option joins **Open** and **Closed** when you were asked to review an open branch of this project; it filters the list to those branches. It disappears once nothing waits on you.
+
 A branch's detail shows its name as the page heading (the breadcrumb reads
 **More › Plan › Plan branches › &lt;name&gt;**), a **Draft · In review · Approved ·
 Merged** progress line with a sentence naming the next step, and **Work on this
@@ -1541,7 +1543,13 @@ it. Until a scan has run the panel says nothing has been compared yet instead
 of an all-clear. Each signal row reads *&lt;actual&gt; vs &lt;expected&gt; expected*
 and names the bucket it counts. **Mine** follows: the events and event types
 you own or watch, each with its open signals, those with signals first, and an
-**Events I own** link to the Events list filtered to **Owner: me**.
+**Events I own** link to the Events list filtered to **Owner: me**. **Waiting on
+you** appears under it only when someone asked you to review a plan branch: the
+branches still open for review across every project you belong to, oldest
+request first, each with its status, project, author and how long it has
+waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
+show, with a count of the rest. Only reviews asked of you by name appear; being
+able to approve a branch as an editor does not put it there.
 
 Then a KPI strip shows Active events, Implemented, **In review**, **Open signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they

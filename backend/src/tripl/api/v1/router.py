@@ -16,6 +16,7 @@ from tripl.api.v1.app_settings import router as app_settings_router
 from tripl.api.v1.auth import router as auth_router
 from tripl.api.v1.auth_google import router as auth_google_router
 from tripl.api.v1.auth_oidc import router as auth_oidc_router
+from tripl.api.v1.branch_reviews import router as branch_reviews_router
 from tripl.api.v1.chart_annotations import router as chart_annotations_router
 from tripl.api.v1.check_runs import router as check_runs_router
 from tripl.api.v1.data_sources import router as data_sources_router
@@ -178,6 +179,7 @@ _include_protected(project_audit_router)
 _include_protected(users_router, project_scoped=False)
 _include_protected(api_keys_router, project_scoped=False)
 _include_protected(notifications_router, project_scoped=False)
+_include_protected(branch_reviews_router, project_scoped=False)
 # Organization management (F20 PR6): real ``/orgs`` routes, never rewritten.
 _include_protected(orgs_router, project_scoped=False)
 _include_protected(
