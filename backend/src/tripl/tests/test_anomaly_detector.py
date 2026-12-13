@@ -2231,10 +2231,17 @@ def test_hours_of_a_second_step_after_a_launch_are_its_run() -> None:
 
 
 def _standout_at_head(
-    counts: list[float], *, interval: timedelta, period: int, loaded_from: int, history: int
+    counts: list[float],
+    *,
+    interval: timedelta,
+    period: int,
+    loaded_from: int,
+    history: int,
+    partner: float | None = None,
 ) -> float | None:
     """``_standout`` for the last bucket, as a scan that loaded ``counts``
-    from ``loaded_from`` on sees it, with ``history`` buckets guaranteed."""
+    from ``loaded_from`` on sees it, with ``history`` buckets guaranteed, its
+    own move taken against ``partner`` when one is given."""
     start = datetime(2026, 1, 1, tzinfo=UTC)
     expanded = [
         SeriesPoint(bucket=start + interval * index, count=count)
@@ -2254,6 +2261,7 @@ def _standout_at_head(
         min_level=0.0,
         noise_floor=1.0,
         earliest_slot=slots[here] - history,
+        partner=partner,
     )
 
 
@@ -2285,3 +2293,160 @@ def test_the_standout_reads_only_the_history_every_scan_loads(
         assert first_scan is None
     else:
         assert first_scan is not None and first_scan > anomaly_detector._STANDOUT_MIN_SPREAD
+
+
+def _held_a_one_off_at(counts: list[float], head: int, *, rising: bool) -> tuple[bool, float]:
+    """Whether ``head``'s partner a week earlier held a one-off against a run
+    that way, and the typical partner it is then measured against."""
+    partner, weeks = counts[head - 168], (counts[head - 336], counts[head - 504])
+    held = anomaly_detector._held_a_one_off(
+        partner, weeks, rising=rising, noise_floor=1.0, poisson=True
+    )
+    return held, anomaly_detector._typical_partner(partner, weeks, rising=rising)
+
+
+_BURST_HOUR = 24 * 25 + 14
+
+
+def _wandering_burst_counts() -> list[float]:
+    """A series wandering by about 30% from hour to hour that burst to 30
+    times its level for two hours at ``_BURST_HOUR``. Its partner a week
+    before sat at 1/1.7 of the higher of the same hour two and three weeks
+    before."""
+    rng = random.Random(1)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * exp(rng.gauss(0, 0.3)) for hour in range(_BURST_HOUR + 12)
+    ]
+    rates[_BURST_HOUR] *= 30
+    rates[_BURST_HOUR + 1] *= 30
+    counts = _counts_around(rng, rates)
+    weeks = (counts[_BURST_HOUR - 336], counts[_BURST_HOUR - 504])
+    counts[_BURST_HOUR - 168] = float(round(max(weeks) / 1.7))
+    return counts
+
+
+def test_a_burst_whose_partner_held_a_one_off_keeps_its_row_in_every_scan() -> None:
+    """A series that wanders by about 30% from hour to hour burst to 30
+    times its level for two hours. The burst is a trend run of its own, and
+    its first hour's partner a week before sat 40% under the same hour in
+    the weeks before it: on a series that wanders that far, a partner
+    reads as having held a one-off on many ordinary hours. Such a bucket has
+    no trustworthy size, and its row folded into the run, every scan: the
+    burst had no row of its own. It now keeps its row when it stands out
+    from the hours before it, measured against the typical partner, in every
+    scan."""
+    head = _BURST_HOUR
+    counts = _wandering_burst_counts()
+    held, typical = _held_a_one_off_at(counts, head, rising=True)
+    assert held
+    assert typical < 2 * counts[head - 168]
+
+    for age in (3, 4, 5, 10):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
+def test_a_burst_on_a_quiet_lane_without_a_volume_floor_keeps_its_row() -> None:
+    """A lane of 30 to 50 an hour, with no volume floor, burst to 12 times
+    its level for an hour; its partner a week before had dipped to a third.
+    The partner held a one-off, so the bucket had no size and its row folded
+    into the burst's own run. It stands out from the hours before it, and
+    now keeps its row."""
+    rng = random.Random(2)
+    head = 24 * 25 + 14
+    rates = [30.0 + 20.0 * (hour % 24 >= 8) for hour in range(head + 12)]
+    rates[head - 168] *= 0.35
+    rates[head] *= 12
+    counts = _counts_around(rng, rates)
+    assert _held_a_one_off_at(counts, head, rising=True)[0]
+
+    rows, verdicts = _production_scan(
+        counts, head + 3, settings=replace(PRODUCTION_SETTINGS, min_expected_count=0)
+    )
+
+    assert verdicts.get(head) is False
+    assert head in rows
+
+
+@pytest.mark.parametrize("hours_in", [15, 17])
+def test_an_ordinary_hour_of_a_drop_a_week_after_a_one_hour_spike_folds(hours_in: int) -> None:
+    """The series halved and held; a week before, the hour had spiked to
+    three times its level for that hour alone. Its partner held a one-off,
+    so the bucket has no size and only the standout gate can keep its row.
+    Measured against that spike, the ordinary hour of the halving fell far
+    further than the hours before it, stood out, and alerted: a false alert
+    a week after any one-hour spike. Measured against the hour's
+    typical partner, it moved as far as they did, and folds."""
+    step_hour = 24 * 22
+    head = step_hour + hours_in
+    rng = random.Random(1)
+    rates = [
+        5 * _quiet_night_busy_day(hour) * (0.5 if hour >= step_hour else 1.0)
+        for hour in range(head + 30)
+    ]
+    rates[head - 168] *= 3.0
+    counts = _counts_around(rng, rates)
+    assert _held_a_one_off_at(counts, head, rising=False)[0]
+
+    rows, verdicts = _production_scan(counts, head + 3)
+
+    assert verdicts.get(head, True) is True
+    assert head not in rows
+
+
+def test_the_standout_after_a_one_hour_outage_reads_the_typical_partner() -> None:
+    """Twelve hours into a doubling, the hour's partner a week before was a
+    one-hour outage. Against that outage, an ordinary hour of the doubling
+    moves far further than the hours before it and clears the gate by far; against the hour's typical partner it moves as they do."""
+    rng = random.Random(7)
+    counts = [float(200 + rng.randint(-20, 20)) for _ in range(1_000)]
+    head = len(counts) - 1
+    for hour in range(head - 12, head + 1):
+        counts[hour] *= 2
+    counts[head - 168] = 0.0
+    held, typical = _held_a_one_off_at(counts, head, rising=True)
+    assert held
+
+    def standout(partner: float | None) -> float | None:
+        return _standout_at_head(
+            counts,
+            interval=timedelta(hours=1),
+            period=168,
+            loaded_from=0,
+            history=anomaly_detector._MIN_PHASE_CYCLES * 168,
+            partner=partner,
+        )
+
+    raw, measured = standout(None), standout(typical)
+    assert raw is not None and raw > anomaly_detector._STANDOUT_MIN_SPREAD
+    assert measured is not None and measured < anomaly_detector._STANDOUT_MIN_SPREAD
+
+
+def test_a_signed_series_sizes_no_bucket_of_its_run() -> None:
+    """Neither shape of a size means anything across zero, so a signed
+    series' run sizes no bucket, not even an unsized one, and every
+    same-way row folds into it, as before: the burst that keeps its row on
+    a count series is that run's on a signed one."""
+    head = _BURST_HOUR
+    counts = _wandering_burst_counts()
+    end = head + 3
+    points = [
+        SeriesPoint(bucket=_bucket(hour), count=counts[hour]) for hour in range(end - 534, end)
+    ]
+    expanded = expand_series(points, interval=timedelta(hours=1), end_exclusive=_bucket(end))
+    components = _fit_components([point.count for point in expanded], interval=timedelta(hours=1))
+    assert components is not None
+
+    def run(*, signed: bool) -> Any:
+        return _detect_trend_shift(
+            expanded,
+            components,
+            evaluation_start=_bucket(end - 30),
+            settings=PRODUCTION_SETTINGS,
+            interval=timedelta(hours=1),
+            signed=signed,
+        )
+
+    counted, signed = run(signed=False), run(signed=True)
+    assert isinstance(counted.shift_sizes.get(_bucket(head)), anomaly_detector.Unsized)
+    assert _bucket(head) in signed.shifted_buckets
+    assert signed.shift_sizes == {}
