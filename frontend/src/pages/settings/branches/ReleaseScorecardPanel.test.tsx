@@ -72,6 +72,12 @@ describe('ReleaseScorecardPanel', () => {
     expect(releasesApi.scorecard).not.toHaveBeenCalled()
   })
 
+  it('renders nothing for a closed branch, which the server does not score', () => {
+    const { container } = renderPanel(branch({ status: 'closed' }))
+    expect(container).toBeEmptyDOMElement()
+    expect(releasesApi.scorecard).not.toHaveBeenCalled()
+  })
+
   it('lists events, worst first, with a verdict chip and contract notes', async () => {
     vi.mocked(releasesApi.scorecard).mockResolvedValue(
       scorecard({
@@ -107,7 +113,7 @@ describe('ReleaseScorecardPanel', () => {
     expect(rows[0]).toHaveTextContent('checkout:done')
     expect(screen.getByText('Missing')).toBeInTheDocument()
     expect(screen.getByText('In code: src/pay.ts:9')).toBeInTheDocument()
-    expect(screen.getByText(/Since this release: a field went missing/)).toBeInTheDocument()
+    expect(screen.getByText(/Open finding: a field went missing/)).toBeInTheDocument()
   })
 
   it('says the list is unknown when no event list was saved', async () => {

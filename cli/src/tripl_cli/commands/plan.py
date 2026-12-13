@@ -65,6 +65,7 @@ from tripl_cli.model import (
     page_total,
     text_of,
 )
+from tripl_cli.release_match import same_release
 from tripl_cli.render import (
     branch_rows,
     event_type_rows,
@@ -215,7 +216,7 @@ def _register_branches(
         type=bounded_text("--target-version", 1, 500),
         help=(
             "only the branches that declare this app version as the one they ship in "
-            "(exact text, after trimming; the version is set in the tripl UI)"
+            "(6.21 and 6.21.0 are the same release; the version is set in the tripl UI)"
         ),
     )
     add_json(parser)
@@ -495,7 +496,7 @@ def run_branches(args: argparse.Namespace, config: Config) -> int:
             items = [
                 item
                 for item in items
-                if (text_of(item, "target_version") or "").strip() == target_version
+                if same_release(text_of(item, "target_version") or "", target_version)
             ]
             total = len(items)
         return context.read(

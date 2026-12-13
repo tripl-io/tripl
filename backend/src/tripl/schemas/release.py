@@ -66,9 +66,10 @@ class ScorecardCell(BaseModel):
 
 
 class ContractSignal(BaseModel):
-    """A stored finding on the event since the release went live.
+    """An open stored finding on the event.
 
-    Not proof the release caused it: the findings are not split by version.
+    Not proof the release caused it, and it may predate the release: the findings
+    are not split by version and drift timestamps are refreshed on each detection.
     """
 
     kind: ContractSignalKind

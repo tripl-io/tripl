@@ -628,7 +628,7 @@ saved), `events[]`, `totals`, `warnings[]` and `markdown` (filled only with `for
 Each event has `verdict` (the worst of its per-scan `cells[]`: `missing`, `arrived_late`,
 `too_early`, `arrived`, `not_in_scan`, `unknown`), `in_code[]` (up to three locations, only for
 missing events) and `contract[]` notes (`property_drift`, `value_drift`, `schema_drift`,
-`check_error`) recorded since the release went live. `missing` needs the release live for 24 hours
+`check_error`) that are open now and may predate the release. `missing` needs the release live for 24 hours
 by the scan's newest stored data, and is never set for a prerelease. Gate a pipeline on
 `totals.missing > 0`; `breaks_contract` is informational.
 

@@ -27,10 +27,17 @@ MAX_LENGTH = 500
 
 @dataclass(frozen=True)
 class TargetVersionChange:
-    response: BranchTargetVersionResponse
+    """The saved change. The caller audits it, then runs ``describe_target_version``."""
+
+    branch_id: uuid.UUID
+    target_version: str | None
     branch_name: str
     previous: str | None
     after_merge: bool
+
+    @property
+    def changed(self) -> bool:
+        return self.previous != self.target_version
 
 
 def normalize_target_version(value: str | None) -> str | None:
@@ -72,18 +79,33 @@ async def set_target_version(
     previous = branch.target_version
     after_merge = branch.status == BranchStatus.merged.value
     name = branch.name
-    branch.target_version = normalized
-    await session.commit()
-    seen, warning = (True, None)
-    if normalized is not None:
-        seen, warning = await release_scorecard_service.check_target_version_seen(
-            session, project_id, normalized
-        )
+    if previous != normalized:
+        branch.target_version = normalized
+        await session.commit()
+    else:
+        await session.rollback()
     return TargetVersionChange(
-        response=BranchTargetVersionResponse(
-            branch_id=branch_id, target_version=normalized, seen=seen, warning=warning
-        ),
+        branch_id=branch_id,
+        target_version=normalized,
         branch_name=name,
         previous=previous,
         after_merge=after_merge,
+    )
+
+
+async def describe_target_version(
+    session: AsyncSession, slug: str, change: TargetVersionChange
+) -> BranchTargetVersionResponse:
+    """The response for a saved change, with the "never seen" warning (a heavier read)."""
+    seen, warning = (True, None)
+    if change.target_version is not None:
+        project_id = await resolve_project_id(session, slug)
+        seen, warning = await release_scorecard_service.check_target_version_seen(
+            session, project_id, change.target_version
+        )
+    return BranchTargetVersionResponse(
+        branch_id=change.branch_id,
+        target_version=change.target_version,
+        seen=seen,
+        warning=warning,
     )

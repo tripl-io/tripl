@@ -149,6 +149,12 @@ def test_branches_shows_and_filters_by_the_version_they_ship_in(
     assert "none" not in out
     assert out.endswith("1 branch.\n")
 
+    # The same release in another spelling still matches.
+    assert main(["plan", "branches", "--project", "prod", "--target-version", "v6.21"]) == 0
+    out = capsys.readouterr().out
+    assert "ships" in out
+    assert "later" not in out
+
 
 def test_branches_takes_no_branch_flag(
     tripl_api: FakeInstance, configured_env: None, capsys: pytest.CaptureFixture[str]

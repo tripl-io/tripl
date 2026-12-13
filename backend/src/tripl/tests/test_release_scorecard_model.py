@@ -1,7 +1,10 @@
 """Pure rules of the release scorecard: version matching, status, verdicts."""
 
+import re
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -23,7 +26,7 @@ def _hours(start: int, stop: int) -> list[datetime]:
     return [T0 + timedelta(hours=h) for h in range(start, stop)]
 
 
-def _series(**by_version: tuple[int, int, float]) -> dict[tuple[str, bool], list]:
+def _series(**by_version: tuple[int, int, float]) -> dict[tuple[str, bool], list[Any]]:
     """version -> (first hour, stop hour, count per hour)."""
     return {
         (version.replace("_", "."), False): [(b, count) for b in _hours(start, stop)]
@@ -113,7 +116,7 @@ def _live_state(*, latest_hours: float) -> ReleaseState:
 
 
 def test_missing_needs_a_full_day_of_live_data() -> None:
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "target": "6.21.0",
         "counts_by_version": {},
         "event_type_id": 1,
@@ -198,3 +201,103 @@ def test_tally_has_every_key() -> None:
     assert totals["arrived"] == 2
     assert totals["missing"] == 1
     assert totals["unknown"] == 0
+
+
+_COMMON: dict[str, Any] = {
+    "target": "6.21.0",
+    "counts_by_version": {},
+    "event_type_id": 1,
+    "scan_event_type_id": None,
+}
+
+
+def test_daily_scan_waits_a_full_bucket_after_the_activation_run() -> None:
+    day = timedelta(days=1)
+    series = {
+        ("6.20.0", False): [(T0 + day * d, 1000.0) for d in range(5)],
+        ("6.21.0", False): [(T0 + day * d, 500.0) for d in (1, 2)],
+    }
+
+    state = release_state(series, "6.21.0")
+
+    assert state.status == "live"
+    assert state.live_since == T0 + day
+    assert state.bucket_interval == day
+    # D+1 is the second bucket of the run: no grace yet. Missing starts a bucket later.
+    assert event_verdict(state=replace(state, latest_bucket=T0 + day * 2), **_COMMON).verdict == (
+        "too_early"
+    )
+    assert event_verdict(state=replace(state, latest_bucket=T0 + day * 3), **_COMMON).verdict == (
+        "missing"
+    )
+
+
+def test_hourly_scan_counts_the_grace_from_the_end_of_the_bucket() -> None:
+    hour = timedelta(hours=1)
+    state = ReleaseState("live", ["6.21.0"], T0, T0, T0 + timedelta(hours=24), hour)
+
+    assert event_verdict(state=state, **_COMMON).verdict == "too_early"
+    assert (
+        event_verdict(
+            state=replace(state, latest_bucket=T0 + timedelta(hours=25)), **_COMMON
+        ).verdict
+        == "missing"
+    )
+
+
+def test_later_versions_compare_numerically_not_as_text() -> None:
+    verdict = event_verdict(
+        state=_live_state(latest_hours=100),
+        target="6.9.0",
+        counts_by_version={"6.10.0": 4, "6.8.0": 90},
+        event_type_id=1,
+        scan_event_type_id=None,
+    )
+
+    assert (verdict.verdict, verdict.first_version) == ("arrived_late", "6.10.0")
+
+
+def test_a_four_part_build_is_the_same_release_as_a_three_part_target() -> None:
+    assert version_matches("6.21.0.1234", "6.21.0")
+    assert not version_matches("6.21.1.1234", "6.21.0")
+    assert not version_matches("6.21.0.1234", "6.21")
+    verdict = event_verdict(
+        state=_live_state(latest_hours=100),
+        counts_by_version={"6.21.0.1234": 5},
+        **{k: v for k, v in _COMMON.items() if k != "counts_by_version"},
+    )
+    assert (verdict.verdict, verdict.target_count) == ("arrived", 5)
+
+
+def test_a_dev_build_of_the_release_does_not_count_as_the_release() -> None:
+    pattern = re.compile(r"\+debug")
+    series = {("6.20.0", False): [(T0, 1000.0)], ("6.21.0+debug", False): [(T0, 900.0)]}
+
+    assert matching_versions(series, "6.21.0", pattern) == []
+    assert release_state(series, "6.21.0", prerelease_pattern=pattern).status == "not_seen"
+    only_debug = event_verdict(
+        state=_live_state(latest_hours=100),
+        counts_by_version={"6.21.0+debug": 5},
+        prerelease_pattern=pattern,
+        **{k: v for k, v in _COMMON.items() if k != "counts_by_version"},
+    )
+    assert only_debug.verdict == "missing"
+
+
+def test_a_type_the_scan_never_stores_is_not_in_that_scan() -> None:
+    mine, other = uuid.uuid4(), uuid.uuid4()
+    kwargs: dict[str, Any] = {
+        "state": _live_state(latest_hours=100),
+        "target": "6.21.0",
+        "counts_by_version": {},
+    }
+
+    absent = event_verdict(
+        event_type_id=mine, scan_event_type_id=None, carried_type_ids={other}, **kwargs
+    )
+    present = event_verdict(
+        event_type_id=mine, scan_event_type_id=None, carried_type_ids={mine}, **kwargs
+    )
+
+    assert absent.verdict == "not_in_scan"
+    assert present.verdict == "missing"

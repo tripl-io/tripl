@@ -29,6 +29,15 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+BACKFILL_SQL = (
+    "UPDATE plan_branches SET scope_event_ids = "
+    "(SELECT t.event_ids FROM implementation_tickets t "
+    "WHERE t.branch_id = plan_branches.id) "
+    "WHERE EXISTS (SELECT 1 FROM implementation_tickets t "
+    "WHERE t.branch_id = plan_branches.id)"
+)
+
+
 def upgrade() -> None:
     op.add_column("plan_branches", sa.Column("target_version", sa.String(500), nullable=True))
     op.add_column("plan_branches", sa.Column("scope_event_ids", sa.JSON(), nullable=True))
@@ -37,15 +46,7 @@ def upgrade() -> None:
         "plan_branches",
         ["project_id", "target_version"],
     )
-    op.execute(
-        sa.text(
-            "UPDATE plan_branches SET scope_event_ids = "
-            "(SELECT t.event_ids FROM implementation_tickets t "
-            "WHERE t.branch_id = plan_branches.id) "
-            "WHERE EXISTS (SELECT 1 FROM implementation_tickets t "
-            "WHERE t.branch_id = plan_branches.id)"
-        )
-    )
+    op.execute(sa.text(BACKFILL_SQL))
 
 
 def downgrade() -> None:

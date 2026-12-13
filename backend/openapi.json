@@ -7733,7 +7733,7 @@
         "type": "object"
       },
       "ContractSignal": {
-        "description": "A stored finding on the event since the release went live.\n\nNot proof the release caused it: the findings are not split by version.",
+        "description": "An open stored finding on the event.\n\nNot proof the release caused it, and it may predate the release: the findings\nare not split by version and drift timestamps are refreshed on each detection.",
         "properties": {
           "detected_at": {
             "anyOf": [

@@ -182,5 +182,7 @@ def render_scorecard(document: JsonDict) -> str:
     )
     broken = int_of(totals, "breaks_contract")
     if broken:
-        lines.append(f"{broken} with contract findings since this release (informational)")
+        lines.append(
+            f"{broken} with open contract findings (informational, may predate the release)"
+        )
     return "\n".join(lines)

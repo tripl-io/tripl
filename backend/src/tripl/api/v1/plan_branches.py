@@ -149,21 +149,22 @@ async def set_target_version(
     change = await release_target_service.set_target_version(
         session, slug, branch_id, data.target_version
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.set_target_version",
-        target_type="plan_branch",
-        target_id=branch_id,
-        target_name=change.branch_name,
-        project_slug=slug,
-        payload={
-            "from": change.previous,
-            "to": change.response.target_version,
-            "after_merge": change.after_merge,
-        },
-    )
-    return change.response
+    if change.changed:
+        await audit_service.record(
+            session,
+            user=current_user,
+            action="plan_branch.set_target_version",
+            target_type="plan_branch",
+            target_id=branch_id,
+            target_name=change.branch_name,
+            project_slug=slug,
+            payload={
+                "from": change.previous,
+                "to": change.target_version,
+                "after_merge": change.after_merge,
+            },
+        )
+    return await release_target_service.describe_target_version(session, slug, change)
 
 
 @router.post("/{branch_id}/reviewers", response_model=BranchReviewerResponse, status_code=201)

@@ -2143,7 +2143,7 @@ usage: tripl plan branches [-h] [--url URL] [--api-key KEY] [--config PATH]
 | Flag | Meaning |
 |------|---------|
 | `--project SLUG` | **Required**, exactly once. |
-| `--target-version V` | Only the branches that declare `V` as the app version they ship in. Matched on the exact text after trimming; the version itself is set in the tripl app. |
+| `--target-version V` | Only the branches that declare `V` as the app version they ship in. Versions are matched as releases (`6.21`, `6.21.0` and `v6.21.0` are one); the version itself is set in the tripl app. |
 | `--json` | One JSON document on stdout, every human line on stderr. |
 | `--timeout SECONDS` | Per-request timeout, default `10.0`, range 0.1–600. |
 
@@ -2451,7 +2451,7 @@ no events and a note saying the list is unknown.
 
 With `--fail-on missing` the exit code is 3 when any event is `missing`, and 0
 otherwise. Nothing else gates: `too early`, `arrived late` and the contract notes
-(findings recorded since go-live, never "caused by" the release) are
+(open findings that may predate the release, never "caused by" it) are
 information. A run at deploy time normally sees events that have not arrived
 yet, which is why they do not fail it.
 

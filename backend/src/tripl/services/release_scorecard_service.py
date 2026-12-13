@@ -6,9 +6,10 @@ with ``tripl.semver``, so ``6.21`` and ``6.21.0`` are one), and judges each even
 those branches merged against the stored per-version counts of every scan that
 records an app version.
 
-Contract signals are open drift findings and failing code-check calls. Neither
-is split by version, so they are reported "since this release went live", never
-"caused by" it.
+Contract signals are open drift findings and failing code-check calls of the
+current check run. Neither is split by version and drift timestamps are refreshed
+on each detection, so they are reported as open findings that may predate the
+release, never as "caused by" it.
 """
 
 from __future__ import annotations
@@ -47,18 +48,14 @@ from tripl.schemas.release import (
 )
 from tripl.semver import order_versions
 from tripl.services import release_scorecard_markdown
-from tripl.services.metric_series_service import load_project_version_rows
+from tripl.services.release_scan_view import ScanView
 from tripl.services.release_scorecard_model import (
     EventVerdict,
     ReleaseState,
-    SeriesRows,
     event_verdict,
-    matching_versions,
-    release_state,
     tally,
     version_matches,
 )
-from tripl.services.version_activation import compile_prerelease_pattern
 
 # SQLite caps bound parameters; chunk every IN list well below it.
 _CHUNK = 500
@@ -81,26 +78,8 @@ def _chunks[T](items: Sequence[T], size: int = _CHUNK) -> Iterable[Sequence[T]]:
         yield items[start : start + size]
 
 
-class _ScanView:
-    """One scan with a version column, its series and its state for a target."""
-
-    def __init__(self, config: ScanConfig, series: SeriesRows) -> None:
-        self.config = config
-        self.series = series
-
-    def state(self, target: str) -> ReleaseState:
-        return release_state(
-            self.series,
-            target,
-            share_min=self.config.app_version_active_share_min,
-            prerelease_pattern=compile_prerelease_pattern(
-                self.config.app_version_prerelease_pattern
-            ),
-        )
-
-
-async def _load_scans(session: AsyncSession, project_id: uuid.UUID) -> list[_ScanView]:
-    """Every scan of the project that records an app version, with its version series."""
+async def _load_scans(session: AsyncSession, project_id: uuid.UUID) -> list[ScanView]:
+    """Every scan of the project that records an app version (data is read lazily)."""
     configs = (
         await session.scalars(
             select(ScanConfig)
@@ -108,21 +87,11 @@ async def _load_scans(session: AsyncSession, project_id: uuid.UUID) -> list[_Sca
             .order_by(ScanConfig.name, ScanConfig.id)
         )
     ).all()
-    views: list[_ScanView] = []
-    for config in configs:
-        series = await load_project_version_rows(
-            session,
-            project_id=project_id,
-            scan_config_id=config.id,
-            time_from=None,
-            time_to=None,
-        )
-        views.append(_ScanView(config, series))
-    return views
+    return [ScanView(session, project_id, config) for config in configs]
 
 
-def _recent_versions(scans: list[_ScanView], limit: int = 3) -> list[str]:
-    found = {v for scan in scans for (v, is_other) in scan.series if not is_other}
+async def _recent_versions(scans: list[ScanView], limit: int = 3) -> list[str]:
+    found = {v for scan in scans for v in await scan.versions()}
     return order_versions(found, reverse=True)[:limit]
 
 
@@ -136,9 +105,10 @@ async def check_target_version_seen(
             False,
             "No scan in this project records an app version, so this release cannot be checked.",
         )
-    if any(scan.state(version).status != "not_seen" for scan in scans):
-        return True, None
-    recent = ", ".join(_recent_versions(scans))
+    for scan in scans:
+        if await scan.seen(version):
+            return True, None
+    recent = ", ".join(await _recent_versions(scans))
     hint = f" Recent versions: {recent}." if recent else ""
     return False, f"No scan has seen version {version} yet.{hint}"
 
@@ -190,7 +160,7 @@ async def list_releases(session: AsyncSession, project_id: uuid.UUID) -> Release
     items: list[ReleaseSummary] = []
     for label in ordered:
         members = by_label[label]
-        status, live_since = _best_state([scan.state(label) for scan in scans])
+        status, live_since = _best_state([await scan.state(label) for scan in scans])
         events = {eid for b in members for eid in (b.scope_event_ids or [])}
         items.append(
             ReleaseSummary(
@@ -237,7 +207,7 @@ async def _merge_snapshot_names(
 
 
 async def _event_counts(
-    session: AsyncSession, scan: _ScanView, event_ids: list[uuid.UUID]
+    session: AsyncSession, scan: ScanView, event_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, dict[str, float]]:
     """Stored count per event and version string for one scan (every bucket summed)."""
     out: dict[uuid.UUID, dict[str, float]] = {}
@@ -269,9 +239,13 @@ async def _contract_signals(
     *,
     project_id: uuid.UUID,
     events: dict[uuid.UUID, Event],
-    since: datetime,
 ) -> dict[uuid.UUID, list[ContractSignal]]:
-    """Open drift findings detected since go-live, and failing calls of current check runs."""
+    """Open drift findings and failing calls of the current check runs.
+
+    Neither is split by version, and a drift row's ``detected_at`` is refreshed on
+    every re-detection, so it cannot say whether a finding began before or after
+    the release. They are reported as open findings that may predate it.
+    """
     signals: dict[uuid.UUID, list[ContractSignal]] = {}
     ids = list(events)
     for chunk in _chunks(ids):
@@ -280,7 +254,6 @@ async def _contract_signals(
                 select(PropertyDrift).where(
                     PropertyDrift.event_id.in_(chunk),
                     PropertyDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
-                    PropertyDrift.detected_at >= since,
                 )
             )
         ).all():
@@ -297,7 +270,6 @@ async def _contract_signals(
                 select(VariableValueDrift).where(
                     VariableValueDrift.event_id.in_(chunk),
                     VariableValueDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
-                    VariableValueDrift.detected_at >= since,
                 )
             )
         ).all():
@@ -318,7 +290,6 @@ async def _contract_signals(
                 select(SchemaDrift).where(
                     SchemaDrift.event_type_id.in_(chunk),
                     SchemaDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
-                    SchemaDrift.detected_at >= since,
                 )
             )
         ).all():
@@ -326,7 +297,10 @@ async def _contract_signals(
                 signals.setdefault(event_id, []).append(
                     ContractSignal(
                         kind="schema_drift",
-                        summary=f"Schema drift on field {schema_drift.field_name}",
+                        summary=(
+                            f"Schema drift on field {schema_drift.field_name} "
+                            "(all events of this type)"
+                        ),
                         detected_at=schema_drift.detected_at,
                     )
                 )
@@ -419,7 +393,7 @@ async def build_scorecard(
 
     warnings: list[ScorecardWarning] = []
     scans = await _load_scans(session, project_id)
-    states = [(scan, scan.state(target)) for scan in scans]
+    states = [(scan, await scan.state(target)) for scan in scans]
     status, live_since = _best_state([s for _, s in states])
 
     if not scans:
@@ -433,7 +407,7 @@ async def build_scorecard(
             )
         )
     elif status == "not_seen":
-        recent = ", ".join(_recent_versions(scans))
+        recent = ", ".join(await _recent_versions(scans))
         warnings.append(
             ScorecardWarning(
                 code="never_seen",
@@ -498,13 +472,17 @@ async def build_scorecard(
     }
     any_live = any(s.status == "live" for _, s in states)
     signals: dict[uuid.UUID, list[ContractSignal]] = {}
-    if any_live and live_since is not None:
+    if any_live:
         signals = await _contract_signals(
             session,
             project_id=project_id,
             events={i: events_by_id[i] for i in live_ids},
-            since=live_since,
         )
+    # Event types that at least one scan stores. A scan that never stores an
+    # event's type cannot see that event, but only when another scan does carry
+    # it: a type no scan stores at all stays judged (and can be missing).
+    type_ids_by_scan = {scan.config.id: await scan.type_ids() for scan, _ in states}
+    carried_anywhere: set[uuid.UUID] = set().union(*type_ids_by_scan.values())
 
     scorecard_events: list[ScorecardEvent] = []
     for event_id in event_ids:
@@ -531,6 +509,12 @@ async def build_scorecard(
                 counts_by_version=counts_by_scan[scan.config.id].get(event_id, {}),
                 event_type_id=event.event_type_id,
                 scan_event_type_id=scan.config.event_type_id,
+                carried_type_ids=(
+                    type_ids_by_scan[scan.config.id]
+                    if event.event_type_id in carried_anywhere
+                    else None
+                ),
+                prerelease_pattern=scan.prerelease_pattern,
             )
             cells.append(
                 ScorecardCell(
@@ -579,7 +563,7 @@ async def build_scorecard(
                 app_version_column=scan.config.app_version_column or "",
                 platform_column=scan.config.platform_column,
                 status=state.status,
-                matched_versions=matching_versions(scan.series, target),
+                matched_versions=order_versions(await scan.matched_versions(target)),
                 first_seen_at=state.first_seen_at,
                 live_since=state.live_since,
                 latest_bucket=state.latest_bucket,

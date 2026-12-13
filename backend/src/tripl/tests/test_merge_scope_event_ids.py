@@ -104,3 +104,46 @@ async def test_merge_that_touches_no_event_saves_an_empty_list(client: AsyncClie
 
     # [] means "touched nothing"; NULL would mean "unknown".
     assert await _scope(branch_id) == []
+
+
+@pytest.mark.asyncio
+async def test_migration_backfill_copies_ticket_event_lists_only(client: AsyncClient) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    from tripl.models.implementation_ticket import ImplementationTicket
+
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "alembic"
+        / "versions"
+        / "d8a0c2e4f6b9_release_target_version.py"
+    )
+    spec = importlib.util.spec_from_file_location("release_target_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    await _seed_plan(client, "scope-backfill")
+    with_ticket = uuid.UUID(await _create_branch(client, "scope-backfill", "with-ticket"))
+    without = uuid.UUID(await _create_branch(client, "scope-backfill", "without"))
+    event_id = str(uuid.uuid4())
+    async with TestSessionLocal() as session:
+        branch = await session.get(PlanBranch, with_ticket)
+        assert branch is not None
+        session.add(
+            ImplementationTicket(
+                project_id=branch.project_id, branch_id=with_ticket, event_ids=[event_id]
+            )
+        )
+        await session.commit()
+        await session.execute(text(migration.BACKFILL_SQL))
+        await session.commit()
+        session.expire_all()
+        copied = await session.get(PlanBranch, with_ticket)
+        untouched = await session.get(PlanBranch, without)
+        assert copied is not None and untouched is not None
+        assert copied.scope_event_ids == [event_id]
+        assert untouched.scope_event_ids is None

@@ -43,7 +43,7 @@ def _event_line(event: ScorecardEvent, response: ReleaseScorecardResponse) -> st
     for location in event.in_code:
         line += f"\n  - in code at {escape_markdown(location.path)}:{location.line}"
     for signal in event.contract:
-        line += f"\n  - since this release: {escape_markdown(signal.summary)}"
+        line += f"\n  - open finding: {escape_markdown(signal.summary)}"
     return line
 
 
@@ -67,7 +67,7 @@ def render(response: ReleaseScorecardResponse, project_name: str) -> str:
     out += [
         f"{totals.events} events: {totals.arrived} arrived, {totals.arrived_late} arrived late, "
         f"{totals.too_early} too early, {totals.missing} missing, "
-        f"{totals.breaks_contract} with contract findings since this release.",
+        f"{totals.breaks_contract} with open contract findings.",
         "",
     ]
     for verdict in _SECTIONS:

@@ -1325,8 +1325,23 @@ listed once the branch merges.
 
 **Contract notes.** An event can carry notes that its properties drifted, its
 schema drifted or the latest check run reported an error for it, labelled
-**since this release**. They are findings recorded after the release went live,
-not proof the release caused them, and they never turn a verdict red.
+**open finding**. They are findings that are open now, not proof the release
+caused them: tripl does not split drift by version, and a drift finding's
+timestamp is refreshed each time it is detected again, so a finding can predate
+the release. A schema drift applies to every event of its type, so one drifting
+field marks every event of that type. Property drifts that name no single event
+(a type change) are left out. Notes never turn a verdict red.
+
+**Which versions count.** Versions match as releases (`6.21`, `6.21.0` and
+`v6.21.0` are one). A fourth number on a three-part target is read as a build
+number, so `6.21.0.1234` counts as `6.21.0`. A build that the scan's prerelease
+pattern marks (for example a debug build) does not count as the shipped release.
+An event whose type no scan stores for one scan, while another scan stores it,
+reads "not in scan" for the first one, so a platform-specific event does not
+fail the gate on the other platform's scan. Where scans cover the same events,
+the worst result across scans is the event's result. The 24-hour wait before
+"missing" is counted from the start of the first live bucket plus one bucket, so
+a daily scan waits for a full day after the release turned live.
 
 **What is exact and what is approximate.** Arrived and missing are exact for the
 stored counts. Contract notes are an approximation: they come from stored drift

@@ -89,6 +89,23 @@ async def test_merged_branch_stays_editable_and_the_change_is_audited(
 
 
 @pytest.mark.asyncio
+async def test_saving_the_same_value_again_is_not_audited(client: AsyncClient) -> None:
+    await _seed_plan(client, "rtv-same")
+    branch_id = await _create_branch(client, "rtv-same")
+    for _ in range(2):
+        resp = await client.put(_url("rtv-same", branch_id), json={"target_version": " 6.21.0 "})
+        assert resp.status_code == 200, resp.text
+
+    async with TestSessionLocal() as session:
+        rows = (
+            await session.scalars(
+                select(AuditLog).where(AuditLog.action == "plan_branch.set_target_version")
+            )
+        ).all()
+    assert len(rows) == 1
+
+
+@pytest.mark.asyncio
 async def test_closed_branch_is_refused_until_reopened(client: AsyncClient) -> None:
     await _seed_plan(client, "rtv-closed")
     branch_id = await _create_branch(client, "rtv-closed")

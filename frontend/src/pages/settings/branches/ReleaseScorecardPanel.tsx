@@ -26,8 +26,8 @@ import {
  * How the version this branch ships in is doing, from stored scan data.
  *
  * Asked only when the branch declares a target version, so a branch without one
- * makes no request. Contract notes are "since this release": they are findings
- * recorded after go-live, not proof the release caused them.
+ * makes no request. Contract notes are open findings that may predate the release,
+ * not proof the release caused them.
  */
 export function ReleaseScorecardPanel({
   slug,
@@ -40,10 +40,10 @@ export function ReleaseScorecardPanel({
   const { data, isPending, isError } = useQuery({
     queryKey: releaseScorecardKey(slug, version ?? '', branch.id),
     queryFn: ({ signal }) => releasesApi.scorecard(slug, version ?? '', branch.id, signal),
-    enabled: version !== null,
+    enabled: version !== null && branch.status !== 'closed',
   })
 
-  if (version === null) return null
+  if (version === null || branch.status === 'closed') return null
 
   return (
     <Panel
@@ -152,7 +152,7 @@ function EventRow({ event, data }: { event: ReleaseScorecardEvent; data: Release
       {event.contract && event.contract.length > 0 ? (
         <ul className="text-fg-secondary">
           {event.contract.map((signal, i) => (
-            <li key={`${signal.kind}-${i}`}>Since this release: {signal.summary}</li>
+            <li key={`${signal.kind}-${i}`}>Open finding: {signal.summary}</li>
           ))}
         </ul>
       ) : null}

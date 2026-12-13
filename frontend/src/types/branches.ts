@@ -214,7 +214,7 @@ export type AuditListResponse = Schemas['AuditListResponse']
 /**
  * The release scorecard: how a version that ships a branch's events is doing,
  * from stored scan data. A verdict is per event; "breaks contract" notes are
- * labelled "since this release", never "caused by" it.
+ * open findings that may predate the release, never "caused by" it.
  */
 export type ReleaseScorecard = Schemas['ReleaseScorecardResponse']
 export type ReleaseScorecardEvent = Schemas['ScorecardEvent']

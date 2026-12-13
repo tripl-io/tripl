@@ -13,9 +13,13 @@ from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import SchemaDriftType
 from tripl.models.event import Event
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
-from tripl.models.plan_branch import PlanBranch
+from tripl.models.plan_branch import BranchKind, PlanBranch
+from tripl.models.project import Project
+from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
+from tripl.models.variable import Variable
+from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.services import release_scorecard_service
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal
@@ -39,6 +43,7 @@ async def seed_scan(
     event_type_id: uuid.UUID | None = None,
     platform_column: str | None = None,
     column: str | None = VERSION_COLUMN,
+    carried_type_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """A scan with per-type version rows: ``version -> (first hour, stop hour, count per hour)``."""
     project_id = await project_id_by_slug(slug)
@@ -70,7 +75,7 @@ async def seed_scan(
         )
         session.add(scan)
         await session.flush()
-        type_id = await session.scalar(select(Event.event_type_id).limit(1))
+        type_id = carried_type_id or await session.scalar(select(Event.event_type_id).limit(1))
         for version, (start, stop, count) in versions.items():
             for bucket in _hours(start, stop):
                 session.add(
@@ -258,9 +263,83 @@ async def test_missing_event_shows_where_the_code_sends_it(client: AsyncClient) 
     assert events["other"].in_code == []
 
 
+async def _main_variable(slug: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """A variable on main: (project id, variable id)."""
+    async with TestSessionLocal() as session:
+        project_id = await session.scalar(select(Project.id).where(Project.slug == slug))
+        branch_id = await session.scalar(
+            select(PlanBranch.id).where(
+                PlanBranch.project_id == project_id, PlanBranch.kind == BranchKind.main.value
+            )
+        )
+        assert project_id is not None and branch_id is not None
+        variable = Variable(
+            id=uuid.uuid4(), project_id=project_id, branch_id=branch_id, name="plan"
+        )
+        session.add(variable)
+        await session.commit()
+        return project_id, variable.id
+
+
 @pytest.mark.asyncio
-async def test_drift_counts_only_when_found_after_go_live(client: AsyncClient) -> None:
+async def test_open_drift_shows_even_when_it_predates_go_live(client: AsyncClient) -> None:
+    """Drift timestamps are refreshed on each detection, so age says nothing about the release."""
     slug = "rsc-drift"
+    await _seed_plan(client, slug)
+    ids = await seed_events(client, slug, ["arrives", "quiet"])
+    scan = await seed_scan(
+        slug, "ios", versions={"6.20.0": (0, HOURS, 1000), "6.21.0": (GO_LIVE_HOUR, HOURS, 500)}
+    )
+    await seed_event_counts(scan, ids["arrives"], {"6.21.0": 5})
+    await seed_event_counts(scan, ids["quiet"], {"6.21.0": 5})
+    await seed_branch(client, slug, "ship", target="6.21.0", scope=list(ids.values()))
+    project_id, variable_id = await _main_variable(slug)
+    old = T0 + timedelta(hours=GO_LIVE_HOUR - 5)
+    async with TestSessionLocal() as session:
+        session.add_all(
+            [
+                PropertyDrift(
+                    project_id=project_id,
+                    variable_id=variable_id,
+                    event_id=ids["arrives"],
+                    scan_config_id=scan,
+                    kind="missing_required",
+                    status="open",
+                    detected_at=old,
+                ),
+                VariableValueDrift(
+                    project_id=project_id,
+                    variable_id=variable_id,
+                    event_id=ids["arrives"],
+                    scan_config_id=scan,
+                    observed_values=["x"],
+                    status="open",
+                    detected_at=old,
+                ),
+                PropertyDrift(
+                    project_id=project_id,
+                    variable_id=variable_id,
+                    event_id=ids["quiet"],
+                    scan_config_id=scan,
+                    kind="missing_required",
+                    status="accepted",
+                    detected_at=old,
+                ),
+            ]
+        )
+        await session.commit()
+
+    card = await scorecard(slug, "6.21.0")
+    events = _by_name(card)
+
+    assert sorted(s.kind for s in events["arrives"].contract) == ["property_drift", "value_drift"]
+    assert events["quiet"].contract == []
+    assert card.totals.breaks_contract == 1
+
+
+@pytest.mark.asyncio
+async def test_schema_drift_is_a_type_wide_note(client: AsyncClient) -> None:
+    slug = "rsc-schema"
     await _seed_plan(client, slug)
     ids = await seed_events(client, slug, ["arrives"])
     scan = await seed_scan(
@@ -277,34 +356,99 @@ async def test_drift_counts_only_when_found_after_go_live(client: AsyncClient) -
             SchemaDrift(
                 event_type_id=type_id,
                 scan_config_id=scan,
-                field_name="before",
-                drift_type=SchemaDriftType.new_field.value,
+                field_name="after",
+                drift_type=SchemaDriftType.type_changed.value,
                 status="open",
                 detected_at=T0 + timedelta(hours=GO_LIVE_HOUR - 5),
             )
         )
         await session.commit()
 
-    quiet = _by_name(await scorecard(slug, "6.21.0"))["arrives"]
-    async with TestSessionLocal() as session:
-        session.add(
-            SchemaDrift(
-                event_type_id=type_id,
-                scan_config_id=scan,
-                field_name="after",
-                drift_type=SchemaDriftType.type_changed.value,
-                status="open",
-                detected_at=T0 + timedelta(hours=GO_LIVE_HOUR + 5),
-            )
-        )
-        await session.commit()
-    noisy_card = await scorecard(slug, "6.21.0")
-    noisy = _by_name(noisy_card)["arrives"]
+    card = await scorecard(slug, "6.21.0")
+    contract = _by_name(card)["arrives"].contract
 
-    assert quiet.contract == []
-    assert [s.kind for s in noisy.contract] == ["schema_drift"]
-    assert "after" in noisy.contract[0].summary
-    assert noisy_card.totals.breaks_contract == 1
+    assert [s.kind for s in contract] == ["schema_drift"]
+    assert "after" in contract[0].summary
+    assert "all events of this type" in contract[0].summary
+
+
+@pytest.mark.asyncio
+async def test_platform_specific_events_are_not_missing_on_the_other_scan(
+    client: AsyncClient,
+) -> None:
+    slug = "rsc-types"
+    await _seed_plan(client, slug)
+    types = {
+        t["name"]: t["id"]
+        for t in (await client.get(f"/api/v1/projects/{slug}/event-types")).json()
+    }
+    screen = await client.post(
+        f"/api/v1/projects/{slug}/event-types", json={"name": "screen", "display_name": "Screen"}
+    )
+    assert screen.status_code == 201
+    track_id, screen_id = uuid.UUID(types["track"]), uuid.UUID(screen.json()["id"])
+    created = await client.post(
+        f"/api/v1/projects/{slug}/events", json={"event_type_id": str(screen_id), "name": "home"}
+    )
+    assert created.status_code == 201
+    ids = await seed_events(client, slug, ["pay"])
+    ids["home"] = uuid.UUID(created.json()["id"])
+    versions = {"6.20.0": (0, HOURS, 1000), "6.21.0": (GO_LIVE_HOUR, HOURS, 500)}
+    mobile = await seed_scan(slug, "mobile", versions=versions, carried_type_id=track_id)
+    web = await seed_scan(slug, "web", versions=versions, carried_type_id=screen_id)
+    await seed_event_counts(mobile, ids["pay"], {"6.21.0": 5})
+    await seed_event_counts(web, ids["home"], {"6.21.0": 5})
+    await seed_branch(client, slug, "ship", target="6.21.0", scope=[ids["pay"], ids["home"]])
+
+    card = await scorecard(slug, "6.21.0")
+
+    assert {e.name: e.verdict for e in card.events} == {"pay": "arrived", "home": "arrived"}
+    assert card.totals.missing == 0
+    by_scan = {c.scan_config_id: c.verdict for c in _by_name(card)["home"].cells}
+    assert by_scan == {mobile: "not_in_scan", web: "arrived"}
+
+
+@pytest.mark.asyncio
+async def test_event_of_a_type_no_scan_stores_is_still_judged(client: AsyncClient) -> None:
+    slug = "rsc-notype"
+    await _seed_plan(client, slug)
+    screen = await client.post(
+        f"/api/v1/projects/{slug}/event-types", json={"name": "screen", "display_name": "Screen"}
+    )
+    created = await client.post(
+        f"/api/v1/projects/{slug}/events",
+        json={"event_type_id": screen.json()["id"], "name": "home"},
+    )
+    ids = await seed_events(client, slug, ["pay"])
+    await seed_scan(
+        slug,
+        "mobile",
+        versions={"6.20.0": (0, HOURS, 1000), "6.21.0": (GO_LIVE_HOUR, HOURS, 500)},
+    )
+    await seed_branch(
+        client, slug, "ship", target="6.21.0", scope=[ids["pay"], uuid.UUID(created.json()["id"])]
+    )
+
+    assert _by_name(await scorecard(slug, "6.21.0"))["home"].verdict == "missing"
+
+
+@pytest.mark.asyncio
+async def test_dev_build_traffic_does_not_make_an_event_arrive(client: AsyncClient) -> None:
+    slug = "rsc-debug"
+    await _seed_plan(client, slug)
+    ids = await seed_events(client, slug, ["pay"])
+    scan = await seed_scan(
+        slug, "ios", versions={"6.20.0": (0, HOURS, 1000), "6.21.0": (GO_LIVE_HOUR, HOURS, 500)}
+    )
+    async with TestSessionLocal() as session:
+        config = await session.get(ScanConfig, scan)
+        assert config is not None
+        config.app_version_prerelease_pattern = r"\+debug"
+        await session.commit()
+    await seed_event_counts(scan, ids["pay"], {"6.21.0+debug": 5})
+    await seed_branch(client, slug, "ship", target="6.21.0", scope=[ids["pay"]])
+
+    assert _by_name(await scorecard(slug, "6.21.0"))["pay"].verdict == "missing"
 
 
 @pytest.mark.asyncio
