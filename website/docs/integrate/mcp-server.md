@@ -253,9 +253,11 @@ to `true`; a payload's own value wins. `branch_id` and `revision_id` do not
 combine, and `revision_id` does not combine with `merge_with_main`; the route
 answers that with a `400`.
 
-`get_dependencies` returns at most 100 edges per direction, direct edges first.
-When edges are cut, the answer adds `upstream_dropped` or `downstream_dropped`
-and a `note`; `counts_by_kind` always covers every edge. An id that resolves to
+`get_dependencies` returns at most 100 edges per direction, nearest hop first,
+then by kind. When edges are cut, the answer adds `upstream_dropped` or
+`downstream_dropped` and a `note`. `counts_by_kind` (direct) and
+`possible_counts_by_kind` (name matches) count every first-hop downstream edge,
+cut or not; upstream edges have no count. An id that resolves to
 nothing is not an error: `entity.exists` is `false`.
 
 :::warning `list_scans` changed shape in 0.2.0

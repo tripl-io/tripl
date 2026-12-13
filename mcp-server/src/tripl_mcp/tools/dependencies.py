@@ -17,8 +17,9 @@ _DIRECTIONS = ("upstream", "downstream")
 def _cap_edges(data: Any) -> Any:
     """Keep the first ``DEPENDENCY_EDGE_LIMIT`` edges per direction and say what was dropped.
 
-    The route does not limit its lists. ``counts_by_kind`` stays whole, so the
-    size of what was cut is still visible.
+    The route does not limit its lists. ``counts_by_kind`` and
+    ``possible_counts_by_kind`` stay whole for the first hop downstream, and
+    ``*_dropped`` says how many edges were cut.
     """
     if not isinstance(data, dict):
         return data
@@ -34,7 +35,9 @@ def _cap_edges(data: Any) -> Any:
             capped[f"{direction}_dropped"] = count
         capped["note"] = (
             f"Only the first {DEPENDENCY_EDGE_LIMIT} edges per direction are shown "
-            "(direct, depth-1 edges first); counts_by_kind covers all of them."
+            "(nearest hop first, then metric, alert_rule, event and the other kinds). "
+            "counts_by_kind and possible_counts_by_kind count every first-hop "
+            "downstream edge; the *_dropped fields say how many edges were cut."
         )
     return capped
 
@@ -74,6 +77,8 @@ def register(mcp: MCPServer) -> None:
             "to nothing is not an error: entity.exists is false. At most "
             f"{DEPENDENCY_EDGE_LIMIT} edges per direction are returned, with "
             "upstream_dropped or downstream_dropped saying how many were cut; "
-            "counts_by_kind always covers all of them. Requires a tk_r_ or tk_w_ key."
+            "edges come nearest hop first. counts_by_kind (direct) and "
+            "possible_counts_by_kind count every first-hop downstream edge, cut or "
+            "not; upstream has no count. Requires a tk_r_ or tk_w_ key."
         ),
     )(get_dependencies)

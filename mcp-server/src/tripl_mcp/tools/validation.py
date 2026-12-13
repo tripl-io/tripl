@@ -15,6 +15,44 @@ from tripl_mcp.tools._common import MAX_VALIDATE_BYTES, MAX_VALIDATE_PAYLOADS, R
 # or huge key cannot fill the error.
 _KEY_ECHO = 60
 
+# The route's bound on ``ref`` (PlanValidationItemIn); the CLI does not mirror it.
+REF_MAX_LENGTH = 1000
+
+
+def _check_bounds(index: int, item: dict[str, Any]) -> None:
+    """Mirror the route's per-item bounds: one bad item would make it answer 422 for the batch."""
+    where = f"payloads[{index}]"
+    for key, limit in (
+        ("name", plan_validation.NAME_MAX_LENGTH),
+        ("event_type", plan_validation.EVENT_TYPE_MAX_LENGTH),
+        ("ref", REF_MAX_LENGTH),
+    ):
+        value = item.get(key)
+        if isinstance(value, str) and len(value) > limit:
+            raise ToolError(f"{where}.{key} is over {limit} characters.")
+    for key in ("fields", "properties"):
+        mapping = item.get(key)
+        if mapping is None:
+            continue
+        if not isinstance(mapping, dict):
+            raise ToolError(f"{where}.{key} must be an object.")
+        if len(mapping) > plan_validation.MAX_FIELDS:
+            raise ToolError(f"{where}.{key} has over {plan_validation.MAX_FIELDS} entries.")
+        for name, value in mapping.items():
+            label = f"{where}.{key}[{str(name)[:_KEY_ECHO]!r}]"
+            if not name or len(name) > plan_validation.FIELD_KEY_MAX_LENGTH:
+                raise ToolError(
+                    f"{where}.{key} has a key that is empty or over "
+                    f"{plan_validation.FIELD_KEY_MAX_LENGTH} characters."
+                )
+            if key == "fields":
+                if isinstance(value, (dict, list)):
+                    raise ToolError(f"{label} must be a string, number, boolean or null.")
+                if isinstance(value, str) and len(value) > plan_validation.FIELD_VALUE_MAX_LENGTH:
+                    raise ToolError(
+                        f"{label} is over {plan_validation.FIELD_VALUE_MAX_LENGTH} characters."
+                    )
+
 
 def _check_payloads(payloads: list[dict[str, Any]]) -> None:
     """Refuse a batch the route would misread or the caps rule out, before any request."""
@@ -37,6 +75,7 @@ def _check_payloads(payloads: list[dict[str, Any]]) -> None:
                 f"an item key. Allowed: {', '.join(sorted(plan_validation.ITEM_KEYS))}. "
                 "Put event properties under 'fields' or 'properties'."
             )
+        _check_bounds(index, item)
     size = plan_validation.encoded_size(payloads)
     if size > MAX_VALIDATE_BYTES:
         raise ToolError(

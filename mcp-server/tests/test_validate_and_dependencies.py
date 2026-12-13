@@ -107,7 +107,7 @@ async def test_validate_refuses_bad_batches_before_any_request(stdio_runtime: Ru
         (["x"], "valid dictionary"),
         ([{"name": "a", "email": "x@y.z"}], "email"),
         ([{"name": "a"}] * (MAX_VALIDATE_PAYLOADS + 1), "at most"),
-        ([{"name": "a", "fields": {"k": secret}}] * 40, "bytes"),
+        ([{"name": "a", "properties": {"k": secret}}] * 40, "bytes"),
     ]
     for payloads, needle in bad:
         is_error, text = await call_tool(
@@ -231,8 +231,31 @@ async def test_a_slug_that_climbs_out_of_the_project_is_refused_with_no_request(
     assert anything.call_count == 0
 
 
-async def test_an_unknown_kind_or_depth_is_refused_by_the_schema(stdio_runtime: Runtime) -> None:
+async def test_an_unknown_kind_is_refused_by_the_schema(stdio_runtime: Runtime) -> None:
     is_error, _ = await call_tool(
         "get_dependencies", {"slug": "demo", "kind": "table", "entity_id": UUID}
     )
     assert is_error
+
+
+@respx.mock
+async def test_an_item_over_the_routes_bounds_is_refused_with_no_request(
+    stdio_runtime: Runtime,
+) -> None:
+    anything = respx.route().mock(return_value=httpx.Response(200, json=ANSWER))
+    bad_items = (
+        {"fields": {"a": "x" * 2001}},
+        {"fields": {"a": {"nested": 1}}},
+        {"name": "n" * 501},
+        {"event_type": "t" * 101},
+        {"ref": "r" * 1001},
+        {"fields": {f"k{i}": "v" for i in range(201)}},
+        {"properties": {"k" * 256: 1}},
+    )
+    for bad in bad_items:
+        is_error, text = await call_tool(
+            "validate_payloads", {"slug": "demo", "payloads": [{"name": "ok"}, bad]}
+        )
+        assert is_error, bad
+        assert "payloads[1]" in text, bad
+    assert anything.call_count == 0
