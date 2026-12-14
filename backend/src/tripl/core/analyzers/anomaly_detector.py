@@ -1146,6 +1146,9 @@ def _weekday_read_off_a_weekend(
     index_by_slot: Mapping[int, int],
     here: int,
     days_before: Sequence[_HourBefore | None],
+    *,
+    cycle: int,
+    window: Callable[[int, int], tuple[float, float, float] | None],
 ) -> bool:
     """Whether a rise is under ``_PHASE_SHIFT_MAX_DAYS`` old and a weekday
     bucket is read off weekend days alone (by calendar date): a weekend
@@ -1158,9 +1161,18 @@ def _weekday_read_off_a_weekend(
     usual allowance stands. The change dates from the oldest day of the run of
     moved days ending yesterday, and no day before that may have moved: one
     day that missed the move by noise alone does not make a week-old rise
-    young. No day is dropped from the run for moving within its counting
-    noise: a 40% rise on an hour of 100 never clears 3 sigma, and a launch
-    that ramped in on the Friday is three days old on the Monday.
+    young.
+
+    One hour is too noisy to date a change by: on a launch that ramped in a
+    quarter up on the Friday, that hour of the Friday misses the 15% bar as
+    often as not. So each day before the run is also read whole (``window``:
+    the totals of a stretch of buckets and of the same stretch one period
+    earlier, with their joint variance, or ``None`` on a gap), and none of
+    them may have risen beyond its counting noise.
+
+    The hours just before the bucket must still carry the rise as well: a
+    one-day spike on the Sunday (a holiday or a promo) is over by the Monday,
+    whose hours are back to normal, and a burst there is no launch.
 
     Only a weekday bucket read off weekend days qualifies. The other way
     round, weekdays over-predict a weekend bucket of such traffic, and a wider
@@ -1176,7 +1188,23 @@ def _weekday_read_off_a_weekend(
     def weekend(slot: int) -> bool:
         return expanded[index_by_slot[slot]].bucket.weekday() >= 5
 
-    return not weekend(here) and all(weekend(day.slot) for day in days[:age])
+    if weekend(here) or not all(weekend(day.slot) for day in days[:age]):
+        return False
+
+    def rose(totals: tuple[float, float, float] | None) -> bool | None:
+        if totals is None:
+            return None
+        total, before, variance = totals
+        return total - before > _PHASE_SHIFT_MOVE_SIGMA * sqrt(variance)
+
+    if any(rose(window(day.slot, cycle)) is not False for day in days[age:]):
+        return False
+    just_before = window(here - 1, _STANDOUT_HOURS)
+    return (
+        just_before is not None
+        and rose(just_before) is True
+        and _departs_from_pre_shift(just_before[0], just_before[1])
+    )
 
 
 def _phase_shift(
@@ -1257,6 +1285,18 @@ def _phase_shift(
             variance(count) + variance(before)
         )
 
+    def window(end: int, length: int) -> tuple[float, float, float] | None:
+        """The totals of the ``length`` buckets ending at ``end`` and of the
+        same buckets one period earlier, with their joint variance."""
+        total = before = joint = 0.0
+        for slot in range(end - length + 1, end + 1):
+            count, earlier = count_at(slot), count_at(slot - period)
+            if count is None or earlier is None:
+                return None
+            total, before = total + count, before + earlier
+            joint += variance(count) + variance(earlier)
+        return total, before, joint
+
     def partner_move(slot: int) -> float | None:
         """The log move of the pair ending at ``slot``'s partner, if it moved
         the run's way by more than its counting noise."""
@@ -1330,7 +1370,9 @@ def _phase_shift(
         noise = sqrt(variance(base) + variance(earlier) + variance(before) + variance(value))
         added.append((value, noise))
     allowance = _PHASE_SHIFT_ALLOWANCE
-    if rising and _weekday_read_off_a_weekend(expanded, index_by_slot, here, days_before):
+    if rising and _weekday_read_off_a_weekend(
+        expanded, index_by_slot, here, days_before, cycle=cycle, window=window
+    ):
         allowance = _PHASE_SHIFT_YOUNG_ALLOWANCE
     return PhaseShift(tuple(by_ratio), tuple(added), noise_floor, allowance=allowance)
 

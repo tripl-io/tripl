@@ -1984,21 +1984,45 @@ def test_an_incident_in_the_first_week_of_a_moderate_rise_keeps_its_row(
         assert _kept_in_its_run(counts, head, age=age), age
 
 
-def test_a_burst_on_the_monday_after_a_launch_that_ramped_in_on_friday_keeps_its_row() -> None:
+@pytest.mark.parametrize(("seed", "hour"), [(1, 8), (1, 11), (1, 14), (2, 17)])
+def test_a_burst_on_the_monday_after_a_launch_that_ramped_in_on_friday_keeps_its_row(
+    seed: int, hour: int
+) -> None:
     """A flat 150 an hour, up a quarter on Friday 2026-01-23 and x1.6 from the
-    Saturday; main keeps a x3 burst at Monday 14:00. Friday moved, within its
-    counting noise, so the change is three days old and one of the days the
-    bucket is read off is a weekday: the usual allowance stands."""
-    rng = random.Random(1)
+    Saturday; main keeps a x3 burst on the Monday. The Friday rose, so the
+    change is three days old and the usual allowance stands, whether or not
+    the bucket's own hour of that Friday cleared the 15% bar: at 14:00 with
+    seed 1 it did, at the other three it did not, and the day read whole
+    still shows the rise."""
+    rng = random.Random(seed)
     rates = [
         150.0 * (1.6 if hour >= 24 * 23 else 1.25 if hour >= 24 * 22 else 1.0)
         for hour in range(24 * 27)
     ]
     counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
-    head = 24 * 25 + 14
+    head = 24 * 25 + hour
     counts[head] = round(counts[head] * 3)
 
     for age in (3, 8):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
+def test_a_burst_on_the_monday_after_a_one_day_weekend_spike_keeps_its_row() -> None:
+    """Sunday 2026-02-01 ran at twice its volume for the day (a holiday or a
+    promo) and Monday was back to normal; main keeps a x3 burst at Monday
+    10:00 once its run reaches it. Read off that Sunday alone the bucket
+    looked like a weekend launch's Monday, but the hours before it carry no
+    rise, so the usual allowance stands and no later scan folds the row."""
+    rng = random.Random(2)
+    rates = [
+        3 * (80 + 5 * _quiet_night_busy_day(hour + _TO_CALENDAR)) * (2.0 if hour // 24 == 31 else 1)
+        for hour in range(24 * 33 + 12)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    head = _LAUNCH_MONDAY + 10
+    counts[head] = round(counts[head] * 3)
+
+    for age in (12, 14):
         assert _kept_in_its_run(counts, head, age=age), age
 
 
