@@ -101,10 +101,10 @@ _PHASE_SHIFT_YOUNG_ALLOWANCE = 2 * _PHASE_SHIFT_ALLOWANCE
 # launch from a one-day weekend spike that is over, and an incident in the
 # first hours of the day has none of them; a quarter of the day is the same
 # span the stand-out test compares a bucket against (``_STANDOUT_HOURS``).
-# The same span closes the Friday before: a launch late on Friday adds too
-# little to the whole day's total to clear its noise, and shows in its last
-# hours instead.
 _WEEKEND_LAUNCH_MIN_HOURS = timedelta(hours=6)
+# A second calendar week rules out a dip in the immediately preceding week.
+# A third prior Sunday can fall outside the history of the latest hourly scan.
+_WEEKEND_LAUNCH_BASELINE_WEEKS = 2
 # How many units of their joint counting noise a pair one period apart must
 # move by before it reads as a change rather than noise (``_phase_shift``). The
 # trend path's 15% bar alone is a 1.5-sigma wobble at a count of 200: a quiet
@@ -1161,27 +1161,30 @@ def _first_weekday_of_a_weekend_launch(
     sat 1.7 times over what those days predicted.
 
     Everything is read by the calendar date of the buckets (UTC), as whole
-    stretches of buckets against the same stretch one period (a week)
-    earlier, with their joint counting variance. A stretch ROSE when it went
+    stretches of buckets against the corresponding stretch in prior weeks,
+    with their joint counting variance. A stretch ROSE when it went
     up by more than ``_PHASE_SHIFT_MOVE_SIGMA`` units of that noise and, where
-    the gate opens on it, by the trend path's 15% bar as well: a day of ten
-    thousand an hour clears the noise on a 1% wobble. Where the gate closes on
-    a rise, the noise alone is enough. The bucket qualifies when all of these
-    hold:
+    the gate opens on it, by at least 15% of the larger total. Where the gate
+    closes on a rise, the noise alone is enough: a day of ten thousand an
+    hour clears the noise on a 1% wobble. The bucket qualifies when all of
+    these hold:
 
     1. Its day is a Monday, on a grid whose cycle is a whole day and whose
        period a whole week; daily data, or a day split into buckets that do
        not start at midnight, never qualifies.
-    2. None of the calendar days Monday to Friday of the week before rose,
-       nor did that Friday's last ``_WEEKEND_LAUNCH_MIN_HOURS``: a launch on
-       Friday at any hour, or one that ramped in on the Friday, has touched a
-       weekday before this Monday.
-    3. Sunday, read whole, rose: the change began on that Saturday or Sunday.
+    2. The preceding Monday through Thursday did not rise as whole days
+       against the week before. Neither did any Friday bucket or any stretch
+       ending at the end of Friday, through the whole day. A late Friday
+       launch can clear the noise over a short stretch alone.
+    3. Sunday, read whole, rose against the corresponding day in both prior
+       weeks. A dip a week earlier cannot alone establish a launch.
     4. The Monday has had at least ``_WEEKEND_LAUNCH_MIN_HOURS`` from
-       midnight up to the bucket, those hours together rose, and every one of
-       them, read alone, moved up (``moved``) by at least what the same hour
-       of the Sunday rose and by no more than ``_PHASE_SHIFT_YOUNG_ALLOWANCE``
-       times that. Traffic busy on weekdays adds more on the Monday than it
+       midnight up to the bucket, and those hours together rose against both
+       prior weeks. Against a week earlier, every bucket in that stretch
+       moved up (``moved``, the volume floor and the 15% bar) by at least
+       what the same Sunday bucket added and by no more than
+       ``_PHASE_SHIFT_YOUNG_ALLOWANCE`` times that.
+       Traffic busy on weekdays adds more on the Monday than it
        did on the Sunday; where it adds no more, the usual allowance already
        holds its Monday. A one-day spike on the weekend (a holiday or a
        promo) is over by Monday, whose first hours are back to normal or
@@ -1193,8 +1196,9 @@ def _first_weekday_of_a_weekend_launch(
 
     A count missing anywhere in those stretches closes the gate. Only counts
     at or before the bucket are read, at fixed calendar positions no further
-    back than two weeks before its midnight, within the history every scan
-    loads, so every scan gives the bucket the same answer.
+    back than 15 days before Monday midnight. On the hourly grid that fits
+    within the 534 loaded buckets even for a late Monday bucket scored
+    30 hours later.
 
     Two cases cannot be told apart by counts alone and are accepted: on top
     of a weekend rise that still holds, an incident under three times its
@@ -1211,13 +1215,12 @@ def _first_weekday_of_a_weekend_launch(
     hours_in = since_midnight // interval
     if since_midnight < _WEEKEND_LAUNCH_MIN_HOURS:
         return False
-    tail = _WEEKEND_LAUNCH_MIN_HOURS // interval
     midnight = here - hours_in
 
-    def totals(start: int, length: int) -> _Totals | None:
+    def totals(start: int, length: int, weeks_back: int = 1) -> _Totals | None:
         total = before = joint = 0.0
         for slot in range(start, start + length):
-            count, earlier = count_at(slot), count_at(slot - period)
+            count, earlier = count_at(slot), count_at(slot - weeks_back * period)
             if count is None or earlier is None:
                 return None
             total, before = total + count, before + earlier
@@ -1230,18 +1233,28 @@ def _first_weekday_of_a_weekend_launch(
             not effect or _departs_from_pre_shift(total, before)
         )
 
-    friday_night = midnight - 2 * cycle - tail
-    week_before = [(midnight - back * cycle, cycle) for back in range(7, 2, -1)]
-    for start, length in (*week_before, (friday_night, tail)):
-        stretch = totals(start, length)
+    for back in range(7, 3, -1):
+        stretch = totals(midnight - back * cycle, cycle)
         if stretch is None or rose(stretch, effect=False):
             return False
-    sunday = totals(midnight - cycle, cycle)
-    if sunday is None or not rose(sunday, effect=True):
-        return False
-    monday = totals(midnight, hours_in)
-    if monday is None or not rose(monday, effect=True):
-        return False
+
+    friday_end = midnight - 2 * cycle
+    total = before = joint = 0.0
+    for slot in range(friday_end - 1, friday_end - cycle - 1, -1):
+        pair = totals(slot, 1)
+        if pair is None or rose(pair, effect=False):
+            return False
+        total, before, joint = total + pair[0], before + pair[1], joint + pair[2]
+        if rose((total, before, joint), effect=False):
+            return False
+
+    for weeks_back in range(1, _WEEKEND_LAUNCH_BASELINE_WEEKS + 1):
+        sunday = totals(midnight - cycle, cycle, weeks_back)
+        monday = totals(midnight, hours_in, weeks_back)
+        if sunday is None or monday is None:
+            return False
+        if not (rose(sunday, effect=True) and rose(monday, effect=True)):
+            return False
     # Hour by hour, never as a total: an incident's own hours would make up
     # for ordinary ones that no longer carry the rise.
     for slot in range(midnight, here):

@@ -1956,7 +1956,7 @@ def test_a_burst_past_the_young_allowance_keeps_its_row(monkeypatch: pytest.Monk
         # Friday after it (references Thursday and Wednesday) and on the
         # Monday (references Sunday and Saturday, with three weekdays before).
         (1.4, 0, _TO_CALENDAR, 20, 22, 14, 2.5),
-        (1.4, 0, _TO_CALENDAR, 20, 25, 12, 2.5),
+        (1.4, 3, _TO_CALENDAR, 20, 25, 12, 2.5),
         # The mirror: a rise from Thursday 2026-01-22, judged on the Saturday
         # off Friday and Thursday. Weekdays over-predict a weekend bucket, so
         # the wider allowance has no business there.
@@ -2006,6 +2006,49 @@ def test_a_burst_on_the_monday_after_a_launch_that_ramped_in_on_friday_keeps_its
 
     for age in (3, 8):
         assert _kept_in_its_run(counts, head, age=age), age
+
+
+@pytest.mark.parametrize("minute", [15, 30], ids=["friday_2315", "friday_2330"])
+def test_a_monday_after_a_launch_in_fridays_last_hour_keeps_its_row(minute: int) -> None:
+    """The launch moved Friday's last bucket, even though its six-hour total
+    stayed inside the noise. Keep Monday's row at the usual allowance."""
+    saturday = _LAUNCH_MONDAY - 48
+    head = _LAUNCH_MONDAY + 11
+    rng = random.Random(2)
+    rates = []
+    for hour in range(head + 13):
+        hod = hour % 24
+        if hour >= saturday:
+            busy = max(0.0, sin((hod - 8) * pi / 10)) if 8 <= hod <= 18 else 0.0
+            added = (600 + 7000 * busy) * (0.55 if _calendar_weekend(hour) else 1.0)
+        else:
+            added = 600 * (1 - minute / 60) if hour == saturday - 1 else 0.0
+        rates.append(1600 + added)
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+    for age in (8, 13):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
+@pytest.mark.parametrize(("seed", "hour", "age"), [(1, 13, 20), (2, 17, 14)])
+def test_a_monday_incident_after_a_quiet_prior_week_keeps_its_row(
+    seed: int, hour: int, age: int
+) -> None:
+    """The prior Sunday and Monday ran at half volume. The ordinary weekend
+    and Monday that followed only looked like a launch against that low week."""
+    head = _LAUNCH_MONDAY + hour
+    rng = random.Random(seed)
+    rates = [
+        2000
+        * (80 + 5 * _quiet_night_busy_day(h + _TO_CALENDAR))
+        / 680
+        * (0.5 if h // 24 in (24, 25) else 1.0)
+        for h in range(head + age)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    counts[head] *= 4
+
+    assert _kept_in_its_run(counts, head, age=age)
 
 
 def test_a_burst_on_the_monday_after_a_one_day_weekend_spike_keeps_its_row() -> None:
