@@ -1904,8 +1904,9 @@ def test_a_normal_monday_of_a_weekend_launch_week_folds(scale: float, weekend: f
     moved on two days, Sunday and Saturday, both weekend days whose added
     traffic is half a weekday's or less, so both the ratio and the added amount
     they predict fall short: a normal Monday 09:00 sat x1.7 over them and
-    alerted. A change under three days old read off weekend days alone, for a
-    weekday bucket, is held to a wider allowance."""
+    alerted. The first weekday of a rise that began at the weekend (no day of
+    the week before rose, Sunday did, and the Monday's hours from midnight
+    still carry it) is held to a wider allowance."""
     counts = _weekend_launch_counts(scale, weekend)
 
     kept = [
@@ -1969,8 +1970,8 @@ def test_an_incident_in_the_first_week_of_a_moderate_rise_keeps_its_row(
     into it; main keeps each burst's row. A 40% move at that volume never
     clears 3 sigma, so counting the days that moved beyond their noise called
     the whole first week young, and its wider allowance folded the bursts.
-    Only a rise under three days old, read off days of the bucket's other
-    weekday class alone, is held to it."""
+    Only the first weekday of a rise that began at the weekend is held to it,
+    and none of these is one."""
     rng = random.Random(seed)
     rates = [
         0.5 * _quiet_night_busy_day(h + to_calendar) * (rise if h >= 24 * start_day else 1.0)
@@ -1989,11 +1990,11 @@ def test_a_burst_on_the_monday_after_a_launch_that_ramped_in_on_friday_keeps_its
     seed: int, hour: int
 ) -> None:
     """A flat 150 an hour, up a quarter on Friday 2026-01-23 and x1.6 from the
-    Saturday; main keeps a x3 burst on the Monday. The Friday rose, so the
-    change is three days old and the usual allowance stands, whether or not
-    the bucket's own hour of that Friday cleared the 15% bar: at 14:00 with
-    seed 1 it did, at the other three it did not, and the day read whole
-    still shows the rise."""
+    Saturday; main keeps a x3 burst on the Monday. The Friday, read as a whole
+    calendar day against the Friday before, rose beyond its counting noise, so
+    the change touched a weekday before the Monday and the usual allowance
+    stands, whether or not the bucket's own hour of that Friday cleared the
+    15% bar: at 14:00 with seed 1 it did, at the other three it did not."""
     rng = random.Random(seed)
     rates = [
         150.0 * (1.6 if hour >= 24 * 23 else 1.25 if hour >= 24 * 22 else 1.0)
@@ -2011,8 +2012,9 @@ def test_a_burst_on_the_monday_after_a_one_day_weekend_spike_keeps_its_row() -> 
     """Sunday 2026-02-01 ran at twice its volume for the day (a holiday or a
     promo) and Monday was back to normal; main keeps a x3 burst at Monday
     10:00 once its run reaches it. Read off that Sunday alone the bucket
-    looked like a weekend launch's Monday, but the hours before it carry no
-    rise, so the usual allowance stands and no later scan folds the row."""
+    looked like a weekend launch's Monday, but the Monday's hours from
+    midnight carry no rise, so the usual allowance stands and no later scan
+    folds the row."""
     rng = random.Random(2)
     rates = [
         3 * (80 + 5 * _quiet_night_busy_day(hour + _TO_CALENDAR)) * (2.0 if hour // 24 == 31 else 1)

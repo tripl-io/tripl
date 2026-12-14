@@ -3,7 +3,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache, partial
 from math import ceil, isfinite, log, sqrt
 from statistics import fmean, median
@@ -88,13 +88,23 @@ _PHASE_SHIFT_MAX_DAYS = 3
 # own weight against the other weekdays, and week-on-week noise on an
 # overdispersed series; a x2 spike or an outage clears it.
 _PHASE_SHIFT_ALLOWANCE = 1.5
-# The allowance on a rise under ``_PHASE_SHIFT_MAX_DAYS`` old, for a weekday
-# bucket read off weekend days alone (``_weekday_read_off_a_weekend``): a
-# weekend launch's Monday is read off Sunday and Saturday. Twice
+# The allowance on the first weekday of a rise that began at the weekend
+# (``_first_weekday_of_a_weekend_launch``): that Monday is read off Sunday and
+# Saturday, and traffic busy on weekdays adds far less at weekends. Twice
 # ``_PHASE_SHIFT_ALLOWANCE`` holds added traffic whose weekend weight is down
 # to half its weekday one, with the usual allowance on top for noise and a
 # ramp; a burst to 3.5 times the largest prediction still keeps its row.
 _PHASE_SHIFT_YOUNG_ALLOWANCE = 2 * _PHASE_SHIFT_ALLOWANCE
+# How much of that Monday must have passed, as ordinary hours from midnight up
+# to the bucket, before ``_first_weekday_of_a_weekend_launch`` reads the rise
+# as still held. The Monday's own hours are the only evidence that tells a
+# launch from a one-day weekend spike that is over, and an incident in the
+# first hours of the day has none of them; a quarter of the day is the same
+# span the stand-out test compares a bucket against (``_STANDOUT_HOURS``).
+# The same span closes the Friday before: a launch late on Friday adds too
+# little to the whole day's total to clear its noise, and shows in its last
+# hours instead.
+_WEEKEND_LAUNCH_MIN_HOURS = timedelta(hours=6)
 # How many units of their joint counting noise a pair one period apart must
 # move by before it reads as a change rather than noise (``_phase_shift``). The
 # trend path's 15% bar alone is a 1.5-sigma wobble at a count of 200: a quiet
@@ -1130,81 +1140,122 @@ def _held_a_one_off(
     return abs(partner - typical) > _PHASE_SHIFT_MOVE_SIGMA * noise
 
 
-class _HourBefore(NamedTuple):
-    """A bucket's own hour on one of the days before it (``_phase_shift``):
-    its count, its partner's one period earlier, and whether the pair moved
-    the run's way."""
-
-    slot: int
-    value: float
-    partner: float
-    moved: bool
+_Totals = tuple[float, float, float]
 
 
-def _weekday_read_off_a_weekend(
-    expanded: Sequence[SeriesPoint],
-    index_by_slot: Mapping[int, int],
+def _first_weekday_of_a_weekend_launch(
+    bucket: datetime,
     here: int,
-    days_before: Sequence[_HourBefore | None],
     *,
+    interval: timedelta,
     cycle: int,
-    window: Callable[[int, int], tuple[float, float, float] | None],
+    period: int,
+    count_at: Callable[[int], float | None],
+    moved: Callable[[float, float], bool],
+    variance: Callable[[float], float],
 ) -> bool:
-    """Whether a rise is under ``_PHASE_SHIFT_MAX_DAYS`` old and a weekday
-    bucket is read off weekend days alone (by calendar date): a weekend
-    launch's Monday, read off Sunday and Saturday. Traffic the change added can carry its own
-    weekly profile, so those days can predict half the bucket's added amount
-    (``_PHASE_SHIFT_YOUNG_ALLOWANCE``).
+    """Whether a bucket of a rise sits on the first weekday of a rise that
+    began at the weekend and still holds (``_PHASE_SHIFT_YOUNG_ALLOWANCE``).
+    That Monday is read off Sunday and Saturday alone, and traffic busy on
+    weekdays adds far less at weekends: an ordinary Monday hour of the launch
+    sat 1.7 times over what those days predicted.
 
-    ``days_before`` is the bucket's hour on each of the days before, newest
-    first, ``None`` where a count is missing; with any of them missing the
-    usual allowance stands. The change dates from the oldest day of the run of
-    moved days ending yesterday, and no day before that may have moved: one
-    day that missed the move by noise alone does not make a week-old rise
-    young.
+    Everything is read by the calendar date of the buckets (UTC), as whole
+    stretches of buckets against the same stretch one period (a week)
+    earlier, with their joint counting variance. A stretch ROSE when it went
+    up by more than ``_PHASE_SHIFT_MOVE_SIGMA`` units of that noise and, where
+    the gate opens on it, by the trend path's 15% bar as well: a day of ten
+    thousand an hour clears the noise on a 1% wobble. Where the gate closes on
+    a rise, the noise alone is enough. The bucket qualifies when all of these
+    hold:
 
-    One hour is too noisy to date a change by: on a launch that ramped in a
-    quarter up on the Friday, that hour of the Friday misses the 15% bar as
-    often as not. So each day before the run is also read whole (``window``:
-    the totals of a stretch of buckets and of the same stretch one period
-    earlier, with their joint variance, or ``None`` on a gap), and none of
-    them may have risen beyond its counting noise.
+    1. Its day is a Monday, on a grid whose cycle is a whole day and whose
+       period a whole week; daily data, or a day split into buckets that do
+       not start at midnight, never qualifies.
+    2. None of the calendar days Monday to Friday of the week before rose,
+       nor did that Friday's last ``_WEEKEND_LAUNCH_MIN_HOURS``: a launch on
+       Friday at any hour, or one that ramped in on the Friday, has touched a
+       weekday before this Monday.
+    3. Sunday, read whole, rose: the change began on that Saturday or Sunday.
+    4. The Monday has had at least ``_WEEKEND_LAUNCH_MIN_HOURS`` from
+       midnight up to the bucket, those hours together rose, and every one of
+       them, read alone, moved up (``moved``) by at least what the same hour
+       of the Sunday rose and by no more than ``_PHASE_SHIFT_YOUNG_ALLOWANCE``
+       times that. Traffic busy on weekdays adds more on the Monday than it
+       did on the Sunday; where it adds no more, the usual allowance already
+       holds its Monday. A one-day spike on the weekend (a holiday or a
+       promo) is over by Monday, whose first hours are back to normal or
+       carry a fading remainder; and since every hour must pass on its own,
+       an incident's hours cannot make up for ordinary hours before it that
+       no longer carry the rise, nor vouch for its own later hours. One that
+       starts at midnight and runs past three times what the weekend added
+       fails the upper bound.
 
-    The hours just before the bucket must still carry the rise as well: a
-    one-day spike on the Sunday (a holiday or a promo) is over by the Monday,
-    whose hours are back to normal, and a burst there is no launch.
+    A count missing anywhere in those stretches closes the gate. Only counts
+    at or before the bucket are read, at fixed calendar positions no further
+    back than two weeks before its midnight, within the history every scan
+    loads, so every scan gives the bucket the same answer.
 
-    Only a weekday bucket read off weekend days qualifies. The other way
-    round, weekdays over-predict a weekend bucket of such traffic, and a wider
-    allowance there would only hide incidents.
+    Two cases cannot be told apart by counts alone and are accepted: on top
+    of a weekend rise that still holds, an incident under three times its
+    prediction looks like the launch's own weekday level; and an incident
+    from the Monday's midnight on, right after a one-day weekend spike, has
+    no ordinary Monday hours to tell it from a launch.
     """
-    if any(day is None for day in days_before):
+    if interval * cycle != timedelta(days=1) or period != 7 * cycle:
         return False
-    days = [day for day in days_before if day is not None]
-    age = next((at for at, day in enumerate(days) if not day.moved), len(days))
-    if not 0 < age < _PHASE_SHIFT_MAX_DAYS or any(day.moved for day in days[age + 1 :]):
+    utc = bucket.astimezone(UTC) if bucket.tzinfo is not None else bucket
+    since_midnight = utc - utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    if utc.weekday() != 0 or since_midnight % interval:
         return False
-
-    def weekend(slot: int) -> bool:
-        return expanded[index_by_slot[slot]].bucket.weekday() >= 5
-
-    if weekend(here) or not all(weekend(day.slot) for day in days[:age]):
+    hours_in = since_midnight // interval
+    if since_midnight < _WEEKEND_LAUNCH_MIN_HOURS:
         return False
+    tail = _WEEKEND_LAUNCH_MIN_HOURS // interval
+    midnight = here - hours_in
 
-    def rose(totals: tuple[float, float, float] | None) -> bool | None:
-        if totals is None:
-            return None
-        total, before, variance = totals
-        return total - before > _PHASE_SHIFT_MOVE_SIGMA * sqrt(variance)
+    def totals(start: int, length: int) -> _Totals | None:
+        total = before = joint = 0.0
+        for slot in range(start, start + length):
+            count, earlier = count_at(slot), count_at(slot - period)
+            if count is None or earlier is None:
+                return None
+            total, before = total + count, before + earlier
+            joint += variance(count) + variance(earlier)
+        return total, before, joint
 
-    if any(rose(window(day.slot, cycle)) is not False for day in days[age:]):
+    def rose(stretch: _Totals, *, effect: bool) -> bool:
+        total, before, joint = stretch
+        return total - before > _PHASE_SHIFT_MOVE_SIGMA * sqrt(joint) and (
+            not effect or _departs_from_pre_shift(total, before)
+        )
+
+    friday_night = midnight - 2 * cycle - tail
+    week_before = [(midnight - back * cycle, cycle) for back in range(7, 2, -1)]
+    for start, length in (*week_before, (friday_night, tail)):
+        stretch = totals(start, length)
+        if stretch is None or rose(stretch, effect=False):
+            return False
+    sunday = totals(midnight - cycle, cycle)
+    if sunday is None or not rose(sunday, effect=True):
         return False
-    just_before = window(here - 1, _STANDOUT_HOURS)
-    return (
-        just_before is not None
-        and rose(just_before) is True
-        and _departs_from_pre_shift(just_before[0], just_before[1])
-    )
+    monday = totals(midnight, hours_in)
+    if monday is None or not rose(monday, effect=True):
+        return False
+    # Hour by hour, never as a total: an incident's own hours would make up
+    # for ordinary ones that no longer carry the rise.
+    for slot in range(midnight, here):
+        count, earlier = count_at(slot), count_at(slot - period)
+        on_sunday, sunday_before = count_at(slot - cycle), count_at(slot - cycle - period)
+        if count is None or earlier is None or on_sunday is None or sunday_before is None:
+            return False
+        added, weekend_added = count - earlier, on_sunday - sunday_before
+        if not (
+            moved(count, earlier)
+            and weekend_added <= added <= _PHASE_SHIFT_YOUNG_ALLOWANCE * weekend_added
+        ):
+            return False
+    return True
 
 
 def _phase_shift(
@@ -1213,6 +1264,7 @@ def _phase_shift(
     index_by_slot: Mapping[int, int],
     idx: int,
     *,
+    interval: timedelta,
     cycle: int,
     period: int,
     rising: bool,
@@ -1257,10 +1309,10 @@ def _phase_shift(
     from a trickle gives added amounts alone, from neighbouring days whose
     weekday weight may differ from the bucket's: all
     ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one is a weekday.
-    A weekday bucket of a rise under ``_PHASE_SHIFT_MAX_DAYS`` old, read off
-    weekend days alone, is held to ``_PHASE_SHIFT_YOUNG_ALLOWANCE`` instead
-    (``_weekday_read_off_a_weekend``): a weekend launch's Monday is read
-    off weekend days, whose added traffic can be half a weekday's.
+    A bucket on the first weekday of a rise that began at the weekend and
+    still holds is held to ``_PHASE_SHIFT_YOUNG_ALLOWANCE`` instead
+    (``_first_weekday_of_a_weekend_launch``): that Monday is read off weekend
+    days, whose added traffic can be half a weekday's.
     """
     partner_idx = index_by_slot.get(slots[idx] - period)
     if cycle >= period or partner_idx is None:
@@ -1280,23 +1332,6 @@ def _phase_shift(
     def variance(value: float) -> float:
         return (max(value, 0.0) if poisson else 0.0) + noise_floor * noise_floor
 
-    def beyond_noise(count: float, before: float) -> bool:
-        return abs(count - before) > _PHASE_SHIFT_MOVE_SIGMA * sqrt(
-            variance(count) + variance(before)
-        )
-
-    def window(end: int, length: int) -> tuple[float, float, float] | None:
-        """The totals of the ``length`` buckets ending at ``end`` and of the
-        same buckets one period earlier, with their joint variance."""
-        total = before = joint = 0.0
-        for slot in range(end - length + 1, end + 1):
-            count, earlier = count_at(slot), count_at(slot - period)
-            if count is None or earlier is None:
-                return None
-            total, before = total + count, before + earlier
-            joint += variance(count) + variance(earlier)
-        return total, before, joint
-
     def partner_move(slot: int) -> float | None:
         """The log move of the pair ending at ``slot``'s partner, if it moved
         the run's way by more than its counting noise."""
@@ -1305,7 +1340,8 @@ def _phase_shift(
             partner is None
             or partners_partner is None
             or not moved(partner, partners_partner)
-            or not beyond_noise(partner, partners_partner)
+            or abs(partner - partners_partner)
+            <= _PHASE_SHIFT_MOVE_SIGMA * sqrt(variance(partner) + variance(partners_partner))
         ):
             return None
         return _log_move(partner, partners_partner, noise_floor)
@@ -1320,22 +1356,13 @@ def _phase_shift(
 
     here = slots[idx]
     partner = expanded[partner_idx].count
-    # The bucket's own hour on each of the days before, twice
-    # ``_PHASE_SHIFT_MAX_DAYS`` back, to date the change.
-    days_before: list[_HourBefore | None] = []
-    for day in range(1, 2 * _PHASE_SHIFT_MAX_DAYS + 1):
+    references: list[tuple[float, float]] = []
+    for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
         slot = here - day * cycle
         earlier, before = count_at(slot), count_at(slot - period)
-        days_before.append(
-            None
-            if earlier is None or before is None
-            else _HourBefore(slot, earlier, before, moved(earlier, before))
-        )
-    references: list[tuple[float, float]] = []
-    for hour_before in days_before[:_PHASE_SHIFT_MAX_DAYS]:
-        if hour_before is None or not hour_before.moved:
+        if earlier is None or before is None or not moved(earlier, before):
             break
-        references.append((hour_before.value, hour_before.partner))
+        references.append((earlier, before))
     own_partner_move = partner_move(here)
     if references:
         change = median(_log_move(earlier, before, noise_floor) for earlier, before in references)
@@ -1370,8 +1397,15 @@ def _phase_shift(
         noise = sqrt(variance(base) + variance(earlier) + variance(before) + variance(value))
         added.append((value, noise))
     allowance = _PHASE_SHIFT_ALLOWANCE
-    if rising and _weekday_read_off_a_weekend(
-        expanded, index_by_slot, here, days_before, cycle=cycle, window=window
+    if rising and _first_weekday_of_a_weekend_launch(
+        expanded[idx].bucket,
+        here,
+        interval=interval,
+        cycle=cycle,
+        period=period,
+        count_at=count_at,
+        moved=moved,
+        variance=variance,
     ):
         allowance = _PHASE_SHIFT_YOUNG_ALLOWANCE
     return PhaseShift(tuple(by_ratio), tuple(added), noise_floor, allowance=allowance)
@@ -1639,6 +1673,7 @@ def _detect_trend_shift(
                     slots,
                     index_by_slot,
                     member.idx,
+                    interval=interval,
                     cycle=cycle,
                     period=period,
                     rising=rising,
