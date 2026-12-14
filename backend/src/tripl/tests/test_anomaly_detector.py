@@ -1904,9 +1904,8 @@ def test_a_normal_monday_of_a_weekend_launch_week_folds(scale: float, weekend: f
     moved on two days, Sunday and Saturday, both weekend days whose added
     traffic is half a weekday's or less, so both the ratio and the added amount
     they predict fall short: a normal Monday 09:00 sat x1.7 over them and
-    alerted. A Friday that moved by noise alone does not stand for a third
-    day, and a change under three days old read off weekend days alone, for
-    a weekday bucket, is held to a wider allowance."""
+    alerted. A change under three days old read off weekend days alone, for a
+    weekday bucket, is held to a wider allowance."""
     counts = _weekend_launch_counts(scale, weekend)
 
     kept = [
@@ -1957,6 +1956,10 @@ def test_a_burst_past_the_young_allowance_keeps_its_row(monkeypatch: pytest.Monk
         # Monday (references Sunday and Saturday, with three weekdays before).
         (1.4, 0, _TO_CALENDAR, 20, 22, 14, 2.5),
         (1.4, 0, _TO_CALENDAR, 20, 25, 12, 2.5),
+        # The mirror: a rise from Thursday 2026-01-22, judged on the Saturday
+        # off Friday and Thursday. Weekdays over-predict a weekend bucket, so
+        # the wider allowance has no business there.
+        (1.5, 6, _TO_CALENDAR, 21, 23, 14, 2.5),
     ],
 )
 def test_an_incident_in_the_first_week_of_a_moderate_rise_keeps_its_row(
@@ -1976,6 +1979,24 @@ def test_an_incident_in_the_first_week_of_a_moderate_rise_keeps_its_row(
     counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
     head = 24 * day + hour
     counts[head] = round(counts[head] * burst)
+
+    for age in (3, 8):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
+def test_a_burst_on_the_monday_after_a_launch_that_ramped_in_on_friday_keeps_its_row() -> None:
+    """A flat 150 an hour, up a quarter on Friday 2026-01-23 and x1.6 from the
+    Saturday; main keeps a x3 burst at Monday 14:00. Friday moved, within its
+    counting noise, so the change is three days old and one of the days the
+    bucket is read off is a weekday: the usual allowance stands."""
+    rng = random.Random(1)
+    rates = [
+        150.0 * (1.6 if hour >= 24 * 23 else 1.25 if hour >= 24 * 22 else 1.0)
+        for hour in range(24 * 27)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    head = 24 * 25 + 14
+    counts[head] = round(counts[head] * 3)
 
     for age in (3, 8):
         assert _kept_in_its_run(counts, head, age=age), age
