@@ -88,6 +88,12 @@ _PHASE_SHIFT_MAX_DAYS = 3
 # own weight against the other weekdays, and week-on-week noise on an
 # overdispersed series; a x2 spike or an outage clears it.
 _PHASE_SHIFT_ALLOWANCE = 1.5
+# The allowance on a rise under ``_PHASE_SHIFT_MAX_DAYS`` old, whose references
+# may all be days of the other weekday class: a weekend launch's Monday is
+# read off Sunday and Saturday alone. Twice ``_PHASE_SHIFT_ALLOWANCE`` holds
+# added traffic whose weekend weight is down to half its weekday one, with the
+# usual allowance on top for noise and a ramp; a x4 burst still clears it.
+_PHASE_SHIFT_YOUNG_ALLOWANCE = 2 * _PHASE_SHIFT_ALLOWANCE
 # How many units of their joint counting noise a pair one period apart must
 # move by before it reads as a change rather than noise (``_phase_shift``). The
 # trend path's 15% bar alone is a 1.5-sigma wobble at a count of 200: a quiet
@@ -843,13 +849,15 @@ class PhaseShift(NamedTuple):
     ``_phase_shift``), with the counting noise of the counts it was read from.
     ``scaled`` applies the reference's ratio and ``added`` its added amount.
     ``floor`` is the series' absolute noise floor (1 on counts), and
-    ``standout`` as on ``LevelShift``.
+    ``standout`` as on ``LevelShift``. ``allowance`` is how far past its
+    nearest prediction, as a factor, the bucket may sit (``_explained_by_phase``).
     """
 
     scaled: tuple[tuple[float, float], ...]
     added: tuple[tuple[float, float], ...] = ()
     floor: float = 0.0
     standout: float | None = None
+    allowance: float = _PHASE_SHIFT_ALLOWANCE
 
 
 class _RunMember(NamedTuple):
@@ -1171,6 +1179,9 @@ def _phase_shift(
     from a trickle gives added amounts alone, from neighbouring days whose
     weekday weight may differ from the bucket's: all
     ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one is a weekday.
+    A rise read off fewer days that moved beyond their counting noise is held
+    to ``_PHASE_SHIFT_YOUNG_ALLOWANCE`` instead: a weekend launch's Monday is
+    read off weekend days alone, whose added traffic can be half a weekday's.
     """
     partner_idx = index_by_slot.get(slots[idx] - period)
     if cycle >= period or partner_idx is None:
@@ -1190,6 +1201,11 @@ def _phase_shift(
     def variance(value: float) -> float:
         return (max(value, 0.0) if poisson else 0.0) + noise_floor * noise_floor
 
+    def beyond_noise(count: float, before: float) -> bool:
+        return abs(count - before) > _PHASE_SHIFT_MOVE_SIGMA * sqrt(
+            variance(count) + variance(before)
+        )
+
     def partner_move(slot: int) -> float | None:
         """The log move of the pair ending at ``slot``'s partner, if it moved
         the run's way by more than its counting noise."""
@@ -1198,8 +1214,7 @@ def _phase_shift(
             partner is None
             or partners_partner is None
             or not moved(partner, partners_partner)
-            or abs(partner - partners_partner)
-            <= _PHASE_SHIFT_MOVE_SIGMA * sqrt(variance(partner) + variance(partners_partner))
+            or not beyond_noise(partner, partners_partner)
         ):
             return None
         return _log_move(partner, partners_partner, noise_floor)
@@ -1254,7 +1269,18 @@ def _phase_shift(
         value = base + earlier - before
         noise = sqrt(variance(base) + variance(earlier) + variance(before) + variance(value))
         added.append((value, noise))
-    return PhaseShift(tuple(by_ratio), tuple(added), noise_floor)
+    # A rise under ``_PHASE_SHIFT_MAX_DAYS`` old may be read off days of the
+    # other weekday class alone (a weekend launch's Monday, off Sunday and
+    # Saturday), and traffic the change added can carry its own weekly profile.
+    # A day whose hour moved by its counting noise alone does not date the
+    # change: a Friday 09:00 2.6 sigma up made a Saturday launch three days old.
+    young_rise = (
+        rising
+        and sum(beyond_noise(earlier, before) for earlier, before in references)
+        < _PHASE_SHIFT_MAX_DAYS
+    )
+    allowance = _PHASE_SHIFT_YOUNG_ALLOWANCE if young_rise else _PHASE_SHIFT_ALLOWANCE
+    return PhaseShift(tuple(by_ratio), tuple(added), noise_floor, allowance=allowance)
 
 
 @dataclass(frozen=True)
@@ -1296,8 +1322,8 @@ def _explained_by_phase(
     """Whether a bucket sits where one of its predictions puts it (``PhaseShift``).
 
     It does when it is within the prediction's own counting noise at the sigma
-    bar, or within ``_PHASE_SHIFT_ALLOWANCE`` of it as a factor, whichever is
-    wider. Nothing here comes from the per-bucket baseline, which moves as the
+    bar, or within its ``allowance`` of it as a factor, whichever is wider.
+    Nothing here comes from the per-bucket baseline, which moves as the
     history slides, so a later scan reads the same counts and, on a count
     series, the same verdict (a fractional series' noise floor is taken from
     the whole history, and can drift a little). A bucket left with nothing
@@ -1318,11 +1344,11 @@ def _explained_by_phase(
         )
     for value, noise in (*phase.scaled, *phase.added):
         if anomaly.direction == "spike":
-            reach = max(value * _PHASE_SHIFT_ALLOWANCE, value + settings.sigma_threshold * noise)
+            reach = max(value * phase.allowance, value + settings.sigma_threshold * noise)
             if actual <= reach:
                 return True
         else:
-            reach = min(value / _PHASE_SHIFT_ALLOWANCE, value - settings.sigma_threshold * noise)
+            reach = min(value / phase.allowance, value - settings.sigma_threshold * noise)
             if actual >= reach:
                 return True
     return False

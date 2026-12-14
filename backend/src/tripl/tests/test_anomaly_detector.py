@@ -1869,6 +1869,59 @@ def test_a_normal_hour_of_a_launch_week_folds_into_its_run(hours_in: int) -> Non
     assert head not in rows
 
 
+def _weekend_launch_counts(scale: float, weekend: float) -> list[float]:
+    """A flat 80 an hour, plus traffic busy on weekdays (``_quiet_night_busy_day``
+    with its weekend weight set to ``weekend``) launched on a Saturday; counts
+    up to the Monday noon after it."""
+    step_hour = 24 * 26  # a Saturday, counting day 0 as a Monday
+
+    def added(hour: int) -> float:
+        rate = 5 * _quiet_night_busy_day(hour)
+        return rate / 0.7 * weekend if (hour // 24) % 7 >= 5 else rate
+
+    rng = random.Random(2)
+    rates = [
+        scale * (80 + (added(hour) if hour >= step_hour else 0.0)) for hour in range(24 * 29 + 12)
+    ]
+    return [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+
+
+_LAUNCH_MONDAY = 24 * 28  # the Monday after the Saturday launch, 00:00
+
+
+@pytest.mark.parametrize(("scale", "weekend"), [(3.0, 0.5), (10.0, 0.6)])
+def test_a_normal_monday_of_a_weekend_launch_week_folds(scale: float, weekend: float) -> None:
+    """Weekday-heavy traffic launched on a Saturday; main folds every one of
+    these rows into the launch's run. On the Monday the bucket's hour has
+    moved on two days, Sunday and Saturday, both weekend days whose added
+    traffic is half a weekday's or less, so both the ratio and the added amount
+    they predict fall short: a normal Monday 09:00 (2071) sat x1.7 over them and
+    alerted. A Friday that moved by noise alone does not stand for a third
+    day, and a change under three days old, read off days that may all be of
+    the other weekday class, is held to a wider allowance."""
+    counts = _weekend_launch_counts(scale, weekend)
+
+    kept = [
+        (head - _LAUNCH_MONDAY, age)
+        for head in range(_LAUNCH_MONDAY + 8, _LAUNCH_MONDAY + 16)  # 08:00-15:00
+        for age in (3, 8)
+        if _kept_in_its_run(counts, head, age=age)
+    ]
+
+    assert kept == []
+
+
+def test_a_burst_on_the_monday_of_a_weekend_launch_week_keeps_its_row() -> None:
+    """The guard for the wider allowance in a change's first days: a x4 burst
+    at Monday 09:00 of the same launch week still clears it, in every scan."""
+    counts = _weekend_launch_counts(3.0, 0.5)
+    head = _LAUNCH_MONDAY + 9
+    counts[head] *= 4
+
+    for age in (3, 8):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
 @pytest.mark.parametrize(
     ("change", "incident", "offset"),
     [
