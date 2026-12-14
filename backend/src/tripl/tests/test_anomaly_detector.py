@@ -11,6 +11,7 @@ from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
     DetectedAnomaly,
     DetectionResult,
+    PhaseShift,
     SeriesPoint,
     _detect_trend_shift,
     _fit_components,
@@ -1869,24 +1870,31 @@ def test_a_normal_hour_of_a_launch_week_folds_into_its_run(hours_in: int) -> Non
     assert head not in rows
 
 
+_TO_CALENDAR = 72  # hours from ``_bucket(0)``, a Thursday, back to the Monday before it
+
+
+def _calendar_weekend(hour: int) -> bool:
+    return _bucket(hour).weekday() >= 5
+
+
 def _weekend_launch_counts(scale: float, weekend: float) -> list[float]:
     """A flat 80 an hour, plus traffic busy on weekdays (``_quiet_night_busy_day``
-    with its weekend weight set to ``weekend``) launched on a Saturday; counts
-    up to the Monday noon after it."""
-    step_hour = 24 * 26  # a Saturday, counting day 0 as a Monday
+    on the calendar's weekdays, with its weekend weight set to ``weekend``)
+    launched on a Saturday; counts up to the Monday noon after it."""
+    step_hour = 24 * 30  # Saturday 2026-01-31
 
     def added(hour: int) -> float:
-        rate = 5 * _quiet_night_busy_day(hour)
-        return rate / 0.7 * weekend if (hour // 24) % 7 >= 5 else rate
+        rate = 5 * _quiet_night_busy_day(hour + _TO_CALENDAR)
+        return rate / 0.7 * weekend if _calendar_weekend(hour) else rate
 
     rng = random.Random(2)
     rates = [
-        scale * (80 + (added(hour) if hour >= step_hour else 0.0)) for hour in range(24 * 29 + 12)
+        scale * (80 + (added(hour) if hour >= step_hour else 0.0)) for hour in range(24 * 33 + 12)
     ]
     return [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
 
 
-_LAUNCH_MONDAY = 24 * 28  # the Monday after the Saturday launch, 00:00
+_LAUNCH_MONDAY = 24 * 32  # Monday 2026-02-02, after the Saturday launch, 00:00
 
 
 @pytest.mark.parametrize(("scale", "weekend"), [(3.0, 0.5), (10.0, 0.6)])
@@ -1895,10 +1903,10 @@ def test_a_normal_monday_of_a_weekend_launch_week_folds(scale: float, weekend: f
     these rows into the launch's run. On the Monday the bucket's hour has
     moved on two days, Sunday and Saturday, both weekend days whose added
     traffic is half a weekday's or less, so both the ratio and the added amount
-    they predict fall short: a normal Monday 09:00 (2071) sat x1.7 over them and
+    they predict fall short: a normal Monday 09:00 sat x1.7 over them and
     alerted. A Friday that moved by noise alone does not stand for a third
-    day, and a change under three days old, read off days that may all be of
-    the other weekday class, is held to a wider allowance."""
+    day, and a change under three days old read off weekend days alone, for
+    a weekday bucket, is held to a wider allowance."""
     counts = _weekend_launch_counts(scale, weekend)
 
     kept = [
@@ -1911,12 +1919,63 @@ def test_a_normal_monday_of_a_weekend_launch_week_folds(scale: float, weekend: f
     assert kept == []
 
 
-def test_a_burst_on_the_monday_of_a_weekend_launch_week_keeps_its_row() -> None:
-    """The guard for the wider allowance in a change's first days: a x4 burst
-    at Monday 09:00 of the same launch week still clears it, in every scan."""
+def test_a_burst_past_the_young_allowance_keeps_its_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard for the wider allowance: a burst at Monday 09:00 of the same
+    launch week to 3.5 times the largest prediction its change gives still
+    keeps its row, in every scan."""
     counts = _weekend_launch_counts(3.0, 0.5)
     head = _LAUNCH_MONDAY + 9
-    counts[head] *= 4
+    phases: dict[datetime, PhaseShift | None] = {}
+    phase_shift = anomaly_detector._phase_shift
+
+    def recording(expanded: Any, *args: Any, **kwargs: Any) -> PhaseShift | None:
+        phase = phase_shift(expanded, *args, **kwargs)
+        phases[expanded[args[2]].bucket] = phase
+        return phase
+
+    monkeypatch.setattr(anomaly_detector, "_phase_shift", recording)
+    _production_scan(counts, head + 3)
+    phase = phases[_bucket(head)]
+    assert phase is not None
+    assert phase.allowance == anomaly_detector._PHASE_SHIFT_YOUNG_ALLOWANCE
+    counts[head] = round(3.5 * max(value for value, _ in (*phase.scaled, *phase.added)))
+
+    for age in (3, 8):
+        assert _kept_in_its_run(counts, head, age=age), age
+
+
+@pytest.mark.parametrize(
+    ("rise", "seed", "to_calendar", "start_day", "day", "hour", "burst"),
+    [
+        # Weekdays of ``_quiet_night_busy_day`` itself: a Friday, then a Sunday,
+        # whose references all moved but stayed within 3 sigma.
+        (1.4, 0, 0, 21, 25, 14, 2.5),
+        (1.5, 0, 0, 21, 25, 12, 3.0),
+        (1.4, 5, 0, 21, 27, 14, 2.5),
+        # On the calendar: a rise from Wednesday 2026-01-21, judged on the
+        # Friday after it (references Thursday and Wednesday) and on the
+        # Monday (references Sunday and Saturday, with three weekdays before).
+        (1.4, 0, _TO_CALENDAR, 20, 22, 14, 2.5),
+        (1.4, 0, _TO_CALENDAR, 20, 25, 12, 2.5),
+    ],
+)
+def test_an_incident_in_the_first_week_of_a_moderate_rise_keeps_its_row(
+    rise: float, seed: int, to_calendar: int, start_day: int, day: int, hour: int, burst: float
+) -> None:
+    """A 40-50% rise on hours of about 100 an hour, and a x2.5-x3 burst days
+    into it; main keeps each burst's row. A 40% move at that volume never
+    clears 3 sigma, so counting the days that moved beyond their noise called
+    the whole first week young, and its wider allowance folded the bursts.
+    Only a rise under three days old, read off days of the bucket's other
+    weekday class alone, is held to it."""
+    rng = random.Random(seed)
+    rates = [
+        0.5 * _quiet_night_busy_day(h + to_calendar) * (rise if h >= 24 * start_day else 1.0)
+        for h in range(24 * (day + 2))
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    head = 24 * day + hour
+    counts[head] = round(counts[head] * burst)
 
     for age in (3, 8):
         assert _kept_in_its_run(counts, head, age=age), age

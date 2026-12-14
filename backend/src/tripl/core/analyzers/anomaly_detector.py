@@ -88,11 +88,12 @@ _PHASE_SHIFT_MAX_DAYS = 3
 # own weight against the other weekdays, and week-on-week noise on an
 # overdispersed series; a x2 spike or an outage clears it.
 _PHASE_SHIFT_ALLOWANCE = 1.5
-# The allowance on a rise under ``_PHASE_SHIFT_MAX_DAYS`` old, whose references
-# may all be days of the other weekday class: a weekend launch's Monday is
-# read off Sunday and Saturday alone. Twice ``_PHASE_SHIFT_ALLOWANCE`` holds
-# added traffic whose weekend weight is down to half its weekday one, with the
-# usual allowance on top for noise and a ramp; a x4 burst still clears it.
+# The allowance on a rise under ``_PHASE_SHIFT_MAX_DAYS`` old read off days of
+# the other weekday class alone (``_read_off_the_other_weekday_class``): a
+# weekend launch's Monday is read off Sunday and Saturday. Twice
+# ``_PHASE_SHIFT_ALLOWANCE`` holds added traffic whose weekend weight is down
+# to half its weekday one, with the usual allowance on top for noise and a
+# ramp; a burst to 3.5 times the largest prediction still keeps its row.
 _PHASE_SHIFT_YOUNG_ALLOWANCE = 2 * _PHASE_SHIFT_ALLOWANCE
 # How many units of their joint counting noise a pair one period apart must
 # move by before it reads as a change rather than noise (``_phase_shift``). The
@@ -1129,6 +1130,61 @@ def _held_a_one_off(
     return abs(partner - typical) > _PHASE_SHIFT_MOVE_SIGMA * noise
 
 
+class _HourBefore(NamedTuple):
+    """A bucket's own hour on one of the days before it (``_phase_shift``):
+    its count, its partner's one period earlier, and whether the pair moved
+    the run's way."""
+
+    slot: int
+    value: float
+    partner: float
+    moved: bool
+
+
+def _read_off_the_other_weekday_class(
+    expanded: Sequence[SeriesPoint],
+    index_by_slot: Mapping[int, int],
+    here: int,
+    days_before: Sequence[_HourBefore | None],
+    beyond_noise: Callable[[float, float], bool],
+) -> bool:
+    """Whether a rise is under ``_PHASE_SHIFT_MAX_DAYS`` old and every day it
+    has moved the bucket's hour on is of the other weekday class (weekend
+    against weekday, by calendar date): a weekend launch's Monday, read off
+    Sunday and Saturday alone. Traffic the change added can carry its own
+    weekly profile, so those days can predict half the bucket's added amount
+    (``_PHASE_SHIFT_YOUNG_ALLOWANCE``).
+
+    ``days_before`` is the bucket's hour on each of the days before, newest
+    first, ``None`` where a count is missing. The change dates from the
+    oldest day of the run of moved days ending yesterday, and every day loaded
+    before that must not have moved: one day that missed the move by noise
+    alone does not make a week-old rise young. The oldest day of the run does
+    not date the change either when it moved by its counting noise alone and
+    every newer one moved beyond it: a Friday 09:00 2.6 sigma up made a
+    Saturday launch three days old. No other day is dropped for its noise: a
+    40% rise on an hour of 100 never clears 3 sigma, and counting only the
+    days that did called a whole week young.
+    """
+    if any(day is None for day in days_before):
+        return False
+    days = [day for day in days_before if day is not None]
+    age = next((at for at, day in enumerate(days) if not day.moved), len(days))
+    if (
+        age > 1
+        and not beyond_noise(days[age - 1].value, days[age - 1].partner)
+        and all(beyond_noise(day.value, day.partner) for day in days[: age - 1])
+    ):
+        age -= 1
+    if not 0 < age < _PHASE_SHIFT_MAX_DAYS or any(day.moved for day in days[age + 1 :]):
+        return False
+
+    def weekend(slot: int) -> bool:
+        return expanded[index_by_slot[slot]].bucket.weekday() >= 5
+
+    return all(weekend(day.slot) != weekend(here) for day in days[:age])
+
+
 def _phase_shift(
     expanded: Sequence[SeriesPoint],
     slots: Sequence[int],
@@ -1179,9 +1235,10 @@ def _phase_shift(
     from a trickle gives added amounts alone, from neighbouring days whose
     weekday weight may differ from the bucket's: all
     ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one is a weekday.
-    A rise read off fewer days that moved beyond their counting noise is held
-    to ``_PHASE_SHIFT_YOUNG_ALLOWANCE`` instead: a weekend launch's Monday is
-    read off weekend days alone, whose added traffic can be half a weekday's.
+    A rise under ``_PHASE_SHIFT_MAX_DAYS`` old read off days of the other
+    weekday class alone is held to ``_PHASE_SHIFT_YOUNG_ALLOWANCE`` instead
+    (``_read_off_the_other_weekday_class``): a weekend launch's Monday is read
+    off weekend days, whose added traffic can be half a weekday's.
     """
     partner_idx = index_by_slot.get(slots[idx] - period)
     if cycle >= period or partner_idx is None:
@@ -1229,13 +1286,22 @@ def _phase_shift(
 
     here = slots[idx]
     partner = expanded[partner_idx].count
-    references: list[tuple[float, float]] = []
-    for day in range(1, _PHASE_SHIFT_MAX_DAYS + 1):
+    # The bucket's own hour on each of the days before, twice
+    # ``_PHASE_SHIFT_MAX_DAYS`` back, to date the change.
+    days_before: list[_HourBefore | None] = []
+    for day in range(1, 2 * _PHASE_SHIFT_MAX_DAYS + 1):
         slot = here - day * cycle
         earlier, before = count_at(slot), count_at(slot - period)
-        if earlier is None or before is None or not moved(earlier, before):
+        days_before.append(
+            None
+            if earlier is None or before is None
+            else _HourBefore(slot, earlier, before, moved(earlier, before))
+        )
+    references: list[tuple[float, float]] = []
+    for hour_before in days_before[:_PHASE_SHIFT_MAX_DAYS]:
+        if hour_before is None or not hour_before.moved:
             break
-        references.append((earlier, before))
+        references.append((hour_before.value, hour_before.partner))
     own_partner_move = partner_move(here)
     if references:
         change = median(_log_move(earlier, before, noise_floor) for earlier, before in references)
@@ -1269,17 +1335,11 @@ def _phase_shift(
         value = base + earlier - before
         noise = sqrt(variance(base) + variance(earlier) + variance(before) + variance(value))
         added.append((value, noise))
-    # A rise under ``_PHASE_SHIFT_MAX_DAYS`` old may be read off days of the
-    # other weekday class alone (a weekend launch's Monday, off Sunday and
-    # Saturday), and traffic the change added can carry its own weekly profile.
-    # A day whose hour moved by its counting noise alone does not date the
-    # change: a Friday 09:00 2.6 sigma up made a Saturday launch three days old.
-    young_rise = (
-        rising
-        and sum(beyond_noise(earlier, before) for earlier, before in references)
-        < _PHASE_SHIFT_MAX_DAYS
-    )
-    allowance = _PHASE_SHIFT_YOUNG_ALLOWANCE if young_rise else _PHASE_SHIFT_ALLOWANCE
+    allowance = _PHASE_SHIFT_ALLOWANCE
+    if rising and _read_off_the_other_weekday_class(
+        expanded, index_by_slot, here, days_before, beyond_noise
+    ):
+        allowance = _PHASE_SHIFT_YOUNG_ALLOWANCE
     return PhaseShift(tuple(by_ratio), tuple(added), noise_floor, allowance=allowance)
 
 
