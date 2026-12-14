@@ -2128,6 +2128,64 @@ def test_a_burst_on_the_monday_after_a_one_day_weekend_spike_keeps_its_row() -> 
         assert _kept_in_its_run(counts, head, age=age), age
 
 
+@pytest.mark.parametrize("weeks", [2, 1])
+def test_a_weekend_after_a_quiet_prior_week_is_no_weekend_launch(
+    monkeypatch: pytest.MonkeyPatch, weeks: int
+) -> None:
+    """The whole week before ran at half its volume, Saturday to Friday, and
+    this weekend and Monday are ordinary. Against that week alone they rise,
+    and the weekdays just before them sit low too, so only the week before
+    it shows there was no launch: the gate stays closed on every Monday hour.
+    Checked against one prior week only, it opens."""
+    monkeypatch.setattr(anomaly_detector, "_WEEKEND_LAUNCH_BASELINE_WEEKS", weeks)
+    rng = random.Random(1)
+    rates = [
+        2000
+        * (80 + 5 * _quiet_night_busy_day(hour + _TO_CALENDAR))
+        / 680
+        * (0.5 if 23 <= hour // 24 < 30 else 1.0)
+        for hour in range(24 * 35)
+    ]
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    # Asked directly, as ``_phase_shift`` asks it, for every Monday hour the
+    # gate can open on: no scan of this series reaches it through a run.
+    answers = [
+        anomaly_detector._first_weekday_of_a_weekend_launch(
+            _bucket(head),
+            head,
+            interval=timedelta(hours=1),
+            cycle=24,
+            period=24 * 7,
+            count_at=lambda slot: counts[slot] if 0 <= slot < len(counts) else None,
+            moved=lambda count, before: (
+                count > before
+                and max(count, before) >= PRODUCTION_SETTINGS.min_expected_count
+                and anomaly_detector._departs_from_pre_shift(count, before)
+            ),
+            variance=lambda value: max(value, 0.0) + 1.0,
+        )
+        for head in range(24 * 32 + 6, 24 * 33)
+    ]
+
+    assert any(answers) == (weeks == 1)
+
+
+@pytest.mark.parametrize(
+    "interval", [timedelta(minutes=15), timedelta(hours=1), timedelta(hours=6)]
+)
+def test_every_scan_loads_the_history_the_weekend_launch_gate_reads(interval: timedelta) -> None:
+    """The gate reads up to 20 days before Monday midnight. The last scan that
+    still scores a Monday's last bucket ends 30 buckets past it and loads
+    ``required_history_buckets`` before its 30-bucket window. The margin is a
+    single bucket on the hourly and 15-minute grids, so a change to either
+    side would make the gate's answer depend on the scan end."""
+    cycle = timedelta(days=1) // interval
+    loaded = required_history_buckets(interval, PRODUCTION_SETTINGS) + 30
+    # From day -20's midnight to the end of the latest scan scoring Monday's
+    # last bucket: 20 days, that Monday's cycle - 1 buckets before it, and 30.
+    assert loaded >= 20 * cycle + (cycle - 1) + 30
+
+
 @pytest.mark.parametrize(
     ("change", "incident", "offset"),
     [

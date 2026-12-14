@@ -1201,7 +1201,9 @@ def _first_weekday_of_a_weekend_launch(
        of the preceding Tuesday through Friday, which did not rise and so
        show the level before the launch. Prior weeks whose weekend and Monday
        ran low make an ordinary Monday rise against both of them, but not
-       against the weekdays just before it.
+       against the weekdays just before it. Where those weekdays ran low as
+       well (the return from a two-week holiday), the return reads as a
+       weekend launch.
 
     A count missing anywhere in those stretches closes the gate. Only counts
     at or before the bucket are read, at fixed calendar positions no further
