@@ -102,8 +102,9 @@ _PHASE_SHIFT_YOUNG_ALLOWANCE = 2 * _PHASE_SHIFT_ALLOWANCE
 # first hours of the day has none of them; a quarter of the day is the same
 # span the stand-out test compares a bucket against (``_STANDOUT_HOURS``).
 _WEEKEND_LAUNCH_MIN_HOURS = timedelta(hours=6)
-# A second calendar week rules out a dip in the immediately preceding week.
-# A third prior Sunday can fall outside the history of the latest hourly scan.
+# A second calendar week rules out a dip, or a high Friday hiding a Friday
+# launch, in the immediately preceding week. A third prior Sunday can fall
+# outside the history every scan loads.
 _WEEKEND_LAUNCH_BASELINE_WEEKS = 2
 # How many units of their joint counting noise a pair one period apart must
 # move by before it reads as a change rather than noise (``_phase_shift``). The
@@ -1172,10 +1173,13 @@ def _first_weekday_of_a_weekend_launch(
     1. Its day is a Monday, on a grid whose cycle is a whole day and whose
        period a whole week; daily data, or a day split into buckets that do
        not start at midnight, never qualifies.
-    2. The preceding Monday through Thursday did not rise as whole days
-       against the week before. Neither did any Friday bucket or any stretch
-       ending at the end of Friday, through the whole day. A late Friday
-       launch can clear the noise over a short stretch alone.
+    2. The preceding Tuesday through Thursday did not rise as whole days
+       against the same day in either of the two weeks before, nor did the
+       preceding Monday against the week before. Neither did any Friday
+       bucket or any stretch ending at the end of Friday, through the whole
+       day, against either week. A late Friday launch can clear the noise
+       over a short stretch alone, and a high Friday a week earlier hides a
+       Friday launch that the Friday two weeks back still shows.
     3. Sunday, read whole, rose against the corresponding day in both prior
        weeks. A dip a week earlier cannot alone establish a launch.
     4. The Monday has had at least ``_WEEKEND_LAUNCH_MIN_HOURS`` from
@@ -1193,18 +1197,25 @@ def _first_weekday_of_a_weekend_launch(
        no longer carry the rise, nor vouch for its own later hours. One that
        starts at midnight and runs past three times what the weekend added
        fails the upper bound.
+    5. Those Monday hours together also rose against the same hours of each
+       of the preceding Tuesday through Friday, which did not rise and so
+       show the level before the launch. Prior weeks whose weekend and Monday
+       ran low make an ordinary Monday rise against both of them, but not
+       against the weekdays just before it.
 
     A count missing anywhere in those stretches closes the gate. Only counts
     at or before the bucket are read, at fixed calendar positions no further
-    back than 15 days before Monday midnight. On the hourly grid that fits
-    within the 534 loaded buckets even for a late Monday bucket scored
-    30 hours later.
+    back than 20 days before Monday midnight. On every grid the gate applies
+    to, each scan loads three weeks of buckets before its window, which
+    reaches that far for any Monday bucket.
 
-    Two cases cannot be told apart by counts alone and are accepted: on top
+    Three cases cannot be told apart by counts alone and are accepted: on top
     of a weekend rise that still holds, an incident under three times its
-    prediction looks like the launch's own weekday level; and an incident
-    from the Monday's midnight on, right after a one-day weekend spike, has
-    no ordinary Monday hours to tell it from a launch.
+    prediction looks like the launch's own weekday level; an incident from
+    the Monday's midnight on, right after a one-day weekend spike, has no
+    ordinary Monday hours to tell it from a launch; and a launch late on
+    Friday whose Friday buckets stay within their counting noise is a
+    Saturday launch by its counts.
     """
     if interval * cycle != timedelta(days=1) or period != 7 * cycle:
         return False
@@ -1217,10 +1228,10 @@ def _first_weekday_of_a_weekend_launch(
         return False
     midnight = here - hours_in
 
-    def totals(start: int, length: int, weeks_back: int = 1) -> _Totals | None:
+    def totals(start: int, length: int, back: int) -> _Totals | None:
         total = before = joint = 0.0
         for slot in range(start, start + length):
-            count, earlier = count_at(slot), count_at(slot - weeks_back * period)
+            count, earlier = count_at(slot), count_at(slot - back)
             if count is None or earlier is None:
                 return None
             total, before = total + count, before + earlier
@@ -1233,27 +1244,35 @@ def _first_weekday_of_a_weekend_launch(
             not effect or _departs_from_pre_shift(total, before)
         )
 
-    for back in range(7, 3, -1):
-        stretch = totals(midnight - back * cycle, cycle)
-        if stretch is None or rose(stretch, effect=False):
-            return False
-
     friday_end = midnight - 2 * cycle
-    total = before = joint = 0.0
-    for slot in range(friday_end - 1, friday_end - cycle - 1, -1):
-        pair = totals(slot, 1)
-        if pair is None or rose(pair, effect=False):
-            return False
-        total, before, joint = total + pair[0], before + pair[1], joint + pair[2]
-        if rose((total, before, joint), effect=False):
-            return False
+    for weeks_back in range(1, _WEEKEND_LAUNCH_BASELINE_WEEKS + 1):
+        # The preceding Monday's day two weeks before that is beyond the
+        # loaded history; Tuesday through Friday are read against both weeks.
+        for back in range(7 if weeks_back == 1 else 6, 3, -1):
+            stretch = totals(midnight - back * cycle, cycle, weeks_back * period)
+            if stretch is None or rose(stretch, effect=False):
+                return False
+        total = before = joint = 0.0
+        for slot in range(friday_end - 1, friday_end - cycle - 1, -1):
+            pair = totals(slot, 1, weeks_back * period)
+            if pair is None or rose(pair, effect=False):
+                return False
+            total, before, joint = total + pair[0], before + pair[1], joint + pair[2]
+            if rose((total, before, joint), effect=False):
+                return False
 
     for weeks_back in range(1, _WEEKEND_LAUNCH_BASELINE_WEEKS + 1):
-        sunday = totals(midnight - cycle, cycle, weeks_back)
-        monday = totals(midnight, hours_in, weeks_back)
+        sunday = totals(midnight - cycle, cycle, weeks_back * period)
+        monday = totals(midnight, hours_in, weeks_back * period)
         if sunday is None or monday is None:
             return False
         if not (rose(sunday, effect=True) and rose(monday, effect=True)):
+            return False
+    # Low weeks before would make an ordinary Monday rise against them; the
+    # preceding weekdays, which did not rise, show the level before the launch.
+    for back in range(6, 2, -1):
+        stretch = totals(midnight, hours_in, back * cycle)
+        if stretch is None or not rose(stretch, effect=True):
             return False
     # Hour by hour, never as a total: an incident's own hours would make up
     # for ordinary ones that no longer carry the rise.

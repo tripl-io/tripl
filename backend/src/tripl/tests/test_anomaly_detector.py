@@ -2051,6 +2051,63 @@ def test_a_monday_incident_after_a_quiet_prior_week_keeps_its_row(
     assert _kept_in_its_run(counts, head, age=age)
 
 
+@pytest.mark.parametrize(
+    ("volume", "rollback", "age"), [(2000, False, 3), (10000, False, 8), (10000, True, 3)]
+)
+def test_a_monday_incident_after_two_quiet_prior_weeks_keeps_its_row(
+    volume: float, rollback: bool, age: int
+) -> None:
+    """Both prior weeks' Saturday, Sunday and Monday (or only their Mondays,
+    under a weekend launch rolled back on Sunday evening) ran at half volume.
+    The ordinary Monday rose against both weeks, but not against the weekdays
+    just before it, so a x3.5 burst keeps its row."""
+    head = _LAUNCH_MONDAY + 13
+    low_days = (18, 25) if rollback else (16, 17, 18, 23, 24, 25)
+    rng = random.Random(2)
+    rates = []
+    for h in range(head + age):
+        weight = 5 * _quiet_night_busy_day(h + _TO_CALENDAR)
+        rate = volume * (80 + weight) / 680 * (0.5 if h // 24 in low_days else 1.0)
+        if rollback and 24 * 30 <= h < 24 * 31 + 22:
+            rate += volume * weight / 680 / 0.7 * 0.5
+        rates.append(rate)
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    counts[head] = round(counts[head] * 3.5)
+
+    assert _kept_in_its_run(counts, head, age=age)
+
+
+@pytest.mark.parametrize(("volume", "age"), [(10000, 3), (10000, 8)])
+def test_a_monday_burst_after_a_friday_rise_masked_by_a_high_prior_friday_keeps_its_row(
+    volume: float, age: int
+) -> None:
+    """The prior week's Friday ran at twice its volume; this Friday rose a
+    quarter, a Friday launch, before x1.6 at the weekend and x1.8 on Monday.
+    Against the high Friday it did not rise, but against the Friday two weeks
+    back it did, so a x2.5 burst on the Monday keeps its row."""
+    head = _LAUNCH_MONDAY + 13
+    rng = random.Random(2)
+    rates = []
+    for h in range(head + age):
+        day = h // 24
+        rate = volume * (
+            2.0
+            if day == 22
+            else 1.25
+            if day == 29
+            else 1.6
+            if day in (30, 31)
+            else 1.8
+            if day >= 32
+            else 1.0
+        )
+        rates.append(rate)
+    counts = [float(max(0, round(rng.gauss(rate, sqrt(rate))))) for rate in rates]
+    counts[head] = round(counts[head] * 2.5)
+
+    assert _kept_in_its_run(counts, head, age=age)
+
+
 def test_a_burst_on_the_monday_after_a_one_day_weekend_spike_keeps_its_row() -> None:
     """Sunday 2026-02-01 ran at twice its volume for the day (a holiday or a
     promo) and Monday was back to normal; main keeps a x3 burst at Monday
