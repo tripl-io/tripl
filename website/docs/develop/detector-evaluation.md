@@ -275,6 +275,60 @@ counted again once the control clears. For a fault starting on the hour,
 decision offset zero is three hours from onset with two settling buckets.
 A six-hour fault can therefore first be reported after recovery.
 
+The additional silence check considers two through six consecutive zero
+hours after a full day of positive counts. It needs uninterrupted coverage
+back to the same hours a week earlier. Compare against totals over matching
+hours on the previous seven days and express the total and its spread as
+hourly averages. The existing volume and sigma thresholds still apply.
+The regular phase and trend paths can flag a zero independently. A detector
+signal alone cannot establish whether the cause was a collection issue.
+
+### Noise and sustained partial declines
+
+Run the diagnostic from the backend directory with
+`uv run python -m scripts.detector_eval.sensitivity sensitivity.json`.
+It evaluates the hourly phase calculation and the small-count test in
+isolation. It does not fit MSTL, deduplicate alerts, or simulate delivery.
+Use the paired full detector replay to confirm changes before rollout.
+
+The pooled noise experiment estimates variability from week-over-week
+moves in nearby hours. The supported variant additionally requires the
+wider range to be represented on both sides of the forecast in prior
+days. Both are offline references. Count control windows with any hit
+separately from interventions with a new hit. Track losses as well as
+gains relative to the original phase test.
+
+For positive hourly counts, the small-count test compares the latest
+six-hour sum with corresponding sums on fourteen previous days. It
+requires complete coverage, checks both previous matching weekdays,
+and scales down the reference if the preceding day was already quieter.
+The expected hourly rate must be below 16 and meet the project volume
+floor. At least four hours including the latest must be below expectation.
+A trend row preserves the actual and expected hourly values. Its signed
+score measures evidence across the window. Zero runs use the separate
+silence check.
+
+### Confirming moderate changes
+
+From the backend directory, run the offline experiment with
+`uv run python -m scripts.detector_eval.confirmation phase.json`.
+Add `--bikes /path/to/bikes.zip` for the UCI windows. A separate run
+with `--full` scores the latest eligible bucket using the complete detector
+on twelve additional noisy series. It does not simulate alert routing or
+count historical trend anchors.
+
+An existing phase alert goes through immediately for a change of at least
+50 percent from its forecast or a deviation of four pooled standard
+deviations. Otherwise it needs a same-direction deviation of at least two
+original standard deviations in the previous or next hour. Confirmation in
+the following hour is recorded when it arrives. Pending alerts expire
+after one hour. Trend and non-phase alerts bypass the wait.
+
+For each policy, exclude same-direction hits already present in the clean
+run at that offset. A gain or an earlier hit can therefore mean the
+policy suppressed a control alert. Compare paired losses as well as total
+hits. An alert confirmed after recovery does not count in the fault window.
+
 ### Replaying notification confirmation
 
 From the backend directory, run the following against a completed hourly bundle
