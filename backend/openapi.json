@@ -3068,6 +3068,11 @@
             "title": "Ai Explanation Enabled",
             "type": "boolean"
           },
+          "confirm_hourly_anomalies": {
+            "default": false,
+            "title": "Confirm Hourly Anomalies",
+            "type": "boolean"
+          },
           "cooldown_minutes": {
             "default": 1440,
             "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.",
@@ -3304,6 +3309,10 @@
             "title": "Ai Explanation Enabled",
             "type": "boolean"
           },
+          "confirm_hourly_anomalies": {
+            "title": "Confirm Hourly Anomalies",
+            "type": "boolean"
+          },
           "cooldown_minutes": {
             "description": "Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.",
             "title": "Cooldown Minutes",
@@ -3514,6 +3523,7 @@
           "include_source_freshness",
           "include_lifecycle",
           "include_property_drifts",
+          "confirm_hourly_anomalies",
           "notify_on_spike",
           "notify_on_drop",
           "ai_explanation_enabled",
@@ -3673,6 +3683,17 @@
               }
             ],
             "title": "Ai Explanation Enabled"
+          },
+          "confirm_hourly_anomalies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Hourly Anomalies"
           },
           "cooldown_minutes": {
             "anyOf": [
@@ -21744,6 +21765,10 @@
             "title": "Active Scope Count",
             "type": "integer"
           },
+          "confirm_hourly_anomalies": {
+            "title": "Confirm Hourly Anomalies",
+            "type": "boolean"
+          },
           "cooldown_minutes": {
             "title": "Cooldown Minutes",
             "type": "integer"
@@ -21967,6 +21992,7 @@
           "firing_scope_count",
           "last_anomaly_at",
           "last_notified_at",
+          "confirm_hourly_anomalies",
           "notify_on_spike",
           "notify_on_drop",
           "min_percent_delta",
@@ -22105,6 +22131,10 @@
             "title": "Active Scope Count",
             "type": "integer"
           },
+          "confirm_hourly_anomalies": {
+            "title": "Confirm Hourly Anomalies",
+            "type": "boolean"
+          },
           "cooldown_minutes": {
             "title": "Cooldown Minutes",
             "type": "integer"
@@ -22217,6 +22247,7 @@
           "firing_scope_count",
           "last_anomaly_at",
           "last_notified_at",
+          "confirm_hourly_anomalies",
           "notify_on_spike",
           "notify_on_drop",
           "min_percent_delta",

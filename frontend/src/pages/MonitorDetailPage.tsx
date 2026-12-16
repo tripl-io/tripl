@@ -560,6 +560,11 @@ function ConfigPanel({ slug, monitor }: { slug?: string; monitor: MonitorDetail 
       <InfoRow label="Scan" value={monitor.scan_name ?? 'All scans'} mono={false} />
       <InfoRow label="Direction" value={<DirectionValue monitor={monitor} />} mono={false} />
       <InfoRow
+        label="Noisy hourly counts"
+        value={monitor.confirm_hourly_anomalies ? 'Require confirmation from an adjacent hour' : 'No confirmation required'}
+        mono={false}
+      />
+      <InfoRow
         label="Threshold"
         value={monitor.min_percent_delta > 0 ? `≥ ${monitor.min_percent_delta}% change` : 'Any change'}
         mono={false}

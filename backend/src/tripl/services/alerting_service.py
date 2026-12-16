@@ -15,6 +15,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.alert_confirmation import HOUR, awaiting_confirmation, notification_bucket
 from tripl.alerting_matching import (
     SCOPE_DISTRIBUTION_DRIFT,
     SCOPE_METRIC,
@@ -34,6 +35,7 @@ from tripl.alerting_property_drift import (
     property_drift_candidate,
     property_drift_scope_name,
 )
+from tripl.core.bucketing import to_utc
 from tripl.core.drift_activity import active_drift_clauses
 from tripl.models.domain_enums import DistributionDriftBand, MetricScopeType
 from tripl.models.metric_anomaly import MetricAnomaly
@@ -795,6 +797,8 @@ async def simulate_rule(
     window_to = datetime.now(UTC)
     window_from = window_to - timedelta(days=days)
 
+    # A previous-hour hit can first become eligible inside the replay window.
+    load_from = window_from - HOUR if rule.confirm_hourly_anomalies else window_from
     metric_anomalies = list(
         (
             await session.execute(
@@ -802,7 +806,7 @@ async def simulate_rule(
                 .join(ScanConfig, ScanConfig.id == MetricAnomaly.scan_config_id)
                 .where(
                     ScanConfig.project_id == project.id,
-                    MetricAnomaly.bucket >= window_from,
+                    MetricAnomaly.bucket >= load_from,
                     MetricAnomaly.bucket < window_to,
                     # A planned event's anomalies never fire (F18), so the
                     # replay does not count them either.
@@ -836,7 +840,7 @@ async def simulate_rule(
                         MetricAnomaly.scan_config_id.is_(None),
                         MetricAnomaly.scope_type == SCOPE_METRIC,
                         MetricAnomaly.scope_ref.in_(project_metric_scope_refs),
-                        MetricAnomaly.bucket >= window_from,
+                        MetricAnomaly.bucket >= load_from,
                         MetricAnomaly.bucket < window_to,
                         MetricAnomaly.planned_event_id.is_(None),
                     )
@@ -906,7 +910,15 @@ async def simulate_rule(
     # history to replay; inventing one from today's columns would report the
     # current delay at every bucket of the window.
     anomalies: list[AlertMatchCandidate] = [
-        *metric_anomalies,
+        *(
+            a
+            for a in metric_anomalies
+            if not rule.confirm_hourly_anomalies
+            or (
+                not awaiting_confirmation(a)
+                and window_from <= to_utc(notification_bucket(a)) < window_to
+            )
+        ),
         *schema_candidates,
         *distribution_candidates,
         *variable_value_drift_candidates,

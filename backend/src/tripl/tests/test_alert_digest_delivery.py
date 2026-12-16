@@ -1178,3 +1178,112 @@ def test_the_combined_send_uses_the_digest_layout(
     # "- Event type X: up, actual=..." and carries no arrow anywhere.
     assert "▲" in body or "▼" in body
     assert "actual=" not in body, "the verbose per-item layout is still being rendered"
+
+
+@pytest.mark.parametrize("cron", [None, _DAILY])
+def test_confirmation_survives_reload_without_spending_cooldown(
+    sync_session_factory: sessionmaker[Session],
+    cron: str | None,
+) -> None:
+    from tripl.core.analyzers.anomaly_detector import DetectedAnomaly
+    from tripl.models.alert_rule_state import AlertRuleState
+    from tripl.worker.tasks.metrics.detect import _replace_scope_anomalies
+
+    with sync_session_factory() as session:
+        config, _, rule, event_type = _seed(session, cron=cron)
+        rule.confirm_hourly_anomalies = True
+        for i, timing in enumerate(("unconfirmed", "next_hour")):
+            at = _BUCKET + i * timedelta(hours=1)
+            session.add(
+                EventMetric(
+                    scan_config_id=config.id,
+                    event_type_id=event_type.id,
+                    bucket=at,
+                    count=120 if i == 0 else 110,
+                )
+            )
+            _replace_scope_anomalies(
+                session,
+                scan_config_id=config.id,
+                scope_type="event_type",
+                scope_ref=str(event_type.id),
+                event_id=None,
+                event_type_id=event_type.id,
+                evaluation_start=_BUCKET,
+                evaluation_end=at + timedelta(hours=1),
+                anomalies=[DetectedAnomaly(_BUCKET, 120, 100, 5, 4, "spike", 5)],
+                timings={_BUCKET: timing},
+            )
+            session.commit()
+            session.expire_all()
+            row = session.scalars(select(MetricAnomaly)).one()
+            assert row.notification_timing == timing
+            assert row.bucket.replace(tzinfo=UTC) == _BUCKET
+            ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+            session.commit()
+            assert len(ids) == int(i == 1 and cron is None)
+            assert len(session.scalars(select(AlertRuleState)).all()) == i
+            assert len(session.scalars(select(AlertPendingItem)).all()) == int(
+                i == 1 and cron is not None
+            )
+
+
+def test_unconfirmed_hour_does_not_close_or_advance_an_open_incident(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    from tripl.models.alert_rule_state import AlertRuleState
+
+    with sync_session_factory() as session:
+        config, _, rule, event_type = _seed(session, cron=None)
+        rule.confirm_hourly_anomalies = True
+        _fire_anomaly(session, config, event_type, actual=200)
+        assert metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        _fire_anomaly(session, config, event_type, actual=120, bucket=_BUCKET + timedelta(hours=1))
+        row = session.scalars(select(MetricAnomaly)).one()
+        row.notification_timing = "unconfirmed"
+        session.commit()
+        assert not metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        state = session.scalars(select(AlertRuleState)).one()
+        assert state.is_active
+        assert state.last_anomaly_bucket is not None
+        assert state.last_anomaly_bucket.replace(tzinfo=UTC) == _BUCKET
+
+
+@pytest.mark.parametrize("cron", [None, _DAILY])
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_two_rules_choose_confirmation_independently(
+    sync_session_factory: sessionmaker[Session], cron: str | None, confirmed: bool
+) -> None:
+    from tripl.models.alert_rule_state import AlertRuleState
+
+    with sync_session_factory() as session:
+        config, destination, immediate, event_type = _seed(session, cron=cron)
+        settings = session.scalars(select(ProjectAnomalySettings)).one()
+        settings.anomaly_ingestion_settling_minutes = 0
+        waiting = _add_rule(session, destination, "Confirm first")
+        waiting.confirm_hourly_anomalies = True
+        _fire_anomaly(session, config, event_type, actual=120)
+        row = session.scalars(select(MetricAnomaly)).one()
+        row.notification_timing = "next_hour" if confirmed else "unconfirmed"
+        if confirmed:
+            # First collection for both rules. The original hour is already stale.
+            session.add(
+                EventMetric(
+                    scan_config_id=config.id,
+                    event_type_id=event_type.id,
+                    bucket=_BUCKET + timedelta(hours=1),
+                    count=110,
+                )
+            )
+        session.commit()
+        ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        expected = waiting.id if confirmed else immediate.id
+        assert session.scalars(select(AlertRuleState.rule_id)).all() == [expected]
+        if cron:
+            assert not ids
+            assert session.scalars(select(AlertPendingItem.rule_id)).all() == [expected]
+        else:
+            assert len(ids) == 1

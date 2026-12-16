@@ -7514,6 +7514,11 @@ export interface components {
              */
             ai_explanation_enabled: boolean;
             /**
+             * Confirm Hourly Anomalies
+             * @default false
+             */
+            confirm_hourly_anomalies: boolean;
+            /**
              * Cooldown Minutes
              * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
              * @default 1440
@@ -7655,6 +7660,8 @@ export interface components {
         AlertRuleResponse: {
             /** Ai Explanation Enabled */
             ai_explanation_enabled: boolean;
+            /** Confirm Hourly Anomalies */
+            confirm_hourly_anomalies: boolean;
             /**
              * Cooldown Minutes
              * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
@@ -7794,6 +7801,8 @@ export interface components {
         AlertRuleUpdate: {
             /** Ai Explanation Enabled */
             ai_explanation_enabled?: boolean | null;
+            /** Confirm Hourly Anomalies */
+            confirm_hourly_anomalies?: boolean | null;
             /**
              * Cooldown Minutes
              * @description Minutes before the same scope may alert again. Applies to destinations that send immediately only: a destination with a delivery schedule (a digest) ignores it, and each digest lists every incident that fired since the previous one.
@@ -14861,6 +14870,8 @@ export interface components {
         MonitorDetailResponse: {
             /** Active Scope Count */
             active_scope_count: number;
+            /** Confirm Hourly Anomalies */
+            confirm_hourly_anomalies: boolean;
             /** Cooldown Minutes */
             cooldown_minutes: number;
             /** Destination Enabled */
@@ -14987,6 +14998,8 @@ export interface components {
         MonitorSummaryItem: {
             /** Active Scope Count */
             active_scope_count: number;
+            /** Confirm Hourly Anomalies */
+            confirm_hourly_anomalies: boolean;
             /** Cooldown Minutes */
             cooldown_minutes: number;
             /**

@@ -123,6 +123,16 @@ describe('RuleEditorDialog — numbers can be cleared and are checked', () => {
     expect(cooldown).toHaveAccessibleDescription(/Enter a number/)
   })
 
+  it('requires hourly confirmation only when selected', () => {
+    const onSubmit = vi.fn()
+    renderDialog({ onSubmit })
+    const confirmation = screen.getByRole('checkbox', { name: 'Confirm noisy hourly counts' })
+    expect(confirmation).not.toBeChecked()
+    fireEvent.click(confirmation)
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ confirm_hourly_anomalies: true })
+  })
+
   it('submits what was typed once it is valid', () => {
     const onSubmit = vi.fn()
     renderDialog({ onSubmit })

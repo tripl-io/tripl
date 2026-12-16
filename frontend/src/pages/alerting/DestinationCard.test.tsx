@@ -34,6 +34,7 @@ function makeRule(overrides: Partial<AlertRule> = {}): AlertRule {
     include_lifecycle: false,
     include_property_drifts: false,
     notify_owners: false,
+    confirm_hourly_anomalies: false,
     notify_on_spike: false,
     notify_on_drop: true,
     ai_explanation_enabled: false,

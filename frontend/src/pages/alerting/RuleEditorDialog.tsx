@@ -58,6 +58,7 @@ const RULE_FORM_FIELDS = [
 /** Human names for what a leftover server error may point at. */
 const RULE_FIELD_LABELS: Readonly<Record<string, string>> = {
   scan_config_id: 'Scan',
+  confirm_hourly_anomalies: 'Confirm noisy hourly counts',
   notify_on_spike: 'Spikes',
   notify_on_drop: 'Drops',
   enabled: 'Rule enabled',
@@ -510,6 +511,21 @@ export function RuleEditorDialog({
                   <p id="rule-direction-error" className="mt-2 text-body-sm text-destructive">{problems.direction}</p>
                 )}
               </fieldset>
+              <div className="grid gap-1">
+                <label className="flex items-center gap-2 text-body">
+                  <Checkbox
+                    checked={ruleForm.confirm_hourly_anomalies}
+                    aria-describedby="rule-confirm-hourly-hint"
+                    onCheckedChange={checked => setRuleForm(current => ({ ...current, confirm_hourly_anomalies: !!checked }))}
+                  />
+                  Confirm noisy hourly counts
+                </label>
+                <p id="rule-confirm-hourly-hint" className="m-0 text-body-sm text-fg-muted">
+                  For moderate spikes or drops, require a similar move in the previous or next hour.
+                  Isolated changes stay visible without an alert. Changes of 50% or more skip this check.
+                </p>
+              </div>
+
               {freshnessNeedsDrops && (
                 <p role="status" className="m-0 inline-flex items-start gap-1.5 text-body-sm text-(--warning)">
                   <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />

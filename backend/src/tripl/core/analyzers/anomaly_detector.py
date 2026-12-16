@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from functools import lru_cache, partial
+from functools import cache, lru_cache, partial
 from math import ceil, isfinite, log, sqrt
 from statistics import fmean, median
 from typing import NamedTuple
@@ -1760,6 +1760,119 @@ def _detect_trend_shift(
     )
 
 
+# Below this hourly rate counting noise exceeds a quarter of the mean.
+_SMALL_HOURLY_RATE = 16
+_DEFICIT_HOURS = 6
+
+
+def _small_count_drop(
+    points: Sequence[SeriesPoint],
+    counts: Sequence[float],
+    slots: Sequence[int],
+    idx: int,
+    settings: AnomalyDetectionSettings,
+) -> DetectedAnomaly | None:
+    """Detect a sustained deficit when counting noise hides each hourly drop.
+
+    Compare a six-hour total with the same hours over the preceding two
+    weeks. At fewer than 16 events per hour the Poisson noise alone exceeds
+    25% of the rate. Keep the project's volume gate in hourly units.
+    """
+    width = _DEFICIT_HOURS
+    start = idx + 1 - width
+    if (
+        start < max(336, settings.min_history_buckets)
+        or slots[idx] - slots[start - 336] != 336 + width - 1
+    ):
+        return None
+    window = counts[start : idx + 1]
+    observed = sum(window)
+    if min(window) <= 0 or observed >= width * _SMALL_HOURLY_RATE:
+        return None
+    totals = [sum(counts[start - lag : idx + 1 - lag]) for lag in range(24, 337, 24)]
+    # Cap the daily reference by the last two matching weekdays.
+    weekly = totals[6::7]
+    expected = min(median(totals), fmean(weekly))
+    if (
+        min(totals) <= 0
+        or expected >= width * _SMALL_HOURLY_RATE
+        or expected < width * settings.min_expected_count
+        or observed >= min(weekly)
+    ):
+        return None
+    # Guard against a prior level change. The reference day ends before
+    # the test window, so the drop cannot depress its own baseline.
+    previous = sum(counts[start - 24 : start])
+    typical = median(sum(counts[start - lag : start - lag + 24]) for lag in range(24, 337, 24))
+    if typical <= 0:
+        return None
+    ratio = min(1.0, previous / typical)
+    expected *= ratio
+    if expected <= observed or expected < width * settings.min_expected_count:
+        return None
+    # Signed root Poisson deviance, with extra dispersion from past totals.
+    scale = _robust_scale(totals)
+    spread = max(sqrt(expected), scale)
+    deviance = 2 * (expected - observed + observed * log(observed / expected))
+    z = -sqrt(max(0.0, deviance)) * sqrt(expected) / spread
+    if not isfinite(z) or -z < settings.sigma_threshold:
+        return None
+    # As with other trends, report this hour's actual and expectation.
+    rates = [
+        ratio * median(counts[j - lag] for lag in range(24, 337, 24)) for j in range(start, idx + 1)
+    ]
+    if sum(value < rate for value, rate in zip(window, rates, strict=True)) <= len(window) // 2:
+        return None
+    hour = min(rates[-1], ratio * fmean((counts[idx - 168], counts[idx - 336])))
+    if counts[idx] >= hour or hour < settings.min_expected_count:
+        return None
+    return DetectedAnomaly(
+        bucket=points[idx].bucket,
+        actual_count=counts[idx],
+        expected_count=hour,
+        stddev=scale / width,
+        effective_stddev=spread / width,
+        z_score=z,
+        direction="drop",
+        kind="trend",
+    )
+
+
+def _silent_run_baseline(
+    counts: Sequence[float], slots: Sequence[int], idx: int, settings: AnomalyDetectionSettings
+) -> _Baseline | None:
+    """Score a sustained hourly zero against prior totals for the same hours.
+
+    At zero, both the observed hourly rate and the mean of the silent run
+    are exactly zero. Express the sum's band in hourly units. A single
+    small count may be ordinary, while several consecutive zeros are not.
+    Use only the first six hours, with an observed, continuously active day
+    before the run. Never bridge a collection hole or an ordinary weekly pause.
+    """
+    if idx < 1 or counts[idx] != 0 or counts[idx - 1] != 0:
+        return None
+    start = idx - 1
+    while start > 0 and counts[start - 1] == 0 and idx - start < 6:
+        start -= 1
+    width = idx - start + 1
+    if width > 6 or start < max(168, settings.min_history_buckets):
+        return None
+    if slots[idx] - slots[start - 168] != 168 + width - 1:
+        return None
+    previous = counts[start - 24 : start]
+    if min(previous) <= 0 or fmean(previous) < settings.min_expected_count:
+        return None
+    totals = [sum(counts[start - lag : idx + 1 - lag]) for lag in range(24, 169, 24)]
+    if min(totals) <= 0:
+        return None
+    expected = min(median(totals), totals[-1])
+    if expected / width < settings.min_expected_count:
+        return None
+    scale = _robust_scale(totals)
+    spread = _effective_stddev(scale, expected, ratio=_PHASE_STDDEV_FLOOR_RATIO, poisson=True)
+    return _Baseline(expected / width, scale / width, spread / width)
+
+
 def _collapse_outage_runs(
     anomalies: list[DetectedAnomaly],
     expanded: list[SeriesPoint],
@@ -2367,6 +2480,12 @@ def detect_anomalies(
             stack.pop()
         return judgements[target]
 
+    @cache
+    def small_drop(i: int) -> DetectedAnomaly | None:
+        return _small_count_drop(expanded, counts, slots, i, settings)
+
+    hourly_counts = is_count_shaped and interval == timedelta(hours=1)
+    deficits: list[DetectedAnomaly] = []
     primary: list[DetectedAnomaly] = []
     baselines: list[BaselinePoint] = []
     has_phase_period = False
@@ -2390,9 +2509,21 @@ def detect_anomalies(
         # pulled is judged again against the level without it; see
         # ``_excursion_free_counts``.
         baseline, kind, anomaly = judged_at(idx)
+        if hourly_counts and anomaly is None and point.count == 0:
+            run = _silent_run_baseline(counts, slots, idx, settings)
+            if run is not None:
+                candidate = _score_against_baseline(point, run, settings, kind="phase")
+                if candidate is not None:
+                    baseline, anomaly = run, candidate
         if baseline is None:
             continue
 
+        if hourly_counts and settings.min_expected_count < _SMALL_HOURLY_RATE and anomaly is None:
+            drop = small_drop(idx)
+            # Use history outside the evaluation window too. Otherwise the
+            # same sustained drop is re-announced as the window advances.
+            if drop and not any(small_drop(i) for i in range(idx - _DEFICIT_HOURS, idx)):
+                deficits.append(drop)
         # Kept for every scored bucket, flagged or not. A NaN
         # or infinite band cannot be drawn and is not stored.
         if isfinite(baseline.expected_count) and isfinite(baseline.effective_stddev):
@@ -2466,6 +2597,12 @@ def detect_anomalies(
         return DetectionResult(
             anomalies=merged, baselines=_drawable_baselines(baselines, primary, merged)
         )
+    if deficits:
+        # A downward trend already owns its run even once its anchor has
+        # left the evaluation window.
+        if components is not None:
+            deficits = [d for d in deficits if trend.shift_directions.get(d.bucket) != "drop"]
+        merged = _merge_anomalies(merged, deficits)
     collapsed, suppressed_ranges = _collapse_outage_runs(
         merged,
         expanded,
