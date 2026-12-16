@@ -425,19 +425,50 @@ describe('RuleEditorDialog — Source freshness toggle (F16, #269)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ include_source_freshness: true }))
   })
-  it('warns, without blocking, when freshness is on but Drops is off', () => {
+  it('submits a freshness rule with Drops off, without a warning', () => {
     const onSubmit = vi.fn()
     renderDialog({
       onSubmit,
       initial: { ...defaultRuleForm(), name: 'x', include_source_freshness: true, notify_on_spike: true, notify_on_drop: false },
     })
 
-    expect(screen.getByText(/Source freshness only alerts on rules that notify on drops/)).toBeInTheDocument()
+    expect(screen.queryByText(/only alerts on rules that notify on drops/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+})
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Drops (down)' }))
-    expect(screen.queryByText(/Source freshness only alerts on rules that notify on drops/)).toBeNull()
+describe('RuleEditorDialog — a rule with no volume scope', () => {
+  const driftOnly = {
+    ...defaultRuleForm(),
+    name: 'drifts',
+    include_project_total: false,
+    include_event_types: false,
+    include_events: false,
+    include_metrics: false,
+    include_schema_drifts: true,
+  }
+
+  it('hides the direction, the count thresholds and the confirmation switch, and still submits', () => {
+    const onSubmit = vi.fn()
+    renderDialog({ onSubmit, initial: driftOnly })
+
+    expect(screen.queryByRole('checkbox', { name: 'Spikes (up)' })).toBeNull()
+    expect(screen.queryByLabelText('Alert when the change is at least')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Confirm noisy hourly counts' })).toBeNull()
+    expect(screen.getByText(/alert whenever they\s+are found/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/re-alert the same scope for/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ include_schema_drifts: true }))
+  })
+
+  it('brings them back once a volume scope is ticked', () => {
+    renderDialog({ initial: driftOnly })
+    fireEvent.click(screen.getByLabelText('Events'))
+    expect(screen.getByRole('checkbox', { name: 'Spikes (up)' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Alert when the change is at least')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Confirm noisy hourly counts' })).toBeInTheDocument()
   })
 })
 

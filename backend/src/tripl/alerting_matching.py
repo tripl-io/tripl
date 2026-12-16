@@ -271,12 +271,6 @@ def rule_matches_anomaly(
     if anomaly.scope_type == SCOPE_METRIC and not rule.include_metrics:
         return False
 
-    # Direction gates.
-    if anomaly.direction == "spike" and not rule.notify_on_spike:
-        return False
-    if anomaly.direction == "drop" and not rule.notify_on_drop:
-        return False
-
     if anomaly.scope_type in {
         MetricScopeType.schema.value,
         SCOPE_DISTRIBUTION_DRIFT,
@@ -288,12 +282,24 @@ def rule_matches_anomaly(
         # about counts and would silently gate a delay on its hour figures.
         SCOPE_SOURCE_FRESHNESS,
     }:
+        # Ahead of the direction gates on purpose. These kinds have no real
+        # direction: signals.py stores schema, value and distribution drifts as
+        # "spike" and release regressions and late sources as "drop" only
+        # because the column is NOT NULL. Gating them on Spikes/Drops meant a
+        # rule that ticked a drift family and turned the matching direction off
+        # never received it, with nothing in the editor saying so.
         return all(
             filter_matches_anomaly(
                 filter_row, anomaly, event_type_by_event_id=event_type_by_event_id
             )
             for filter_row in rule.filters
         )
+
+    # Direction gates.
+    if anomaly.direction == "spike" and not rule.notify_on_spike:
+        return False
+    if anomaly.direction == "drop" and not rule.notify_on_drop:
+        return False
 
     # Numeric thresholds. The effective values, so a replay can ask a what-if
     # without the rule being edited underneath a live channel.

@@ -855,16 +855,13 @@ the drift and regression signals they behave like a volume anomaly — they carr
 a real spike/drop direction and **do** honor the count thresholds below.
 
 **Direction.** *Notify on spike* and *notify on drop* (at least one must be on).
-Schema, distribution, value and property drift are reported as a **spike**
-(only for this switch: their messages call them neither up nor down, see
-[Message templates](#message-templates));
-release regressions and source freshness are reported as a **drop** — so a
-drift-only rule still needs *notify on spike* enabled, and a rule that should
-hear about late data needs *notify on drop*. **Lifecycle** alerts are the
-exception to both switches: a rule with **Lifecycle** on receives every
-lifecycle finding whichever directions it notifies on, because an overdue sunset
-or a silent successor is not a move against a baseline — see
-[Lifecycle](#lifecycle).
+They gate the volume scopes (project total, event types, events) and metric
+anomalies. Schema, distribution, value and property drift, release regressions,
+source freshness and lifecycle findings are not moves against a baseline, so
+both switches leave them alone: a rule that ticks one of those families receives
+it whichever directions it notifies on. The rule editor shows the direction,
+the count thresholds and the confirmation switch only while the rule includes
+a volume scope or metrics.
 
 **Thresholds** — gate the noise on **volume anomalies only**:
 
@@ -940,8 +937,9 @@ has not completed a collection on schedule. The exact bounds are in
   cooldown as every other alert. A delay or outage that lasts several scans is
   therefore delivered once, not once per scan run or sweep, and a sweep does not
   send it again while its first delivery is still queued.
-- **The rule needs drops.** The candidate's direction is `drop`, so the rule
-  must have *notify on drop* on.
+- **Directions do not matter.** The candidate is stored with direction `drop`,
+  but *notify on spike* and *notify on drop* do not gate it: a rule with
+  **Source freshness** on receives it either way.
 - **The volume drops stay quiet.** While the scan is late or overdue, the
   detector holds its drop-direction volume anomalies (project total, event
   types, events and breakdowns). Those drops do not reach this rule or any other

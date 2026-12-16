@@ -170,10 +170,10 @@ def test_the_rule_gate_is_include_property_drifts() -> None:
     )
     assert rule_matches_anomaly(_rule(), candidate) is False
     assert rule_matches_anomaly(_rule(include_property_drifts=True), candidate) is True
-    # Spike like every drift scope: a rule that only notifies on drops gets none.
+    # A drift has no direction, so a rule that only notifies on drops gets it too.
     assert (
         rule_matches_anomaly(_rule(include_property_drifts=True, notify_on_spike=False), candidate)
-        is False
+        is True
     )
 
 

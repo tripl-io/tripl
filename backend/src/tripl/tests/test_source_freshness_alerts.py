@@ -250,8 +250,10 @@ def test_a_delay_bypasses_the_volume_thresholds() -> None:
     )
 
 
-def test_a_delay_is_a_drop_and_honours_notify_on_drop() -> None:
-    assert not rule_matches_anomaly(_rule(notify_on_drop=False), _candidate())
+def test_a_delay_reaches_a_rule_whatever_its_directions() -> None:
+    # Stored as a drop only because the column needs a value; a late source is
+    # not a move against a baseline, so Spikes/Drops do not gate it.
+    assert rule_matches_anomaly(_rule(notify_on_drop=False), _candidate())
 
 
 # --- rendering ----------------------------------------------------------------

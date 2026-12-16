@@ -35,6 +35,7 @@ import {
   joinCooldown,
   ruleDraftSummary,
   ruleFormProblems,
+  ruleHasCountScope,
   splitCooldown,
   withMessageFormat,
   type CooldownUnit,
@@ -334,15 +335,21 @@ export function RuleEditorDialog({
     )
   const showScanPicker = !metricsOnly || !!ruleForm.scan_config_id
 
+  // Direction, count thresholds and confirmation only act on volume scopes and
+  // metrics. A rule made only of drift kinds hides them, unless one already
+  // holds a problem the reader has to see to fix.
+  const countScoped = ruleHasCountScope(ruleForm)
+  const thresholdProblem = (['min_percent_delta', 'min_absolute_delta', 'min_expected_count'] as const)
+    .some(field => problems.numeric[field] !== undefined)
+  const showDirection = countScoped || problems.direction !== null
+  const showThresholds = countScoped || thresholdProblem
+
   // The obvious "tell me when X drops" rule at 100% only fires at zero volume.
   // Said, not refused: someone may mean exactly that.
   const percent = Number(ruleForm.min_percent_delta.trim())
   const dropNeedsZero =
-    ruleForm.notify_on_drop && ruleForm.min_percent_delta.trim() !== '' && percent >= 100
+    countScoped && ruleForm.notify_on_drop && ruleForm.min_percent_delta.trim() !== '' && percent >= 100
 
-  // Freshness alerts only reach rules that notify on drops, so a spikes-only
-  // rule with Source freshness ticked never hears about a late source.
-  const freshnessNeedsDrops = ruleForm.include_source_freshness && !ruleForm.notify_on_drop
 
   const summary = ruleDraftSummary(ruleForm, destination?.name ?? null)
 
@@ -489,6 +496,15 @@ export function RuleEditorDialog({
               {/* Two independent switches, labelled as such. They read "Up only"
                   and "Down only" while both started ticked — a contradiction —
                   and unticking both saved a rule the API refused. */}
+              {!countScoped && (
+                <p className="m-0 text-body-sm text-fg-muted">
+                  Drifts, release regressions, late sources and lifecycle findings alert whenever they
+                  are found. Spikes, drops and the thresholds below apply once the rule includes a volume
+                  scope or metrics.
+                </p>
+              )}
+              {showDirection && (
+                <>
               <fieldset aria-describedby={problems.direction ? 'rule-direction-error' : undefined}>
                 <legend className="mb-2 text-body-sm font-medium">Notify on</legend>
                 <div className="flex flex-wrap gap-x-6 gap-y-2">
@@ -525,14 +541,11 @@ export function RuleEditorDialog({
                   Isolated changes stay visible without an alert. Changes of 50% or more skip this check.
                 </p>
               </div>
-
-              {freshnessNeedsDrops && (
-                <p role="status" className="m-0 inline-flex items-start gap-1.5 text-body-sm text-(--warning)">
-                  <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                  Source freshness only alerts on rules that notify on drops. Tick Drops to hear about late or overdue scans.
-                </p>
+                </>
               )}
 
+              {showThresholds && (
+                <>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 {NUMERIC_INPUTS.map(({ field, id, label, unit, hint, min, step }) => (
                   <div key={field} className="grid content-start gap-1.5">
@@ -563,6 +576,8 @@ export function RuleEditorDialog({
                   <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                   Drops will only alert when volume falls to zero. Lower the percentage to hear about partial drops.
                 </p>
+              )}
+                </>
               )}
 
               {/* The text in the box, not `Number(text)`: an emptied field
