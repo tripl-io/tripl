@@ -607,6 +607,23 @@ const SCOPE_KEYS = [
   'include_property_drifts',
 ] as const satisfies readonly (keyof RuleFormState)[]
 
+/**
+ * The signal kinds Spikes/Drops, the count thresholds and the confirmation
+ * switch act on. Drift families, release regressions, source freshness and
+ * lifecycle findings bypass all of them (backend alerting_matching), so a rule
+ * made only of those has nothing for these controls to change.
+ */
+const COUNT_SCOPE_KEYS = [
+  'include_project_total',
+  'include_event_types',
+  'include_events',
+  'include_metrics',
+] as const satisfies readonly (keyof RuleFormState)[]
+
+export function ruleHasCountScope(ruleForm: RuleFormState): boolean {
+  return COUNT_SCOPE_KEYS.some(key => ruleForm[key])
+}
+
 function numberProblem(text: string, { integer, min }: { integer: boolean; min: number }): string | null {
   const trimmed = text.trim()
   if (trimmed === '') return 'Enter a number.'

@@ -2716,9 +2716,10 @@ def test_release_regression_rule_matching_uses_scope_gate_not_metric_thresholds(
     )
     assert rule_matches_anomaly(enabled_rule, candidate) is True
 
-    # Direction gate still applies: a regression is a drop.
+    # Nor the direction gates: a regression is stored as a drop, but a rule that
+    # asked for regressions gets them with Drops off.
     no_drop_rule = _build_rule(include_release_regressions=True, notify_on_drop=False)
-    assert rule_matches_anomaly(no_drop_rule, candidate) is False
+    assert rule_matches_anomaly(no_drop_rule, candidate) is True
 
 
 def test_a_scan_bound_rule_ignores_every_other_scan() -> None:
@@ -8992,3 +8993,47 @@ async def test_inbox_scope_search_reaches_past_the_eight_name_display_cap(
     partial = await client.get(base, params={"scope": "qui\x00et"})
     assert partial.status_code == 200
     assert [item["correlation_group_id"] for item in partial.json()["items"]] == [str(wide_group)]
+
+
+@pytest.mark.parametrize(
+    ("scope_type", "flag", "direction"),
+    [
+        (MetricScopeType.schema.value, "include_schema_drifts", "spike"),
+        (MetricScopeType.distribution.value, "include_distribution_drifts", "spike"),
+        (MetricScopeType.variable_value_drift.value, "include_variable_value_drifts", "spike"),
+        (MetricScopeType.release_regression.value, "include_release_regressions", "drop"),
+    ],
+)
+def test_a_drift_family_ignores_the_direction_switches(
+    scope_type: str, flag: str, direction: str
+) -> None:
+    """Drift kinds carry a placeholder direction; the switch matching it must not
+    silently decide whether a rule that ticked the family hears of it."""
+    from dataclasses import replace
+
+    from tripl.alerting_matching import DriftAlertCandidate, rule_matches_anomaly
+
+    candidate = DriftAlertCandidate(
+        id=uuid.uuid4(),
+        scan_config_id=uuid.uuid4(),
+        scope_type=scope_type,
+        scope_ref=str(uuid.uuid4()),
+        event_id=uuid.uuid4(),
+        event_type_id=None,
+        bucket=datetime(2026, 12, 1, 12, tzinfo=UTC),
+        direction=direction,
+        actual_count=0,
+        expected_count=200.0,
+        drift_field="f",
+        drift_type="t",
+        sample_value="v",
+    )
+    off: dict[str, object] = (
+        {"notify_on_spike": False} if direction == "spike" else {"notify_on_drop": False}
+    )
+    assert rule_matches_anomaly(_build_rule(**{flag: True}, **off), candidate) is True
+    # Volume scopes keep the gate.
+    event = replace(
+        candidate, scope_type=MetricScopeType.event.value, actual_count=500.0, expected_count=100.0
+    )
+    assert rule_matches_anomaly(_build_rule(include_events=True, **off), event) is False
