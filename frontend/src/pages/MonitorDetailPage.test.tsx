@@ -31,6 +31,7 @@ const BASE_MONITOR = {
   firing_scope_count: 1,
   last_anomaly_at: '2026-06-26T10:00:00Z',
   last_notified_at: '2026-06-26T10:01:00Z',
+  confirm_hourly_anomalies: false,
   notify_on_spike: true,
   notify_on_drop: false,
   min_percent_delta: 50,

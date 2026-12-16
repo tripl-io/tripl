@@ -274,3 +274,33 @@ also triggered on the control. Otherwise one persistent signal can be
 counted again once the control clears. For a fault starting on the hour,
 decision offset zero is three hours from onset with two settling buckets.
 A six-hour fault can therefore first be reported after recovery.
+
+### Replaying notification confirmation
+
+From the backend directory, run the following against a completed hourly bundle
+and the UCI Bike Sharing archive used by the independent challenge.
+
+```bash
+uv run python -m scripts.detector_eval.notification_replay \
+  /path/to/bundle/results/RUN_ID notifications.json --jobs 4
+uv run python -m scripts.detector_eval.notification_faults \
+  /path/to/bikes.zip faults.json --scenario partial --jobs 4
+```
+
+The first command verifies the bundle and reuses the archived point hits at
+the latest settled hour. It rebuilds seasonal bands with the working detector
+and calls the production notification policy. The archive omits historical
+band revisions. Add `--audit` to refit MSTL at held hits and their potential
+confirmation hours. Neither mode searches for new hits outside the archive.
+The model assumes one immediate rule per series, both directions, successful
+delivery and no prior cooldown. A 24-hour cooldown starts at the simulated
+send hour. Counts omit trend-only alerts, destination grouping and real rule
+filters. A run groups consecutive flagged hours regardless of direction.
+A pending final hour contributes no send inside the observation window.
+
+The second command refits the full detector by default. It compares each
+injected window to its unchanged counterpart, removing same-hour background
+drops separately for each policy. An alert arriving after recovery counts as
+a miss during the incident. Use `--fast` only for screening without MSTL.
+The six-hour outage fills the evaluation horizon, so late alerts after that
+scenario are unobserved.

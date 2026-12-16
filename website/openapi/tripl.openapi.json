@@ -41465,6 +41465,11 @@
             "title": "Include Property Drifts",
             "default": false
           },
+          "confirm_hourly_anomalies": {
+            "type": "boolean",
+            "title": "Confirm Hourly Anomalies",
+            "default": false
+          },
           "notify_on_spike": {
             "type": "boolean",
             "title": "Notify On Spike",
@@ -41699,6 +41704,10 @@
             "type": "boolean",
             "title": "Include Property Drifts"
           },
+          "confirm_hourly_anomalies": {
+            "type": "boolean",
+            "title": "Confirm Hourly Anomalies"
+          },
           "notify_on_spike": {
             "type": "boolean",
             "title": "Notify On Spike"
@@ -41840,6 +41849,7 @@
           "include_source_freshness",
           "include_lifecycle",
           "include_property_drifts",
+          "confirm_hourly_anomalies",
           "notify_on_spike",
           "notify_on_drop",
           "ai_explanation_enabled",
@@ -42143,6 +42153,17 @@
               }
             ],
             "title": "Include Property Drifts"
+          },
+          "confirm_hourly_anomalies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Hourly Anomalies"
           },
           "notify_on_spike": {
             "anyOf": [
@@ -60131,6 +60152,10 @@
             ],
             "title": "Last Notified At"
           },
+          "confirm_hourly_anomalies": {
+            "type": "boolean",
+            "title": "Confirm Hourly Anomalies"
+          },
           "notify_on_spike": {
             "type": "boolean",
             "title": "Notify On Spike"
@@ -60292,6 +60317,7 @@
           "firing_scope_count",
           "last_anomaly_at",
           "last_notified_at",
+          "confirm_hourly_anomalies",
           "notify_on_spike",
           "notify_on_drop",
           "min_percent_delta",
@@ -60492,6 +60518,10 @@
             ],
             "title": "Last Notified At"
           },
+          "confirm_hourly_anomalies": {
+            "type": "boolean",
+            "title": "Confirm Hourly Anomalies"
+          },
           "notify_on_spike": {
             "type": "boolean",
             "title": "Notify On Spike"
@@ -60542,6 +60572,7 @@
           "firing_scope_count",
           "last_anomaly_at",
           "last_notified_at",
+          "confirm_hourly_anomalies",
           "notify_on_spike",
           "notify_on_drop",
           "min_percent_delta",

@@ -667,3 +667,16 @@ async def test_merge_moves_a_branch_only_events_watchers_to_main(client: AsyncCl
         assert main_id != branch_row
         assert await _event_subscriptions(branch_row) == []
         assert [row.reasons for row in await _event_subscriptions(main_id)] == [reasons]
+
+
+def test_subscriptions_are_independent_of_rule_confirmation(
+    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+) -> None:
+    with factory() as session:
+        world = _world(session)
+        anomaly = _anomaly(session, world, "event")
+        open_signals.append(anomaly)
+        anomaly.notification_timing = "unconfirmed"
+        assert _produce_signals(session, world) == 2
+        anomaly.notification_timing = "next_hour"
+        assert _produce_signals(session, world) == 0

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
+from tripl.alert_confirmation import awaiting_confirmation, notification_bucket
 from tripl.core.bucketing import to_utc
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_filter import AlertRuleFilter
@@ -479,7 +480,15 @@ def simulate_rule_firings(
     # scan, or None for a project-global scope (``metric``, ``lifecycle``).
     last_fired_at: dict[tuple[str, str, uuid.UUID | None], datetime] = {}
 
-    for anomaly in sorted(anomalies, key=lambda a: to_utc(a.bucket)):
+    def send_time(candidate: AlertMatchCandidate) -> datetime:
+        return to_utc(
+            notification_bucket(candidate) if rule.confirm_hourly_anomalies else candidate.bucket
+        )
+
+    for anomaly in sorted(anomalies, key=send_time):
+        if rule.confirm_hourly_anomalies and awaiting_confirmation(anomaly):
+            continue
+        fire_at = send_time(anomaly)
         if not rule_matches_anomaly(
             rule,
             anomaly,
@@ -493,9 +502,9 @@ def simulate_rule_firings(
         )
         key = (anomaly.scope_type, anomaly.scope_ref, scan_partition)
         last = last_fired_at.get(key)
-        if last is not None and to_utc(anomaly.bucket) - to_utc(last) < cooldown:
+        if last is not None and fire_at - last < cooldown:
             continue
         fired.append(anomaly)
-        last_fired_at[key] = anomaly.bucket
+        last_fired_at[key] = fire_at
 
     return fired

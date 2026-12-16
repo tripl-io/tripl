@@ -64,6 +64,34 @@ the PSI drift score, and the release-regression test — is in
 **[How anomaly detection works](./anomaly-detection.md)**. The rule controls below
 are an **additional** filter on top of that detection.
 
+### Confirmation for noisy hourly counts
+
+In **Rules**, create or edit a rule and select **Confirm noisy hourly counts**
+under **When**. This option is off by default for both new and existing rules.
+Enable it for a channel where fewer interruptions matter more than catching
+every short change. Leave it off for urgent alerts. Two rules watching the same
+metric can use different settings.
+
+With confirmation enabled, a moderate spike or drop can appear on the Anomalies page before you receive
+a notification. For hourly counts with at least three weeks of history, Tripl
+checks how much the same hours usually vary from week to week. When that
+variation could explain a seasonal anomaly, the previous or next settled hour
+must move in the same direction by at least half the configured sigma threshold
+against its own baseline. A missing hour cannot confirm a signal.
+
+If the previous hour already confirms the move, the alert is eligible immediately.
+Otherwise Tripl waits for the next hour. An isolated move stays visible without
+sending a notification or starting cooldown. The alert keeps the original bucket
+when a weaker next hour confirms it. If that hour is itself anomalous, Tripl
+considers the newer anomaly once. Changes of 50% or more, outages, and changes
+that clear the weekly noise threshold skip this check.
+
+The setting applies to immediate deliveries and digest entries for this rule.
+It also applies to rule replay, including unsaved edits. Personal subscriptions
+are independent of alert rules. Normal filters, settling delays and cooldowns
+still apply. Replay treats older anomalies without recorded confirmation data
+as immediately eligible.
+
 ## Destinations
 
 A destination is where alerts go. Each has its own connection settings and the

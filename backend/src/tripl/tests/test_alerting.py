@@ -597,6 +597,14 @@ async def test_alerting_destination_rule_crud_and_secret_masking(client: AsyncCl
     )
     assert rule_resp.status_code == 201
     rule = rule_resp.json()
+    assert rule["confirm_hourly_anomalies"] is False
+    url = (
+        f"/api/v1/projects/alerting-project/alert-destinations/{destination_id}/rules/{rule['id']}"
+    )
+    assert (await client.patch(url, json={"confirm_hourly_anomalies": None})).status_code == 422
+    changed = await client.patch(url, json={"confirm_hourly_anomalies": True})
+    assert changed.status_code == 200
+    assert changed.json()["confirm_hourly_anomalies"] is True
     assert rule["notify_on_drop"] is False
     assert rule["message_format"] == "slack_mrkdwn"
     assert rule["message_template"] == "*Matched:* ${matched_count}\n${items_text}"
@@ -621,6 +629,7 @@ async def test_alerting_destination_rule_crud_and_secret_masking(client: AsyncCl
     listed = list_resp.json()
     assert len(listed) == 1
     assert listed[0]["rules"][0]["id"] == rule["id"]
+    assert listed[0]["rules"][0]["confirm_hourly_anomalies"] is True
 
     update_resp = await client.patch(
         f"/api/v1/projects/alerting-project/alert-destinations/{destination_id}",
@@ -3133,6 +3142,7 @@ async def test_alert_rule_simulate_endpoint(client: AsyncClient) -> None:
                     event_id=None,
                     event_type_id=None,
                     bucket=now - timedelta(days=1) + timedelta(minutes=offset_min),
+                    notification_timing="unconfirmed" if offset_min == 15 else "immediate",
                     actual_count=200,
                     expected_count=20.0,
                     stddev=1.0,
@@ -3160,6 +3170,16 @@ async def test_alert_rule_simulate_endpoint(client: AsyncClient) -> None:
     assert all(
         isinstance(f["rendered_item"], str) and f["rendered_item"] for f in payload["firings"]
     )
+
+    # Unsaved confirmation applies to the draft alone, before cooldown.
+    draft = await client.post(
+        f"/api/v1/projects/alert-sim/alert-destinations/"
+        f"{destination_id}/rules/{rule_id}/simulate?days=7&cooldown_minutes_override=0",
+        json={"confirm_hourly_anomalies": True},
+    )
+    assert draft.status_code == 200
+    assert draft.json()["matched_before_cooldown"] == 3
+    assert len(draft.json()["firings"]) == 3
 
     # Cooldown override = 0 disables grouping, so every anomaly fires.
     resp_zero = await client.post(

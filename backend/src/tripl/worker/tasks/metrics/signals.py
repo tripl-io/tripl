@@ -29,6 +29,7 @@ from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
+from tripl.alert_confirmation import notification_bucket
 from tripl.alerting_matching import (
     SCOPE_DISTRIBUTION_DRIFT,
     SCOPE_RELEASE_REGRESSION,
@@ -313,9 +314,48 @@ def _get_visible_signal_scope_keys(
     }
 
 
+def _latest_for_delivery(
+    anomaly: MetricAnomaly,
+    confirmation_only: set[uuid.UUID] | None,
+    *,
+    latest_metric_bucket: datetime | None,
+    interval: timedelta | None,
+    emission_lag: timedelta,
+    anomaly_actual_count: float | None = None,
+    anomaly_expected_count: float | None = None,
+    scan_latest_bucket: datetime | None = None,
+) -> bool:
+    """Share one scan across rules without extending freshness for immediate rules."""
+
+    def latest(bucket: datetime) -> bool:
+        return (
+            classify_signal_state(
+                anomaly_bucket=bucket,
+                latest_metric_bucket=latest_metric_bucket,
+                interval=interval,
+                emission_lag=emission_lag,
+                anomaly_actual_count=anomaly_actual_count,
+                anomaly_expected_count=anomaly_expected_count,
+                scan_latest_bucket=scan_latest_bucket,
+            )
+            == "latest_scan"
+        )
+
+    if latest(anomaly.bucket):
+        return True
+    if confirmation_only is not None:
+        confirmed = notification_bucket(anomaly)
+        if confirmed != anomaly.bucket and latest(confirmed):
+            confirmation_only.add(anomaly.id)
+            return True
+    return False
+
+
 def _get_latest_active_anomalies(
     session: Session,
     config: ScanConfig,
+    *,
+    confirmation_only: set[uuid.UUID] | None = None,
 ) -> dict[tuple[str, str], MetricAnomaly]:
     latest_metrics = _get_latest_metric_buckets(session, config.id)
     latest_anomalies: dict[tuple[str, str], MetricAnomaly] = {}
@@ -375,8 +415,9 @@ def _get_latest_active_anomalies(
     return {
         key: anomaly
         for key, anomaly in latest_anomalies.items()
-        if classify_signal_state(
-            anomaly_bucket=anomaly.bucket,
+        if _latest_for_delivery(
+            anomaly,
+            confirmation_only,
             latest_metric_bucket=latest_metrics.get(key),
             interval=interval,
             emission_lag=emission_lag,
@@ -384,13 +425,14 @@ def _get_latest_active_anomalies(
             anomaly_expected_count=anomaly.expected_count,
             scan_latest_bucket=scan_latest_bucket,
         )
-        == "latest_scan"
     }
 
 
 def _get_active_metric_anomaly_candidates(
     session: Session,
     config: ScanConfig,
+    *,
+    confirmation_only: set[uuid.UUID] | None = None,
 ) -> dict[tuple[str, str], MetricAnomaly]:
     """Latest active ``metric``-scope anomaly per MONITORED catalog metric.
 
@@ -470,13 +512,13 @@ def _get_active_metric_anomaly_candidates(
     return {
         (SCOPE_METRIC, scope_ref): anomaly
         for scope_ref, anomaly in latest_anomalies.items()
-        if classify_signal_state(
-            anomaly_bucket=anomaly.bucket,
+        if _latest_for_delivery(
+            anomaly,
+            confirmation_only,
             latest_metric_bucket=latest_value_buckets.get(scope_ref),
             interval=intervals.get(scope_ref),
             emission_lag=_emission_lag(intervals.get(scope_ref), settling_delay),
         )
-        == "latest_scan"
     }
 
 
