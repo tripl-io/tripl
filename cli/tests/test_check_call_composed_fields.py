@@ -524,3 +524,37 @@ def test_two_compose_keys_the_field_map_leads_to_one_field_are_a_config_error(
     assert "pv.calls[0].compose.screen_page: 'screen_page' and 'page' are one field ('page'" in (
         str(raised.value)
     )
+
+
+def test_a_swift_shorthand_call_with_arguments_is_not_a_same_named_function(
+    tmp_path: Path,
+) -> None:
+    # `.purchase(id: nil)` is a case with an associated value (or a static
+    # method of the parameter's type); a `purchase()` on another type that
+    # returns a string says nothing about it.
+    root = _repo(
+        tmp_path,
+        {
+            "App/Names.swift": """
+                class Names {
+                    class func purchase() -> String {
+                        return "mobile_purchase"
+                    }
+                }
+                enum Screen {
+                    case purchase(id: String?)
+                }
+            """,
+            "App/View.swift": """
+                func show() {
+                    trackScreen(screen: .purchase(id: nil), id: "about_trial")
+                    trackScreen(screen: .purchase(), id: "about_trial")
+                }
+            """,
+        },
+    )
+    assert _sent(_config(root, SCREEN_CONFIG)) == [
+        (2, None, {"screen": None, "page": None}),
+        # No arguments: only a function can be called so, and the one there is reads.
+        (3, None, {"screen": "mobile_purchase", "page": "mobile_purchase/about_trial"}),
+    ]
