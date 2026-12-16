@@ -70,6 +70,9 @@ jobs:
       - name: Mypy
         run: uv run mypy
 
+      - name: Offline detector evaluation tests
+        run: uv run python -m unittest discover -s scripts/detector_eval -t .
+
       # The conformance gates need real warehouses, and the relevance harness and
       # the digest concurrency gate each need a real PostgreSQL, so all three run
       # in their own jobs (below) rather than skipping noisily here.
