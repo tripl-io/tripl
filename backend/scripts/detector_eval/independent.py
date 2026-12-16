@@ -42,7 +42,7 @@ type Task = tuple[str, datetime, tuple[float, ...], int]
 type Row = dict[str, Any]
 
 
-def bikes(path: Path) -> list[Task]:
+def bikes(path: Path, w: int = W) -> list[Task]:
     if hashlib.sha256(path.read_bytes()).hexdigest() != SHA:
         raise ValueError("unexpected UCI dataset")
     with ZipFile(path) as archive, archive.open("hour.csv") as f:
@@ -63,18 +63,18 @@ def bikes(path: Path) -> list[Task]:
             t = start + offset * STEP
             if rows.get(t, 0) < 50:
                 continue
-            xs = tuple(rows.get(t + k * STEP, -1.0) for k in range(-H, W + 2))
+            xs = tuple(rows.get(t + k * STEP, -1.0) for k in range(-H, w + 2))
             if min(xs) >= 0:
                 tasks.append((f"bike-{j}", t - H * STEP, xs, 50))
                 break
     return tasks
 
 
-def synthetic(profile: str, j: int) -> Task:
+def synthetic(profile: str, j: int, w: int = W) -> Task:
     rng = random.Random(f"independent-v4-{profile}-{j}")
     start = datetime(2024, 1, 1, tzinfo=UTC) + rng.randrange(168) * STEP
     values = []
-    for i in range(H + W + 2):
+    for i in range(H + w + 2):
         t = start + i * STEP
         mean = 12.0 if profile == "low" else 400.0
         if profile != "flat":
