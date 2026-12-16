@@ -89,6 +89,7 @@ export type RuleFormState = {
   include_source_freshness: boolean
   include_lifecycle: boolean
   include_property_drifts: boolean
+  confirm_hourly_anomalies: boolean
   notify_on_spike: boolean
   notify_on_drop: boolean
   ai_explanation_enabled: boolean
@@ -466,6 +467,7 @@ export function defaultRuleForm(): RuleFormState {
     include_lifecycle: false,
     // Opt-in like the other drift kinds (F23, #306).
     include_property_drifts: false,
+    confirm_hourly_anomalies: false,
     notify_on_spike: true,
     notify_on_drop: true,
     ai_explanation_enabled: false,
@@ -505,6 +507,7 @@ export function ruleToForm(rule: AlertRule): RuleFormState {
     include_source_freshness: rule.include_source_freshness ?? false,
     include_lifecycle: rule.include_lifecycle ?? false,
     include_property_drifts: rule.include_property_drifts ?? false,
+    confirm_hourly_anomalies: rule.confirm_hourly_anomalies ?? false,
     notify_on_spike: rule.notify_on_spike,
     notify_on_drop: rule.notify_on_drop,
     ai_explanation_enabled: rule.ai_explanation_enabled,
@@ -892,7 +895,11 @@ export function ruleConditionSummary(rule: AlertRule): { condition: string; watc
     rule.filters.length > 0 ? countFilters(rule.filters.length) : null,
   ].filter(Boolean).join(' · ')
   return {
-    condition: [condition || 'No direction', `${formatCooldown(rule.cooldown_minutes)} cooldown`].join(' · '),
+    condition: [
+      condition || 'No direction',
+      rule.confirm_hourly_anomalies ? 'Confirm noisy hourly counts' : null,
+      `${formatCooldown(rule.cooldown_minutes)} cooldown`,
+    ].filter(Boolean).join(' · '),
     watches,
   }
 }

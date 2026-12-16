@@ -124,6 +124,7 @@ class AlertRuleBase(BaseModel):
     include_source_freshness: bool | None = None
     include_lifecycle: bool | None = None
     include_property_drifts: bool | None = None
+    confirm_hourly_anomalies: bool | None = None
     notify_on_spike: bool | None = None
     notify_on_drop: bool | None = None
     ai_explanation_enabled: bool | None = None
@@ -194,6 +195,7 @@ class AlertRuleCreate(AlertRuleBase):
     # Opt-in to property drift (F23, #306): a new property, a missing required
     # one, or a type change, one alert per open drift.
     include_property_drifts: bool = False
+    confirm_hourly_anomalies: bool = False
     notify_on_spike: bool = True
     notify_on_drop: bool = True
     ai_explanation_enabled: bool = False
@@ -278,6 +280,7 @@ _RULE_NOT_NULLABLE_ON_UPDATE = frozenset(
         "include_source_freshness",
         "include_lifecycle",
         "include_property_drifts",
+        "confirm_hourly_anomalies",
         "notify_on_spike",
         "notify_on_drop",
         "ai_explanation_enabled",
@@ -319,6 +322,7 @@ class AlertRuleResponse(BaseModel):
     include_source_freshness: bool
     include_lifecycle: bool
     include_property_drifts: bool
+    confirm_hourly_anomalies: bool
     notify_on_spike: bool
     notify_on_drop: bool
     ai_explanation_enabled: bool
@@ -1919,6 +1923,7 @@ class MonitorSummaryItem(BaseModel):
     last_anomaly_at: datetime | None
     last_notified_at: datetime | None
     # Condition summary (so the UI can show the monitor's trigger at a glance).
+    confirm_hourly_anomalies: bool
     notify_on_spike: bool
     notify_on_drop: bool
     min_percent_delta: float

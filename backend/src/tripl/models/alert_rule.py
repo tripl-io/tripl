@@ -155,6 +155,9 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
         default=False,
         server_default="false",
     )
+    confirm_hourly_anomalies: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     notify_on_spike: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     notify_on_drop: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     min_percent_delta: Mapped[float] = mapped_column(

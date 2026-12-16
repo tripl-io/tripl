@@ -911,6 +911,7 @@ describe('ProjectSettingsPage', () => {
             include_event_types: true,
             include_events: true,
             include_schema_drifts: false,
+            confirm_hourly_anomalies: false,
             notify_on_spike: true,
             notify_on_drop: false,
             min_percent_delta: 15,

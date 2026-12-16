@@ -209,3 +209,17 @@ def test_the_live_partition_the_replay_mirrors_still_contains_the_scan() -> None
         "scope_type",
         "scope_ref",
     }
+
+
+def test_confirmation_shifts_the_cooldown_clock_only() -> None:
+    scan = uuid.uuid4()
+    held, delayed, later = [
+        _anomaly(bucket, scope_ref="same", scan_config_id=scan) for bucket in (FIRST, SECOND, THIRD)
+    ]
+    held.notification_timing = "unconfirmed"
+    delayed.notification_timing = "next_hour"
+    assert simulate_rule_firings(_rule(), [held, delayed, later]) == [held, later]
+    assert simulate_rule_firings(_rule(confirm_hourly_anomalies=True), [held, delayed, later]) == [
+        delayed
+    ]
+    assert delayed.bucket == SECOND

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import ColumnElement, ColumnExpressionArgument, delete, select
@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from tripl.alert_confirmation import IMMEDIATE, notification_timings
 from tripl.core.analyzers.anomaly_detector import (
     SCOPE_EVENT,
     SCOPE_EVENT_TYPE,
@@ -296,6 +297,7 @@ class ScopeScore:
     settings: AnomalyDetectionSettings
     evaluation_start: datetime
     result: DetectionResult
+    timings: dict[datetime, str] = field(default_factory=dict)
 
 
 def score_volume_scope(
@@ -350,7 +352,12 @@ def score_volume_scope(
         covered_buckets=covered_buckets,
         settling_buckets=settling_buckets,
     )
-    return ScopeScore(settings=scope_settings, evaluation_start=evaluation_start, result=result)
+    return ScopeScore(
+        settings=scope_settings,
+        evaluation_start=evaluation_start,
+        result=result,
+        timings=notification_timings(points, result, interval, scope_settings),
+    )
 
 
 # Direction of the anomalies a late source withholds (#269).
@@ -398,6 +405,7 @@ def _replace_scope_anomalies(
     event_id: uuid.UUID | None,
     event_type_id: uuid.UUID | None,
     anomalies: list[DetectedAnomaly],
+    timings: dict[datetime, str] | None = None,
     suppressed_ranges: Sequence[SuppressedRange] = (),
     baselines: Sequence[BaselinePoint] | None = None,
     hold_drops: bool = False,
@@ -474,6 +482,7 @@ def _replace_scope_anomalies(
                 # provenance stay consistent with what was flagged.
                 "effective_stddev": anomaly.effective_stddev,
                 "detector_kind": anomaly.kind,
+                "notification_timing": (timings or {}).get(anomaly.bucket, IMMEDIATE),
             }
         )
         anomalies_detected_total.labels(scope=scope_type, direction=anomaly.direction).inc()
@@ -501,6 +510,7 @@ def _replace_scope_anomalies(
         "direction",
         "effective_stddev",
         "detector_kind",
+        "notification_timing",
     ]
     null_scope = scan_config_id is None
     if rows:
@@ -1504,7 +1514,12 @@ def score_catalog_metric(
         settling_buckets=settling_buckets_for(interval_spec.delta, settling_delay),
     )
     return ScopeScore(
-        settings=metric_settings, evaluation_start=metric_evaluation_start, result=result
+        settings=metric_settings,
+        evaluation_start=metric_evaluation_start,
+        result=result,
+        timings=notification_timings(points, result, interval_spec.delta, metric_settings)
+        if count_shaped
+        else {},
     )
 
 
@@ -1605,6 +1620,7 @@ def _recalculate_project_metric_anomalies(
             event_id=None,
             event_type_id=None,
             anomalies=score.result.anomalies,
+            timings=score.timings,
             suppressed_ranges=score.result.suppressed_ranges,
         )
     return detected
@@ -1831,7 +1847,7 @@ def _recalculate_metric_anomalies(
     anomalies_detected = 0
 
     if project_settings.detect_project_total:
-        total_result = score_volume_scope(
+        total_score = score_volume_scope(
             session,
             scan_config_id=config.id,
             scope_type=SCOPE_PROJECT_TOTAL,
@@ -1844,7 +1860,8 @@ def _recalculate_metric_anomalies(
             evaluation_end=evaluation_end,
             covered_buckets=covered_buckets,
             settling_buckets=settling_buckets,
-        ).result
+        )
+        total_result = total_score.result
         anomalies_detected += _replace_scope_anomalies(
             session,
             scan_config_id=config.id,
@@ -1855,6 +1872,7 @@ def _recalculate_metric_anomalies(
             event_id=None,
             event_type_id=None,
             anomalies=total_result.anomalies,
+            timings=total_score.timings,
             hold_drops=hold_drops,
             held=held,
             suppressed_ranges=total_result.suppressed_ranges,
@@ -1899,7 +1917,7 @@ def _recalculate_metric_anomalies(
             # anyway, so the scorer skips loading its history and returns no
             # anomalies — the replace below still runs so stale window rows age
             # out.
-            type_result = score_volume_scope(
+            type_score = score_volume_scope(
                 session,
                 scan_config_id=config.id,
                 scope_type=SCOPE_EVENT_TYPE,
@@ -1913,7 +1931,8 @@ def _recalculate_metric_anomalies(
                 covered_buckets=covered_buckets,
                 settling_buckets=settling_buckets,
                 max_count=type_max_counts.get(event_type_id, 0.0),
-            ).result
+            )
+            type_result = type_score.result
             anomalies_detected += _replace_scope_anomalies(
                 session,
                 scan_config_id=config.id,
@@ -1924,6 +1943,7 @@ def _recalculate_metric_anomalies(
                 event_id=None,
                 event_type_id=event_type_id,
                 anomalies=type_result.anomalies,
+                timings=type_score.timings,
                 hold_drops=hold_drops,
                 held=held,
                 suppressed_ranges=type_result.suppressed_ranges,
@@ -1965,7 +1985,7 @@ def _recalculate_metric_anomalies(
         ):
             scope_ref = str(event_id)
             # Provably silent: see the event-type loop above.
-            event_result = score_volume_scope(
+            event_score = score_volume_scope(
                 session,
                 scan_config_id=config.id,
                 scope_type=SCOPE_EVENT,
@@ -1979,7 +1999,8 @@ def _recalculate_metric_anomalies(
                 covered_buckets=covered_buckets,
                 settling_buckets=settling_buckets,
                 max_count=event_max_counts.get(event_id, 0.0),
-            ).result
+            )
+            event_result = event_score.result
             anomalies_detected += _replace_scope_anomalies(
                 session,
                 scan_config_id=config.id,
@@ -1990,6 +2011,7 @@ def _recalculate_metric_anomalies(
                 event_id=event_id,
                 event_type_id=None,
                 anomalies=event_result.anomalies,
+                timings=event_score.timings,
                 hold_drops=hold_drops,
                 held=held,
                 suppressed_ranges=event_result.suppressed_ranges,

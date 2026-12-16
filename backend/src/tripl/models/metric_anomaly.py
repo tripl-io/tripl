@@ -92,8 +92,10 @@ class MetricAnomaly(UUIDMixin, Base):
     # chart band (expected ± sigma_threshold * effective_stddev) so "outside the
     # band" visually equals "flagged". Defaults to 0 for pre-migration rows.
     effective_stddev: Mapped[float] = mapped_column(Float, nullable=False, server_default="0")
-    # Which detector path produced the row: "phase" | "rolling" | "trend" |
-    # "fractional". Backfills to "phase" for existing rows.
+    notification_timing: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="immediate"
+    )
+    # Which detector path produced the row. Existing rows default to phase.
     detector_kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="phase")
     direction: Mapped[str] = mapped_column(db_enum(AnomalyDirection, "anomaly_direction"))
     # Set when the bucket falls inside a planned event that expected this move

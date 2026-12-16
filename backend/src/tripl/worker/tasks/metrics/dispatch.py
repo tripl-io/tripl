@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from tripl.alert_confirmation import awaiting_confirmation
 from tripl.alert_templates import has_baseline, percent_delta_of, scope_has_direction
 from tripl.alerting_matching import (
     PROJECT_GLOBAL_SCOPE_TYPES,
@@ -767,8 +768,13 @@ def _prepare_alert_deliveries(
     between working and silently swallowing every alert.
     """
     active_candidates: dict[tuple[str, str], AlertMatchCandidate] = {}
-    active_candidates.update(_get_latest_active_anomalies(session, config))
-    active_candidates.update(_get_active_metric_anomaly_candidates(session, config))
+    confirmation_only: set[uuid.UUID] = set()
+    active_candidates.update(
+        _get_latest_active_anomalies(session, config, confirmation_only=confirmation_only)
+    )
+    active_candidates.update(
+        _get_active_metric_anomaly_candidates(session, config, confirmation_only=confirmation_only)
+    )
     active_candidates.update(_get_active_schema_drift_candidates(session, config))
     active_candidates.update(_get_active_distribution_drift_candidates(session, config))
     active_candidates.update(_get_active_release_regression_candidates(session, config))
@@ -883,7 +889,8 @@ def _prepare_alert_deliveries(
             matched_anomalies = [
                 candidate
                 for candidate in active_candidates.values()
-                if _rule_matches_anomaly(
+                if (rule.confirm_hourly_anomalies or candidate.id not in confirmation_only)
+                and _rule_matches_anomaly(
                     rule, candidate, event_type_by_event_id=event_type_by_event_id
                 )
             ]
@@ -964,6 +971,9 @@ def _prepare_alert_deliveries(
 
             anomalies_to_send: list[AlertMatchCandidate] = []
             for anomaly in matched_anomalies:
+                # Keep an open incident alive, but do not claim a send or start cooldown.
+                if rule.confirm_hourly_anomalies and awaiting_confirmation(anomaly):
+                    continue
                 key = (anomaly.scope_type, anomaly.scope_ref)
                 current_state = existing_states.get(key)
                 should_send = False
