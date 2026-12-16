@@ -464,7 +464,7 @@ describe('RuleEditorDialog — a rule with no volume scope', () => {
   })
 
   it('brings them back once a volume scope is ticked', () => {
-    renderDialog({ initial: driftOnly })
+    renderDialog({ onSubmit: vi.fn(), initial: driftOnly })
     fireEvent.click(screen.getByLabelText('Events'))
     expect(screen.getByRole('checkbox', { name: 'Spikes (up)' })).toBeInTheDocument()
     expect(screen.getByLabelText('Alert when the change is at least')).toBeInTheDocument()
