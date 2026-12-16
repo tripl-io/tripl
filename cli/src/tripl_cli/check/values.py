@@ -689,6 +689,7 @@ class Evaluator:
         body = span[1:] if shorthand else span
         path: list[str] = []
         called: str | None = None
+        with_arguments = False
         position = 0
         # Two names with no `.` / `?.` / `::` between them (`a to b`, Kotlin's
         # `a !in b`), or two touching dots (Kotlin's range `a..b`), are an
@@ -713,6 +714,7 @@ class Evaluator:
             elif token.is_punct("(") and path:
                 close = matching(list(body), position)
                 called = path[-1]
+                with_arguments = close > position + 1
                 position = close + 1
                 if position < len(body):
                     # A call in the MIDDLE of a chain (`x.name().lowercased()`) is not a lookup.
@@ -725,6 +727,15 @@ class Evaluator:
         if called is not None and len(path) > 1 and _accessor_call(body, self.language):
             called = None
             reference = body[:-2]  # `Category.HOME.name()` names the path `Category.HOME.name`
+        if called is not None and shorthand and with_arguments:
+            # `.purchase(id: nil)`: a Swift shorthand call with arguments is
+            # usually an enum case with associated values, which carries no
+            # string, or a static method of a contextual type the scan cannot
+            # see. A same-named function on some other type (`class func
+            # purchase() -> String`) is no evidence for either, so stay dynamic.
+            if not self.explain:
+                return dynamic(called)
+            return self._unread(span, field, called, otherwise=REASON_FUNCTION)
         if called is not None:
             values = self.symbols.function_values(called, language=self.language)
             if values is None:
