@@ -150,10 +150,10 @@ def field_type_name(type_code: int) -> str:
     """The driver's name for a result column's type code (``FIXED``, ``VARIANT`` ...).
 
     Since 5.0 the table lives in ``snowflake.connector._internal.type_codes``;
-    ``constants`` keeps it only as an implicit re-export, the supported path
-    mypy cannot see. A code the driver does not know is ``UNKNOWN``.
+    ``constants`` re-exports it, which is the supported import path. A code
+    the driver does not know is ``UNKNOWN``.
     """
-    from snowflake.connector.constants import FIELD_ID_TO_NAME  # type: ignore[attr-defined]
+    from snowflake.connector.constants import FIELD_ID_TO_NAME
 
     return FIELD_ID_TO_NAME.get(int(type_code)) or "UNKNOWN"
 
