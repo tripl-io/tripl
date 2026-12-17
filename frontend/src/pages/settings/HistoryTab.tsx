@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bookmark, ChevronRight, Download, GitBranch, GitMerge, History, Plus } from 'lucide-react'
@@ -121,6 +121,7 @@ export function HistoryTab({ slug }: { slug: string }) {
   })
   const fetched = useMemo(() => listQuery.data?.items ?? [], [listQuery.data])
   const revisions = useMemo(() => fetched.slice(0, PAGE_SIZE), [fetched])
+  const detailRef = useRef<HTMLDivElement>(null)
   const total = listQuery.data?.total ?? 0
   // Counted off the offset the VISIBLE rows came from; see useOffsetPaging.
   const paging = useOffsetPaging({ query: listQuery, offset, shown: revisions.length, total })
@@ -260,7 +261,7 @@ export function HistoryTab({ slug }: { slug: string }) {
       // `grid-cols-1` (minmax(0, 1fr)): the implicit `auto` track grew to the
       // revision meta line's nowrap width and pushed both cards past a phone's
       // edge, clipped mid-word with no ellipsis.
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card>
           <CardContent className="p-0">
             {listQuery.isError && listQuery.data !== undefined && (
@@ -316,7 +317,16 @@ export function HistoryTab({ slug }: { slug: string }) {
                       rev={rev}
                       author={rev.created_by ? displayUser(usersById, rev.created_by) : null}
                       selected={rev.id === effectiveSelected}
-                      onSelect={() => setSelectedRevisionId(rev.id)}
+                      onSelect={() => {
+                        setSelectedRevisionId(rev.id)
+                        // Below `lg` the diff stacks under the list, off-screen:
+                        // bring it into view, or the tap changes nothing visible.
+                        if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches) {
+                          requestAnimationFrame(() =>
+                            detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+                          )
+                        }
+                      }}
                     />
                   ))}
                 </ul>
@@ -341,7 +351,7 @@ export function HistoryTab({ slug }: { slug: string }) {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card ref={detailRef} className="scroll-mt-4">
           <CardContent className="space-y-3">
             {selectedRevision ? (
               <RevisionHeader
@@ -421,9 +431,8 @@ function RevisionRow({
 }) {
   const { kind } = rev
   const KindIcon = KIND_ROW[kind].icon
-  const metaLine = [
-    formatDateTime(rev.created_at),
-    ...(author ? [`by ${author}`] : []),
+  const whenLine = [formatDateTime(rev.created_at), ...(author ? [`by ${author}`] : [])].join(' · ')
+  const countsLine = [
     `${rev.entity_counts.event_types ?? 0} types`,
     `${rev.entity_counts.fields ?? 0} fields`,
     `${rev.entity_counts.events ?? 0} events`,
@@ -464,14 +473,13 @@ function RevisionRow({
           >
             {rev.summary || <span className="text-fg-tertiary">(no summary)</span>}
           </div>
-          {/* One `truncate` line rather than a wrapping one: as flowing text the
-              metadata broke mid-list and left a dangling "·" as the last glyph
-              of a line, which reads as a formatting fault. At
-              ~10px the whole string is ~280px and fits; the ellipsis is the
-              fallback, and `title` keeps it readable either way. */}
-          <div className="truncate text-micro text-fg-tertiary tnum" title={metaLine}>
-            {metaLine}
+          {/* Two lines: when and who, then the size. As one `truncate` line the
+              counts were the part cut off ("2245 eve…"), and the counts are
+              what tells a merge from a snapshot. */}
+          <div className="truncate text-micro text-fg-tertiary tnum" title={whenLine}>
+            {whenLine}
           </div>
+          <div className="truncate text-micro text-fg-tertiary tnum">{countsLine}</div>
         </div>
         {selected && <ChevronRight className="mt-1 size-3 text-fg-tertiary" aria-hidden="true" />}
       </button>
@@ -555,6 +563,9 @@ const GROUP_LABEL: Record<PlanDiffEntityType, string> = {
 /** Rows start open only when there are few of them; a revision diff can hold
  * hundreds of entries. */
 const OPEN_ALL_BELOW = 6
+// A merge can carry thousands of entries; each row is a button and a heading's
+// worth of DOM, so the diff shows them a slice at a time.
+const DIFF_PAGE = 200
 
 /**
  * A revision's diff: grouped by entity type under sticky subheaders, one line
@@ -569,7 +580,9 @@ function HistoryDiff({ diff }: { diff: PlanDiff }) {
     removed: diff.summary.removed ?? 0,
     changed: diff.summary.changed ?? 0,
   }
-  const shown = diff.entries.filter((entry) => kinds.has(entry.kind))
+  const [limit, setLimit] = useState(DIFF_PAGE)
+  const matching = diff.entries.filter((entry) => kinds.has(entry.kind))
+  const shown = matching.slice(0, limit)
   const groups = GROUP_ORDER.map((type) => ({
     type,
     entries: shown.filter((entry) => entry.entity_type === type),
@@ -632,6 +645,16 @@ function HistoryDiff({ diff }: { diff: PlanDiff }) {
           </section>
         ))}
       </div>
+      {matching.length > shown.length && (
+        <div className="flex items-center gap-2 text-caption text-fg-tertiary">
+          <span>
+            Showing {shown.length} of {matching.length}
+          </span>
+          <Button type="button" variant="outline" size="xs" onClick={() => setLimit((n) => n + DIFF_PAGE)}>
+            Show {Math.min(DIFF_PAGE, matching.length - shown.length)} more
+          </Button>
+        </div>
+      )}
     </>
   )
 }
@@ -665,7 +688,7 @@ function HistoryEntryRow({ entry, defaultOpen }: { entry: PlanDiffEntry; default
         </span>
         <span className="mono min-w-0 truncate">
           {entry.parent ? `${entry.parent} / ` : ''}
-          {entry.name}
+          {entry.name || <span className="text-fg-tertiary">(unnamed)</span>}
         </span>
         <span className="flex-1" />
         {/* The branch review's words for the same kinds — history used to

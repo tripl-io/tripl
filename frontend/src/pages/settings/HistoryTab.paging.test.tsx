@@ -152,9 +152,12 @@ describe('HistoryTab — times name their zone', () => {
 
     await screen.findByTitle('Snapshot rev-0')
     const shown = formatDateTime('2026-10-09T11:35:00Z')
-    // Exact text: the header's timestamp, not the list row's meta line, which
-    // carries the same time inside a longer string.
-    const title = screen.getByText(shown).getAttribute('title') ?? ''
+    // The header's timestamp carries the zone; the list row's does not.
+    const title =
+      screen
+        .getAllByText(shown)
+        .map((node) => node.getAttribute('title') ?? '')
+        .find((t) => t.startsWith(`${shown} `)) ?? ''
     expect(title.startsWith(`${shown} `)).toBe(true)
     expect(title.length).toBeGreaterThan(shown.length + 1)
   })

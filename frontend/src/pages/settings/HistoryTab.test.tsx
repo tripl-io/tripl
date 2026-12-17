@@ -99,16 +99,13 @@ describe('HistoryTab — a revision row keeps its identity readable', () => {
     expect(summary).toHaveAttribute('title', BRANCH_SUMMARY)
   })
 
-  it('renders the metadata as one separator-joined line that cannot end on a "·"', async () => {
+  it('keeps the counts on their own line, so a long author cannot cut them off', async () => {
     renderHistory()
 
     await screen.findByText(BRANCH_SUMMARY)
-    const meta = screen.getByText(/types · .* fields · .* events$/)
-    expect(meta.textContent).toMatch(/^.+ · 3 types · 10 fields · 18 events$/)
-    // The old markup interleaved bare "·" text nodes between the counts, so a
-    // wrap could leave one dangling as the last glyph of a line. One string
-    // with the separators inside it can only ever be truncated with an ellipsis.
-    expect(meta).toHaveAttribute('title', meta.textContent)
+    // Each line is one string with its separators inside it, so a wrap or an
+    // ellipsis can never leave a dangling "·" as the last glyph.
+    expect(screen.getByText('3 types · 10 fields · 18 events')).toBeInTheDocument()
   })
 })
 
@@ -276,6 +273,33 @@ describe('HistoryTab — a large diff stays readable', () => {
     fireEvent.click(screen.getByRole('button', { name: '+6 added' }))
     expect(screen.queryByRole('region', { name: 'Fields' })).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Events' })).toBeInTheDocument()
+  })
+})
+
+describe('HistoryTab — a very large diff', () => {
+  it('renders a slice of the entries and loads the rest on request', async () => {
+    vi.mocked(planRevisionsApi.list).mockResolvedValue({
+      items: [makeRevision({ id: 'rev-2' }), makeRevision({ id: 'rev-1' })],
+      total: 2,
+    })
+    vi.mocked(planRevisionsApi.diff).mockResolvedValue({
+      revision_id: 'rev-2',
+      compare_to: 'rev-1',
+      summary: { added: 250, removed: 0, changed: 0 },
+      entries: Array.from({ length: 250 }, (_, i) => ({
+        entity_type: 'event' as const,
+        kind: 'added' as const,
+        name: `event_${i}`,
+        parent: null,
+        changes: [],
+      })),
+    })
+    renderHistory()
+
+    expect(await screen.findByText('Showing 200 of 250')).toBeInTheDocument()
+    expect(screen.queryByText('event_200')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 50 more' }))
+    expect(await screen.findByText('event_249')).toBeInTheDocument()
   })
 })
 
