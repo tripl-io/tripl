@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AuthAlert } from '@/components/auth-alert'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { MailCheck } from 'lucide-react'
 
@@ -96,13 +97,13 @@ export default function VerifyEmailPage() {
 
   return (
     <div
-      className="min-h-screen text-fg"
+      className="min-h-dvh text-fg"
       style={{
         background:
           'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
       }}
     >
-      <div className="mx-auto flex min-h-screen max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
+      <div className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
         <div className="flex items-center gap-2">
           <TrifoldMark size={24} />
           <span
@@ -144,13 +145,13 @@ export default function VerifyEmailPage() {
           {(linkIsDead || checkFailed) && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <p role="alert" className="text-body text-destructive">
+                <AuthAlert>
                   {token === ''
                     ? 'This link is missing its verification code.'
                     : linkIsDead
                       ? DEAD_LINK_MESSAGE
                       : getErrorMessage(confirmQuery.error)}
-                </p>
+                </AuthAlert>
                 <p className="text-body-sm text-fg-tertiary">
                   {checkFailed
                     ? 'Your link may still be fine. Try again in a moment.'
@@ -168,9 +169,9 @@ export default function VerifyEmailPage() {
                 </p>
               )}
               {resendMut.isError && (
-                <p role="alert" className="text-body-sm text-destructive">
+                <AuthAlert>
                   {getErrorMessage(resendMut.error)}
-                </p>
+                </AuthAlert>
               )}
 
               {checkFailed && (
