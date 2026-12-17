@@ -70,8 +70,8 @@ describe('AnnotationsPage — expected windows', () => {
     vi.mocked(plannedEventsApi.list).mockResolvedValue([])
     renderPage()
 
-    expect(await screen.findByText('No expected windows')).toBeInTheDocument()
-    expect(screen.getByText(/mark one under any event or metric chart/)).toBeInTheDocument()
+    expect(await screen.findByTestId('planned-events-empty')).toBeInTheDocument()
+    expect(screen.getByText(/Mark one under any event or metric chart/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Detection settings' })).toHaveAttribute(
       'href',
       '/p/demo/settings/monitoring',

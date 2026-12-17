@@ -110,7 +110,10 @@ describe('AnnotationsPage', () => {
       'href',
       '/p/demo/monitoring/event/e-1',
     )
-    expect(within(list).getAllByText('project-wide')).toHaveLength(2)
+    // A project-wide row (the default scope) carries no chip; "Release 1.4.0" already
+    // says it is a release.
+    expect(within(list).queryByText('project-wide')).not.toBeInTheDocument()
+    expect(within(list).queryByText('Release')).not.toBeInTheDocument()
 
     const planned = screen.getByTestId('planned-events-list')
     expect(within(planned).getByText('Spring promo')).toBeInTheDocument()

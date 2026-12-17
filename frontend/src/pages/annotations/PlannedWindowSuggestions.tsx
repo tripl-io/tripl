@@ -87,7 +87,7 @@ export function PlannedWindowSuggestions({ slug }: { slug: string }) {
   return (
     <Panel
       title="Suggested recurring windows"
-      subtitle="Signals at the same hour of the same weekday keep being marked expected. Plan the next ones as expected windows, and anomalies in them never become a signal or an alert."
+      subtitle="Signals at the same hour of the same weekday keep being marked expected. Plan the next ones as expected windows."
     >
       <ul className="divide-y divide-border px-4 text-body-sm" data-testid="planned-window-suggestions">
         {suggestions.map(s => (
