@@ -291,8 +291,8 @@ export function AppSidebar({
           {/* The wordmark is drawn at a fixed 18px beside the 24px mark; it is
               a logo, not UI text, so it sits outside the type scale. */}
           <span
-            className="font-bold leading-none tracking-[-0.045em]"
-            style={{ color: 'var(--fg)', fontSize: 18 }}
+            className="font-bold leading-none tracking-[-0.045em] text-fg"
+            style={{ fontSize: 18 }}
           >
             tripl
           </span>
@@ -426,8 +426,7 @@ export function AppSidebar({
               style={navLinkStyle(conceptsActive)}
             >
               <BookOpen
-                className="size-3.5 shrink-0"
-                style={{ color: conceptsActive ? 'var(--accent)' : 'var(--fg-subtle)' }}
+                className={`size-3.5 shrink-0 ${conceptsActive ? 'text-accent' : 'text-fg-subtle'}`}
                 aria-hidden="true"
               />
               <span className="flex-1 truncate text-left">Concepts</span>

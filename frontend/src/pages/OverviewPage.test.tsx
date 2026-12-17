@@ -78,6 +78,8 @@ interface MockOpts {
   dead?: { items: unknown[]; total: number; days: number }
   /** The dead-events request answers 500. */
   deadFails?: boolean
+  /** The data-sources request answers 500. */
+  sourcesFail?: boolean
   drifts?: { items: unknown[]; total: number }
   ownedEvents?: Array<{ id: string; name: string }>
   watchedEvents?: Array<{ id: string; name: string }>
@@ -135,7 +137,10 @@ function mockFetch(opts?: MockOpts) {
     if (url.includes('/projects/demo/event-type-owners')) return jsonResponse(opts?.typeOwners ?? [])
     if (url.includes('/projects/demo/event-types')) return jsonResponse(opts?.eventTypes ?? [])
     if (url.includes('/activity/projects/')) return jsonResponse(opts?.activity ?? [])
-    if (url.includes('/data-sources')) return jsonResponse(opts?.sources ?? [])
+    if (url.includes('/data-sources')) {
+      if (opts?.sourcesFail) return new Response('{"detail":"boom"}', { status: 500 })
+      return jsonResponse(opts?.sources ?? [])
+    }
     if (url.includes('/source-freshness')) return jsonResponse(opts?.freshness ?? [])
     // The newcomer card's contacts and its Start here lookup.
     if (url.includes('/users')) {
@@ -1030,7 +1035,7 @@ describe('OverviewPage — design review follow-ups', () => {
       '/p/demo/scans',
     )
     // A broken channel is named beside the failing scans, linking to Alerting.
-    expect(screen.getByRole('link', { name: '1 broken alert channel' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '1 broken destination' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )
@@ -1539,6 +1544,16 @@ describe('OverviewPage — layout', () => {
     const link = await screen.findByRole('link', { name: /Check data source Old warehouse/ })
     expect(link).toHaveAttribute('href', '/settings/data-sources/s-old')
     expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the data-source banner and Start here row hidden when the sources query errors', async () => {
+    mockFetch({ sourcesFail: true })
+    renderOverview()
+
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
+    await screen.findByRole('region', { name: 'What disagrees' })
+    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Check data source|Check \d+ data sources/ })).not.toBeInTheDocument()
   })
 
   it('sends several attention sources to the data sources list and keeps the banner that names them', async () => {

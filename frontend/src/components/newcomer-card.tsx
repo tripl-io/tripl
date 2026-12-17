@@ -133,7 +133,7 @@ export function NewcomerCard({ slug, projectId, projectName, role }: NewcomerCar
                 Watch the events you work with
               </Link>
             }
-            hint="Open an event and press Watch: its signals, comments and changes then come to you alone, not only to the project's channel."
+            hint="Open an event and press Watch: its signals, comments and changes then come to you alone, not only to the project's alert destinations."
           />
         </ol>
         {startHere && (

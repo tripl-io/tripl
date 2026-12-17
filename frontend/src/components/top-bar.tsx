@@ -130,8 +130,7 @@ export function TopBar({
           // pinned sidebar carries "Search or jump… Ctrl K", and a second
           // trigger with the same shortcut beside it was noise. Below lg the
           // sidebar is a drawer, so the magnifier here is the way in.
-          className="flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-active)] sm:h-8 sm:w-8 lg:hidden"
-          style={{ color: 'var(--fg-muted)' }}
+          className="flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-active)] sm:h-8 sm:w-8 lg:hidden text-fg-muted"
         >
           <Search className="size-4" aria-hidden="true" />
         </button>
@@ -306,8 +305,7 @@ function NotificationsMenu({ projectSlug }: { projectSlug?: string }) {
           aria-label={bellLabel(openIncidentCount, unreadCount)}
           onPointerEnter={preloadNotificationsPanel}
           onFocus={preloadNotificationsPanel}
-          className="relative flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-active)] sm:h-8 sm:w-8"
-          style={{ color: openIncidentCount > 0 || unreadCount > 0 ? 'var(--fg)' : 'var(--fg-muted)' }}
+          className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-surface-active sm:h-8 sm:w-8 ${openIncidentCount > 0 || unreadCount > 0 ? 'text-fg' : 'text-fg-muted'}`}
         >
           {isLoading && projectSlug ? (
             <Loader2

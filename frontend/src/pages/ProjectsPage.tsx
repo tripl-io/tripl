@@ -72,6 +72,9 @@ export default function MainPage() {
   const { confirm, dialog } = useConfirm()
 
   const projectsQuery = useQuery(projectsQueryOptions())
+  // The card that opens its detail is chosen once, by id: an index would move
+  // the open card whenever a live update re-sorts the list.
+  const [openFirstId, setOpenFirstId] = useState<string | null>(null)
   const dataSourcesQuery = useQuery({
     queryKey: dataSourcesKey(),
     queryFn: dataSourcesApi.list,
@@ -140,6 +143,7 @@ export default function MainPage() {
   //
   // At the cap the button is disabled with the reason beside it: the
   // old confirm there had two buttons that both did nothing.
+  if (openFirstId === null && projects[0]) setOpenFirstId(projects[0].id)
   const ownedDemos = ownedDemoCount(projects, user?.id)
   const demoBlockedReason = demoGenerationBlockedReason(ownedDemos)
   const handleGenerateDemo = async () => {
@@ -443,12 +447,12 @@ export default function MainPage() {
             </div>
 
             <div className="grid gap-3">
-              {projects.map((project, index) => (
+              {projects.map((project) => (
                 <ProjectCard
                   key={project.id}
                   // The first card opens its detail so a three-project page is not
                   // half empty; the rest stay one line each.
-                  defaultOpen={index === 0}
+                  defaultOpen={project.id === openFirstId}
                   project={project}
                   canDelete={canDeleteProject}
                   isOwner={isOwner}

@@ -270,7 +270,7 @@ function SetupLine({
   // just read that the plan is empty.
   if (!canSetUp || project.is_demo) {
     return (
-      <p className={rowClass} style={{ ...rowStyle, color: 'var(--fg-subtle)' }}>
+      <p className={`${rowClass} text-fg-subtle`} style={rowStyle}>
         No events in this plan yet.
       </p>
     )
@@ -319,7 +319,7 @@ function ProjectFacts({
       // on every card, so a stack of cards reads down as well as across. Keep
       // exactly five direct children (the lg template depends on it); every
       // branch below renders one cell, with a fallback span when empty.
-      className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]"
+      className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 sm:[&>:last-child:nth-child(odd)]:col-span-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] lg:[&>:last-child]:col-span-1"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium text-fg">
@@ -340,8 +340,8 @@ function ProjectFacts({
           className="h-1.5 w-20 overflow-hidden rounded-full bg-bg-sunken"
         >
           <div
-            className="h-full rounded-full transition-[width]"
-            style={{ width: `${coverageRatio * 100}%`, background: 'var(--accent)' }}
+            className="h-full rounded-full bg-accent transition-[width]"
+            style={{ width: `${coverageRatio * 100}%` }}
           />
         </div>
         <span className="tnum">
