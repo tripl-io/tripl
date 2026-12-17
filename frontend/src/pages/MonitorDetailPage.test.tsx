@@ -251,10 +251,8 @@ describe('MonitorDetailPage', () => {
 
     renderDetail()
 
-    expect(await screen.findByRole('link', { name: /Edit rule/ })).toHaveAttribute(
-      'href',
-      '/p/demo/alerting?section=monitors',
-    )
+    const link = await screen.findByRole('link', { name: /Edit rule/ })
+    expect(link.getAttribute('href')).toMatch(/^\/p\/demo\/alerting\?section=monitors&edit=[^&]+$/)
   })
 
   // The Condition panel described everything that narrows a rule except the

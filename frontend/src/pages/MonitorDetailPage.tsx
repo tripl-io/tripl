@@ -196,10 +196,10 @@ export default function MonitorDetailPage() {
               <Button asChild variant="outline" size="sm">
                 <Link
                   // A monitor IS an alert rule, and rules are edited in the
-                  // Rules section of Alerting. The section
-                  // has to be named: without it the link lands on the incident
-                  // Inbox, which is the default, and "Edit rule" opens triage.
-                  to={rulesListPath}
+                  // Rules section of Alerting. `edit=` opens this rule's
+                  // editor there on arrival: the link used to land on the list,
+                  // where the reader had to find the same rule's pencil again.
+                  to={`${rulesListPath}&edit=${encodeURIComponent(monitorId ?? '')}`}
                   className="no-underline"
                 >
                   <Settings2 aria-hidden="true" />
