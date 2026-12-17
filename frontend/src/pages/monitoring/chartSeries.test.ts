@@ -5,6 +5,7 @@ import {
   buildVersionChartSeries,
   formatVersionLabel,
   legendValueKindFor,
+  pinVersionSlots,
   selectBreakdownChartSeries,
   seriesSlot,
 } from './chartSeries'
@@ -134,5 +135,19 @@ describe('breakdown series', () => {
     expect(at(series, 0).dash).toBe(seriesSlot(9).dash)
     expect(at(at(series, 0).data, 0).count).toBeCloseTo(0.2, 10)
     expect(hiddenCount).toBe(0)
+  })
+})
+
+describe('pinVersionSlots', () => {
+  it('colours one version the same in two charts whose top lists differ', () => {
+    const bySeries = [version({ version: '15.9.2' }), version({ version: '15.9.1' })]
+    const adoption = [version({ version: '15.9.3' }), version({ version: '15.9.2' })]
+    const slots = pinVersionSlots(bySeries, adoption)
+    const first = buildVersionChartSeries(bySeries, 'day', 'all', null, 'sum', slots)
+    const second = buildVersionChartSeries(adoption, 'day', 'all', null, 'sum', slots)
+    const colour = (built: ReturnType<typeof buildVersionChartSeries>, v: string) =>
+      built.find(item => item.version === v)?.color
+    expect(colour(first, '15.9.2')).toBe(colour(second, '15.9.2'))
+    expect(colour(first, '15.9.1')).not.toBe(colour(first, '15.9.2'))
   })
 })

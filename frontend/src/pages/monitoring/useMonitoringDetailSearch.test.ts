@@ -8,6 +8,7 @@ describe('readMonitoringDetailSearch', () => {
     ))
     expect(search).toEqual({
       tab: 'breakdowns',
+      section: 'overview',
       rangeDays: 90,
       granularity: 'day',
       versionFilter: 'latest',
@@ -17,9 +18,14 @@ describe('readMonitoringDetailSearch', () => {
     })
   })
 
+  it('reads the event section the header switch writes', () => {
+    expect(readMonitoringDetailSearch(new URLSearchParams('section=spec')).section).toBe('spec')
+  })
+
   it('degrades anything unknown to its default instead of an empty view', () => {
     const search = readMonitoringDetailSearch(new URLSearchParams('tab=nope&range=13&gran=decade&version=x'))
     expect(search.tab).toBe('volume')
+    expect(readMonitoringDetailSearch(new URLSearchParams('section=nope')).section).toBe('overview')
     expect(search.rangeDays).toBe(DEFAULT_RANGE_DAYS)
     expect(search.granularity).toBeNull()
     expect(search.versionFilter).toBe('all')

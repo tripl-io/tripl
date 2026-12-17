@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   CheckCheck, Copy, Link2, MessageSquare, MoreHorizontal,
-  Pencil, TrendingUp,
+  FileText, Pencil, TrendingUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
@@ -26,6 +26,9 @@ import { granularityForInterval } from '@/lib/metricAdapters'
 import { NO_BASELINE_LABEL } from '@/lib/percentDelta'
 import { signalDirectionTone } from '@/lib/statusLexicon'
 import type { Event as TEvent, EventMetricPoint, EventMetricsResponse, EventType, MonitoringSignal } from '@/types'
+import { formatSignalHeadline } from '../signalHeadline'
+import { EVENT_SECTIONS, type EventSection } from '../useMonitoringDetailSearch'
+import { cn } from '@/lib/utils'
 import { computeEventStats, type EventDetailStats } from './eventStats'
 import { SURFACE_STYLE } from './surface'
 import { formatNumber } from '@/lib/format'
@@ -36,6 +39,9 @@ export function EventDetailHero({
   metrics,
   onEdit,
   onOpenCharts,
+  onOpenSpec,
+  section,
+  onSelectSection,
   discussionCount,
   onDiscuss,
   onMarkVerified,
@@ -49,6 +55,11 @@ export function EventDetailHero({
   onEdit?: () => void
   /** Brings the page's chart tabs into view, on the Volume chart. */
   onOpenCharts: () => void
+  /** Jumps to the specification card, which sits below the fold. */
+  onOpenSpec?: () => void
+  /** The section the URL names; the switch marks it. */
+  section?: EventSection
+  onSelectSection?: (section: EventSection) => void
   /** Comments on the event's discussion; undefined while they load. */
   discussionCount?: number
   /** Scrolls to the discussion below the tabs. */
@@ -68,12 +79,16 @@ export function EventDetailHero({
         signal={signal}
         onEdit={onEdit}
         onOpenCharts={onOpenCharts}
+        onOpenSpec={onOpenSpec}
         discussionCount={discussionCount}
         onDiscuss={onDiscuss}
         onMarkVerified={onMarkVerified}
         slug={slug}
         stats={<EventStatStrip event={event} stats={stats} pending={metrics === undefined} />}
       />
+      {onSelectSection && (
+        <EventSectionSwitch section={section ?? 'overview'} onSelect={onSelectSection} />
+      )}
       {signal && (
         <EventSignalMiniChart
           data={metrics?.data ?? []}
@@ -101,6 +116,7 @@ function EventDetailHeader({
   signal,
   onEdit,
   onOpenCharts,
+  onOpenSpec,
   discussionCount,
   onDiscuss,
   onMarkVerified,
@@ -112,6 +128,7 @@ function EventDetailHeader({
   signal: MonitoringSignal | null
   onEdit?: () => void
   onOpenCharts: () => void
+  onOpenSpec?: () => void
   discussionCount?: number
   onDiscuss?: () => void
   onMarkVerified?: () => void
@@ -189,6 +206,13 @@ function EventDetailHeader({
             <TrendingUp aria-hidden="true" />
             Charts
           </Button>
+          {/* The spec sat past the charts and the fields: one screen of scrolling. */}
+          {onOpenSpec && (
+            <Button variant="outline" onClick={onOpenSpec}>
+              <FileText aria-hidden="true" />
+              Spec
+            </Button>
+          )}
           {onEdit && (
             <Button onClick={onEdit}>
               <Pencil aria-hidden="true" />
@@ -200,6 +224,47 @@ function EventDetailHeader({
       }
       stats={stats}
     />
+  )
+}
+
+const SECTION_LABELS: Record<EventSection, string> = {
+  overview: 'Overview',
+  spec: 'Specification',
+  monitoring: 'Monitoring',
+  history: 'History',
+}
+
+/**
+ * Jump links to the page's sections, written to the URL (`?section=`) so a
+ * link reopens on the same one. The sections stay on one page: a developer
+ * wanting the spec used to scroll past the charts and the field tables.
+ */
+function EventSectionSwitch({
+  section,
+  onSelect,
+}: {
+  section: EventSection
+  onSelect: (section: EventSection) => void
+}) {
+  return (
+    <nav aria-label="Event sections" className="flex flex-wrap gap-1 border-b border-border-subtle">
+      {EVENT_SECTIONS.map(value => (
+        <button
+          key={value}
+          type="button"
+          aria-current={value === section ? 'true' : undefined}
+          onClick={() => onSelect(value)}
+          className={cn(
+            '-mb-px border-b-2 px-3 py-2 text-body-sm font-medium transition-colors',
+            value === section
+              ? 'border-primary text-fg'
+              : 'border-transparent text-fg-tertiary hover:text-fg',
+          )}
+        >
+          {SECTION_LABELS[value]}
+        </button>
+      ))}
+    </nav>
   )
 }
 
@@ -303,6 +368,11 @@ function EventSignalMiniChart({
     >
       <div className="mb-[6px] flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
         <span className="font-medium text-fg-tertiary">Volume</span>
+        {/* The flagged bucket leads, with its own period; the KPI strip's
+            24h change is a different comparison and says so. */}
+        <span data-testid="signal-headline" className="font-medium text-fg">
+          {formatSignalHeadline(signal, granularity)}
+        </span>
         {/* Same `expected > 0` gate the banner uses, so the two cannot disagree
             about whether this signal had a baseline at all — and the SAME
             value-aware formatter the signal card 1200 lines up already uses, so
@@ -404,12 +474,14 @@ function EventStatStrip({
         // under the figure, not with a "*" explained only on hover.
         value={pending
           ? <StatValueSkeleton />
-          : stats.partial && stats.delta24h != null
+          : stats.delta24h != null
             ? (
+              // Each comparison names its period: a signal's one-hour drop can
+              // sit beside a 24h rise, and both are true.
               <span className="inline-flex flex-col">
                 <span>{deltaText}</span>
                 <span className="text-caption font-normal text-fg-tertiary">
-                  partial window
+                  {stats.partial ? 'last 24h · partial window' : 'last 24h'}
                 </span>
               </span>
             )

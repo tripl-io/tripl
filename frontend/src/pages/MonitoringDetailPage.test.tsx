@@ -1355,6 +1355,20 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     )
   })
 
+  it('offers the section switch and a Spec button that writes the section to the URL', async () => {
+    installEventDetailFetch({ metricsData: [] })
+    renderEventDetail()
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+
+    const nav = screen.getByRole('navigation', { name: 'Event sections' })
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual([
+      'Overview', 'Specification', 'Monitoring', 'History',
+    ])
+    expect(within(nav).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Spec' }))
+    expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'true')
+  })
+
   it('does not claim "no events" before the series arrives', async () => {
     const fetchSpy = installEventDetailFetch({ metricsData: [] })
     const base = fetchSpy.getMockImplementation()!

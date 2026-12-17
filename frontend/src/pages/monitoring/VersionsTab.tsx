@@ -23,6 +23,7 @@ import type { MonitoringScope } from '@/lib/monitoring'
 import {
   buildVersionChartSeries,
   legendValueKindFor,
+  pinVersionSlots,
   type LegendValueKind,
   type VersionChartSeries,
   type VersionFilter,
@@ -30,6 +31,8 @@ import {
 import { ChartCardHeader, MetricsRangeControls } from './MetricsRangeControls'
 import { SeriesSwatch } from './SeriesSwatch'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
+import { formatSignalHeadline } from './signalHeadline'
+import type { MonitoringSignal } from '@/types'
 
 export interface VersionsTabProps {
   slug: string
@@ -51,6 +54,8 @@ export interface VersionsTabProps {
   onRangeDaysChange: (days: number) => void
   onGranularityChange: (granularity: MetricsGranularity) => void
   onVersionFilterChange: (filter: VersionFilter) => void
+  /** The scope's latest signal: its hour stays marked here, where the split is read. */
+  signal?: MonitoringSignal | null
 }
 
 /**
@@ -81,6 +86,7 @@ export function VersionsTab({
   onRangeDaysChange,
   onGranularityChange,
   onVersionFilterChange,
+  signal,
 }: VersionsTabProps) {
   const appVersionScope = scope === 'metric' || !scanConfigId
     ? null
@@ -119,6 +125,12 @@ export function VersionsTab({
     : versionFilter
   const legendKind = legendValueKindFor(rollupMode)
 
+  // One colour per version id across both charts: each chart draws its own
+  // top-N list, and slots by position gave one version two colours.
+  const pinnedSlots = useMemo(
+    () => pinVersionSlots(seriesQuery.data?.series, adoptionQuery.data?.series),
+    [seriesQuery.data?.series, adoptionQuery.data?.series],
+  )
   const versionChartSeries = useMemo(
     () => buildVersionChartSeries(
       seriesQuery.data?.series ?? [],
@@ -126,8 +138,9 @@ export function VersionsTab({
       selectedVersionFilter,
       seriesQuery.data?.latest_version,
       rollupMode,
+      pinnedSlots,
     ),
-    [seriesQuery.data?.latest_version, seriesQuery.data?.series, granularity, selectedVersionFilter, rollupMode],
+    [seriesQuery.data?.latest_version, seriesQuery.data?.series, granularity, selectedVersionFilter, rollupMode, pinnedSlots],
   )
   const adoptionChartSeries = useMemo(
     () => buildVersionChartSeries(
@@ -135,8 +148,10 @@ export function VersionsTab({
       granularity,
       selectedVersionFilter,
       adoptionQuery.data?.latest_version,
+      'sum',
+      pinnedSlots,
     ),
-    [adoptionQuery.data?.latest_version, adoptionQuery.data?.series, granularity, selectedVersionFilter],
+    [adoptionQuery.data?.latest_version, adoptionQuery.data?.series, granularity, selectedVersionFilter, pinnedSlots],
   )
   const adoptionTotal = useMemo(
     () => adoptionQuery.data?.totals.reduce((sum, point) => sum + point.count, 0) ?? 0,
@@ -147,6 +162,10 @@ export function VersionsTab({
     [adoptionQuery.data?.series],
   )
   const latestAdoptionShare = adoptionTotal > 0 ? latestAdoptionTotal / adoptionTotal : null
+  // The share's base, said once: a share over the whole window differs from the
+  // newest bucket's mix, and an unlabelled % read as a contradiction.
+  const shareBase = `of ${formatNumber(adoptionTotal)} events in ${rangeDays}d`
+  const shareBaseTitle = `${formatNumber(latestAdoptionTotal)} of ${formatNumber(adoptionTotal)} events in the last ${rangeDays} days carry this version.`
 
   // The header/tab "latest" is the backend's activation-gated release: Wave 1
   // made is_latest reflect the gated release, so it already agrees with the
@@ -282,6 +301,13 @@ export function VersionsTab({
             <ChartSkeleton height={280} label="Loading version metrics…" />
           ) : (
             <>
+              {signal && (
+                // MetricsMultiSeriesChart draws no reference line, so the flagged
+                // hour is named above the chart instead of dropped.
+                <p data-testid="versions-signal-hour" className="mb-2 text-caption text-fg-tertiary">
+                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, granularity)}</span>
+                </p>
+              )}
               <MetricsMultiSeriesChart
                 series={versionChartSeries}
                 height={280}
@@ -311,12 +337,14 @@ export function VersionsTab({
               <CardTitle as="h2">Version adoption</CardTitle>
               {latestAdoptionShare !== null && (
                 latestIsPreRelease ? (
-                  <Chip tone="warning" icon={<AlertTriangle aria-hidden="true" />}>
+                  <Chip tone="warning" icon={<AlertTriangle aria-hidden="true" />} title={shareBaseTitle}>
                     Pre-release {formatPercent(latestAdoptionShare)}
+                    <span className="opacity-80">{shareBase}</span>
                   </Chip>
                 ) : (
-                  <Chip variant="outline">
+                  <Chip variant="outline" title={shareBaseTitle}>
                     Latest {formatPercent(latestAdoptionShare)}
+                    <span className="text-fg-tertiary">{shareBase}</span>
                   </Chip>
                 )
               )}

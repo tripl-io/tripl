@@ -12,11 +12,19 @@ export const MONITORING_DETAIL_TABS = [
 ] as const
 export type MonitoringDetailTab = (typeof MONITORING_DETAIL_TABS)[number]
 
+/**
+ * The event page's sections, as the header switch names them. Overview is the
+ * top of the page and the default, so it stays out of the URL.
+ */
+export const EVENT_SECTIONS = ['overview', 'spec', 'monitoring', 'history'] as const
+export type EventSection = (typeof EVENT_SECTIONS)[number]
+
 /** Every scope opens on the same week; the Overview says "7d" too. */
 export const DEFAULT_RANGE_DAYS = 7
 
 export interface MonitoringDetailSearch {
   tab: MonitoringDetailTab
+  section: EventSection
   rangeDays: number
   /** A manual granularity pick; null follows the scope's default. */
   granularity: MetricsGranularity | null
@@ -29,6 +37,7 @@ export interface MonitoringDetailSearch {
 
 export interface MonitoringDetailSearchActions {
   setTab: (tab: MonitoringDetailTab) => void
+  setSection: (section: EventSection) => void
   setRangeDays: (days: number) => void
   /** A pick equal to the scope's current `fallback` default leaves the URL. */
   setGranularity: (granularity: MetricsGranularity, fallback: MetricsGranularity) => void
@@ -44,12 +53,14 @@ const RANGE_DAYS = new Set<number>(RANGE_OPTIONS.map(option => option.days))
 /** Parse the page's search params; anything unknown degrades to its default. */
 export function readMonitoringDetailSearch(params: URLSearchParams): MonitoringDetailSearch {
   const tab = params.get('tab')
+  const section = params.get('section')
   const range = Number(params.get('range'))
   const granularity = params.get('gran')
   return {
     tab: MONITORING_DETAIL_TABS.includes(tab as MonitoringDetailTab)
       ? (tab as MonitoringDetailTab)
       : 'volume',
+    section: EVENT_SECTIONS.includes(section as EventSection) ? (section as EventSection) : 'overview',
     rangeDays: RANGE_DAYS.has(range) ? range : DEFAULT_RANGE_DAYS,
     granularity: GRANULARITY_ORDER.includes(granularity as MetricsGranularity)
       ? (granularity as MetricsGranularity)
@@ -107,6 +118,7 @@ export function useMonitoringDetailSearch(): [MonitoringDetailSearch, Monitoring
 
   const actions: MonitoringDetailSearchActions = {
     setTab: tab => update(params => setOrDelete(params, 'tab', tab, 'volume')),
+    setSection: section => update(params => setOrDelete(params, 'section', section, 'overview')),
     setRangeDays: days => update(params => setOrDelete(params, 'range', String(days), String(DEFAULT_RANGE_DAYS))),
     setGranularity: (granularity, fallback) =>
       update(params => setOrDelete(params, 'gran', granularity, fallback)),
