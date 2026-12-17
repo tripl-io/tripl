@@ -64,6 +64,8 @@ def _buffer_then_edit(factory: sessionmaker[Session], **edit: object) -> None:
     [
         {"notify_on_spike": False},
         {"min_percent_delta": 5000.0},
+        # The reported shape: a drops-only rule at a 70% minimum.
+        {"notify_on_spike": False, "notify_on_drop": True, "min_percent_delta": 70.0},
         {"include_event_types": False},
     ],
 )
@@ -94,3 +96,27 @@ def test_an_untouched_rule_still_ships_its_digest(
 
     assert result["flushed"] == 1
     assert len(enqueued) == 1
+
+
+def test_the_threshold_scores_the_latest_reading_not_the_peak(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _buffer_then_edit(sync_session_factory, min_percent_delta=70.0)
+    with sync_session_factory() as session:
+        row = session.execute(select(AlertPendingItem)).scalars().one()
+        # Latest reading +10%, peak +1900%: the line quotes the peak, but the
+        # reading that fired is below the minimum.
+        row.expected_count = 10.0
+        row.actual_count = 11.0
+        row.peak_bucket = row.bucket
+        row.peak_expected_count = 10.0
+        row.peak_actual_count = 200.0
+        session.commit()
+
+    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+
+    assert result["flushed"] == 0
+    assert enqueued == []
+    with sync_session_factory() as session:
+        assert session.execute(select(AlertPendingItem)).scalars().all() == []

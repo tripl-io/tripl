@@ -331,6 +331,10 @@ def _build_digest(
         # this it shipped a "+109% spike" from a drops-only rule at 70%. Like the
         # mute above, a miss is a DROP — the rows are claimed and deleted below.
         #
+        # Out of scope: ``confirm_hourly_anomalies`` is gated at buffer time only
+        # (the row does not record whether it was awaiting confirmation), so
+        # turning it on after buffering does not hold back lines already queued.
+        #
         # The check reads each row's LATEST reading (the one the buffer-time match
         # scored), not the peak the delivered line quotes: the peak is always at
         # least as large, but a threshold is about the reading that fired.
@@ -344,11 +348,21 @@ def _build_digest(
             for row in live
         ]
         event_type_by_event_id = _build_event_type_by_event_id(session, list(latest))
+        before = len(live)
         live = [
             row
             for row, candidate in zip(live, latest, strict=True)
             if rule_matches_anomaly(rule, candidate, event_type_by_event_id=event_type_by_event_id)
         ]
+        # A silent drop would leave ``alerts_buffered`` and ``alerts_queued``
+        # unreconcilable after a rule edit, so say how many went and why.
+        if len(live) < before:
+            logger.info(
+                "flush_due_alert_digests: dropped %d held line(s) for rule %s that no "
+                "longer match it as saved",
+                before - len(live),
+                rule.id,
+            )
         if not live:
             continue
 
