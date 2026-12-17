@@ -89,7 +89,7 @@ const HISTORY = {
 type MockOptions = {
   monitor?: Record<string, unknown>
   muteResponse?: Record<string, unknown>
-  history?: typeof HISTORY
+  history?: { items: Array<Record<string, unknown>>; total: number }
 }
 
 /** One scope the failed delivery matched, as its detail route returns it. */
@@ -684,7 +684,7 @@ describe('MonitorDetailPage', () => {
   it('says a deleted rule is not found, with a way back instead of a retry', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
-      if (url.includes('/alert-deliveries')) return jsonResponse(options.history ?? HISTORY)
+      if (url.includes('/alert-deliveries')) return jsonResponse(HISTORY)
       return jsonResponse({ detail: 'Not found' }, 404)
     })
 
@@ -703,7 +703,7 @@ describe('MonitorDetailPage', () => {
   it('keeps a retry for a rule that failed to load for another reason', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
-      if (url.includes('/alert-deliveries')) return jsonResponse(options.history ?? HISTORY)
+      if (url.includes('/alert-deliveries')) return jsonResponse(HISTORY)
       return jsonResponse({ detail: 'Internal server error' }, 500)
     })
 
