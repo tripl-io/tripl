@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
-import { ExternalLink, Rocket, Tag, Trash2 } from 'lucide-react'
+import { ExternalLink, Rocket, Tag } from 'lucide-react'
 import { Chip } from '@/components/primitives/chip'
-import { IconButton } from '@/components/ui/icon-button'
 import {
   annotationMarkerColor,
   annotationSourceLabel,
@@ -10,6 +9,7 @@ import {
 } from '@/lib/chartAnnotations'
 import { formatTimestamp } from '@/lib/datetime'
 import type { ChartAnnotation } from '@/types'
+import { RowDeleteMenu } from './RowDeleteMenu'
 
 /**
  * One annotation in a list: its marker colour, time, label, who made it and
@@ -83,18 +83,7 @@ export function AnnotationItem({
           </a>
         )}
       </div>
-      {onDelete && (
-        <IconButton
-          variant="ghost"
-          className="h-7 w-7 shrink-0 text-fg-tertiary hover:text-destructive"
-          onClick={onDelete}
-          // Only the row being deleted waits, not every row.
-          disabled={deleting}
-          label={`Delete annotation ${annotation.label}`}
-        >
-          <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-        </IconButton>
-      )}
+      {onDelete && <RowDeleteMenu name={annotation.label} onDelete={onDelete} disabled={deleting} />}
     </li>
   )
 }

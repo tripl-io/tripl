@@ -378,7 +378,7 @@ describe('AnomaliesPage — hidden signals', () => {
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue(signals.slice(1, 2))
     renderAnomalies()
 
-    expect(await screen.findByText('No anomalies right now')).toBeInTheDocument()
+    expect(await screen.findByText('No open signals right now')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show hidden (1)' }))
     expect(await screen.findByText('anomalies-location:?hidden=1')).toBeInTheDocument()
   })

@@ -280,11 +280,11 @@ single **event** — and each active **metric** is watched the same way, as its
 own scope. The per-event volume drilldown — chart, forecast, heatmap — is the
 **monitoring detail**, reached from an event or one of its signals.
 
-### Annotations
+### Expected windows
 
 **Annotations** are markers on monitoring charts — a deploy, a release, a note —
 and **expected windows**: a campaign or a sale during which a spike or a drop is
-expected rather than news. **More › Checks › Annotations** lists every one in the
+expected rather than news. **More › Checks › Expected windows** lists every one in the
 project, newest first.
 
 ### Schema drift

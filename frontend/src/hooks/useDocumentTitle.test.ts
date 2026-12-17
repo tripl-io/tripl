@@ -50,9 +50,9 @@ describe('resolveTitleFromPath: project routes', () => {
     expect(resolveTitleFromPath('/p/acme')).toEqual({ label: 'Home', slug: 'acme' })
   })
 
-  it('titles the Annotations page by its name, not as a 404', () => {
+  it('titles the Expected windows page by its name, not as a 404', () => {
     // The page worked; its tab, history entry and bookmark said "Page not found".
-    expect(resolveTitleFromPath('/p/acme/annotations')).toEqual({ label: 'Annotations', slug: 'acme' })
+    expect(resolveTitleFromPath('/p/acme/annotations')).toEqual({ label: 'Expected windows', slug: 'acme' })
   })
 
   it('titles every sidebar page by the label it is listed under', () => {

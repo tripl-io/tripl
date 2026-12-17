@@ -185,9 +185,9 @@ const AREAS: readonly Area[] = [
         path: '/settings/monitoring',
       },
       {
-        term: 'Annotations',
+        term: 'Expected windows',
         definition:
-          'Markers on the monitoring charts — a deploy, a release, a note — and expected windows: windows such as a campaign or a sale in which a spike or drop is expected, so it is not reported as news. The Annotations page lists every one in the project, newest first.',
+          'Windows such as a campaign or a sale in which a spike or drop is expected, so it is not reported as news; the same page lists the markers on the monitoring charts — a deploy, a release, a note. The Expected windows page lists every one in the project, newest first.',
         path: '/annotations',
       },
       {

@@ -1,12 +1,10 @@
 import { useState, type FormEvent } from 'react'
-import { Loader2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import {
   Dialog,
   DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -160,15 +158,13 @@ function NewDocForm({
             </p>
           )}
         </DialogBody>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={write.isPending || !check.ok}>
-            {write.isPending && <Loader2 className="animate-spin" aria-hidden />}
-            Create
-          </Button>
-        </DialogFooter>
+        <DialogFormFooter
+          onCancel={onClose}
+          submitLabel="Create note"
+          pendingLabel="Creating…"
+          pending={write.isPending}
+          submitDisabled={!check.ok}
+        />
       </form>
     </DialogContent>
   )
@@ -270,15 +266,11 @@ function MoveForm({
             </p>
           )}
         </DialogBody>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={move.isPending || !check.ok || unchanged}>
-            {move.isPending && <Loader2 className="animate-spin" aria-hidden />}
-            Move
-          </Button>
-        </DialogFooter>
+        <DialogFormFooter
+          onCancel={onClose}
+          pending={move.isPending}
+          submitDisabled={!check.ok || unchanged}
+        />
       </form>
     </DialogContent>
   )

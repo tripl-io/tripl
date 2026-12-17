@@ -119,9 +119,9 @@ export default function AnnotationsPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Checks"
-        title="Annotations"
-        description="Every chart marker in the project (deploys, releases and notes) and the expected windows around campaigns and holidays."
+        eyebrow="Quality"
+        title="Expected windows"
+        description="The campaigns and holidays where a change is expected, and the deploys, releases and notes marked on charts."
       />
 
       {canWrite && <PlannedWindowSuggestions slug={slug} />}

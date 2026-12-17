@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react'
-import { Trash2 } from 'lucide-react'
 import { Chip } from '@/components/primitives/chip'
-import { IconButton } from '@/components/ui/icon-button'
 import { formatExpectedWindowSpan } from '@/lib/chartAnnotations'
 import { plannedEventExpectation } from '@/lib/plannedEvents'
 import type { PlannedEvent } from '@/types'
+import { RowDeleteMenu } from './RowDeleteMenu'
 
 /**
  * One expected window in a list: its span, label, what it expects and where it
@@ -38,15 +37,7 @@ export function ExpectedWindowItem({
       </div>
       {/* The holiday calendar owns its rows: changed in Detection settings. */}
       {onDelete && event.source !== 'holiday' && (
-        <IconButton
-          variant="ghost"
-          className="h-7 w-7 shrink-0 text-fg-tertiary hover:text-destructive"
-          onClick={onDelete}
-          disabled={deleting}
-          label={`Delete expected window ${event.label}`}
-        >
-          <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-        </IconButton>
+        <RowDeleteMenu name={event.label} onDelete={onDelete} disabled={deleting} />
       )}
     </li>
   )

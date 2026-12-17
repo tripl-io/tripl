@@ -375,7 +375,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
         {
           // Every chart annotation and planned event in one list (F18).
           id: 'annotations',
-          label: 'Annotations',
+          label: 'Expected windows',
           icon: StickyNote,
           href: `${base}/annotations`,
           match: (p) => p.startsWith(`${base}/annotations`),

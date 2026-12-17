@@ -129,3 +129,23 @@ class DuplicateDismissResponse(BaseModel):
     event_a_id: uuid.UUID
     event_b_id: uuid.UUID
     created: bool
+
+
+class DuplicateClusterDismissRequest(BaseModel):
+    """Every pair among these events is "not a duplicate" (one cluster, one decision)."""
+
+    # The clustering reads at most 20 members per cluster (190 pairs).
+    event_ids: list[uuid.UUID] = Field(min_length=2, max_length=20)
+
+    @model_validator(mode="after")
+    def _distinct(self) -> DuplicateClusterDismissRequest:
+        if len(set(self.event_ids)) != len(self.event_ids):
+            raise ValueError("event_ids must be distinct")
+        return self
+
+
+class DuplicateClusterDismissResponse(BaseModel):
+    event_ids: list[uuid.UUID]
+    # Pairs the cluster holds, and how many of them were newly recorded.
+    pairs: int
+    created: int

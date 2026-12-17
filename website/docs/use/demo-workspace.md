@@ -154,7 +154,7 @@ nothing on screen pretends otherwise:
   earlier than any warehouse keeps, so that date is authored. The warehouse
   never sends it, so no scan brings it back to life.
 - **The promo verdicts.** Every *Weekly promo email* send the replay flags is
-  marked **Expected → campaign** with a note, so the Annotations page suggests
+  marked **Expected → campaign** with a note, so the Expected windows page suggests
   planning the next ones. That is the three sends of the history's first three
   weeks: a later one is a send the hour-of-week baseline already expects, with
   no anomaly to mark. And one [expected

@@ -73,12 +73,18 @@ export function boundsOf(
   return { min, max }
 }
 
+/** Counts and windows are whole numbers; the backend answers a decimal with a 422. */
+function isWholeNumberField(key: NumberKey): boolean {
+  return NUMBER_FIELDS.find(f => f.key === key)?.step === '1'
+}
+
 /** What is wrong with one number as drafted, or null. */
 export function fieldError(key: NumberKey, draft: DetectorDraft, saved: SavedDetector): string | null {
   const raw = draft[key].trim()
   const { min, max } = boundsOf(key, draft, saved)
   const value = parseNumber(raw)
   if (value === null) return 'Enter a number. Not saved.'
+  if (isWholeNumberField(key) && !Number.isInteger(value)) return `${raw} is not a whole number. Not saved.`
   if (value < min || (max !== undefined && value > max)) {
     return max !== undefined
       ? `${raw} is out of range: use ${min} to ${max}. Not saved.`
@@ -111,6 +117,7 @@ export function previewChangesOf(draft: DetectorDraft, saved: SavedDetector): An
     const field = NUMBER_FIELDS.find(f => f.key === key)!
     const value = parseNumber(draft[key])
     if (value === null || value < field.min) return null
+    if (field.step === '1' && !Number.isInteger(value)) return null
     if (value !== saved[key]) changes[key] = value
   }
   for (const field of SCOPE_FIELDS) {

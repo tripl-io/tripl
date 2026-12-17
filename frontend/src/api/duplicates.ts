@@ -2,6 +2,8 @@ import { api, withBranch } from './client'
 import type {
   DuplicateCandidate,
   DuplicateCheckResponse,
+  DuplicateClusterDismissBody,
+  DuplicateClusterDismissResponse,
   DuplicateClustersResponse,
   DuplicateDismissBody,
   DuplicateDismissResponse,
@@ -52,4 +54,15 @@ export const duplicatesApi = {
     branchId?: string | null,
   ): Promise<DuplicateDismissResponse> =>
     api.post<DuplicateDismissResponse>(withBranch(`/projects/${slug}/duplicates/dismiss`, branchId), body),
+
+  /** "None of these are duplicates": every pair of one cluster in one call. Editor action. */
+  dismissCluster: (
+    slug: string,
+    body: DuplicateClusterDismissBody,
+    branchId?: string | null,
+  ): Promise<DuplicateClusterDismissResponse> =>
+    api.post<DuplicateClusterDismissResponse>(
+      withBranch(`/projects/${slug}/duplicates/dismiss-cluster`, branchId),
+      body,
+    ),
 }

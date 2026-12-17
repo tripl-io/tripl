@@ -67,6 +67,7 @@ from tripl.schemas.duplicates import (
     DuplicateCheckResponse,
     DuplicateCheckResult,
     DuplicateCluster,
+    DuplicateClusterDismissResponse,
     DuplicateClusterEvent,
     DuplicateClusterPage,
     DuplicateDismissResponse,
@@ -756,3 +757,60 @@ async def dismiss_pair(
         )
     created = bool(getattr(result, "rowcount", 0))
     return DuplicateDismissResponse(event_a_id=first, event_b_id=second, created=created)
+
+
+async def dismiss_cluster(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    event_ids: Sequence[uuid.UUID],
+    *,
+    user_id: uuid.UUID | None,
+) -> DuplicateClusterDismissResponse:
+    """Record every pair among ``event_ids`` as "not a duplicate", in one write.
+
+    The same anchors and the same ON CONFLICT DO NOTHING as :func:`dismiss_pair`,
+    so a cluster dismissed twice (or partly dismissed pair by pair first) is
+    idempotent. 404 when an event is not in the project; 422 when the ids name
+    fewer than two distinct events.
+    """
+    rows = (
+        await session.execute(
+            select(Event.id, Event.origin_id).where(
+                Event.project_id == project_id, Event.id.in_(list(event_ids))
+            )
+        )
+    ).all()
+    origins = {event_id: origin_id for event_id, origin_id in rows}
+    if len(origins) != len(set(event_ids)):
+        raise HTTPException(status_code=404, detail="Event not found")
+    anchors = await _dismissal_anchors(session, project_id, origins)
+    # Two copies of one event (main and a branch row) share an anchor.
+    keys_unique = sorted(set(anchors.values()), key=str)
+    if len(keys_unique) < 2:
+        raise HTTPException(status_code=422, detail="The ids name fewer than two distinct events")
+    pairs = [
+        ordered_pair(a, b) for index, a in enumerate(keys_unique) for b in keys_unique[index + 1 :]
+    ]
+    values = [
+        {
+            "id": uuid.uuid4(),
+            "project_id": project_id,
+            "event_a_id": first,
+            "event_b_id": second,
+            "dismissed_by": user_id,
+        }
+        for first, second in pairs
+    ]
+    conflict_keys = ["project_id", "event_a_id", "event_b_id"]
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    created = 0
+    for chunk in chunked(values, 100):
+        result = await session.execute(
+            insert(DuplicateDismissal)
+            .values(chunk)
+            .on_conflict_do_nothing(index_elements=conflict_keys)
+        )
+        created += int(getattr(result, "rowcount", 0) or 0)
+    return DuplicateClusterDismissResponse(
+        event_ids=list(event_ids), pairs=len(pairs), created=created
+    )
