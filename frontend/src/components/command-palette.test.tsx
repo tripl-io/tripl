@@ -474,6 +474,23 @@ describe('CommandPalette', () => {
     expect(await screen.findByPlaceholderText(/Search projects/i)).toBeInTheDocument()
   })
 
+  it('toggles on the physical K key under a non-Latin layout and cancels the browser default', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
+      if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+
+    renderHarness('/p/demo/events')
+
+    // Russian layout: the key is 'л', the physical key is still KeyK.
+    const notPrevented = fireEvent.keyDown(window, { key: 'л', code: 'KeyK', ctrlKey: true })
+
+    expect(notPrevented).toBe(false)
+    expect(await screen.findByPlaceholderText(/Search projects/i)).toBeInTheDocument()
+  })
+
   it('shows typed knowledge search results and navigates to their route', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)

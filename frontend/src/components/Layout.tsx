@@ -3,12 +3,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
-import { Outlet, useLocation, useParams } from 'react-router-dom'
+import { Outlet, useLocation, useNavigationType, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -251,6 +252,25 @@ export default function Layout() {
     main.focus({ preventScroll: true })
   }, [location.pathname])
 
+  // The scroll container is this div, not the window, so the router's own
+  // <ScrollRestoration> cannot see it: a page opened from a scrolled one
+  // inherited the old offset. New page -> top; Back/Forward -> where that
+  // history entry was left. Search-only changes (filters, tabs in the query)
+  // keep the position, and a #fragment is left to the browser/page.
+  const navigationType = useNavigationType()
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const scrollByEntry = useRef(new Map<string, number>())
+  const scrollPathRef = useRef(location.pathname)
+  const entryKeyRef = useRef(location.key)
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    const pathChanged = scrollPathRef.current !== location.pathname
+    scrollPathRef.current = location.pathname
+    entryKeyRef.current = location.key
+    if (!el || !pathChanged || location.hash) return
+    el.scrollTop = navigationType === 'POP' ? (scrollByEntry.current.get(location.key) ?? 0) : 0
+  }, [location.pathname, location.key, location.hash, navigationType])
+
   // When the viewport grows into the inline range, drop any open drawer so the
   // rail doesn't linger as an overlay on top of its own inline copy. Same
   // render-time "adjust state when a value changes" pattern as above.
@@ -451,7 +471,11 @@ export default function Layout() {
             <BranchStrip slug={slug} />
 
             <div className="flex flex-1 overflow-hidden">
-              <div className="relative min-w-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+              <div
+                ref={scrollRef}
+                onScroll={(event) => scrollByEntry.current.set(entryKeyRef.current, event.currentTarget.scrollTop)}
+                className="relative min-w-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+              >
                 <div className="p-3 sm:p-5 lg:p-8">
                   {/* Persistent demo marker across every surface of a demo
                       project — synthetic/local data, freshness (the demo data

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { projectsKey, projectsQueryOptions } from '@/lib/queryKeys'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { alertingApi } from '@/api/alerting'
 import { eventMetricsApi } from '@/api/eventMetrics'
@@ -746,5 +746,49 @@ describe('Layout accessibility', () => {
     // The axe pass is "with the demo chrome": wait for its lazy chunk.
     await screen.findByRole('button', { name: 'Dismiss' })
     await expectNoAxeViolations(document.body, { page: true })
+  })
+})
+
+describe('Layout scroll position', () => {
+  function Nav() {
+    const navigate = useNavigate()
+    return (
+      <div>
+        <Link to="/p/demo/events/other">Go other</Link>
+        <Link to="/p/demo/events/other?tab=2">Same page query</Link>
+        <button type="button" onClick={() => navigate(-1)}>Back</button>
+      </div>
+    )
+  }
+
+  function scroller(container: HTMLElement) {
+    const el = container.querySelector('#main-content')?.parentElement?.parentElement
+    if (!(el instanceof HTMLElement)) throw new Error('scroll container not found')
+    return el
+  }
+
+  it('resets to the top on a new page and restores the offset on Back', async () => {
+    const { container } = renderLayout('/p/demo/events', '/p/:slug/*', 'Page', { page: <Nav /> })
+    await screen.findByText('Go other')
+    const el = scroller(container)
+
+    el.scrollTop = 400
+    fireEvent.scroll(el)
+    fireEvent.click(screen.getByText('Go other'))
+    await waitFor(() => expect(el.scrollTop).toBe(0))
+
+    fireEvent.click(screen.getByText('Back'))
+    await waitFor(() => expect(el.scrollTop).toBe(400))
+  })
+
+  it('keeps the offset when only the query string changes', async () => {
+    const { container } = renderLayout('/p/demo/events/other', '/p/:slug/*', 'Page', { page: <Nav /> })
+    await screen.findByText('Same page query')
+    const el = scroller(container)
+
+    el.scrollTop = 250
+    fireEvent.scroll(el)
+    fireEvent.click(screen.getByText('Same page query'))
+    expect(el.scrollTop).toBe(250)
   })
 })

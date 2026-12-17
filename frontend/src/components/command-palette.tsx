@@ -107,8 +107,12 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // `code` is the physical key: on a non-Latin layout (Russian, Greek…)
+      // `key` is 'л' or 'κ', so matching it alone let the browser's own
+      // Ctrl+K search open instead.
       const isToggle =
-        (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)
+        (event.code === 'KeyK' || event.key === 'k' || event.key === 'K') &&
+        (event.metaKey || event.ctrlKey)
       if (!isToggle) return
       const target = event.target
       if (
