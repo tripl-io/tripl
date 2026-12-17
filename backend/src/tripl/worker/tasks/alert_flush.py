@@ -57,12 +57,17 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from tripl.alerting_matching import AlertMatchCandidate, DriftAlertCandidate
+from tripl.alerting_matching import (
+    AlertMatchCandidate,
+    DriftAlertCandidate,
+    rule_matches_anomaly,
+)
 from tripl.core.alert_schedule import previous_fire_at
 from tripl.core.bucketing import optional_to_utc
 from tripl.models.alert_delivery import AlertDelivery
@@ -74,6 +79,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.services.active_org_scope import in_active_org
 from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.tasks.metrics.alert_payload import _build_event_type_by_event_id
 from tripl.worker.tasks.metrics.dispatch import (
     _create_deliveries,
     _suppressed_correlation_group_ids,
@@ -315,6 +321,34 @@ def _build_digest(
         # two used to disagree, which made a mute a coin-flip on which scan
         # collected next.
         live = [row for row in rows if row.correlation_group_id not in suppressed]
+        if not live:
+            continue
+
+        # Re-matched against the rule AS IT IS NOW. The buffer holds what the rule
+        # matched when it was written, and on a daily cadence that is up to a day
+        # old: an operator who then turns Spikes off, raises the minimum change or
+        # narrows a filter expects the digest to honour the saved rule, and without
+        # this it shipped a "+109% spike" from a drops-only rule at 70%. Like the
+        # mute above, a miss is a DROP — the rows are claimed and deleted below.
+        #
+        # The check reads each row's LATEST reading (the one the buffer-time match
+        # scored), not the peak the delivered line quotes: the peak is always at
+        # least as large, but a threshold is about the reading that fired.
+        latest = [
+            replace(
+                _rehydrate(row),
+                bucket=row.bucket,
+                actual_count=row.actual_count,
+                expected_count=row.expected_count,
+            )
+            for row in live
+        ]
+        event_type_by_event_id = _build_event_type_by_event_id(session, list(latest))
+        live = [
+            row
+            for row, candidate in zip(live, latest, strict=True)
+            if rule_matches_anomaly(rule, candidate, event_type_by_event_id=event_type_by_event_id)
+        ]
         if not live:
             continue
 
