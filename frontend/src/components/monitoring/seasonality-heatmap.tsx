@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { eventMetricsApi } from '@/api/eventMetrics'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { SectionSkeleton } from '@/components/states'
+import { InfoTip } from '@/components/info-tip'
 import { ErrorState } from '@/components/error-state'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import type { SeasonalityCell } from '@/types/metrics'
@@ -225,12 +226,11 @@ export function SeasonalityHeatmap({
             ))}
           </div>
           <span className="tabular-nums">{formatCompactNumber(scale.maxCount)}</span>
-          <span
-            className="ml-0.5"
-            title="Slots are shaded by rank among the active slots, not linearly by count, so a skewed distribution still spreads across the ramp. Hover or tap a cell for its exact count."
-          >
-            events / slot, shaded by rank
-          </span>
+          <span className="ml-0.5">events / slot, shaded by rank</span>
+          <InfoTip
+            label="About the shading"
+            help="Slots are shaded by rank among the active slots, not linearly by count, so a skewed distribution still spreads across the ramp. Hover or tap a cell for its exact count."
+          />
         </div>
         <div className="overflow-x-auto">
           <table

@@ -46,7 +46,7 @@ always had.
 |------|----------|
 | Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans), **Reconciliation** |
 | **More › Plan** | Event types, Properties, Meta fields, Relations, Docs, Plan branches, Plan history |
-| **More › Checks** | Anomalies, Duplicates, Coverage, Metrics, Annotations |
+| **More › Checks** | Anomalies, Duplicates, Coverage, Metrics, Expected windows |
 | **More › Admin** | Audit log (owners only; the heading is hidden with it) |
 
 **More** opens by itself when the page on screen is inside it, and when the demo
@@ -2302,7 +2302,7 @@ in the project and leaves
 your `manual` annotations exactly where they were. It is remembered per user,
 in this browser, and starts on.
 
-**The Annotations page.** More › Checks › **Annotations** lists every annotation in the
+**The Expected windows page.** More › Checks › **Expected windows** lists every annotation in the
 project in one place, newest first, with the series each one is on (linking to
 its chart) or *project-wide*, and a filter by source (manual, releases, API).
 Expected windows are listed above them. Editors and owners can delete either from
@@ -2369,7 +2369,7 @@ accepts. Expected windows carry `source`: `manual` or `holiday`.
 
 **Suggested recurring windows.** When signals on one series at the same hour of
 the same weekday (UTC) are marked *expected* in three different weeks within the
-last eight, the Annotations page suggests the move is a schedule: **Plan next
+last eight, the Expected windows page suggests the move is a schedule: **Plan next
 4** creates the next four one-hour windows at that slot as expected windows on the
 series, labelled with the newest verdict's note and expecting the direction the
 anomalies moved in (either, if they moved both ways). A suggestion drops out
@@ -2693,7 +2693,8 @@ For each event other than the kept one, the **Open** link and an actions menu (t
 Viewers see the list; setting a successor and dismissing need an editor. How
 pairs are scored is in [Duplicates & naming](./duplicates-and-naming.md).
 Behind it are `GET /projects/{slug}/duplicates` and
-`POST /projects/{slug}/duplicates/dismiss`.
+`POST /projects/{slug}/duplicates/dismiss` (one pair) and
+`POST /projects/{slug}/duplicates/dismiss-cluster` (every pair of a cluster).
 
 ### Health score {#health-score}
 

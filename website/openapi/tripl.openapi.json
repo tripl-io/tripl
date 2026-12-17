@@ -34656,6 +34656,94 @@
         }
       }
     },
+    "/api/v1/projects/{slug}/duplicates/dismiss-cluster": {
+      "post": {
+        "tags": [
+          "duplicates"
+        ],
+        "summary": "Dismiss Duplicate Cluster",
+        "description": "Mark every pair among up to 20 events as not duplicates, in one call.",
+        "operationId": "dismiss_duplicate_cluster_api_v1_projects__slug__duplicates_dismiss_cluster_post",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateClusterDismissRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateClusterDismissResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or API key, or the API key is invalid, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but this account or API key may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project (or the caller is not a member of it), or no such object in it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{slug}/audit": {
       "get": {
         "tags": [
@@ -50608,6 +50696,53 @@
           "score"
         ],
         "title": "DuplicateCluster"
+      },
+      "DuplicateClusterDismissRequest": {
+        "properties": {
+          "event_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 2,
+            "title": "Event Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_ids"
+        ],
+        "title": "DuplicateClusterDismissRequest",
+        "description": "Every pair among these events is \"not a duplicate\" (one cluster, one decision)."
+      },
+      "DuplicateClusterDismissResponse": {
+        "properties": {
+          "event_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Event Ids"
+          },
+          "pairs": {
+            "type": "integer",
+            "title": "Pairs"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_ids",
+          "pairs",
+          "created"
+        ],
+        "title": "DuplicateClusterDismissResponse"
       },
       "DuplicateClusterEvent": {
         "properties": {

@@ -117,3 +117,16 @@ export interface DuplicateDismissResponse extends DuplicateDismissBody {
   /** False when the pair had already been dismissed. */
   created: boolean
 }
+
+/** `POST /projects/{slug}/duplicates/dismiss-cluster`: every pair among these events. */
+export interface DuplicateClusterDismissBody {
+  event_ids: string[]
+}
+
+export interface DuplicateClusterDismissResponse {
+  event_ids: string[]
+  /** Pairs the cluster holds. */
+  pairs: number
+  /** How many of them were newly recorded. */
+  created: number
+}

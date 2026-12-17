@@ -59,6 +59,14 @@ function renderPanel() {
 }
 
 describe('TopMoversPanel', () => {
+  it('keeps its card and says why when there are no movers', async () => {
+    vi.mocked(eventMetricsApi.getTopMovers).mockResolvedValue([])
+    renderPanel()
+
+    expect(await screen.findByRole('heading', { name: 'Top movers' })).toBeInTheDocument()
+    expect(screen.getByText('No breakdown movers for this signal')).toBeInTheDocument()
+  })
+
   it('shows the signed percentage for a row that has a baseline', async () => {
     vi.mocked(eventMetricsApi.getTopMovers).mockResolvedValue([mover()])
     renderPanel()
@@ -76,11 +84,8 @@ describe('TopMoversPanel', () => {
     ])
     renderPanel()
 
-    const label = await screen.findByText('no baseline')
-    expect(label).toHaveAttribute(
-      'title',
-      'No baseline to compare against for this breakdown value',
-    )
+    expect(await screen.findByText('no baseline')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Why no baseline' })).toBeInTheDocument()
     // The absolute move is what there is to report, and it stays beside it.
     expect(screen.getByText('+137')).toBeInTheDocument()
   })

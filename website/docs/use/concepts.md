@@ -284,7 +284,7 @@ own scope. The per-event volume drilldown — chart, forecast, heatmap — is th
 
 **Annotations** are markers on monitoring charts — a deploy, a release, a note —
 and **expected windows**: a campaign or a sale during which a spike or a drop is
-expected rather than news. **More › Checks › Annotations** lists every one in the
+expected rather than news. **More › Checks › Expected windows** lists every one in the
 project, newest first.
 
 ### Schema drift

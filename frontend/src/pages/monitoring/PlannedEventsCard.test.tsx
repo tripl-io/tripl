@@ -56,19 +56,19 @@ describe('PlannedEventsCard (F18)', () => {
 
   it('offers no form or delete to a viewer', () => {
     renderCard([{ ...BASE, label: 'Promo' }])
-    expect(screen.queryByRole('button', { name: 'Add expected window' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Delete expected window/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create expected window' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument()
     expect(screen.getByText(/up to an editor or owner/)).toBeInTheDocument()
   })
 
   it('lets an editor add once a label is typed', () => {
     renderCard([{ ...BASE, label: 'Promo' }], true)
     // The form starts closed behind one button.
-    expect(screen.queryByRole('button', { name: 'Add expected window' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create expected window' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'New expected window' }))
-    expect(screen.getByRole('button', { name: 'Add expected window' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Create expected window' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('button', { name: 'Add expected window' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete expected window Promo' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create expected window' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Actions for Promo' })).toBeInTheDocument()
   })
 })

@@ -16,6 +16,8 @@ from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.schemas.duplicates import (
     DuplicateCheckRequest,
     DuplicateCheckResponse,
+    DuplicateClusterDismissRequest,
+    DuplicateClusterDismissResponse,
     DuplicateClusterPage,
     DuplicateDismissRequest,
     DuplicateDismissResponse,
@@ -81,6 +83,34 @@ async def dismiss_duplicate_pair(
         payload={
             "event_a_id": str(result.event_a_id),
             "event_b_id": str(result.event_b_id),
+            "created": result.created,
+        },
+    )
+    return result
+
+
+@router.post("/dismiss-cluster", response_model=DuplicateClusterDismissResponse)
+async def dismiss_duplicate_cluster(
+    session: SessionDep,
+    slug: str,
+    data: DuplicateClusterDismissRequest,
+    current_user: EditorUserDep,
+) -> DuplicateClusterDismissResponse:
+    """Mark every pair among up to 20 events as not duplicates, in one call."""
+    project_id = await resolve_project_id(session, slug)
+    result = await duplicate_service.dismiss_cluster(
+        session, project_id, data.event_ids, user_id=current_user.id
+    )
+    await audit_service.record(
+        session,
+        user=current_user,
+        action="event.duplicate_dismiss",
+        target_type="event",
+        target_id=data.event_ids[0],
+        project_slug=slug,
+        payload={
+            "event_ids": [str(event_id) for event_id in data.event_ids],
+            "pairs": result.pairs,
             "created": result.created,
         },
     )

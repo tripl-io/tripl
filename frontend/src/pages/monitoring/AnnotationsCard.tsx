@@ -185,11 +185,11 @@ export function AnnotationsCard({
                 variant="outline"
                 disabled={!bucket || !label.trim() || createMut.isPending}
               >
-                Add
+                Create annotation
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 onClick={() => {
                   // A cancelled draft must not come back on the next open.
                   setLabel('')

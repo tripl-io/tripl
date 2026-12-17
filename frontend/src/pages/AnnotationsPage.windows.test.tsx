@@ -102,7 +102,8 @@ describe('AnnotationsPage — expected windows', () => {
   it('deletes a project-wide window with the chart’s confirm and refreshes the summary', async () => {
     const { invalidate } = renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete expected window Spring promo' }))
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Actions for Spring promo' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('covers every chart in this project')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))

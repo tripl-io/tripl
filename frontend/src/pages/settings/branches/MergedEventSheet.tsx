@@ -14,6 +14,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import { EVENT_ATTRIBUTE_LABEL, eventAttributeLabel } from '@/lib/eventAttributes'
 import { planBranchMergePreviewKey } from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
@@ -241,11 +242,8 @@ function PreviewBody({
 
       {unchangedCount > 0 ? (
         <label className="flex w-fit items-center gap-2 text-caption text-fg-secondary">
-          <input
-            type="checkbox"
-            checked={hideUnchanged}
-            onChange={(event) => setHideChoice(event.target.checked)}
-          />
+          {/* A view filter that applies at once: a Switch, not a form Checkbox. */}
+          <Switch checked={hideUnchanged} onCheckedChange={setHideChoice} />
           Hide unchanged ({unchangedCount})
         </label>
       ) : null}

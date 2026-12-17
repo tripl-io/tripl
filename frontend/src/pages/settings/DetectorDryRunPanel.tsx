@@ -281,6 +281,11 @@ export function DetectorDryRunPanel({
             Preview impact
           </Button>
         </div>
+        {changes === null && (
+          <p className="text-caption text-fg-tertiary">
+            Preview is off while a setting above is not a valid number. Fix the one marked in red.
+          </p>
+        )}
         {changes !== null && Object.keys(changes).length === 0 && !ignoreOverrides && !job && (
           <p className="text-caption text-fg-tertiary">
             Change a setting above to preview its impact; nothing is saved by previewing.

@@ -38,11 +38,12 @@ demoTest('the demo promo shades its metric chart, and an expected window can be 
   await card.getByRole('button', { name: 'New expected window' }).click()
   // Add one from the card (default window: now to a day from now)...
   await card.getByLabel('Expected window label').fill('E2E launch')
-  await card.getByRole('button', { name: 'Add expected window' }).click()
+  await card.getByRole('button', { name: 'Create expected window' }).click()
   await expect(card.getByText('E2E launch')).toBeVisible()
 
   // ...and delete it again.
-  await card.getByRole('button', { name: 'Delete expected window E2E launch' }).click()
+  await card.getByRole('button', { name: 'Actions for E2E launch' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
   await expect(card.getByText('E2E launch')).toHaveCount(0)
   await expect(card.getByText('Spring promo (planned)')).toBeVisible()

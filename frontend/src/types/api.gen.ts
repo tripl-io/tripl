@@ -3137,6 +3137,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/duplicates/dismiss-cluster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Duplicate Cluster
+         * @description Mark every pair among up to 20 events as not duplicates, in one call.
+         */
+        post: operations["dismiss_duplicate_cluster_api_v1_projects__slug__duplicates_dismiss_cluster_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/event-type-owners": {
         parameters: {
             query?: never;
@@ -11308,6 +11328,23 @@ export interface components {
             events: components["schemas"]["DuplicateClusterEvent"][];
             /** Score */
             score: number;
+        };
+        /**
+         * DuplicateClusterDismissRequest
+         * @description Every pair among these events is "not a duplicate" (one cluster, one decision).
+         */
+        DuplicateClusterDismissRequest: {
+            /** Event Ids */
+            event_ids: string[];
+        };
+        /** DuplicateClusterDismissResponse */
+        DuplicateClusterDismissResponse: {
+            /** Created */
+            created: number;
+            /** Event Ids */
+            event_ids: string[];
+            /** Pairs */
+            pairs: number;
         };
         /** DuplicateClusterEvent */
         DuplicateClusterEvent: {
@@ -31297,6 +31334,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DuplicateDismissResponse"];
+                };
+            };
+            /** @description No session or API key, or the API key is invalid, expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but this account or API key may not do this. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such project (or the caller is not a member of it), or no such object in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_duplicate_cluster_api_v1_projects__slug__duplicates_dismiss_cluster_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateClusterDismissRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateClusterDismissResponse"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */

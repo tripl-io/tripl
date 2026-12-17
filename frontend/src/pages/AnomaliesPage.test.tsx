@@ -513,8 +513,8 @@ describe('AnomaliesPage — magnitude filter', () => {
 
     // The single tiny signal is hidden by default → hint instead of rows.
     expect(await screen.findByText('Nothing at the significant level')).toBeInTheDocument()
-    // The "No anomalies right now" hard-empty state must NOT be shown (signals exist).
-    expect(screen.queryByText('No anomalies right now')).not.toBeInTheDocument()
+    // The "No open signals right now" hard-empty state must NOT be shown (signals exist).
+    expect(screen.queryByText('No open signals right now')).not.toBeInTheDocument()
 
     // The hint's "Show all" action drops the filter and reveals the row.
     fireEvent.click(screen.getByRole('button', { name: /Show all/ }))
@@ -959,14 +959,14 @@ describe('AnomaliesPage — page states', () => {
 
     renderAnomalies()
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Loading anomalies…')
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading signals…')
     expect(screen.queryByText('Open signals')).not.toBeInTheDocument()
-    expect(screen.queryByText('No anomalies right now')).not.toBeInTheDocument()
+    expect(screen.queryByText('No open signals right now')).not.toBeInTheDocument()
   })
 
   it('says monitoring is not running when no scan collects volume', async () => {
     // A project with no scan (or only Catalog only scans) got the same
-    // reassuring "No anomalies right now" as a healthy one.
+    // reassuring "No open signals right now" as a healthy one.
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([])
     vi.mocked(scansApi.list).mockResolvedValue(makeScans([]))
 
@@ -981,7 +981,7 @@ describe('AnomaliesPage — page states', () => {
     // Once, in the header: with nothing collected there is nothing to tune, so
     // the empty state does not offer it a second time.
     expect(screen.getAllByRole('link', { name: /Detection settings/ })).toHaveLength(1)
-    expect(screen.queryByText('No anomalies right now')).not.toBeInTheDocument()
+    expect(screen.queryByText('No open signals right now')).not.toBeInTheDocument()
     // Three zeros say nothing about a project that is not monitored.
     expect(screen.queryByText('Open signals')).not.toBeInTheDocument()
   })
@@ -994,7 +994,7 @@ describe('AnomaliesPage — page states', () => {
 
     renderAnomalies()
 
-    expect(await screen.findByText('No anomalies right now')).toBeInTheDocument()
+    expect(await screen.findByText('No open signals right now')).toBeInTheDocument()
     expect(screen.queryByText('Monitoring isn’t running yet')).not.toBeInTheDocument()
     // Three zeros, dimmed, over the all-clear said nothing it does not say.
     expect(screen.queryByText('Open signals')).not.toBeInTheDocument()
@@ -1225,7 +1225,7 @@ describe('AnomaliesPage — coached demo scenario', () => {
     )
     renderAnomalies()
 
-    expect(await screen.findByText('No anomalies right now')).toBeInTheDocument()
+    expect(await screen.findByText('No open signals right now')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: "Open the project's volume" })).toBeNull()
   })
 })

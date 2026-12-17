@@ -559,6 +559,28 @@ describe('ReconciliationPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('narrows both lists by name from one search box', async () => {
+    mockFetch()
+    renderPage()
+
+    await screen.findByText('legacy_banner_shown')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search events' }), { target: { value: 'promo' } })
+
+    expect(screen.queryByText('legacy_banner_shown')).not.toBeInTheDocument()
+    expect(screen.getByText('promo_code_invalid')).toBeInTheDocument()
+  })
+
+  it('groups missing events under their event type on demand', async () => {
+    mockFetch()
+    renderPage()
+
+    await screen.findByText('legacy_banner_shown')
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by event type' }))
+
+    expect(screen.getByText('checkout', { selector: 'div' })).toBeInTheDocument()
+    expect(screen.getByText('notification', { selector: 'div' })).toBeInTheDocument()
+  })
+
   it('switches shadow tabs to show the per-tab empty state', async () => {
     mockFetch()
     renderPage()
@@ -566,7 +588,7 @@ describe('ReconciliationPage', () => {
     await screen.findByText('variant_color_selected')
     fireEvent.click(screen.getByRole('button', { name: 'Accepted' }))
 
-    expect(await screen.findByText('No accepted events.')).toBeInTheDocument()
+    expect(await screen.findByText('No accepted events')).toBeInTheDocument()
   })
 
   it('prompts to choose an event type before accepting an untyped shadow event', async () => {

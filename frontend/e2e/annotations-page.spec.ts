@@ -30,7 +30,7 @@ demoTest('the annotations page lists every marker and planned event, and deletes
   // fresh browser meets folded.
   const more = page.getByRole('button', { name: /^More/ })
   if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click()
-  await page.getByRole('link', { name: 'Annotations', exact: true }).click()
+  await page.getByRole('link', { name: 'Expected windows', exact: true }).click()
   await expect(page).toHaveURL(/\/annotations$/)
   // A route's first visit compiles it on the dev server: give it time.
   const annotations = page.getByTestId('annotations-list')
@@ -46,7 +46,8 @@ demoTest('the annotations page lists every marker and planned event, and deletes
   await expect(annotations.getByText('E2E deploy')).toHaveCount(0)
   await page.getByRole('button', { name: 'All', exact: true }).click()
 
-  await annotations.getByRole('button', { name: 'Delete annotation E2E deploy' }).click()
+  await annotations.getByRole('button', { name: 'Actions for E2E deploy' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
   await expect(annotations.getByText('E2E deploy')).toHaveCount(0)
 })

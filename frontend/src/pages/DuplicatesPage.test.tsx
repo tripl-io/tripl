@@ -14,7 +14,7 @@ import { SessionProject } from '@/test/PersonaProject'
 
 vi.mock('@/api/duplicates', () => ({
   MAX_DUPLICATE_CANDIDATES: 500,
-  duplicatesApi: { check: vi.fn(), clusters: vi.fn(), dismiss: vi.fn() },
+  duplicatesApi: { check: vi.fn(), clusters: vi.fn(), dismiss: vi.fn(), dismissCluster: vi.fn() },
 }))
 vi.mock('@/api/events', () => ({ eventsApi: { update: vi.fn() } }))
 vi.mock('@/api/dependencies', () => ({
@@ -73,6 +73,7 @@ beforeEach(() => {
     event_b_id: 'ev-old',
     created: true,
   })
+  vi.mocked(duplicatesApi.dismissCluster).mockResolvedValue({ event_ids: [], pairs: 3, created: 3 })
   vi.mocked(eventsApi.update).mockResolvedValue({} as never)
 })
 
@@ -237,7 +238,14 @@ describe('DuplicatesPage (F12, #265)', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'None are duplicates' }))
     })
 
-    await waitFor(() => expect(duplicatesApi.dismiss).toHaveBeenCalledTimes(3))
+    await waitFor(() =>
+      expect(duplicatesApi.dismissCluster).toHaveBeenCalledWith(
+        'demo',
+        { event_ids: ['q-a', 'q-b', 'q-c'] },
+        null,
+      ),
+    )
+    expect(duplicatesApi.dismiss).not.toHaveBeenCalled()
   })
 
   it('opens the first clusters and folds the rest to a header with their names', async () => {

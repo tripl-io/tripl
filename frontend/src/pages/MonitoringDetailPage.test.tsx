@@ -2173,7 +2173,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     fireEvent.change(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)'), {
       target: { value: 'campaign launch' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create annotation' }))
 
     await waitFor(() => {
       const postCall = fetchSpy.mock.calls.find(
@@ -2612,7 +2612,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     expect(label).toHaveAttribute('maxLength', '200')
 
     fireEvent.change(label, { target: { value: 'deploy' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create annotation' }))
 
     await waitFor(() => {
       const postCall = fetchSpy.mock.calls.find(
@@ -2630,17 +2630,21 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     ])
     renderMetricDetail()
 
-    const deleteButton = await screen.findByRole('button', { name: 'Delete annotation Global freeze' })
+    const actions = await screen.findByRole('button', { name: 'Actions for Global freeze' })
+    const openDelete = async () => {
+      fireEvent.keyDown(actions, { key: 'Enter' })
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    }
     const deletes = () => fetchSpy.mock.calls.filter(([, callInit]) => callInit?.method === 'DELETE')
 
-    fireEvent.click(deleteButton)
+    await openDelete()
     expect(await screen.findByText('Delete project-wide annotation?')).toBeInTheDocument()
     expect(screen.getByText(/shown on every chart in this project/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByText('Delete project-wide annotation?')).not.toBeInTheDocument())
     expect(deletes()).toHaveLength(0)
 
-    fireEvent.click(deleteButton)
+    await openDelete()
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(deletes()).toHaveLength(1))
   })

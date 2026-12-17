@@ -6,12 +6,12 @@ import { plannedEventsApi } from '@/api/plannedEvents'
 import { ErrorState } from '@/components/error-state'
 import { Chip } from '@/components/primitives/chip'
 import { INPUT_TEXT_CLASS } from '@/components/settings/input-style'
+import { NativeSelect } from '@/components/settings/kit'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useConfirm } from '@/hooks/useConfirm'
 import { formatUtcOffset, toLocalDateTimeValue } from '@/lib/datetime'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -171,22 +171,16 @@ export function PlannedEventsCard({
                     className={`w-[240px] max-w-full ${INPUT_TEXT_CLASS}`}
                   />
                 </div>
-                <Select value={direction} onValueChange={(value: DirectionChoice) => setDirection(value)}>
-                  <SelectTrigger className="w-[150px]" aria-label="Expected direction">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {DIRECTION_OPTIONS.map(option => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button type="submit" variant="outline" disabled={!canSubmit} aria-label="Add expected window">
-                  Add
+                <NativeSelect
+                  aria-label="Expected direction"
+                  value={direction}
+                  onChange={value => setDirection(value as DirectionChoice)}
+                  options={DIRECTION_OPTIONS}
+                />
+                <Button type="submit" variant="outline" disabled={!canSubmit} aria-label="Create expected window">
+                  Create expected window
                 </Button>
-                <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
+                <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
                   Cancel
                 </Button>
               </form>

@@ -191,7 +191,7 @@ describe('MergedEventSheet', () => {
     vi.mocked(planBranchesApi.mergePreview).mockResolvedValue(preview({ field_values: many }))
     renderSheet()
     const sheet = await dialog()
-    const toggle = await within(sheet).findByRole('checkbox', { name: /Hide unchanged/ })
+    const toggle = await within(sheet).findByRole('switch', { name: /Hide unchanged/ })
     expect(toggle).toBeChecked()
     expect(within(sheet).queryByText('v3')).toBeNull()
     fireEvent.click(toggle)

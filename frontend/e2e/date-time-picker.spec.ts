@@ -58,7 +58,7 @@ demoTest('an expected window takes its span from the date and time pickers', asy
   await expect(card.getByRole('button', { name: /^Ends: / })).toHaveText(/ 12, \d{4}, 6:30\sPM$/)
 
   await card.getByLabel('Expected window label').fill('E2E picked window')
-  await card.getByRole('button', { name: 'Add expected window' }).click()
+  await card.getByRole('button', { name: 'Create expected window' }).click()
   await expect(card.getByText('E2E picked window')).toBeVisible()
 
   // Stored as the instants picked in the browser's own zone.
@@ -72,7 +72,8 @@ demoTest('an expected window takes its span from the date and time pickers', asy
   expect(await local(row.starts_at)).toEqual([10, 9, 15])
   expect(await local(row.ends_at)).toEqual([12, 18, 30])
 
-  await card.getByRole('button', { name: 'Delete expected window E2E picked window' }).click()
+  await card.getByRole('button', { name: 'Actions for E2E picked window' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
   await expect(card.getByText('E2E picked window')).toHaveCount(0)
 })

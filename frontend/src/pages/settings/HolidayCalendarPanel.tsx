@@ -100,7 +100,7 @@ export function HolidayCalendarPanel({
         />
         <p id={`${selectId}-hint`} className="m-0 text-caption text-fg-tertiary">
           Each holiday is one UTC day, for last year, this year and next. They are listed on the
-          Annotations page and cannot be edited one by one; pick None to remove them.
+          Expected windows page and cannot be edited one by one; pick None to remove them.
         </p>
         {countriesQuery.isError && (
           <p role="alert" className="m-0 text-body-sm text-destructive">
