@@ -278,7 +278,7 @@ export default function DuplicatesPage() {
               disabled={clustersQuery.isFetchingNextPage}
               onClick={() => void clustersQuery.fetchNextPage()}
             >
-              {clustersQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              {clustersQuery.isFetchingNextPage ? 'Loading…' : 'Show more'}
             </Button>
           </div>
         )}
@@ -305,7 +305,7 @@ export default function DuplicatesPage() {
           ) : undefined
         }
       />
-      {!canWrite && <ReadOnlyNotice className="mb-4" />}
+      {!canWrite && <ReadOnlyNotice />}
       {body}
     </PageContainer>
   )

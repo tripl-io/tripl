@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { readOnlyCopy } from '@/components/states'
 import { useConfirm } from '@/hooks/useConfirm'
 import { formatUtcOffset, toLocalDateTimeValue } from '@/lib/datetime'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -118,7 +119,7 @@ export function PlannedEventsCard({
           A campaign, sale or holiday you expect to move this series. Anomalies
           inside the window stay on the chart, muted, but never become a signal
           or an alert.
-          {!canWrite && ' Planning them is up to an editor or owner.'}
+          {!canWrite && ` ${readOnlyCopy('editor', 'plan them')}`}
         </CardDescription>
       </CardHeader>
       {hasBody && (

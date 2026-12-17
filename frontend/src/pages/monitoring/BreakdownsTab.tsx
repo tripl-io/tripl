@@ -6,6 +6,7 @@ import { eventMetricsApi } from '@/api/eventMetrics'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { ErrorState } from '@/components/error-state'
 import { Chip } from '@/components/primitives/chip'
+import { EmptyState } from '@/components/empty-state'
 import { ChartSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
@@ -185,32 +186,24 @@ export function BreakdownsTab({
         ) : query.isLoading ? (
           <ChartSkeleton height={280} label="Loading breakdowns…" />
         ) : !breakdowns?.columns.length ? (
-          <div className="flex h-[280px] flex-col items-center justify-center gap-1 text-center text-body text-fg-tertiary">
-            <p>No breakdown groups yet.</p>
-            {scope === 'metric' ? (
-              <>
-                <p className="text-body-sm">
-                  Add breakdown columns in the metric settings — each configured
-                  column splits this metric into a series per value after the next
-                  collection.
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="mt-2"
-                  onClick={() => navigate(metricEditPath)}
-                >
-                  <Pencil className="mr-2 h-4 w-4" />
+          <EmptyState
+            size="sm"
+            headingLevel={3}
+            title="No breakdown groups yet"
+            description={
+              scope === 'metric'
+                ? 'Add breakdown columns in the metric settings. Each configured column splits this metric into a series per value after the next collection.'
+                : 'Edit this event and add a column under “Metric breakdowns”, then run a scan. Its volume will split into a series per value of that column.'
+            }
+            action={
+              scope === 'metric' ? (
+                <Button variant="outline" size="sm" onClick={() => navigate(metricEditPath)}>
+                  <Pencil aria-hidden="true" />
                   Edit metric
                 </Button>
-              </>
-            ) : (
-              <p className="text-body-sm">
-                Edit this event and add a column under “Metric breakdowns”, then run a
-                scan — its volume will split into a series per value of that column.
-              </p>
-            )}
-          </div>
+              ) : undefined
+            }
+          />
         ) : (
           <>
             <MetricsMultiSeriesChart

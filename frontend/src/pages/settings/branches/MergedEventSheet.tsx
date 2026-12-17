@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { TableScroll } from '@/components/ui/table'
 import { EVENT_ATTRIBUTE_LABEL, eventAttributeLabel } from '@/lib/eventAttributes'
 import { planBranchMergePreviewKey } from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
@@ -412,7 +413,7 @@ function PropertySection({ rows }: { rows: MergedProperty[] }) {
   if (rows.length === 0) return null
   return (
     <Section title="Properties">
-      <div className="overflow-x-auto">
+      <TableScroll>
         <table className="w-full text-caption">
           <thead>
             <tr className="text-left text-fg-tertiary">
@@ -475,7 +476,7 @@ function PropertySection({ rows }: { rows: MergedProperty[] }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Section>
   )
 }

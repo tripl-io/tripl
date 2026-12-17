@@ -183,9 +183,9 @@ describe('DuplicatesPage (F12, #265)', () => {
       })
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     await waitFor(() => expect(duplicatesApi.clusters).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument())
     expect(screen.getAllByRole('heading', { name: '2 events · 94% alike' })).toHaveLength(1)
   })
 
@@ -208,7 +208,7 @@ describe('DuplicatesPage (F12, #265)', () => {
       })
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     expect(await screen.findByRole('heading', { name: '2 events · 90% alike' })).toBeInTheDocument()
     expect(duplicatesApi.clusters).toHaveBeenLastCalledWith('demo', 'c2', null, expect.anything())
   })

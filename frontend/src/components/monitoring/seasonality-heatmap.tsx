@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 
 import { eventMetricsApi } from '@/api/eventMetrics'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { TableScroll } from '@/components/ui/table'
 import { SectionSkeleton } from '@/components/states'
 import { InfoTip } from '@/components/info-tip'
 import { ErrorState } from '@/components/error-state'
@@ -232,7 +233,7 @@ export function SeasonalityHeatmap({
             help="Slots are shaded by rank among the active slots, not linearly by count, so a skewed distribution still spreads across the ramp. Hover or tap a cell for its exact count."
           />
         </div>
-        <div className="overflow-x-auto">
+        <TableScroll>
           <table
             className="w-full table-fixed text-caption"
             onMouseLeave={() => setActiveSlot(null)}
@@ -328,7 +329,7 @@ export function SeasonalityHeatmap({
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         {/* aria-hidden: each cell already carries its sentence for screen
             readers; this line is for sighted pointer and touch users. */}
         <p

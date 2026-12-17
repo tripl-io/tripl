@@ -620,10 +620,9 @@ export default function ReconciliationPage() {
                   {/* No occurrences is not a result: a neutral "—", not a big
                       accent "0%". */}
                   <span
-                    className="tnum text-display font-semibold leading-none"
-                    style={{
-                      color: coverage.summary.total_count > 0 ? 'var(--accent)' : 'var(--fg-faint)',
-                    }}
+                    className={`tnum text-display font-semibold leading-none ${
+                      coverage.summary.total_count > 0 ? 'text-accent' : 'text-fg-faint'
+                    }`}
                   >
                     {coverage.summary.total_count > 0 ? formatMatchPct(coverage.summary) : '—'}
                   </span>
@@ -1372,10 +1371,7 @@ function DeadRow({
       {showType && item.event_type_name && (
         <Chip variant="outline" size="xs">{item.event_type_name}</Chip>
       )}
-      <span
-        className="tnum shrink-0 text-micro"
-        style={{ color: isNever ? 'var(--warning)' : 'var(--fg-faint)' }}
-      >
+      <span className={`tnum shrink-0 text-micro ${isNever ? 'text-warning' : 'text-fg-faint'}`}>
         {formatRelativeTime(item.last_seen_at)}
       </span>
     </div>

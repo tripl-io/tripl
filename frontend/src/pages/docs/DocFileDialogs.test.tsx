@@ -63,8 +63,8 @@ function renderMove(request: MoveRequest | null) {
   return { onClose, onMoved, invalidate }
 }
 
-const createButton = () => screen.getByRole('button', { name: 'Create' })
-const moveButton = () => screen.getByRole('button', { name: 'Move' })
+const createButton = () => screen.getByRole('button', { name: 'Create note' })
+const moveButton = () => screen.getByRole('button', { name: 'Save' })
 
 beforeEach(() => {
   vi.mocked(docsApi.write).mockReset()

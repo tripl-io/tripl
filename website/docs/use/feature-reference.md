@@ -2553,6 +2553,10 @@ the panel is labelled "main branch" and does not offer **Archive** — switch to
 `main` to archive. Long lists show 200 rows at a time. Accepting or archiving
 refreshes Coverage, the event lists and the data match straight away.
 
+A search box above both panels narrows the undocumented and the missing lists by
+event name (over the rows already loaded). When the missing events span more than
+one event type, **Group by event type** sorts them under a heading per type.
+
 **Archiving puts an event away for good.** An archived event is inert: scans stop
 refreshing its field values, group rules can neither rewrite nor delete it, and
 its warehouse volume leaves data match on *both* sides — it counts as neither

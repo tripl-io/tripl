@@ -1970,7 +1970,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
 
     await screen.findByTestId('metrics-chart')
     expect(await screen.findByRole('heading', { name: 'Annotations' })).toBeInTheDocument()
-    expect(screen.getByText(/Adding and removing them is done by an editor or owner/)).toBeInTheDocument()
+    expect(screen.getByText(/Only editors and owners can add or remove them/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Collect now|Recompute/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
@@ -2804,7 +2804,7 @@ describe('MonitoringDetailPage failures stay inside their tab', () => {
     renderEventDetail('?tab=breakdowns')
 
     expect(await screen.findByText('Could not load breakdowns')).toBeInTheDocument()
-    expect(screen.queryByText('No breakdown groups yet.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No breakdown groups yet')).not.toBeInTheDocument()
   })
 
   it('says the change history failed instead of "No recent changes"', async () => {

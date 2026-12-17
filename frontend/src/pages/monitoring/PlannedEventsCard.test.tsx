@@ -58,7 +58,7 @@ describe('PlannedEventsCard (F18)', () => {
     renderCard([{ ...BASE, label: 'Promo' }])
     expect(screen.queryByRole('button', { name: 'Create expected window' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument()
-    expect(screen.getByText(/up to an editor or owner/)).toBeInTheDocument()
+    expect(screen.getByText(/Only editors and owners can plan them/)).toBeInTheDocument()
   })
 
   it('lets an editor add once a label is typed', () => {

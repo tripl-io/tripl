@@ -235,7 +235,7 @@ strongest pair inside it. Each event shows its status and 7-day volume
 (*1,234 in 7 days*, or *no data in 7 days*). The page proposes one event to keep:
 the one with the most volume, then the most advanced status. Pick another with
 its **Keep** radio button. Clusters come 25 at a time, strongest first, and
-**Load more** fetches the next ones. A cluster lists at most 20 events.
+**Show more** fetches the next ones. A cluster lists at most 20 events.
 
 The clustering reads at most 5,000 events and scores at most 200,000 pairs. On a
 larger catalog the answer is partial, and the API says so (`truncated`).

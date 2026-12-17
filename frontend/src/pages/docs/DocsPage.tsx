@@ -466,7 +466,7 @@ function DocsIndex({
       <EmptyState
         icon={NotebookText}
         title="No notes yet"
-        description="Write down what the plan cannot say: warehouse gotchas, event query recipes, how a funnel is meant to be read. Link plan entities with [[event:name]], [[event-type:name]] or [[field:type/name]]. Agents read these notes too, through MCP and the CLI."
+        description="Write down what the plan cannot say: warehouse gotchas, event query recipes, how a funnel is meant to be read. Agents read these notes too, through MCP and the CLI."
         action={
           canEdit ? (
             <div className="flex flex-wrap justify-center gap-2">

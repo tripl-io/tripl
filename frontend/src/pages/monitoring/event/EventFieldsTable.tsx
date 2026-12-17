@@ -46,7 +46,7 @@ export function EventFieldsTable({
         // value and sensitivity.
         <Table aria-label="Fields">
           <TableHeader>
-            <TableRow className="hover:bg-transparent" style={{ background: 'var(--bg-sunken)' }}>
+            <TableRow className="bg-bg-sunken hover:bg-bg-sunken">
               <TableHead scope="col" className={EV_TH_CLASS}>Field</TableHead>
               <TableHead scope="col" className={`${EV_TH_CLASS} hidden md:table-cell`}>Type</TableHead>
               <TableHead scope="col" className={EV_TH_CLASS}>Value</TableHead>
@@ -58,7 +58,7 @@ export function EventFieldsTable({
               const fv = valueByField.get(field.id)
               const def = fieldDefMap.get(field.id) ?? field
               return (
-                <TableRow key={field.id} style={{ borderColor: 'var(--border-subtle)' }}>
+                <TableRow key={field.id} className="border-border-subtle">
                   <TableCell className={EV_TD_CLASS}>
                     <span className="mono text-body-sm">{def.name}</span>
                     {fieldRequirement(def, naming) === 'required' && <span className="ml-[3px] text-danger">*</span>}

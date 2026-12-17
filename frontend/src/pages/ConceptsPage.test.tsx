@@ -97,7 +97,7 @@ describe('ConceptsPage', () => {
       'In review',
       'Catalog and monitoring scans',
       'Docs',
-      'Annotations',
+      'Expected windows',
       'Duplicates',
     ]) {
       expect(screen.getByRole('heading', { name: term, level: 4 })).toBeInTheDocument()
@@ -107,7 +107,7 @@ describe('ConceptsPage', () => {
       'href',
       '/settings/data-sources',
     )
-    expect(screen.getByRole('link', { name: 'Open Annotations in the app' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open Expected windows in the app' })).toHaveAttribute(
       'href',
       '/p/demo/annotations',
     )
@@ -146,8 +146,8 @@ describe('ConceptsPage', () => {
     renderConcepts()
 
     // "Planned event" is the plan's own noun; an annotation window that mutes
-    // a spike is an expected window, as the Annotations page calls it.
-    expect(screen.getByText(/and expected windows: windows such as a campaign/)).toBeInTheDocument()
+    // a spike is an expected window, as the Expected windows page calls it.
+    expect(screen.getByText(/Windows such as a campaign or a sale in which a spike/)).toBeInTheDocument()
     expect(screen.queryByText(/a note — and planned events/)).toBeNull()
     // The data match counts warehouse rows, not catalog entries.
     expect(screen.getByText(/occurrences \(warehouse rows\) that matched a planned event/)).toBeInTheDocument()

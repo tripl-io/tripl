@@ -302,7 +302,7 @@ export function DocTranslationNotice({
             disabled={translate.isPending}
           >
             {translate.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Bot aria-hidden />}
-            {failed ? 'Try again' : `Translate into ${name} with AI`}
+            {failed ? 'Retry' : `Translate into ${name} with AI`}
           </Button>
         )}
         {replaceDialog}
