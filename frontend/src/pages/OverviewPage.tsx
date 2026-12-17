@@ -12,6 +12,9 @@ import NotFoundPage from '@/pages/NotFoundPage'
 import { ErrorState } from '@/components/error-state'
 import { AuthContext } from '@/components/auth-context'
 import { NewcomerCard, type NewcomerRole } from '@/components/newcomer-card'
+import { FirstWordsCard } from '@/components/first-words-card'
+import { OverviewStartHere } from '@/components/overview-start-here'
+import { buildStartHere } from '@/lib/startHere'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
 import {
   countRealSources,
@@ -200,6 +203,14 @@ export default function OverviewPage() {
   // now the significant, all-scope signals — so the headline equals the sidebar
   // badge (monitoring_signal_count) and the Anomalies page.
   const signalCount = signals.length
+  const startHereActions = buildStartHere({
+    attentionSources,
+    failingScans: summary?.failing_scan_config_count ?? 0,
+    failingDestinations: summary?.failing_alert_destination_count ?? 0,
+    openIncidents: summary?.open_incident_count ?? 0,
+    significantSignals: signalCount,
+    reviewCount: summary?.review_pending_event_count ?? 0,
+  })
   const reviewCount = summary?.review_pending_event_count ?? 0
   // Events CREATED per day (main branch) — NOT a history of the "Active events"
   // stat beside it. The series was captioned "Active trend" / "Active events by
@@ -321,6 +332,16 @@ export default function OverviewPage() {
         />
       )}
 
+      {/* Words first, then what to do: the numbers below are written in them. */}
+      {slug && <FirstWordsCard slug={slug} />}
+
+      {/* Three prioritised actions from the project's own state, so the
+          numbers below are not an unordered wall. Waits for the data it is
+          derived from rather than showing a partial list that then reshuffles. */}
+      {slug && !isBlankProject && summary && signalsQuery.data && sourcesQuery.isSuccess && (
+        <OverviewStartHere slug={slug} actions={startHereActions} />
+      )}
+
       {isBlankProject ? (
         <EmptyState
           icon={Database}
@@ -369,7 +390,7 @@ export default function OverviewPage() {
           </KpiLink>
           <KpiLink to={slug ? projectPath(currentOrgSlug(), slug, '/anomalies') : undefined}>
             <MiniStat
-              label="Open signals"
+              label="Significant signals"
               value={signalsQuery.data ? formatNumber(signalCount) : <StatValueSkeleton />}
               tone={signalsQuery.data && signalCount > 0 ? 'danger' : 'neutral'}
               valueTone={signalsQuery.data && signalCount > 0 ? 'danger' : undefined}
@@ -877,7 +898,7 @@ function OverviewStatus({
   if (openIncidents > 0) {
     parts.push(
       <Link to={getAlertingPath(slug)} className={linkClass}>
-        {countOf(openIncidents, 'open incident', 'open incidents')}
+        {countOf(openIncidents, 'open incident', 'open incidents')} from alert rules
       </Link>,
     )
   }

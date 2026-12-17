@@ -38,7 +38,7 @@ const PROJECT = {
     variable_count: 40,
     scan_count: 5,
     // Superset, event-scope-inclusive count. The Overview must NOT use this for
-    // "Open signals" — it has to follow the (empty) signals array instead (H1).
+    // "Significant signals" — it has to follow the (empty) signals array instead (H1).
     monitoring_signal_count: 5,
     latest_scan_job: null as LatestScanJob,
     latest_signal: null,
@@ -305,7 +305,7 @@ describe('OverviewPage', () => {
 
   it('heads the volume card with the last 24h against the day before, on a dated axis', async () => {
     // "6,556 · latest bucket · 167 buckets" was one partial hour and internal
-    // vocabulary; the flagged bucket behind the Open signals KPI was invisible.
+    // vocabulary; the flagged bucket behind the Significant signals KPI was invisible.
     mockFetch({
       volumeData: [
         { bucket: hoursAgo(40), count: 100, expected_count: null },
@@ -501,15 +501,15 @@ describe('OverviewPage', () => {
     mockFetch({ summary: { latest_scan_job: SCANNED_JOB } })
     renderOverview()
 
-    expect(await screen.findByText('Open signals')).toBeInTheDocument()
+    expect(await screen.findByText('Significant signals')).toBeInTheDocument()
     // The panel renders no rows...
     expect(await screen.findByText('Nothing changed sharply.')).toBeInTheDocument()
     // ...so the headline must read 0 — never the superset monitoring_signal_count (5).
     // Widgets now wait for the project query to confirm the slug exists (the .9
     // 404 short-circuit), so the signals stat resolves a tick after the panel —
     // await it rather than reading synchronously.
-    const tile = await screen.findByRole('link', { name: /Open signals/ })
-    await waitFor(() => expect(tile).toHaveTextContent(/Open signals\s*0/))
+    const tile = await screen.findByRole('link', { name: /Significant signals/ })
+    await waitFor(() => expect(tile).toHaveTextContent(/Significant signals\s*0/))
     expect(screen.queryByText('5')).not.toBeInTheDocument()
   })
 
@@ -967,7 +967,7 @@ describe('OverviewPage — design review follow-ups', () => {
     const review = await screen.findByRole('link', { name: /^In review/ })
     expect(review).toHaveAttribute('href', '/p/demo/events/review')
     expect(screen.queryByText('Needs review')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^Open signals/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^Significant signals/ })).toHaveAttribute(
       'href',
       '/p/demo/anomalies',
     )
@@ -975,6 +975,25 @@ describe('OverviewPage — design review follow-ups', () => {
       'href',
       '/p/demo/coverage',
     )
+  })
+
+  it('lists the first things to do under "Start here", most urgent first', async () => {
+    mockFetch({
+      summary: {
+        open_incident_count: 4,
+        failing_scan_config_count: 1,
+        review_pending_event_count: 9,
+      },
+    })
+    renderOverview()
+
+    await screen.findByText('Start here')
+    const names = [/Fix 1 failing scan/, /Triage 4 open incidents/, /Review 9 events/]
+    const links = await Promise.all(names.map((name) => screen.findByRole('link', { name })))
+    links.slice(1).forEach((link, i) => {
+      expect(links[i]!.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+    expect(links[0]).toHaveAttribute('href', '/p/demo/scans')
   })
 
   it('keeps the KPI figures neutral unless they are an exception', async () => {
@@ -986,7 +1005,7 @@ describe('OverviewPage — design review follow-ups', () => {
     // count green too — praise for nothing.
     const implemented = screen.getByText('Implemented').closest('dl') as HTMLElement
     expect(within(implemented).getByText('320')).not.toHaveAttribute('data-tone')
-    const signals = screen.getByText('Open signals').closest('dl') as HTMLElement
+    const signals = screen.getByText('Significant signals').closest('dl') as HTMLElement
     expect(await within(signals).findByText('0')).not.toHaveAttribute('data-tone')
   })
 
@@ -1002,7 +1021,7 @@ describe('OverviewPage — design review follow-ups', () => {
     renderOverview()
 
     // The signal count is the stat strip's, not repeated in this line.
-    expect(await screen.findByRole('link', { name: '2 open incidents' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: '2 open incidents from alert rules' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )
@@ -1027,13 +1046,13 @@ describe('OverviewPage — design review follow-ups', () => {
     expect(change).toHaveAttribute('title', 'Major · z=8.0')
     expect(row).not.toHaveTextContent('z=8.0')
     expect(row.querySelector('.pulse-dot')).toBeNull()
-    // The Open signals KPI keeps its pulse; the list rows do not.
+    // The Significant signals KPI keeps its pulse; the list rows do not.
     expect(
       container.querySelectorAll('[data-slot="mini-stat-strip"] .pulse-dot'),
     ).toHaveLength(1)
     // Its word for screen readers is the signal's own, "open", not the
     // "active" of the events tile beside it.
-    const kpi = screen.getByText('Open signals').closest('dl') as HTMLElement
+    const kpi = screen.getByText('Significant signals').closest('dl') as HTMLElement
     expect(within(kpi).getByText('open')).toHaveClass('sr-only')
     expect(kpi).not.toHaveTextContent(/active/)
   })
