@@ -295,7 +295,7 @@ describe('OverviewPage', () => {
     const volume = await screen.findByRole('region', { name: 'Volume · Snowplow Pageviews (iOS) · 7d' })
     await waitFor(() =>
       expect(volume.querySelector('[data-slot="demo-history-fill-notice"]')).toHaveTextContent(
-        'History is still loading — 40%.',
+        'History is still loading.',
       ),
     )
   })

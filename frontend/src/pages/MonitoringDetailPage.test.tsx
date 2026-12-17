@@ -290,7 +290,7 @@ describe('MonitoringDetailPage on a demo still filling its history', () => {
       demo_history_progress: 25,
     } as Project)
 
-    const notice = await screen.findByText('History is still loading — 25%.')
+    const notice = await screen.findByText('History is still loading.')
     const tabs = await screen.findByRole('tablist')
     // Above the tab strip, so it is read before the short line it explains.
     expect(notice.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
