@@ -880,21 +880,17 @@ describe('MetricsPage', () => {
       expect(links[0]).toHaveAttribute('href', '/p/demo/metrics/fact-tables/new')
     })
 
-    it('keeps the header action label one flex item, so its words are not gapped apart', async () => {
+    it('labels the header action "New fact table" on every width', async () => {
       mockFactTables({ items: [], total: 0 })
 
       renderMetrics('fact-tables')
 
-      // The header's action comes first; the empty state's own button follows.
-      const [headerAction] = await screen.findAllByRole('link', { name: /New fact table/ })
-      const looseText = [...headerAction!.childNodes].filter(
-        node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== '',
-      )
-      expect(looseText).toEqual([])
-      expect(headerAction!.querySelector(':scope > span')).toHaveTextContent('New fact table')
+      // One label, not a shortened phone variant: the empty state's button says the same.
+      const [headerAction] = await screen.findAllByRole('link', { name: 'New fact table' })
+      expect(headerAction).toHaveAttribute('href', '/p/demo/metrics/fact-tables/new')
     })
 
-    it('hints what a fact table is beside the header only on the Fact tables tab', async () => {
+    it('hints what a fact table is beside its tab, so the title does not change between tabs', async () => {
       mockFactTables({ items: [], total: 0 })
 
       renderMetrics('fact-tables')
@@ -902,6 +898,9 @@ describe('MetricsPage', () => {
       expect(
         await screen.findByRole('link', { name: 'What is Fact tables? Open in Concepts' }),
       ).toHaveAttribute('href', '/p/demo/concepts#term-fact-tables')
+      expect(screen.queryByRole('heading', { level: 1 })?.parentElement).not.toContainElement(
+        screen.getByRole('link', { name: 'What is Fact tables? Open in Concepts' }),
+      )
     })
   })
 })

@@ -120,6 +120,15 @@ describe('FactTablesList', () => {
     expect(header.textContent).toBe('Fact tables12 total')
   })
 
+  it('repeats the metric count under the name for a phone, where the Used by column is hidden', async () => {
+    mockList({ items: [makeItem({ id: 'ft-1', display_name: 'Orders', metric_count: 3 })], total: 1 })
+
+    renderList()
+
+    const row = (await screen.findByRole('link', { name: 'Orders' })).closest('[role="row"]') as HTMLElement
+    expect(row.querySelector('.md\\:hidden')).toHaveTextContent('3 metrics')
+  })
+
   it('links each row to its edit route under Metrics', async () => {
     mockList({ items: [makeItem({ id: 'abc-123', display_name: 'Sessions' })], total: 1 })
 

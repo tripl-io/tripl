@@ -378,6 +378,11 @@ function FactTableRow({
           name={dataSourceName}
           state={dataSourceNamesState}
         />
+        {/* Used by is a column from md up; a phone gets it here. */}
+        <span className="md:hidden">
+          {' · '}
+          {table.metric_count ? countOf(table.metric_count, 'metric', 'metrics') : 'No metrics'}
+        </span>
       </span>
       <span role="cell" className={`mono truncate text-body-sm ${PHONE_CELL.timestamp} text-fg-tertiary`}>
         {table.timestamp_column || <span className="text-fg-tertiary">—</span>}
