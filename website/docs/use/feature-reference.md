@@ -2014,7 +2014,8 @@ columns and filters as labelled values) rather than the editor.
 The list shows each table's data source, timestamp column, and **Used by** —
 how many metrics read it. That count includes every metric that reads the table,
 so a ratio metric that uses it only as the denominator counts too. The stat
-strip's **Tables in use** counts the tables at least one metric reads, and
+strip's **Tables in use** counts the tables at least one metric reads,
+**Unused** counts the tables no metric reads, and
 **Used by** links to the metrics catalog narrowed to the metrics that read that
 table (`?fact_table=<id>`; API clients pass `fact_table_id` on
 `GET /projects/{slug}/metrics`). A row's **⋯** menu has **Edit**, **Duplicate**

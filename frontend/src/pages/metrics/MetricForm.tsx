@@ -975,7 +975,7 @@ export function MetricForm({
           statusTone={errorEntries.length > 0 ? 'danger' : 'muted'}
           onStatusClick={errorEntries[0] ? () => goToField(errorEntries[0]![0]) : undefined}
         >
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant={canWrite ? 'ghost' : 'outline'} onClick={onClose}>
             {canWrite ? 'Cancel' : 'Close'}
           </Button>
           {canWrite && isNew && (

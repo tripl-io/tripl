@@ -998,7 +998,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
               Delete fact table
             </Button>
           )}
-          <Button type="button" variant="ghost" onClick={onClose} className="max-sm:order-2 max-sm:w-full">
+          <Button type="button" variant={canWrite ? 'ghost' : 'outline'} onClick={onClose} className="max-sm:order-2 max-sm:w-full">
             {canWrite ? 'Cancel' : 'Close'}
           </Button>
           {canWrite && (
