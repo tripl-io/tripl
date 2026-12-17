@@ -315,7 +315,8 @@ function ScopeRoot({
         <h2 id={headingId} title={hint} className="micro-label m-0 min-w-0 flex-1 truncate text-fg-tertiary">
           {label}
         </h2>
-        <span className="tnum text-caption text-fg-faint">{docs.length}</span>
+        {/* "0" beside "No notes yet." said it twice. */}
+        {docs.length > 0 && <span className="tnum text-caption text-fg-faint">{docs.length}</span>}
         {actions?.canEditScope(scope) && (
           <IconButton
             label={scope === 'project' ? 'New project note' : 'New organization note'}
@@ -368,24 +369,26 @@ interface FolderListProps {
 
 function FolderList(props: FolderListProps) {
   const { slug, scope, folder, depth, active, canDrag } = props
+  const files = folder.files.map(file => (
+    <FileItem
+      key={file.path}
+      slug={slug}
+      scope={scope}
+      path={file.path}
+      name={file.name}
+      doc={file.doc}
+      depth={depth}
+      selected={active !== null && file.path.toLowerCase() === active.toLowerCase()}
+      canDrag={canDrag}
+    />
+  ))
+  const folders = folder.folders.map(sub => <FolderItem key={sub.path} {...props} sub={sub} />)
   return (
     <ul className="m-0 list-none p-0">
-      {folder.folders.map(sub => (
-        <FolderItem key={sub.path} {...props} sub={sub} />
-      ))}
-      {folder.files.map(file => (
-        <FileItem
-          key={file.path}
-          slug={slug}
-          scope={scope}
-          path={file.path}
-          name={file.name}
-          doc={file.doc}
-          depth={depth}
-          selected={active !== null && file.path.toLowerCase() === active.toLowerCase()}
-          canDrag={canDrag}
-        />
-      ))}
+      {/* A note at the root of the tree leads the folders: below the last
+          one it read as that folder's child. */}
+      {depth === 0 ? files : folders}
+      {depth === 0 ? folders : files}
     </ul>
   )
 }

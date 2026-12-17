@@ -8,9 +8,10 @@ import { IconButton } from '@/components/ui/icon-button'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { describeUnresolved, suggestionLabel } from '@/lib/docLinks'
 import { docRoute, formatBytes } from '@/lib/docTree'
-import { formatDateTime } from '@/lib/datetime'
+import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import type { DocAudience, DocFileResponse, DocLinkedFrom, DocLinkResolution } from '@/types/docs'
 import { DocMarkdown } from './DocMarkdown'
+import { withoutTitleHeading } from './docTitleHeading'
 import { countOf } from '@/lib/plural'
 
 const AUDIENCE_LABEL: Record<DocAudience, string> = {
@@ -112,7 +113,10 @@ export function DocView({
             </Chip>
           ))}
           <span className="text-caption text-fg-tertiary">
-            Revision {doc.revision} · {formatBytes(doc.size_bytes)} · updated {formatDateTime(doc.updated_at)}
+            Revision {doc.revision} · {formatBytes(doc.size_bytes)}{' · '}
+            <time dateTime={doc.updated_at} title={formatDateTime(doc.updated_at)}>
+              updated {formatRelativeTime(doc.updated_at)}
+            </time>
             {doc.updated_by_name ? ` by ${doc.updated_by_name}` : ''}
           </span>
         </div>
@@ -125,7 +129,7 @@ export function DocView({
 
       {unresolved.length > 0 && <BrokenLinksBanner links={unresolved} />}
 
-      <DocMarkdown body={doc.body} slug={slug} scope={doc.scope} path={doc.path} resolutions={doc.links} />
+      <DocMarkdown body={withoutTitleHeading(doc.body, doc.title)} slug={slug} scope={doc.scope} path={doc.path} resolutions={doc.links} />
 
       {extraKeys.length > 0 && (
         <details className="rounded-control border border-border bg-bg-sunken px-3 py-2 text-body-sm">

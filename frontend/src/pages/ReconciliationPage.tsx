@@ -35,6 +35,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { DEAD_EVENT_DAYS, dataMatchHelp } from '@/lib/coverage'
@@ -48,6 +49,7 @@ import {
   branchEventsKey,
   deadEventsKey,
   eventTypesKey,
+  planBranchesKey,
   projectDeadEventsKey,
   projectEventTypesKey,
   projectEventsKey,
@@ -85,7 +87,7 @@ const SHADOW_TAB_LABEL: Record<ShadowEventStatus, string> = {
 const SHADOW_PAGE_SIZE = 100
 // Dead events arrive as one unpaginated list. Rendering every row (each with a
 // Radix checkbox) froze large plans, so the panel shows them a page at a time.
-const DEAD_PAGE_SIZE = 200
+const DEAD_PAGE_SIZE = 50
 
 type BulkAction = 'accept' | 'dismiss'
 interface BulkProgress {
@@ -167,7 +169,15 @@ export default function ReconciliationPage() {
   // `?branch`), so on a feature branch archiving them would write straight to
   // main from a view that reads as branch-scoped. The panel says so and does
   // not offer the action there.
-  const onFeatureBranch = branchId != null
+  // A `?branch=` naming main's own id is still main: the switcher reads "main"
+  // there, so the hint must not say otherwise.
+  const branchesQuery = useQuery({
+    queryKey: planBranchesKey(slug),
+    queryFn: () => planBranchesApi.list(slug!),
+    enabled: !!slug && !!branchId,
+  })
+  const selectedBranch = branchesQuery.data?.items.find((b) => b.id === branchId)
+  const onFeatureBranch = branchId != null && selectedBranch?.kind !== 'main'
   const canArchive = canWrite && !onFeatureBranch
   const { confirm, dialog } = useConfirm()
 
@@ -493,6 +503,8 @@ export default function ReconciliationPage() {
   }
 
   const deadItems = dead?.items ?? []
+  // One type on every row ("Old") tells rows nothing apart; show it when it does.
+  const deadTypesDiffer = new Set(deadItems.map((item) => item.event_type_name ?? '')).size > 1
   const shownDeadItems = deadItems.slice(0, deadShown)
   const shownDeadIds = shownDeadItems.map((item) => item.event_id)
   // Read the selection through the current list: an id that dropped out of a
@@ -568,7 +580,7 @@ export default function ReconciliationPage() {
             right={<Chip size="xs">Last {COVERAGE_DAYS} days</Chip>}
             subtitle={
               coverage
-                ? `${formatNumber(coverage.summary.matched_count)} of ${formatNumber(coverage.summary.total_count)} tracked event occurrences matched a planned event · ${coverage.days}d`
+                ? `${formatNumber(coverage.summary.matched_count)} of ${formatNumber(coverage.summary.total_count)} tracked event occurrences matched a planned event`
                 : undefined
             }
           >
@@ -676,7 +688,7 @@ export default function ReconciliationPage() {
               )}
               {shadowIsEmpty &&
                 (shadowStatus === 'new' ? (
-                  <div className="flex min-h-[240px] flex-col items-center justify-center gap-1.5 px-4 py-6 text-center">
+                  <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-5 text-center">
                     <Inbox className="h-4 w-4 text-fg-tertiary" aria-hidden />
                     <div className="text-body-sm font-medium text-fg-secondary">
                       No new undocumented events
@@ -687,7 +699,7 @@ export default function ReconciliationPage() {
                   </div>
                 ) : (
                   <div
-                    className="flex min-h-[240px] flex-col items-center justify-center px-4 py-6 text-center text-body-sm text-fg-tertiary"
+                    className="flex flex-col items-center justify-center px-4 py-5 text-center text-body-sm text-fg-tertiary"
                   >
                     No {shadowStatus} events.
                   </div>
@@ -915,7 +927,7 @@ export default function ReconciliationPage() {
                 <SectionSkeleton variant="rows" rows={3} label="Loading missing events…" />
               )}
               {dead && dead.items.length === 0 && !deadQuery.isError && (
-                <div className="flex min-h-[240px] flex-col items-center justify-center px-4 py-7 text-center text-body-sm text-fg-tertiary">
+                <div className="flex flex-col items-center justify-center px-4 py-5 text-center text-body-sm text-fg-tertiary">
                   No missing events in the last {dead.days} days.
                 </div>
               )}
@@ -926,6 +938,7 @@ export default function ReconciliationPage() {
                   slug={slug}
                   selected={selectedDead.has(item.event_id)}
                   onToggle={canArchive ? toggleDeadSelection : undefined}
+                  showType={deadTypesDiffer}
                 />
               ))}
               {hiddenDeadCount > 0 && (
@@ -1023,16 +1036,15 @@ function CoverageStrip({ items, days }: { items: CoverageBucket[]; days: number 
     // Constant coverage carries no per-bucket signal. A flat line across most
     // of the card said nothing without a scale, so say it in words.
     // The window comes from `days`, never from the bucket count.
-    const steadyPct = bucketLabelPct(head)
     return (
       <div className="flex flex-1 items-center">
         <div
           role="img"
-          aria-label={`Data match steady at ${steadyPct}% across the window`}
+          aria-label="Data match steady across the window"
           className="inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-caption border-border-subtle text-fg-secondary"
         >
-          <Dot tone={coverageTone(steadyPct)} size={6} />
-          Stable at {steadyPct}% in every {unit} with data over the last {countOf(days, 'day', 'days')}
+          <Dot tone={coverageTone(bucketLabelPct(head))} size={6} />
+          Stable in every {unit} with data
         </div>
       </div>
     )
@@ -1310,8 +1322,10 @@ function DeadRow({
   slug,
   selected,
   onToggle,
+  showType,
 }: {
   item: DeadEvent
+  showType: boolean
   slug: string | undefined
   selected: boolean
   /** Omitted for a viewer: selecting is only ever for Archive. */
@@ -1337,7 +1351,9 @@ function DeadRow({
       >
         <EventName name={item.name} />
       </Link>
-      {item.event_type_name && <Chip variant="outline" size="xs">{item.event_type_name}</Chip>}
+      {showType && item.event_type_name && (
+        <Chip variant="outline" size="xs">{item.event_type_name}</Chip>
+      )}
       <span
         className="tnum shrink-0 text-micro"
         style={{ color: isNever ? 'var(--warning)' : 'var(--fg-faint)' }}

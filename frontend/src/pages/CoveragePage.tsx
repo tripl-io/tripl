@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ShieldCheck, ShieldX } from 'lucide-react'
@@ -37,7 +38,16 @@ import { countOf } from '@/lib/plural'
 // it, and two different windows made the destination list disagree with the
 // count that sent the user there.
 const DEAD_DAYS = DEAD_EVENT_DAYS
-const GAP_LIMIT = 50
+const GAP_PAGE = 50
+
+// An event named from an unfilled template (`${action}`, `{{name}}`) or with
+// an empty part (`tech:change:∅`) is an instrumentation bug to fix at the
+// source, not a gap to triage: it would head the list as noise.
+const PLACEHOLDER_NAME = /\$\{|\{\{|∅/
+
+function isPlaceholderName(name: string): boolean {
+  return PLACEHOLDER_NAME.test(name)
+}
 
 // The gap list is computed over a deliberately NARROWER population than the
 // "Active events" stat above it: only implemented/live events that are old
@@ -72,9 +82,30 @@ export default function CoveragePage() {
     staleTime: 60_000,
   })
 
+  const [gapLimit, setGapLimit] = useState(GAP_PAGE)
   const summary = projectQuery.data?.summary
-  const deadItems = deadQuery.data?.items ?? []
-  const deadTotal = deadQuery.data?.total ?? deadItems.length
+  const allDeadItems = deadQuery.data?.items ?? []
+  const deadItems = allDeadItems.filter(item => !isPlaceholderName(item.name))
+  const hiddenPlaceholders = allDeadItems.length - deadItems.length
+  const deadTotal = (deadQuery.data?.total ?? allDeadItems.length) - hiddenPlaceholders
+  // The type that most rows share ("Old") says nothing; a chip appears only on
+  // the rows that differ from it.
+  const commonType = (() => {
+    const counts = new Map<string, number>()
+    for (const item of deadItems) {
+      const t = item.event_type_name ?? ''
+      counts.set(t, (counts.get(t) ?? 0) + 1)
+    }
+    let best = ''
+    let bestCount = 0
+    for (const [t, n] of counts) {
+      if (n > bestCount) {
+        best = t
+        bestCount = n
+      }
+    }
+    return best
+  })()
 
   // Plan (spec) coverage uses the canonical definition shared across the app:
   // the share of active (non-archived) events that are implemented.
@@ -87,7 +118,7 @@ export default function CoveragePage() {
   const notImplemented = Math.max(0, active - implemented)
 
   const isNewProject = !!summary && summary.event_count === 0
-  const noGaps = !!deadQuery.data && !deadQuery.isError && deadItems.length === 0
+  const noGaps = !!deadQuery.data && !deadQuery.isError && deadTotal <= 0
 
   return (
     <PageContainer>
@@ -147,10 +178,10 @@ export default function CoveragePage() {
               label="In review"
               value={summary ? formatNumber(summary.review_pending_event_count) : <StatValueSkeleton />}
             />
-            <MiniStat
-              label="Archived"
-              value={summary ? formatNumber(summary.archived_event_count) : <StatValueSkeleton />}
-            />
+            {/* Archived events are outside the plan; a zero is a dead tile. */}
+            {(summary?.archived_event_count ?? 0) > 0 && (
+              <MiniStat label="Archived" value={formatNumber(summary?.archived_event_count ?? 0)} />
+            )}
           </MiniStatStrip>
 
           {/* Coverage bar: implemented vs pending across the active plan */}
@@ -197,17 +228,6 @@ export default function CoveragePage() {
               </span>
             ) : undefined
           }
-          right={
-            slug && deadItems.length > 0 ? (
-              <Link
-                to={projectPath(currentOrgSlug(), slug, '/reconciliation')}
-                className="flex items-center gap-1 text-caption no-underline hover:underline text-fg-secondary"
-              >
-                Triage in Reconciliation
-                <ArrowRight className="h-3 w-3" />
-              </Link>
-            ) : undefined
-          }
         >
           {deadQuery.isError ? (
             <div className="p-4">
@@ -232,14 +252,42 @@ export default function CoveragePage() {
             </div>
           ) : (
             <div className="divide-y border-border-subtle">
-              {deadItems.slice(0, GAP_LIMIT).map((item) => (
-                <GapRow key={item.event_id} item={item} slug={slug} />
+              {deadItems.slice(0, gapLimit).map((item) => (
+                <GapRow key={item.event_id} item={item} slug={slug} commonType={commonType} />
               ))}
-              {deadItems.length > GAP_LIMIT && (
-                <div className="px-4 py-2 text-caption text-fg-tertiary">
-                  Showing {GAP_LIMIT} of {formatNumber(deadTotal)} — see Reconciliation for the full list.
+              {deadItems.length > gapLimit ? (
+                <div className="flex items-center justify-between gap-2 px-4 py-2 text-caption text-fg-tertiary">
+                  <span>
+                    Showing {gapLimit} of {formatNumber(deadTotal)}
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={() => setGapLimit(n => n + GAP_PAGE)}>
+                    Show more
+                  </Button>
                 </div>
+              ) : (
+                deadTotal > deadItems.length &&
+                slug && (
+                  <div className="px-4 py-2 text-caption text-fg-tertiary">
+                    Showing {formatNumber(deadItems.length)} of {formatNumber(deadTotal)} —{' '}
+                    <Link
+                      to={projectPath(currentOrgSlug(), slug, '/reconciliation')}
+                      className="text-accent"
+                    >
+                      see Reconciliation for the full list
+                    </Link>
+                    .
+                  </div>
+                )
               )}
+            </div>
+          )}
+          {hiddenPlaceholders > 0 && slug && (
+            <div className="border-t px-4 py-2 text-caption text-fg-tertiary border-border-subtle">
+              {countOf(hiddenPlaceholders, 'event', 'events')} with placeholder names hidden —{' '}
+              <Link to={projectPath(currentOrgSlug(), slug, '/reconciliation')} className="text-accent">
+                see Reconciliation
+              </Link>
+              .
             </div>
           )}
         </Panel>
@@ -281,15 +329,9 @@ function CoverageBar({
   )
   return (
     <div className="rounded-card border px-4 py-3 border-border-subtle">
-      <div className="mb-2 flex items-center justify-between text-caption text-fg-secondary">
-        <span>
-          <span className="font-semibold text-fg">
-            {formatNumber(implemented)}
-          </span>{' '}
-          implemented
-        </span>
-        {/* "Which ones?" answered: the remainder opens the Events list
-            filtered to exactly those statuses. */}
+      {/* The tiles above carry the implemented and active counts; the bar only
+          names the remainder, which no tile shows. */}
+      <div className="mb-2 text-caption text-fg-secondary">
         {slug && notImplemented > 0 ? (
           <Link
             to={notImplementedEventsPath(slug)}
@@ -320,7 +362,15 @@ function CoverageBar({
 
 // Same drill-down and name rendering as Reconciliation's dead-event rows:
 // the two lists show the same events one page apart.
-function GapRow({ item, slug }: { item: DeadEvent; slug: string | undefined }) {
+function GapRow({
+  item,
+  slug,
+  commonType,
+}: {
+  item: DeadEvent
+  slug: string | undefined
+  commonType: string
+}) {
   const label = eventNameLabel(item.name)
   return (
     // Row height follows the Density setting.
@@ -329,20 +379,20 @@ function GapRow({ item, slug }: { item: DeadEvent; slug: string | undefined }) {
       {slug ? (
         <Link
           to={getMonitoringPath(slug, { scope_type: 'event', scope_ref: item.event_id })}
-          className="min-w-0 flex-1 truncate text-body-sm font-medium hover:underline text-fg"
+          className="min-w-0 flex-1 break-words line-clamp-2 text-body-sm font-medium hover:underline text-fg"
           title={label}
         >
           <EventName name={item.name} />
         </Link>
       ) : (
         <span
-          className="min-w-0 flex-1 truncate text-body-sm font-medium text-fg"
+          className="min-w-0 flex-1 break-words line-clamp-2 text-body-sm font-medium text-fg"
           title={label}
         >
           <EventName name={item.name} />
         </span>
       )}
-      {item.event_type_name && (
+      {item.event_type_name && item.event_type_name !== commonType && (
         <Chip variant="outline" size="xs">
           {item.event_type_name}
         </Chip>

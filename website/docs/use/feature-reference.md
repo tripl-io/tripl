@@ -2479,7 +2479,7 @@ delivery log rather than a permanently empty one.
 the share of planned events actually seen in your data over a fixed 14-day window (named by the
 "Last 14 days" label on the panel). The per-day bars sit on a fixed 0–100% scale;
 a day with no data is drawn as an empty dashed outline rather than as 0%, and a
-match that never changes is stated in words ("Stable at 94% in every hour with
+match that never changes is stated in words ("Stable in every hour with
 data over the last 14 days") instead of as a flat line. A project where no scan
 has run yet shows **Nothing to reconcile yet** with a **Go to Scans** button
 instead of empty panels; once a scan has run, the panels (and the undocumented events inbox's
@@ -2674,9 +2674,9 @@ page proposes the event to keep (most volume, then most advanced status); the
 **Keep** radio button picks another. Clusters load 25 at a time and **Load
 more** fetches the next ones.
 
-For each event other than the kept one:
+For each event other than the kept one, the **Open** link and an actions menu (the three-dot button) hold:
 
-- **Open** the event.
+- **Open** the event (a link beside the menu).
 - **Set successor & deprecate**: the "merge" action. After a confirmation it
   sets that event to `deprecated` with the kept event as **Replaced by**,
   through the ordinary event edit, so branch rules, the
@@ -2685,6 +2685,8 @@ For each event other than the kept one:
   [Retiring an event](#retiring-an-event).
 - **Not a duplicate**: dismisses the pair of that event and the kept one, for
   the project on every branch.
+- **None are duplicates**: the same for every pair in the cluster, from its
+  header. Clusters after the first three start folded.
 
 Viewers see the list; setting a successor and dismissing need an editor. How
 pairs are scored is in [Duplicates & naming](./duplicates-and-naming.md).

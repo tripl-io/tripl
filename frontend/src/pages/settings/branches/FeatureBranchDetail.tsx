@@ -606,9 +606,14 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
                 {lostAccessApprovals > 0 ? ` · ${lostAccessApprovals} without access` : ''}
               </Chip>
             ) : null}
-            <Chip tone={STATUS_TONE[branch.status]} size="xs">
-              {STATUS_LABEL[branch.status]}
-            </Chip>
+            {/* The lifecycle strip below already names Draft, In review,
+                Approved and Merged; the chip stays for the two states it
+                cannot show. */}
+            {(branch.status === 'changes_requested' || branch.status === 'closed') && (
+              <Chip tone={STATUS_TONE[branch.status]} size="xs">
+                {STATUS_LABEL[branch.status]}
+              </Chip>
+            )}
             {/* Review requests, approvals, the merge and comments (#259). */}
             <WatchButton slug={slug} entityType="branch" entityId={branch.id} size="sm" />
           </>
@@ -1136,7 +1141,8 @@ function MainBranchPane({
   onNewBranch?: () => void
 }) {
   const working = branches.filter((b) => b.kind !== 'main' && !isLandedBranch(b))
-  const awaiting = working.filter((b) => b.status === 'ready_for_review').length
+  const awaitingList = working.filter((b) => b.status === 'ready_for_review')
+  const awaiting = awaitingList.length
   const lastMerged = branches
     .filter((b) => b.kind !== 'main' && b.status === 'merged' && b.merged_at)
     .sort((a, b) => (b.merged_at ?? '').localeCompare(a.merged_at ?? ''))[0]
@@ -1181,6 +1187,27 @@ function MainBranchPane({
             {awaiting > 0 ? `, ${awaiting} awaiting review` : ''}
           </li>
         </ul>
+        {awaitingList.length > 0 && (
+          <div className="mt-2" data-testid="main-awaiting-review">
+            <h3 className="mb-1 text-caption font-medium text-fg-secondary">Awaiting review</h3>
+            <ul className="flex flex-col divide-y divide-border-subtle">
+              {awaitingList.slice(0, 8).map((b) => (
+                <li key={b.id} className="flex items-center justify-between gap-2 py-1.5">
+                  <Link
+                    to={projectPath(currentOrgSlug(), slug, `/branches/${b.id}`)}
+                    className="mono min-w-0 truncate hover:underline text-fg"
+                  >
+                    {b.name}
+                  </Link>
+                  <span className="shrink-0 text-caption">{formatRelativeTime(b.updated_at)}</span>
+                </li>
+              ))}
+            </ul>
+            {awaitingList.length > 8 && (
+              <p className="mt-1 text-caption">and {awaitingList.length - 8} more in the list</p>
+            )}
+          </div>
+        )}
         <Link
           to={projectPath(currentOrgSlug(), slug, '/history')}
           className="inline-flex w-fit items-center gap-1 text-caption font-medium hover:underline text-accent"

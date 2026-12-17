@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { ArrowDownUp, FilePlus2, Languages, NotebookText, Search } from 'lucide-react'
 import { ErrorState } from '@/components/error-state'
 import { EmptyState } from '@/components/empty-state'
+import { InfoTip } from '@/components/info-tip'
 import { Kbd } from '@/components/primitives/kbd'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
@@ -266,12 +267,12 @@ export default function DocsPage() {
       <PageHeader
         eyebrow="Plan"
         title="Docs"
+        // A note open below has its own header; the intro would sit above it
+        // as a second, unrelated block. The link syntax is on the landing view.
         description={
-          <>
-            Notes for people and agents, for this project and for every project in {data.organization.name}. Link
-            plan entities with <span className="mono">[[event:name]]</span>,{' '}
-            <span className="mono">[[event-type:name]]</span> or <span className="mono">[[field:type/name]]</span>.
-          </>
+          path
+            ? undefined
+            : `Notes for people and agents, for this project and for every project in ${data.organization.name}.`
         }
         actions={
           <>
@@ -465,7 +466,7 @@ function DocsIndex({
       <EmptyState
         icon={NotebookText}
         title="No notes yet"
-        description="Write down what the plan cannot say: warehouse gotchas, event query recipes, how a funnel is meant to be read. Agents read these notes too, through MCP and the CLI."
+        description="Write down what the plan cannot say: warehouse gotchas, event query recipes, how a funnel is meant to be read. Link plan entities with [[event:name]], [[event-type:name]] or [[field:type/name]]. Agents read these notes too, through MCP and the CLI."
         action={
           canEdit ? (
             <div className="flex flex-wrap justify-center gap-2">
@@ -485,8 +486,11 @@ function DocsIndex({
   const recent = [...all].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12)
   return (
     <section aria-labelledby="docs-recent" className="flex flex-col gap-2">
-      <h2 id="docs-recent" className="micro-label m-0 text-fg-tertiary">
+      {/* The link syntax is a tip on the heading, not a line of its own above
+          the list. */}
+      <h2 id="docs-recent" className="micro-label m-0 inline-flex items-center gap-1 text-fg-tertiary">
         Recently updated
+        <InfoTip help="Link plan entities from a note with [[event:name]], [[event-type:name]] or [[field:type/name]]." />
       </h2>
       <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle rounded-card border border-border p-0">
         {recent.map(doc => (
@@ -494,9 +498,11 @@ function DocsIndex({
             <Link to={docRoute(slug, doc.scope, doc.path)} className="font-medium text-fg hover:text-[var(--accent)] hover:underline">
               {doc.title}
             </Link>
-            <div className="mono mt-0.5 truncate text-caption text-fg-tertiary">
+            {/* No file path: the title links to it, and the path is on the
+                note. The author wraps rather than being cut to "Vladislav D…". */}
+            <div className="mt-0.5 text-caption text-fg-tertiary" title={doc.path}>
               {doc.scope === 'organization' ? `${tree.organization.name} · ` : ''}
-              {doc.path} · {formatRelativeTime(doc.updated_at)}
+              {formatRelativeTime(doc.updated_at)}
               {doc.updated_by_name ? ` · ${doc.updated_by_name}` : ''}
             </div>
             {doc.description && <p className="m-0 mt-0.5 line-clamp-2 text-body-sm text-fg-secondary">{doc.description}</p>}

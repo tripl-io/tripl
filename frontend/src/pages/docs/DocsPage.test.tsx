@@ -362,7 +362,10 @@ describe('DocsPage (F22) states and file actions', () => {
     renderPage('/p/demo/docs')
     const recent = await screen.findByRole('region', { name: 'Recently updated' })
     expect(within(recent).getByText('What alpha is')).toBeInTheDocument()
-    expect(within(recent).getByText(/^Acme · warehouse\/gotchas\.md/)).toHaveTextContent('· Editor')
+    const meta = within(recent).getByText(/^Acme · .*· Editor$/)
+    // The file path is the title's link target, not a second line of text.
+    expect(meta).not.toHaveTextContent('gotchas.md')
+    expect(meta).toHaveAttribute('title', 'warehouse/gotchas.md')
   })
 
   it('says an unknown scope in the URL is not a notes root', async () => {

@@ -391,7 +391,7 @@ export function AuditLog({ source }: { source: AuditSource }) {
                 'h-7 max-w-[16rem] rounded-control border px-2 text-caption ' +
                 (action
                   ? 'border-accent bg-accent-soft text-fg'
-                  : 'border-dashed border-input bg-transparent text-fg-muted')
+                  : 'border-input bg-transparent text-fg-muted')
               }
             >
               <option value="">Action: Any</option>
@@ -521,15 +521,15 @@ export function AuditLog({ source }: { source: AuditSource }) {
                         field a reader came for, to nothing. The
                         zero-height break and the `order` classes do the
                         stacking. From `sm` up it is one line on a fixed grid —
-                        time, action, branch/project, target, person — so every
+                        time, action, target, branch/project, person — so every
                         row's target starts at the same x whatever the chips
-                        before it are. */}
+                        around it are. */}
                     <button
                       type="button"
                       onClick={() => toggle(entry.id)}
                       aria-expanded={isOpen}
                       aria-controls={isOpen ? payloadId : undefined}
-                      className="flex w-full flex-wrap items-start gap-x-2 gap-y-1 text-left sm:grid sm:grid-cols-[auto_4rem_11rem_9rem_minmax(0,1fr)_10rem] sm:items-center"
+                      className="flex w-full flex-wrap items-start gap-x-2 gap-y-1 text-left sm:grid sm:grid-cols-[auto_4rem_11rem_minmax(0,1fr)_auto_10rem] sm:items-center"
                     >
                       {isOpen ? (
                         <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-tertiary" aria-hidden="true" />
@@ -560,9 +560,17 @@ export function AuditLog({ source }: { source: AuditSource }) {
                       >
                         <span className="truncate">{actionSentence(entry.action)}</span>
                       </Chip>
+                      <span
+                        className="order-3 min-w-0 flex-1 break-all font-mono text-caption sm:order-none sm:flex-initial sm:truncate"
+                        title={entry.target_name ?? undefined}
+                      >
+                        {displayTarget(entry)}
+                      </span>
                       {/* One cell for the context chips, rendered even when
-                          empty so the grid keeps its columns; below `sm` an
-                          empty one is dropped from the wrap. */}
+                          empty so the grid keeps its columns (zero-width when
+                          empty, after the target, so a row with no branch has
+                          no blank gap before its title); below `sm` an empty
+                          one is dropped from the wrap. */}
                       <span className="order-3 flex min-w-0 gap-1 max-sm:empty:hidden sm:order-none">
                         {/* The chip means "this was NOT written on main". An empty
                             branch_name covers both a write to main and an action
@@ -601,12 +609,6 @@ export function AuditLog({ source }: { source: AuditSource }) {
                             <span className="truncate">{entry.project_slug}</span>
                           </Chip>
                         )}
-                      </span>
-                      <span
-                        className="order-3 min-w-0 flex-1 font-mono text-caption truncate sm:order-none sm:flex-initial"
-                        title={entry.target_name ?? undefined}
-                      >
-                        {displayTarget(entry)}
                       </span>
                     </button>
                     {isOpen && (

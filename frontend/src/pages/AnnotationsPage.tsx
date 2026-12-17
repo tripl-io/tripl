@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { CalendarRange, StickyNote } from 'lucide-react'
+import { StickyNote } from 'lucide-react'
 import { chartAnnotationsApi } from '@/api/chartAnnotations'
 import { plannedEventsApi } from '@/api/plannedEvents'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { Chip } from '@/components/primitives/chip'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { Panel } from '@/components/settings/kit'
@@ -48,7 +47,9 @@ interface ScopedRow {
 
 /** "Event · Purchase" linking to its chart, or a project-wide chip. */
 function ScopeCell({ slug, row }: { slug: string; row: ScopedRow }) {
-  if (!row.scope_type || !row.scope_ref) return <Chip variant="outline" size="xs">project-wide</Chip>
+  // Project-wide is the default scope and most rows have it: a chip on every
+  // row says nothing, so only a scoped row names where it is drawn.
+  if (!row.scope_type || !row.scope_ref) return null
   const noun = SCOPE_NOUN[row.scope_type] ?? row.scope_type
   if (!row.scope_name) {
     // The series was deleted: nothing to link to.
@@ -120,7 +121,7 @@ export default function AnnotationsPage() {
       <PageHeader
         eyebrow="Checks"
         title="Annotations"
-        description="Every chart marker in the project — deploys, releases and notes — and the expected windows, in which anomalies are drawn but never become a signal or an alert."
+        description="Every chart marker in the project (deploys, releases and notes) and the expected windows around campaigns and holidays."
       />
 
       {canWrite && <PlannedWindowSuggestions slug={slug} />}
@@ -129,7 +130,7 @@ export default function AnnotationsPage() {
           that name already belongs to the events of the plan. */}
       <Panel
         title={`Expected windows (${planned.length})`}
-        subtitle="A campaign, sale or holiday you expect to move a chart. Anomalies inside one are drawn muted and never become a signal or an alert. Add one under any event or metric chart."
+        subtitle="A campaign, sale or holiday you expect to move a chart. Anomalies inside one are drawn muted and never become a signal or an alert."
       >
         {plannedQuery.isPending ? (
           <SectionSkeleton />
@@ -141,24 +142,17 @@ export default function AnnotationsPage() {
             onRetry={() => void plannedQuery.refetch()}
           />
         ) : planned.length === 0 ? (
-          <EmptyState
-            icon={CalendarRange}
-            title="No expected windows"
-            description={
-              <>
-                Once a scan collects volume, mark one under any event or metric chart, or add a
-                country&rsquo;s public holidays from{' '}
-                <Link
-                  to={projectPath(currentOrgSlug(), slug, '/settings/monitoring')}
-                  className="text-accent"
-                >
-                  Detection settings
-                </Link>
-                .
-              </>
-            }
-            size="sm"
-          />
+          <p className="px-4 py-3 text-body-sm text-fg-secondary" data-testid="planned-events-empty">
+            None yet. Mark one under any event or metric chart, or add a country&rsquo;s public
+            holidays from{' '}
+            <Link
+              to={projectPath(currentOrgSlug(), slug, '/settings/monitoring')}
+              className="text-accent"
+            >
+              Detection settings
+            </Link>
+            .
+          </p>
         ) : (
           <ul className="divide-y divide-border text-body-sm" data-testid="planned-events-list">
             {planned.map(row => (

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -176,7 +176,7 @@ describe('CoveragePage', () => {
     expect(screen.getByText('In review')).toBeInTheDocument()
   })
 
-  // The "Triage in Reconciliation" link hands off to Reconciliation's Dead
+  // The header "Reconciliation" link hands off to Reconciliation's Dead
   // events panel. While the two pages held their own windows (30 here, 14
   // there) the destination answered a different question than the count that
   // sent the user there — a shorter window is a WEAKER silence test, so
@@ -251,5 +251,77 @@ describe('CoveragePage', () => {
     // 0-encoded empty segments render as placeholders, not a bare "0".
     expect(screen.getByText('forecast_for_4')).toBeInTheDocument()
     expect(screen.getAllByTitle('empty segment')).toHaveLength(2)
+  })
+
+  it('shows the event type chip only on rows that differ from the common type', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    const row = (id: string, type: string) => ({
+      event_id: id,
+      name: `gap_${id}`,
+      event_type_id: type,
+      event_type_name: type,
+      last_seen_at: '2026-05-10T00:00:00Z',
+      created_at: '2026-01-01T00:00:00Z',
+    })
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue({
+      days: 30,
+      total: 3,
+      items: [row('a', 'Old'), row('b', 'Old'), row('c', 'Pageview')],
+    })
+
+    renderPage()
+
+    await screen.findByText('gap_a')
+    expect(screen.getByText('Pageview')).toBeInTheDocument()
+    expect(screen.queryByText('Old')).not.toBeInTheDocument()
+  })
+
+  it('hides the dead Archived tile at zero and shows it when there are archived events', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue(dead)
+    const { unmount } = renderPage()
+    await screen.findByText('In review')
+    expect(screen.queryByText('Archived')).not.toBeInTheDocument()
+    unmount()
+
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project({ archived_event_count: 4 }))
+    renderPage()
+    expect(await screen.findByText('Archived')).toBeInTheDocument()
+  })
+
+  it('leaves template placeholders out of the gap list and its count', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue({
+      days: 30,
+      total: 2,
+      items: [
+        ...dead.items,
+        { ...dead.items[0]!, event_id: 'p1', name: '${action}' },
+      ],
+    })
+
+    renderPage()
+
+    expect(await screen.findByText(/1 implemented event with no data/)).toBeInTheDocument()
+    expect(screen.queryByText('${action}')).not.toBeInTheDocument()
+  })
+
+  it('pages the gap list with Show more and names the type only when rows differ', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    const items = Array.from({ length: 60 }, (_, i) => ({
+      ...dead.items[0]!,
+      event_id: `g${i}`,
+      name: `old_event_${i}`,
+    }))
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue({ days: 30, total: 60, items })
+
+    renderPage()
+
+    expect(await screen.findByText('Showing 50 of 60')).toBeInTheDocument()
+    // Every row is a "notification": the chip would repeat 50 times.
+    expect(screen.queryByText('notification')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(await screen.findByText('old_event_59')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument()
   })
 })

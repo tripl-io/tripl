@@ -32,6 +32,8 @@ type Term = {
  * Slack or Telegram message: everything else on this page can wait. A
  * Property here is a typed `${placeholder}`, not an event's data (that is a
  * Field), so the Field row does not borrow other tools' "event property".
+ * Event and Tracking plan carry no "Open Events" link: the Events glossary
+ * row below has it, and three links to one page said the same thing thrice.
  */
 const FIRST_WORDS: readonly Term[] = [
   {
@@ -46,8 +48,6 @@ const FIRST_WORDS: readonly Term[] = [
     term: 'Event',
     definition:
       'One thing that happens in your product, under the exact name your app sends — a completed purchase or a screen view. Everything else in tripl is about events.',
-    path: '/events',
-    surface: 'Events',
   },
   {
     term: 'Field',
@@ -60,8 +60,6 @@ const FIRST_WORDS: readonly Term[] = [
     term: 'Tracking plan',
     definition:
       'The written list of the events you expect and the fields each one carries. tripl checks it against what really arrives: undocumented events arrive without being in it, missing events are in it but stopped arriving.',
-    path: '/events',
-    surface: 'Events',
   },
   {
     term: 'Incident',
@@ -136,7 +134,7 @@ const AREAS: readonly Area[] = [
         // one naming convention to catalogs that use another, and tripl
         // expects whatever name the app actually sends.
         definition:
-          'A single tracked action in your plan, under the exact name your app sends — a completed purchase or a screen view, for example. Events are the atomic unit you instrument, observe, and govern.',
+          'The plan’s list of events, each with its status, type, fields and history. What an event is: see Event at the top of this page.',
         path: '/events',
       },
       {

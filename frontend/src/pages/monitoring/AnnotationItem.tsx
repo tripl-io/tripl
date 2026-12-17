@@ -34,6 +34,10 @@ export function AnnotationItem({
 }) {
   const automatic = isAutomaticAnnotation(annotation)
   const url = safeAnnotationUrl(annotation.url)
+  const sourceLabel = annotationSourceLabel(annotation.source)
+  // "Release 15.2" already says where it came from; the chip is for the rest.
+  const showSource =
+    automatic && !new RegExp(`^${sourceLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(annotation.label)
   return (
     <li className={`flex items-center justify-between gap-2 py-2${inset ? ' px-4' : ''}`}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -56,13 +60,13 @@ export function AnnotationItem({
         </span>
         {/* Who made it: the metrics worker or a deploy script, not someone
             in a form (#256). */}
-        {automatic && (
+        {showSource && (
           <Chip
             variant="outline"
             size="xs"
             icon={annotation.source === 'release' ? <Tag aria-hidden="true" /> : <Rocket aria-hidden="true" />}
           >
-            {annotationSourceLabel(annotation.source)}
+            {sourceLabel}
           </Chip>
         )}
         {scope}

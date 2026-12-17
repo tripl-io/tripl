@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Copy, ExternalLink } from 'lucide-react'
+import { ArrowRight, Copy, ExternalLink, MoreVertical } from 'lucide-react'
 import { toast } from 'sonner'
 import { duplicatesApi } from '@/api/duplicates'
 import { eventsApi } from '@/api/events'
@@ -17,6 +17,12 @@ import { PageHeader } from '@/components/primitives/page-header'
 import { Panel } from '@/components/settings/kit'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { DOCS_SITE_URL } from '@/lib/docsSite'
@@ -26,10 +32,14 @@ import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
 import { branchEventsKey, duplicateClustersKey, projectEventKey, projectKey } from '@/lib/queryKeys'
 import type { DuplicateCluster, DuplicateClusterEvent } from '@/types'
-import { clusterKey, proposedKeeper, uniqueClusters, volumeLabel } from './duplicates/duplicateClusters'
+import { clusterKey, clusterPairs, proposedKeeper, uniqueClusters, volumeLabel } from './duplicates/duplicateClusters'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
+import { countOf } from '@/lib/plural'
 
 /** How the view finds and groups duplicates, for a reader looking at none. */
+const OPEN_CLUSTERS = 3
+const DISMISS_BATCH = 10
+
 const DUPLICATES_DOCS_URL = `${DOCS_SITE_URL}/use/duplicates-and-naming#the-duplicates-view`
 
 /**
@@ -89,6 +99,14 @@ export default function DuplicatesPage() {
       void qc.invalidateQueries({ queryKey: duplicateClustersKey(slug, branchId) })
     },
   })
+  // Cluster dismissal fires one request per pair: its own mutation, so the
+  // clusters refetch once after the loop and not after every pair.
+  const dismissPairMutation = useMutation({
+    meta: SILENT_ERROR_META,
+    mutationFn: ({ a, b }: { a: string; b: string }) =>
+      duplicatesApi.dismiss(slug!, { event_a_id: a, event_b_id: b }, branchId),
+  })
+  const [dismissingCluster, setDismissingCluster] = useState(false)
 
   const replace = async (retired: DuplicateClusterEvent, kept: DuplicateClusterEvent) => {
     if (!slug) return
@@ -143,6 +161,46 @@ export default function DuplicatesPage() {
         },
       },
     )
+  }
+
+  // The false-positive cluster (twenty quiz options "97% alike"): one decision
+  // instead of one "Not a duplicate" per row. Every pair in it is recorded, or
+  // the members would regroup into a smaller cluster that is just as wrong.
+  const dismissCluster = async (cluster: DuplicateCluster) => {
+    const pairs = clusterPairs(cluster)
+    const ok = await confirm({
+      title: `Report none of these ${cluster.events.length} events as duplicates?`,
+      message: `${countOf(pairs.length, 'pair', 'pairs')} stop being reported as duplicates. The events themselves are not changed.`,
+      confirmLabel: 'None are duplicates',
+      variant: 'primary',
+    })
+    if (!ok) return
+    let done = 0
+    setDismissingCluster(true)
+    try {
+      for (let i = 0; i < pairs.length; i += DISMISS_BATCH) {
+        const batch = pairs.slice(i, i + DISMISS_BATCH)
+        // allSettled so `done` is exact when one pair fails mid-batch.
+        const results = await Promise.allSettled(
+          batch.map(([a, b]) => dismissPairMutation.mutateAsync({ a: a.id, b: b.id })),
+        )
+        done += results.filter(r => r.status === 'fulfilled').length
+        const failed = results.find(r => r.status === 'rejected')
+        if (failed) throw (failed as PromiseRejectedResult).reason
+      }
+      toast.success(`${countOf(cluster.events.length, 'event', 'events')} are no longer reported as duplicates of each other.`)
+      setKeepers(current => {
+        const next = { ...current }
+        delete next[clusterKey(cluster)]
+        return next
+      })
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Could not dismiss the cluster'
+      toast.error(`${reason} (${done} of ${pairs.length} pairs dismissed)`)
+    } finally {
+      setDismissingCluster(false)
+      void qc.invalidateQueries({ queryKey: duplicateClustersKey(slug, branchId) })
+    }
   }
 
   let body: ReactNode
@@ -203,7 +261,7 @@ export default function DuplicatesPage() {
   } else {
     body = (
       <div className="space-y-4">
-        {clusters.map(cluster => {
+        {clusters.map((cluster, index) => {
           const key = clusterKey(cluster)
           const kept =
             cluster.events.find(event => event.id === keepers[key]) ?? proposedKeeper(cluster)
@@ -213,13 +271,17 @@ export default function DuplicatesPage() {
               slug={slug!}
               cluster={cluster}
               clusterId={key}
+              // The first few open; the rest are a header each, so twenty
+              // clusters are not a 7,000px wall.
+              defaultOpen={index < OPEN_CLUSTERS}
               kept={kept}
               canWrite={canWrite}
-              busy={dismissMutation.isPending}
+              busy={dismissMutation.isPending || dismissingCluster}
               onKeep={id => setKeepers(current => ({ ...current, [key]: id }))}
               onReplace={retired => {
                 if (kept) void replace(retired, kept)
               }}
+              onDismissAll={() => void dismissCluster(cluster)}
               onDismiss={other => {
                 if (kept) dismiss(cluster, kept, other)
               }}
@@ -276,7 +338,9 @@ function ClusterPanel({
   busy,
   onKeep,
   onReplace,
+  onDismissAll,
   onDismiss,
+  defaultOpen,
 }: {
   slug: string
   cluster: DuplicateCluster
@@ -287,13 +351,35 @@ function ClusterPanel({
   onKeep: (eventId: string) => void
   onReplace: (retired: DuplicateClusterEvent) => void
   onDismiss: (other: DuplicateClusterEvent) => void
+  onDismissAll: () => void
+  defaultOpen: boolean
 }) {
+  const [open, setOpen] = useState(defaultOpen)
   const radioName = `keep-${clusterId}`
   return (
     <Panel
       title={`${cluster.events.length} events · ${formatDuplicateScore(cluster.score)} alike`}
+      subtitle={open ? undefined : previewNames(cluster)}
       headingLevel={2}
+      right={
+        <div className="flex items-center gap-1.5">
+          {canWrite && open && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={onDismissAll}>
+              None are duplicates
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            onClick={() => setOpen(value => !value)}
+          >
+            {open ? 'Hide events' : 'Show events'}
+          </Button>
+        </div>
+      }
     >
+      {open && (
       <ul className="m-0 list-none p-0" aria-label="Events in this cluster">
         {cluster.events.map(event => {
           const isKept = kept?.id === event.id
@@ -315,40 +401,54 @@ function ClusterPanel({
                   Keep
                 </label>
               )}
-              <span className="mono min-w-0 flex-1 truncate text-body-sm text-fg">
+              <span className="mono min-w-0 flex-1 break-words text-body-sm text-fg">
                 <EventName name={event.name} />
               </span>
-              <Chip size="xs" tone={EVENT_STATUS_TONE[event.status]}>
-                {EVENT_STATUS_LABELS[event.status]}
-              </Chip>
-              <span className="tnum text-caption text-fg-tertiary">{volumeLabel(event.volume_7d)}</span>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {/* Fixed widths from sm up, the same on the kept row and the
+                  others, so status, volume and actions line up down the list. */}
+              <span className="shrink-0 sm:w-24">
+                <Chip size="xs" tone={EVENT_STATUS_TONE[event.status]}>
+                  {EVENT_STATUS_LABELS[event.status]}
+                </Chip>
+              </span>
+              <span className="tnum shrink-0 text-caption text-fg-tertiary sm:w-32 sm:text-right">{volumeLabel(event.volume_7d)}</span>
+              <div className="flex shrink-0 items-center justify-end gap-1.5 sm:w-28">
                 <Button asChild size="sm" variant="ghost">
                   <Link to={duplicateEventPath(slug, event.id)} className="no-underline" aria-label={`Open ${label}`}>
                     Open
                   </Link>
                 </Button>
+                {/* Two row actions behind one menu: the same pair of buttons on
+                    every row was the noise of this page. */}
                 {canWrite && kept && !isKept && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => onReplace(event)}
-                      aria-label={`Set ${eventNameLabel(kept.name)} as successor of ${label} and deprecate it`}
-                    >
-                      Set successor &amp; deprecate
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => onDismiss(event)}
-                      aria-label={`${label} is not a duplicate of ${eventNameLabel(kept.name)}`}
-                    >
-                      Not a duplicate
-                    </Button>
-                  </>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        aria-label={`Actions for ${label}`}
+                      >
+                        <MoreVertical aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" sideOffset={6}>
+                      <DropdownMenuItem
+                        className="text-body-sm"
+                        aria-label={`Set ${eventNameLabel(kept.name)} as successor of ${label} and deprecate ${label}`}
+                        onSelect={() => onReplace(event)}
+                      >
+                        Set successor &amp; deprecate
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="text-body-sm"
+                        aria-label={`${label} is not a duplicate of ${eventNameLabel(kept.name)}`}
+                        onSelect={() => onDismiss(event)}
+                      >
+                        Not a duplicate
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
                 {canWrite && isKept && cluster.events.length > 1 && (
                   <span className="text-caption text-fg-tertiary">Kept</span>
@@ -358,6 +458,14 @@ function ClusterPanel({
           )
         })}
       </ul>
+      )}
     </Panel>
   )
+}
+
+/** The first names of a collapsed cluster, so its header still says what is in it. */
+function previewNames(cluster: DuplicateCluster): string {
+  const names = cluster.events.slice(0, 3).map(event => eventNameLabel(event.name))
+  const more = cluster.events.length - names.length
+  return more > 0 ? `${names.join(', ')} and ${more} more` : names.join(', ')
 }
