@@ -355,3 +355,20 @@ describe('MetaFieldsTab — unsaved dialogs (prelaunch)', () => {
     expect(metaFieldsApi.update).not.toHaveBeenCalled()
   })
 })
+
+describe('MetaFieldsTab — columns nobody uses', () => {
+  it('drops Sensitivity, Required and Default until a field sets one', async () => {
+    const { unmount } = renderTab([metaField({ id: 'mf-1', name: 'jira_link' })])
+    await screen.findAllByText('jira_link')
+    for (const name of ['Sensitivity', 'Required', 'Default']) {
+      expect(screen.queryByRole('columnheader', { name })).not.toBeInTheDocument()
+    }
+    unmount()
+
+    renderTab([metaField({ id: 'mf-2', name: 'owner_email', is_required: true, default_value: 'x', sensitivity: 'pii' })])
+    await screen.findAllByText('owner_email')
+    for (const name of ['Sensitivity', 'Required', 'Default']) {
+      expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
+    }
+  })
+})

@@ -633,7 +633,7 @@ export function VariablesTab({
                 {/* A floor on the table: below it the card scrolls sideways
                     rather than squeezing Description to a few characters per
                     line and pushing Observed values out of sight at 1280px. */}
-                <Table className="md:min-w-[1080px]">
+                <Table className="md:min-w-[860px]">
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-8">
@@ -672,7 +672,7 @@ export function VariablesTab({
                         Observed in
                         <span className="ml-1 inline-flex align-middle normal-case"><InfoTip help="Events a scan observed this property in." /></span>
                       </TableHead>
-                      <TableHead className="hidden min-w-56 w-[20%] md:table-cell">Description</TableHead>
+                      <TableHead className="hidden min-w-40 w-[20%] md:table-cell">Description</TableHead>
                       <TableHead className="hidden md:table-cell">Documented values</TableHead>
                       <TableHead className="hidden md:table-cell">Observed values</TableHead>
                       {/* Pinned to the right edge, so on a phone the row actions

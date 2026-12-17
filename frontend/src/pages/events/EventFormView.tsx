@@ -1042,8 +1042,9 @@ export function EventForm({
               notes={
                 <>
                   {generatedName && generatedName.missing.length > 0 && (
-                    // Red, not amber: it blocks Save.
-                    <p className="mt-1 text-body-sm text-(--danger)">
+                    // Muted until a Save attempt: on a fresh form red read as an
+                    // error nobody had made yet. It blocks Save, so then red.
+                    <p className={`mt-1 text-body-sm ${submitted ? 'text-(--danger)' : 'text-fg-tertiary'}`}>
                       Fill field values for: {missingFieldLabels.join(', ')}
                     </p>
                   )}

@@ -7,10 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
-import { resolveMetaFieldHref } from '@/lib/metaFields'
 import { buildExamplePayload, buildSpecMarkdown, specIdentity, type SpecRow } from '@/lib/eventSpec'
 import { nameFormatBaseColumns } from '@/pages/events/utils'
-import type { Event, EventType, MetaFieldDefinition } from '@/types'
+import type { Event, EventType } from '@/types'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { countOf } from '@/lib/plural'
 
@@ -44,12 +43,10 @@ export function EventSpecCard({
   slug,
   event,
   eventType,
-  metaFieldMap,
 }: {
   slug: string
   event: Event
   eventType: EventType | undefined
-  metaFieldMap: Map<string, MetaFieldDefinition>
 }) {
   // No fallback field to select here, so the outcome goes to a toast. The hook
   // also covers plain-HTTP instances, where navigator.clipboard is undefined.
@@ -146,33 +143,9 @@ export function EventSpecCard({
             identity above, so the row must carry exactly these values.
           </p>
         )}
-        {event.description && (
-          <p className="whitespace-pre-wrap text-body-sm text-fg-secondary">{event.description}</p>
-        )}
-        {(event.tags.length > 0 || event.meta_values.length > 0) && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-secondary">
-            {event.tags.map(tag => (
-              <span key={tag.id} className="mono">#{tag.name}</span>
-            ))}
-            {event.meta_values.map(mv => {
-              const def = metaFieldMap.get(mv.meta_field_definition_id)
-              if (!def || !mv.value) return null
-              const href = resolveMetaFieldHref(def, mv.value)
-              return (
-                <span key={mv.id}>
-                  {def.display_name}:{' '}
-                  {href ? (
-                    <a href={href} target="_blank" rel="noopener noreferrer" className="underline text-accent">
-                      {mv.value}
-                    </a>
-                  ) : (
-                    <span className="mono">{mv.value}</span>
-                  )}
-                </span>
-              )
-            })}
-          </div>
-        )}
+        {/* The description, tags and tracker links live in the page's side
+            column next to this card; repeating them here said everything twice.
+            The Markdown copy still carries the description. */}
       </div>
 
       {shownRows.length > 0 && (

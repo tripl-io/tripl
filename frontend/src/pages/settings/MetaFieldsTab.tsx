@@ -165,6 +165,10 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
     meta: SILENT_ERROR_META,
   })
   const metaFields = metaFieldsQuery.data ?? []
+  // A column no row uses is a column of dashes: it appears once any field sets it.
+  const showSensitivity = metaFields.some((m: MetaFieldDefinition) => m.sensitivity && m.sensitivity !== 'none')
+  const showRequired = metaFields.some((m: MetaFieldDefinition) => m.is_required)
+  const showDefault = metaFields.some((m: MetaFieldDefinition) => m.default_value)
   // The PROJECT prefix, not this branch's key. The branch review reads meta
   // fields under the shorter ['metaFields', slug] for its ticket link, and an
   // invalidation of the three-element key never matches it, so a fixed link
@@ -554,9 +558,9 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                   <TableHead>Name</TableHead>
                   <TableHead>Display</TableHead>
                 <TableHead className="w-20">Type</TableHead>
-                <TableHead className="w-24">Sensitivity</TableHead>
-                <TableHead className="w-20">Required</TableHead>
-                <TableHead>Default</TableHead>
+                {showSensitivity && <TableHead className="w-24">Sensitivity</TableHead>}
+                {showRequired && <TableHead className="w-20">Required</TableHead>}
+                {showDefault && <TableHead>Default</TableHead>}
                 {/* Pinned right, so the row actions stay on screen on a
                     phone. */}
                 <TableHead className={cn(STICKY_ACTIONS_CLASS, 'w-24')}><span className="sr-only">Actions</span></TableHead>
@@ -583,11 +587,17 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                     {mf.field_type === 'enum' && mf.enum_options && <span className="text-fg-tertiary text-micro ml-1">({mf.enum_options.length})</span>}
                     {mf.allow_multiple && <span className="text-fg-tertiary text-micro ml-1" title="Holds several values on one event">multi</span>}
                   </TableCell>
-                  <TableCell>
-                    <SensitivityChip value={mf.sensitivity} />
-                  </TableCell>
-                  <TableCell>{mf.is_required ? <span className="text-success font-medium text-body-sm">✓</span> : <span className="text-fg-tertiary">—</span>}</TableCell>
-                  <TableCell className="text-body-sm text-fg-tertiary">{mf.default_value ?? '—'}</TableCell>
+                  {showSensitivity && (
+                    <TableCell>
+                      <SensitivityChip value={mf.sensitivity} />
+                    </TableCell>
+                  )}
+                  {showRequired && (
+                    <TableCell>{mf.is_required ? <span className="text-success font-medium text-body-sm">✓</span> : <span className="text-fg-tertiary">—</span>}</TableCell>
+                  )}
+                  {showDefault && (
+                    <TableCell className="text-body-sm text-fg-tertiary">{mf.default_value ?? '—'}</TableCell>
+                  )}
                   <TableCell className={STICKY_ACTIONS_CLASS}>
                     {canWrite && (
                       <div className="flex gap-1 justify-end">
