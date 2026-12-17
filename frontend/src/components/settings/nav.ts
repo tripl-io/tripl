@@ -69,7 +69,7 @@ export type SettingsNavItem = {
    */
   tag?: string
   /**
-   * A section built around a wide table (data sources, API keys, the audit
+   * A section built around a wide table (data sources, the audit
    * log, the platform console): its content column widens to the room there
    * is instead of the narrow form width every other section shares, so
    * columns are not cut off behind a horizontal scroll on a wide screen.
@@ -134,7 +134,6 @@ export const PROJECT_GROUPS: SettingsNavGroup[] = [
         label: 'Check runs',
         icon: ListChecks,
         path: 'project/check-runs',
-        wide: true,
         keywords: ['tripl check', 'ci', 'upload', 'used in code', 'repository', 'link template', 'pipeline', 'commit'],
       },
     ],
@@ -196,7 +195,6 @@ const CORE_WORKSPACE_GROUPS: SettingsNavGroup[] = [
         label: 'API keys',
         icon: Key,
         path: 'api-keys',
-        wide: true,
         keywords: ['token', 'api key', 'integration'],
       },
       // The organization's own settings (F20 PR9-PR12): its mail relay, AI
@@ -448,6 +446,8 @@ export function sectionPathForUrl(pathname: string): string | null {
  * pick-a-project states.
  */
 export function sectionLabel(path: string): string | undefined {
+  // Not a rail item (the switcher links to it), but a page with a title.
+  if (path === 'organization/new') return 'New organization'
   return itemForPath(path)?.label
 }
 

@@ -670,7 +670,7 @@ describe('SettingsLayout landmarks and headings', () => {
 
 describe('SettingsLayout content width', () => {
   it('gives a table section the wide column and keeps forms narrow', () => {
-    const { container, unmount } = renderSettings('api-keys')
+    const { container, unmount } = renderSettings('data-sources')
     expect(container.querySelector('[data-width]')).toHaveAttribute('data-width', 'wide')
     unmount()
 

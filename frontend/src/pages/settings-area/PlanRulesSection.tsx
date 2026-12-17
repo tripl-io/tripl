@@ -1,15 +1,39 @@
+import { useQuery } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { branchSettingsApi } from '@/api/branchSettings'
 import { Chip } from '@/components/primitives/chip'
 import { SCard, SHeader } from '@/components/settings/kit'
 import { extensionSettingsSection } from '@/extensions'
 import { EDITIONS_DOCS_URL } from '@/extensions/teasers'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { branchSettingsKey } from '@/lib/queryKeys'
 import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 
 /** Where an installed extension keeps the organization's plan rules. */
 export const GOVERNANCE_SECTION_PATH = 'organization/governance'
 
 const linkClass = 'font-medium underline underline-offset-2 text-accent'
+
+/** The merge policy as it stands now, so the page states the rule, not only where it is set. */
+function MergePolicyValues({ slug }: { slug: string }) {
+  const query = useQuery({
+    queryKey: branchSettingsKey(slug),
+    queryFn: () => branchSettingsApi.get(slug),
+    meta: SILENT_ERROR_META,
+    // A non-admin gets a 403 here; retrying would only repeat it.
+    retry: false,
+  })
+  if (!query.data) return null
+  const { min_approvals: min, block_self_approval: blockSelf } = query.data
+  return (
+    <span data-testid="merge-policy-values">
+      {' '}
+      Now: {min === 0 ? 'no approvals required' : `${min} approval${min === 1 ? '' : 's'} required`};{' '}
+      {blockSelf ? 'the author cannot approve their own branch' : 'the author may approve their own branch'}.
+    </span>
+  )
+}
 
 /**
  * Project · Plan rules: the gates a plan change passes before it reaches main.
@@ -42,6 +66,7 @@ export default function PlanRulesSection({ slug }: { slug?: string } = {}) {
               <span className="font-medium">Plan branches › Merge policy</span>
             )}
             .
+            {slug && <MergePolicyValues slug={slug} />}
           </li>
           <li>
             Owners: a branch that changes an owned event type needs one of its owners’ approval.

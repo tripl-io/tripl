@@ -11,12 +11,15 @@ test('a platform admin sees more organizations and the console tagged Enterprise
   const me = (await (await page.request.get('/api/v1/auth/me')).json()) as { is_platform_admin?: boolean }
   test.skip(!me.is_platform_admin, 'the owner given is not a platform admin')
 
-  await page.goto('/settings/organization/general')
+  await page.goto('/settings/organization/new')
   // A route's first visit compiles it on the dev server: give it time.
   await expect(
     page.getByRole('heading', { name: 'Creating more organizations: part of tripl Enterprise' }),
   ).toBeVisible({ timeout: 60_000 })
   await expect(page.getByRole('heading', { name: 'Create organization' })).toHaveCount(0)
+  // The old `?create=1` link lands on the same page.
+  await page.goto('/settings/organization/general?create=1')
+  await expect(page).toHaveURL(/\/settings\/organization\/new/, { timeout: 60_000 })
   const refused = await page.request.post('/api/v1/orgs', { data: { slug: 'e2e-second', name: 'Second' } })
   expect(refused.status()).toBe(403)
 

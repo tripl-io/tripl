@@ -1,4 +1,4 @@
-import { formatIsoDate } from '@/lib/datetime'
+import { formatDate } from '@/lib/datetime'
 import type { ApiKey } from '@/types'
 
 /**
@@ -41,7 +41,7 @@ export function describeRevealedKey(
 ): string {
   const scope = scopeLabel(key.scope)
   const project = key.project_id ? (projectName ?? 'one project') : 'All projects'
-  const expiry = key.expires_at ? `expires ${formatIsoDate(key.expires_at)}` : 'no expiry'
+  const expiry = key.expires_at ? `expires ${formatDate(key.expires_at)}` : 'no expiry'
   return `${key.name} · ${scope} · ${project} · ${expiry}`
 }
 

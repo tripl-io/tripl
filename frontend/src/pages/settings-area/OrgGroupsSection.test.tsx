@@ -85,10 +85,23 @@ describe('Organization › Groups', () => {
     renderSection('admin')
     await screen.findByText('Analysts')
 
+    // The form stays folded until asked for.
+    expect(screen.queryByLabelText('Name')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'New group' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  Ops ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create group' }))
 
     await waitFor(() => expect(create).toHaveBeenCalledWith('acme', { name: 'Ops', description: '' }))
+    await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull())
+  })
+
+  it('folds the create form again on Cancel', async () => {
+    renderSection('admin')
+    await screen.findByText('Analysts')
+    fireEvent.click(screen.getByRole('button', { name: 'New group' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Name')).toBeNull()
+    expect(screen.getByRole('button', { name: 'New group' })).toBeInTheDocument()
   })
 
   it('renames a group, sending only what changed', async () => {
@@ -198,14 +211,14 @@ describe('Organization › Groups', () => {
   it('says what a group is for, and where to use one when there are none', async () => {
     renderSection('owner', [])
     expect(
-      await screen.findByText('No groups yet. Create one above, then choose it when you share a note in Docs.'),
+      await screen.findByText('No groups yet. Create one with New group, then choose it when you share a note in Docs.'),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Share a Docs note with a group instead of person by person/)).toBeInTheDocument()
+    expect(screen.getByText(/Named sets of organization members, such as Analysts or On-call/)).toBeInTheDocument()
   })
 
   it('does not tell a member to create the group they cannot', async () => {
     renderSection('member', [])
     expect(await screen.findByText('No groups yet.')).toBeInTheDocument()
-    expect(screen.queryByText(/Create one above/)).toBeNull()
+    expect(screen.queryByText(/New group/)).toBeNull()
   })
 })

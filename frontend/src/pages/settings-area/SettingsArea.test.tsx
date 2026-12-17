@@ -141,6 +141,18 @@ describe('SettingsArea project binding', () => {
     expect(window.localStorage.getItem(LAST_SLUG_STORAGE_KEY)).toBe('acme-ios')
   })
 
+  it('titles the mobile bar New organization while Details stays lit in the rail', async () => {
+    vi.spyOn(projectsApi, 'list').mockResolvedValue(projects)
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project('acme-ios', 'Acme iOS'))
+
+    renderArea('organization/new', '?project=acme-ios')
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'New organization' })).toBeInTheDocument()
+    const bar = screen.getByText('Settings', { selector: 'span' }).parentElement
+    expect(bar).toHaveTextContent('New organization')
+    expect(bar).not.toHaveTextContent('Details')
+  })
+
   it('opens Access for the bound project', async () => {
     vi.spyOn(projectsApi, 'list').mockResolvedValue(projects)
     vi.spyOn(projectsApi, 'get').mockResolvedValue(project('acme-ios', 'Acme iOS'))

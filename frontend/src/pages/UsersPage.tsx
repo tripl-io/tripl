@@ -768,14 +768,18 @@ export default function UsersPage() {
                     that. */}
                 <UserAvatar name={u.name ?? u.email} size={28} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-body-sm font-medium leading-tight">
+                  <div className="text-body-sm font-medium leading-tight [overflow-wrap:anywhere]">
                     {u.name ?? u.email}
                   </div>
-                  <div
-                    className="truncate text-caption leading-tight text-fg-tertiary"
-                  >
-                    {u.email}
-                  </div>
+                  {/* A person with no name is shown by address already; and the
+                      address wraps rather than cuts, as it is what tells people apart. */}
+                  {u.name != null && u.name !== u.email && (
+                    <div
+                      className="text-caption leading-tight text-fg-tertiary [overflow-wrap:anywhere]"
+                    >
+                      {u.email}
+                    </div>
+                  )}
                   {/* On phones the date is a second line, not gone. */}
                   <div className="text-caption leading-tight sm:hidden text-fg-tertiary">
                     Joined {formatDate(u.created_at)}

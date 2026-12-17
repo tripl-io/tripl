@@ -132,7 +132,7 @@ describe('ApiKeysSection', () => {
     expect(screen.queryByText('ro')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show revoked (1)' }))
     expect(screen.getByText('ro')).toBeInTheDocument()
-    expect(screen.getByText('revoked 2026-05-01')).toBeInTheDocument()
+    expect(screen.getByText('revoked May 1, 2026')).toBeInTheDocument()
   })
 
   it('teaches what a key is for when there are none', async () => {
@@ -184,7 +184,7 @@ describe('ApiKeysSection', () => {
 
     renderSection()
 
-    expect(await screen.findByText('expires 2999-06-15')).toBeInTheDocument()
+    expect(await screen.findByText('expires Jun 15, 2999')).toBeInTheDocument()
     expect(screen.getByText('no expiry')).toBeInTheDocument()
   })
 

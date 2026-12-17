@@ -181,7 +181,7 @@ describe('ProjectGeneralSection', () => {
     expect(reindex).toHaveBeenCalledWith('demo')
   })
 
-  it('prefixes the slug with this instance host and the organization, not a stand-in domain', async () => {
+  it('prefixes the slug with the organization path (no host)', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/projects/demo')) return jsonResponse(PROJECT)
@@ -197,7 +197,8 @@ describe('ProjectGeneralSection', () => {
       // is the whole point — no literal can satisfy this on two different hosts.
       // The path is the one the app links: under the organization, as
       // Organization › Details says, not the bare legacy `/p/`.
-      expect(await screen.findByText(`${window.location.host}/o/acme/p/`)).toBeInTheDocument()
+      expect(await screen.findByText('/o/acme/p/')).toBeInTheDocument()
+      expect(screen.queryByText(window.location.host)).toBeNull()
     } finally {
       setCurrentOrgSlug(null)
     }

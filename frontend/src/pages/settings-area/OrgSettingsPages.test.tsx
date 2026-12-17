@@ -65,8 +65,8 @@ describe('the note above an Organization settings page', () => {
 
     const note = await screen.findByText(/these are the platform’s own settings/)
     expect(note).not.toHaveTextContent(/account mail/)
-    // The Platform page that edits the same values.
-    expect(note).toHaveTextContent(`Platform › ${PLATFORM_SECTION_LABELS.ai}`)
+    // The Platform page that edits the same values: the banner names it.
+    expect(screen.getByTestId('platform-twin-banner')).toHaveTextContent(`Platform › ${PLATFORM_SECTION_LABELS.ai}`)
   })
 
   it('folds the re-embed warning into the one note on Semantic search', async () => {

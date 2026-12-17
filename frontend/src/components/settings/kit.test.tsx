@@ -491,7 +491,7 @@ describe('SettingsSaveBar', () => {
     )
     expect(screen.getByRole('alert')).toHaveTextContent('Save failed')
     expect(screen.getByText('Also unsaved: Email.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled()
   })
 })
