@@ -80,6 +80,8 @@ def list_events(
     meta_value: str | None = None,
     event_type_id: str | None = None,
     silent_since_days: int | None = None,
+    # The complement of `silent_since_days`: events seen within the last N days.
+    active_since_days: int | None = None,
     # Tri-state, exactly as the route declares it: True and False isolate the
     # two halves and OMITTING it means either. Not a spelling of `status` - an
     # event can be marked reviewed and still sit at status=in_review, which is
@@ -119,6 +121,7 @@ def list_events(
             "meta_value": meta_value,
             "event_type_id": event_type_id,
             "silent_since_days": silent_since_days,
+            "active_since_days": active_since_days,
             "reviewed": reviewed,
             "has_open_questions": has_open_questions,
             "property": property,

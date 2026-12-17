@@ -75,6 +75,10 @@ def _offer(
     scope_type: str = "event",
 ) -> None:
     """One collection offering one scope's latest anomaly to the buffer."""
+    # Dispatch buffers only what the rule matches, and the flush re-matches
+    # against the saved rule, so the rule must take the scope offered here.
+    if scope_type == "event":
+        rule.include_events = True
     candidate = DriftAlertCandidate(
         id=uuid.uuid4(),
         scan_config_id=config.id,

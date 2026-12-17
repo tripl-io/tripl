@@ -63,6 +63,8 @@ export function EventsToolbar({
   onFilterOpenQuestionsChange,
   filterOwnedByMe = false,
   onFilterOwnedByMeChange,
+  filterNeedsOwner = false,
+  onFilterNeedsOwnerChange,
   filterProperty = '',
   onClearFilterProperty,
   sortOrder,
@@ -114,6 +116,9 @@ export function EventsToolbar({
   /** `?owner=me`: only events you own. Shown only when a handler is given. */
   filterOwnedByMe?: boolean
   onFilterOwnedByMeChange?: (value: boolean) => void
+  /** `?ready=needs-owner`: seen lately and nobody owns it. Shown with a handler. */
+  filterNeedsOwner?: boolean
+  onFilterNeedsOwnerChange?: (value: boolean) => void
   /** Only events whose property list carries this property (F23): set from
    *  the Properties catalog, so the chip only shows it and clears it. */
   filterProperty?: string
@@ -176,6 +181,7 @@ export function EventsToolbar({
     (filterReviewed !== undefined ? 1 : 0) +
     (filterOpenQuestions !== undefined ? 1 : 0) +
     (filterOwnedByMe ? 1 : 0) +
+    (filterNeedsOwner ? 1 : 0) +
     (filterProperty ? 1 : 0)
   // A search is a filter to the reader: "Clear filters" appears for it and
   // clears it too.
@@ -380,6 +386,19 @@ export function EventsToolbar({
             value={filterOwnedByMe ? 'me' : ANY}
             onValueChange={value => onFilterOwnedByMeChange(value === 'me')}
             options={[{ value: 'me', label: 'Me' }]}
+            anyValue={ANY}
+          />
+        )}
+        {/* A ready-made question for the review queue: events that already
+            receive traffic but have nobody to answer for them. It sets the
+            Owner and Activity filters server-side in one step, so it is a chip
+            of its own and not a third option inside either of them. */}
+        {onFilterNeedsOwnerChange && (
+          <FilterSelect
+            label="Ready"
+            value={filterNeedsOwner ? 'needs-owner' : ANY}
+            onValueChange={value => onFilterNeedsOwnerChange(value === 'needs-owner')}
+            options={[{ value: 'needs-owner', label: 'Has traffic, no owner' }]}
             anyValue={ANY}
           />
         )}
