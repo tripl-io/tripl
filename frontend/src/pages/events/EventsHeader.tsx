@@ -1,6 +1,6 @@
 import { formatNumber } from '@/lib/format'
 import { Info } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
 import { PageHeader } from '@/components/primitives/page-header'
@@ -34,7 +34,7 @@ export type EventTypeDrift = {
 // this count covers the charted series (project total + event types), so it can
 // differ from the sidebar Anomalies badge in either direction.
 const CHART_SIGNALS_HELP =
-  'Open anomalies on the volume the chart shows — the project total and each event type.'
+  'Open anomalies on the series this page charts: the project total and each event type. Project signals on Overview and Anomalies also count single events and metrics, so that number can be higher.'
 
 /**
  * The `(i)` affordance beside a stat whose scope is not self-evident. A Radix
@@ -61,6 +61,20 @@ function StatHelp({ help }: { help: string }) {
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
+  )
+}
+
+/**
+ * "Chart signals" counts a narrower set than the project's open signals (Home,
+ * Anomalies), which read higher and looked contradictory. The scope is said in
+ * the caption itself, not only in the tooltip.
+ */
+function ChartSignalsAddon() {
+  return (
+    <>
+      <span className="font-normal normal-case text-fg-tertiary">chart series only</span>
+      <StatHelp help={CHART_SIGNALS_HELP} />
+    </>
   )
 }
 
@@ -117,6 +131,12 @@ function EventViewTabs({
   activeType: EventType | null
   inReviewCount: number | undefined
 }) {
+  // The search follows the reader across the views: a term typed on All and
+  // lost on the Review queue read as if the queue had no match. Only `q`
+  // travels; status, owner and the like mean something different per view.
+  const [searchParams] = useSearchParams()
+  const q = searchParams.get('q')
+  const carry = q ? `?${new URLSearchParams({ q }).toString()}` : ''
   const item = cn(
     segmentedItemVariants({ size: 'sm' }),
     'aria-[current=page]:bg-surface aria-[current=page]:text-fg aria-[current=page]:shadow-sm',
@@ -126,7 +146,7 @@ function EventViewTabs({
       {EVENT_VIEWS.map(view => (
         <Link
           key={view.tab}
-          to={view.tab === 'all' ? projectPath(currentOrgSlug(), slug, '/events') : projectPath(currentOrgSlug(), slug, `/events/${view.tab}`)}
+          to={`${view.tab === 'all' ? projectPath(currentOrgSlug(), slug, '/events') : projectPath(currentOrgSlug(), slug, `/events/${view.tab}`)}${carry}`}
           aria-current={!activeType && activeTab === view.tab ? 'page' : undefined}
           className={item}
         >
@@ -261,7 +281,7 @@ export function EventsHeader({
                 <MiniStat
                   label="Chart signals"
                   value={<StatValueSkeleton />}
-                  labelAddon={<StatHelp help={CHART_SIGNALS_HELP} />}
+                  labelAddon={<ChartSignalsAddon />}
                 />
               ) : (
                 <MiniStat
@@ -269,7 +289,7 @@ export function EventsHeader({
                   value={String(openSignalCount)}
                   delta={hasOpenSignal ? undefined : 'none'}
                   tone={hasOpenSignal ? 'danger' : 'success'}
-                  labelAddon={<StatHelp help={CHART_SIGNALS_HELP} />}
+                  labelAddon={<ChartSignalsAddon />}
                 />
               )}
             </MiniStatStrip>

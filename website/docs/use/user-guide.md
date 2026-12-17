@@ -410,7 +410,17 @@ A few more things about the Events page:
 - A row under the title switches between **All**, **Review queue (n)** and
   **Archived**; on the last two the page is titled **Review queue** and
   **Archived events**. The count on **Review queue** is project-wide: it ignores
-  the tab, filters and search.
+  the tab, filters and search. The search term follows you between the three
+  views.
+- An event leaves the **Review queue** when its status moves on from
+  **In review** (bulk **Set status**). **Mark as verified** only sets the
+  **Verified** flag and keeps it there; a note above the queue says so.
+  **Ready: Has traffic, no owner** in the filter row narrows any view to events
+  seen in the last 7 days that nobody owns yet.
+- **Chart signals** in the header counts open signals on the series the chart
+  shows (the project total and each event type) only. The project-wide count on
+  Overview and Anomalies also includes single events and metrics, so it can be
+  higher.
 - The **Event volume** chart starts collapsed. Ranges longer than 7 days group
   by day, and an open signal is marked on the chart.
 - Clicking the **48h** column header toggles **Busiest first**.

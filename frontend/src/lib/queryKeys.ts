@@ -544,6 +544,8 @@ export const eventsListKey = (
     filterProperty?: string
     /** `?owner=me`; after it and only when set, for the same reason. */
     filterOwnedByMe?: boolean
+    /** `?ready=needs-owner`; same rule: only when set. */
+    filterNeedsOwner?: boolean
   },
 ) =>
   [
@@ -558,6 +560,7 @@ export const eventsListKey = (
     filters.sort,
     ...(filters.filterProperty ? [filters.filterProperty] : []),
     ...(filters.filterOwnedByMe ? ['owner:me'] : []),
+    ...(filters.filterNeedsOwner ? ['ready:needs-owner'] : []),
   ] as const
 
 /**

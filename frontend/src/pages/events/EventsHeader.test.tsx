@@ -216,6 +216,37 @@ describe('EventsHeader', () => {
     expect(review).toHaveTextContent('6')
   })
 
+  it('carries the search term across the view tabs, and nothing else', () => {
+    render(
+      <MemoryRouter initialEntries={['/p/demo/events?q=checkout&status=live']}>
+        <EventsHeader
+          total={3}
+          inReviewCount={6}
+          projectTotalSignal={null}
+          eventTypeSignals={new Map()}
+          slug="demo"
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: /Review queue/ })).toHaveAttribute(
+      'href',
+      '/p/demo/events/review?q=checkout',
+    )
+    expect(screen.getByRole('link', { name: 'All' })).toHaveAttribute('href', '/p/demo/events?q=checkout')
+  })
+
+  it('says in the caption that Chart signals covers the chart series only', () => {
+    render(
+      <EventsHeader
+        total={3}
+        inReviewCount={0}
+        projectTotalSignal={null}
+        eventTypeSignals={new Map()}
+      />,
+    )
+    expect(screen.getByText('Chart signals').closest('dl')).toHaveTextContent('chart series only')
+  })
+
   it('drops the stat strip for a project with no events', () => {
     const { container } = render(
       <EventsHeader

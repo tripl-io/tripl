@@ -11,6 +11,9 @@ import { eventsListKey } from '@/lib/queryKeys'
 
 const SPECIAL_TABS = new Set(['all', 'review', 'archived'])
 const EVENTS_PAGE_SIZE = 200
+
+/** "Has traffic" for the needs-owner view: seen within this many days. */
+const NEEDS_OWNER_ACTIVE_DAYS = 7
 // Bulk "select all matching" pages through the whole result set in chunks. The
 // backend caps `limit` at 10 000 (events.py: Query(le=10000)), so this is the
 // largest page we can request without a 422 — bigger pages mean fewer requests.
@@ -223,6 +226,24 @@ export function useEventsQuery({
   // "Events I own": `?owner=me`, the server's own spelling, so the URL reads
   // the same as the request it makes. Absent means any owner.
   const filterOwnedByMe = searchParams.get('owner') === 'me'
+  // "Ready for an owner": events with traffic and nobody assigned. One URL
+  // flag that sets two server filters, so the review queue can ask the question
+  // in one click instead of stacking Activity and Owner.
+  const filterNeedsOwner = searchParams.get('ready') === 'needs-owner'
+  const setFilterNeedsOwner = useCallback(
+    (v: boolean) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (v) next.set('ready', 'needs-owner')
+          else next.delete('ready')
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
   const setFilterOwnedByMe = useCallback(
     (v: boolean) => {
       setSearchParams(
@@ -381,7 +402,9 @@ export function useEventsQuery({
       silent_since_days: filterSilentDays,
       reviewed: filterReviewed,
       has_open_questions: filterOpenQuestions,
-      owner: filterOwnedByMe ? 'me' : undefined,
+      // Needs-owner wins over "mine": the two cannot both be true.
+      owner: filterNeedsOwner ? 'none' : filterOwnedByMe ? 'me' : undefined,
+      active_since_days: filterNeedsOwner ? NEEDS_OWNER_ACTIVE_DAYS : undefined,
       property: filterProperty || undefined,
       order_by: sort === 'catalog' ? undefined : sort,
     }),
@@ -394,6 +417,7 @@ export function useEventsQuery({
       filterReviewed,
       filterOpenQuestions,
       filterOwnedByMe,
+      filterNeedsOwner,
       filterProperty,
       sort,
     ],
@@ -424,6 +448,7 @@ export function useEventsQuery({
       sort,
       filterProperty,
       filterOwnedByMe,
+      filterNeedsOwner,
     }),
     queryFn: ({ pageParam }) =>
       eventsApi.list(slug!, {
@@ -512,6 +537,8 @@ export function useEventsQuery({
     setFilterOpenQuestions,
     filterOwnedByMe,
     setFilterOwnedByMe,
+    filterNeedsOwner,
+    setFilterNeedsOwner,
     filterProperty,
     setFilterProperty,
     sort,
