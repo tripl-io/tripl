@@ -14,6 +14,8 @@ import {
   UserPlus,
   type LucideIcon,
 } from 'lucide-react'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { Dot } from '@/components/primitives/dot'
 import { useMarkNotificationsRead, useNotificationList } from '@/hooks/useNotifications'
 import { formatRelativeTime } from '@/lib/datetime'
@@ -84,13 +86,22 @@ export function NotificationsInbox({
       {listQuery.isPending ? (
         <p className="px-4 py-8 text-center text-caption text-fg-tertiary">Loading notifications…</p>
       ) : listQuery.isError ? (
-        <p className="px-4 py-8 text-center text-caption text-fg-tertiary">
-          Notifications could not be loaded.
-        </p>
+        <div className="p-2">
+          <ErrorState
+            compact
+            headingLevel={3}
+            title="Notifications could not be loaded"
+            error={listQuery.error}
+            onRetry={() => void listQuery.refetch()}
+          />
+        </div>
       ) : items.length === 0 ? (
-        <p className="px-4 py-8 text-center text-caption text-fg-tertiary">
-          Nothing yet. Watch an event, event type, metric or branch to hear about it here.
-        </p>
+        <EmptyState
+          size="sm"
+          headingLevel={3}
+          title="Nothing yet"
+          description="Watch an event, event type, metric or branch to hear about it here."
+        />
       ) : (
         <ul aria-label="Notifications" className="m-0 flex max-h-[420px] list-none flex-col gap-px overflow-y-auto p-2">
           {items.map(notification => (

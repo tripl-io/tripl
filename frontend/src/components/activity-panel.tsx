@@ -1,4 +1,10 @@
-import { Loader2, RefreshCw, X, Zap } from 'lucide-react'
+import { RefreshCw, X, Zap } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { StaleDataNotice } from '@/components/states'
+import { IconButton } from '@/components/ui/icon-button'
+import { getAlertingPath } from '@/lib/navigation'
 import { useRegisterInlineRail } from '@/components/activity-rail-store'
 import { ActivityFeed } from '@/components/activity-feed'
 import { useQuery } from '@tanstack/react-query'
@@ -62,6 +68,7 @@ export function ActivityPanel({
   const hasItems = items.length > 0
   // Quiet = loaded, healthy, and genuinely empty. Only then do we shrink the
   // rail and drop its footer so it stops dominating an empty project.
+  const atLimit = items.length >= ACTIVITY_LIMIT
   const isQuiet = !isInitialLoading && !activityQuery.isError && items.length === 0
 
   return (
@@ -69,104 +76,74 @@ export function ActivityPanel({
       aria-label="Activity feed"
       className={`flex ${isQuiet ? RAIL_WIDTH_QUIET : RAIL_WIDTH} flex-shrink-0 flex-col border-l border-border bg-bg-sunken`}
     >
-      <div
-        className="flex h-11 items-center gap-2 border-b px-3.5 border-border"
-      >
+      <div className="flex h-11 items-center gap-2 border-b border-border px-3.5">
         <Dot tone={activityQuery.isError ? 'warning' : 'accent'} pulse={activityQuery.isFetching} size={7} />
         {/* "Activity", as the top-bar toggle says (#238). "Recent
             activity" is the Overview card's name. */}
         <span className="text-body-sm font-semibold">Activity</span>
         {!isQuiet && (
           <span className="text-caption text-fg-tertiary">
-            {activityQuery.isError ? 'offline' : 'auto-refresh'}
+            {activityQuery.isError ? 'refresh failed' : 'auto-refresh'}
           </span>
         )}
         <div className="flex-1" />
-        {activityQuery.isFetching && (
-          <Loader2 className="size-3.5 animate-spin text-fg-tertiary" />
-        )}
-        <button
-          type="button"
+        <IconButton
+          label="Refresh activity"
+          size="icon-sm"
           onClick={() => {
             void activityQuery.refetch()
           }}
-          className="p-1 text-fg-tertiary"
-          aria-label="Refresh activity"
         >
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-        </button>
+          <RefreshCw aria-hidden="true" />
+        </IconButton>
         {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)] text-fg-secondary"
-            aria-label="Close activity"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
+          <IconButton label="Close activity" size="icon-sm" onClick={onClose}>
+            <X aria-hidden="true" />
+          </IconButton>
         )}
       </div>
       <div className="flex-1 overflow-y-auto py-2">
         {isInitialLoading && <ActivitySkeleton />}
         {activityQuery.isError && hasItems && (
-          <div
-            role="status"
-            className="mx-3.5 mb-2 flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-caption bg-surface border-border-subtle text-fg-tertiary"
-          >
-            <span className="flex-1">Could not refresh; showing the last loaded items.</span>
-            <button
-              type="button"
-              onClick={() => {
-                void activityQuery.refetch()
-              }}
-              className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-hover)] text-fg"
-            >
-              <RefreshCw className="h-3 w-3" aria-hidden="true" />
-              Retry
-            </button>
-          </div>
+          <StaleDataNotice
+            className="mx-3.5 mb-2"
+            message="Could not refresh; showing the last loaded items."
+            onRetry={() => {
+              void activityQuery.refetch()
+            }}
+            retrying={activityQuery.isFetching}
+          />
         )}
         {activityQuery.isError && !isInitialLoading && !hasItems && (
           <div className="px-3.5 py-3">
-            <div
-              className="rounded-md border p-3 text-caption bg-surface border-border-subtle text-fg-tertiary"
-            >
-              <div className="font-medium text-fg">
-                Activity unavailable
-              </div>
-              <div className="mt-1 leading-[1.35]">
-                The feed could not be loaded from the backend.
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void activityQuery.refetch()
-                }}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-sm px-2 py-1 text-caption transition-colors hover:bg-[var(--surface-hover)] text-fg"
-              >
-                <RefreshCw className="h-3 w-3" />
-                Retry
-              </button>
-            </div>
+            <ErrorState
+              compact
+              headingLevel={3}
+              title="Activity unavailable"
+              description="The feed could not be loaded from the backend."
+              error={activityQuery.error}
+              onRetry={() => {
+                void activityQuery.refetch()
+              }}
+            />
           </div>
         )}
-        {isQuiet && (
-          <div className="px-3.5 py-6 text-center text-caption text-fg-tertiary">
-            No recent activity
-          </div>
-        )}
+        {isQuiet && <EmptyState size="sm" headingLevel={3} title="No recent activity" />}
         {!isInitialLoading && (
           <ActivityFeed items={items} projectName={slug ? undefined : projectName} />
         )}
       </div>
       {!isQuiet && (
-        <div
-          className="flex items-center gap-2 border-t px-3 py-2.5 text-caption border-border text-fg-tertiary"
-        >
-          <Zap className="h-3 w-3" />
+        <div className="flex items-center gap-2 border-t border-border px-3 py-2.5 text-caption text-fg-tertiary">
+          <Zap className="size-3" aria-hidden="true" />
           <span>
-            last 7 days · {countOf(items.length, 'item', 'items')}
+            last 7 days · {atLimit ? `${items.length}+ items` : countOf(items.length, 'item', 'items')}
           </span>
+          {atLimit && slug && (
+            <Link to={getAlertingPath(slug)} className="ml-auto text-accent hover:underline">
+              View all
+            </Link>
+          )}
         </div>
       )}
     </aside>

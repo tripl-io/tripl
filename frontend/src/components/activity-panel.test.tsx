@@ -279,6 +279,42 @@ describe('ActivityPanel', () => {
 })
 
 
+describe('ActivityPanel limits and failures', () => {
+  it('shows "20+" with a View all link when the feed is at the fetch limit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      mockJsonResponse(
+        Array.from({ length: 20 }, (_, i) =>
+          implementedEvent(`E${i}`, new Date(Date.now() - i * 3_600_000).toISOString()),
+        ),
+      ),
+    )
+    renderActivityPanel('demo')
+    expect(await screen.findByText('last 7 days · 20+ items')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View all' })).toHaveAttribute('href', '/p/demo/alerting')
+  })
+
+  it('says "refresh failed", not "offline", when the fetch errors', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => new Response(JSON.stringify({ detail: 'boom' }), { status: 500 }),
+    )
+    renderActivityPanel('demo')
+    expect(await screen.findByText('Activity unavailable')).toBeInTheDocument()
+    expect(screen.getByText('refresh failed')).toBeInTheDocument()
+    expect(screen.queryByText('offline')).toBeNull()
+  })
+
+  it('collapses the same scan outcome repeated across days into one row', async () => {
+    const day = 86_400_000
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      mockJsonResponse([0, 1, 2, 3].map((i) =>
+        completedRun(`r${i}`, 'nightly', new Date(Date.now() - i * day).toISOString()),
+      )),
+    )
+    renderActivityPanel('demo')
+    expect(await screen.findByRole('button', { name: /4 runs completed/ })).toBeInTheDocument()
+  })
+})
+
 describe('ActivityPanel copy and controls (#238)', () => {
   function eventItem(id: string, title: string, occurredAt: string) {
     return { ...implementedEvent(id, occurredAt), id: `event:${id}`, title }
