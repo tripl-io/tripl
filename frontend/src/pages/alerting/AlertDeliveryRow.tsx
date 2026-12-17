@@ -63,13 +63,13 @@ export function DeliveryTable({ children }: { children: ReactNode }) {
               and they were cut to nine characters while "What fired" took
               ~40% of the row. The Channel column is gone: the icon
               in front of the destination says the same thing. */}
-          <TableHead className="w-[132px]">Destination</TableHead>
-          <TableHead className="w-[132px]">Rule</TableHead>
+          <TableHead className="w-[104px]">Destination</TableHead>
+          <TableHead className="w-[116px]">Rule</TableHead>
           {/* Wide enough for "Snowplow Events (iOS)": scan names are the long,
               look-alike values, and at 128px three of them read "Snowplow
               Event…". The slack comes from Destination, which is mostly a
               short name. */}
-          <TableHead className="w-[172px]">Scan</TableHead>
+          <TableHead className="w-[196px]">Scan</TableHead>
           <TableHead className="w-[52px] text-right">Count</TableHead>
           {/* Not "Error / Preview": the preview was the first 87 characters
               of a message whose first four lines are a fixed template
@@ -439,6 +439,12 @@ export function AlertDeliveryRow({
         </TableCell>
         <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-3 max-md:py-0.5">
           <span className="block truncate" title={delivery.rule_name}>{delivery.rule_name}</span>
+          {/* The phone card hides the Scan and Count cells; without this line
+              the two facts that tell look-alike rows apart were only in the
+              expanded row. */}
+          <span className="block truncate text-caption text-fg-tertiary md:hidden">
+            {delivery.scan_name} · {delivery.matched_count} matched
+          </span>
         </TableCell>
         <TableCell className="text-body-sm max-md:hidden">
           <span className="block truncate" title={delivery.scan_name}>{delivery.scan_name}</span>
@@ -454,12 +460,15 @@ export function AlertDeliveryRow({
             </span>
           ) : firedSummary ? (
             <div className="min-w-0">
-              <span className="block truncate" title={firedTitle}>{firedSummary.headline}</span>
-              {firedSummary.rest > 0 && (
-                <span className="block truncate text-micro" title={firedTitle}>
-                  +{firedSummary.rest} more
-                </span>
-              )}
+              {/* Two lines, with the "+N more" inline: a one-line truncation cut
+                  event names at ~25 characters while the row is two lines tall
+                  anyway (the time cell stacks date over hour). */}
+              <span className="line-clamp-2 break-words" title={firedTitle}>
+                {firedSummary.headline}
+                {firedSummary.rest > 0 && (
+                  <span className="text-micro"> +{firedSummary.rest} more</span>
+                )}
+              </span>
             </div>
           ) : '—'}
         </TableCell>

@@ -411,7 +411,7 @@ function RecencyStrip({ monitor }: { monitor: MonitorDetail }) {
         label="Firing scopes"
         value={`${formatNumber(monitor.firing_scope_count)} of ${formatNumber(monitor.active_scope_count)}`}
         valueTone={monitor.firing_scope_count > 0 ? 'danger' : undefined}
-        // "watched" read as the Watching row's three signal kinds ("0 of 2
+        // "watched" read as the Signal types row's three signal kinds ("0 of 2
         // watched" over three chips). The denominator is scopes, so say so.
         delta="scopes"
       />
@@ -594,7 +594,7 @@ function ConfigPanel({ slug, monitor }: { slug?: string; monitor: MonitorDetail 
         style={{ borderTop: '1px solid var(--border-subtle)' }}
         caption={
           <span className="text-body-sm text-fg-tertiary">
-            Watching
+            Signal types
           </span>
         }
       >
