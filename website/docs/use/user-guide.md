@@ -897,9 +897,10 @@ mute, edit and delete sit behind each row's **…** menu), **Destinations** (the
 out). A project with nothing configured yet skips the tabs and shows a guided setup
 instead, which also asks which scan the first rule should watch. Once the project
 has a scan, that setup opens on **Where should alerts go?**: pick Slack, Telegram
-or email, fill in the channel, and **Create alerts** creates the destination and
+or email, fill in the channel, and **Create daily digest** creates the destination and
 an alert rule in one step — volume changes and release regressions only, sent as
-a daily digest at 09:00 project time. A member without the editor or owner role
+a daily digest at 09:00 project time. Another channel, or a rule of your own,
+is behind **Set it up manually**. A member without the editor or owner role
 gets **Send instructions to the owner** there instead: the steps as copyable text.
 
 ![Alerting → Rules: each rule with its condition, destination and live state](/img/screenshots/alert-rules.light.webp#gh-light-mode-only)

@@ -15,6 +15,7 @@ import { countOf } from "@/lib/plural"
 import { formatInProjectZone } from "./deliverySchedule"
 import { ChannelGlyph, channelLabel } from "./channelMeta"
 import { describeDeletionImpact } from "./deletionImpact"
+import { receivesPlanChanges, receivesWeeklyDigest } from "./destinationForm"
 import { describeTestFailure, destinationScheduleLabel } from "./destinationCardLabels"
 import { invalidateAlertingConfig } from "./alertingCache"
 
@@ -107,6 +108,13 @@ export function DestinationCard({
     || destination.linear_api_key_set
     || destination.pagerduty_routing_key_set
     || destination.teams_webhook_set
+  // What else this channel is sent besides rule alerts: the dialog's "Other
+  // messages sent here", so the card does not hide what the dialog configures.
+  // A disabled destination sends nothing, so the line would contradict the chip.
+  const alsoSent: string[] = !destination.enabled ? [] : [
+    receivesWeeklyDigest(destination.type) && destination.weekly_digest_enabled && 'weekly digest',
+    receivesPlanChanges(destination.type) && destination.plan_changes_enabled && 'plan changes',
+  ].filter((label): label is string => !!label)
   const refusal = testResult && !testResult.ok ? describeTestFailure(testResult.error, testResult) : null
   const testTone = testDestinationMut.isPending
     ? 'pending'
@@ -125,7 +133,7 @@ export function DestinationCard({
               clip its own tail, and the tail is the chat id — the only value
               that says WHICH Telegram chat this destination points at.
               */}
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1 max-sm:basis-full">
             <div className="flex flex-wrap items-center gap-2">
               {/* The channel as its icon and its name, not the raw uppercase
                   enum (`WEBHOOK`, `DEMO_SINK`) it used to be. */}
@@ -137,6 +145,7 @@ export function DestinationCard({
               <span className="font-semibold">{destination.name}</span>
               <span className="text-body-sm text-fg-tertiary">{channelLabel(destination.type)}</span>
               {!destination.enabled && <Chip size="xs">Disabled</Chip>}
+              {hasStoredCredential && <Chip size="xs">Configured</Chip>}
               {destination.is_local && (
                 <Chip variant="outline">
                   local · nothing is sent
@@ -151,12 +160,18 @@ export function DestinationCard({
                 <Chip variant="outline">header {destination.webhook_header_name}</Chip>
               )}
             </div>
+            {(alsoSent.length > 0) && (
+              <p className="text-body-sm text-fg-tertiary">
+                Also sends:{' '}
+                {alsoSent.join(', ')}
+              </p>
+            )}
             {destination.delivery_schedule_cron && (
               <p
                 className="text-body-sm text-fg-tertiary"
                 title={
                   destination.next_digest_at
-                    ? `Next digest ${formatInProjectZone(destination.next_digest_at, destination.project_timezone)}`
+                    ? `Next batch ${formatInProjectZone(destination.next_digest_at, destination.project_timezone)}`
                     : undefined
                 }
               >
@@ -181,12 +196,6 @@ export function DestinationCard({
                 {' · '}
                 {countOf(destination.incident_count, 'incident', 'incidents')}
               </span>
-              {hasStoredCredential && (
-                <>
-                  {' · '}
-                  <span>Configured</span>
-                </>
-              )}
             </p>
           </div>
           {/* The whole control cluster goes for a viewer — a test send puts a

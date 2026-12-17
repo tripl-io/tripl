@@ -1195,7 +1195,9 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
         // arrow keys, Home/End and the tab/tabpanel ids the hand-rolled strip
         // reimplemented. Selection follows focus and still
         // pushes `?section=`, so Back returns to the previous section.
-        <TabsList aria-label="Alerting sections">
+        // Tighter on a phone: at 390px the default padding pushed the last
+        // tab's count badge past the edge ("4 fa").
+        <TabsList aria-label="Alerting sections" className="max-sm:gap-0">
           {ALERTING_SECTIONS.map(value => {
             // Zero says nothing a bare label does not, so it is left off:
             // only open incidents and failed deliveries earn the red count.
@@ -1213,6 +1215,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
                 onFocus={() => void SECTION_PREFETCH[value]().catch(() => {})}
                 count={countWord ? undefined : count}
                 countUrgent
+                className="max-sm:px-2"
               >
                 {SECTION_LABELS[value]}
                 {/* The trigger's own count is a bare number, so a worded one is

@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Check } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import { GoToScansButton } from '@/components/first-scan-actions'
 import { Panel } from '@/components/settings/kit'
 import { ReadOnlyNotice } from '@/components/states'
@@ -34,7 +35,8 @@ const CHANNEL_HINT: Record<DestinationChannel, string> = {
   teams: 'Post a card to a channel',
 }
 
-type StepState = 'done' | 'current' | 'upcoming'
+// `available`: not the blocking step, but its control works right now.
+type StepState = 'done' | 'current' | 'upcoming' | 'available'
 
 function StepMarker({ n, state }: { n: number; state: StepState }) {
   return (
@@ -44,7 +46,7 @@ function StepMarker({ n, state }: { n: number; state: StepState }) {
         'flex size-6 shrink-0 items-center justify-center rounded-full border text-caption font-semibold tnum',
         state === 'done' && 'border-transparent bg-(--success-soft) text-(--success)',
         state === 'current' && 'border-transparent bg-accent-solid text-accent-solid-fg',
-        state === 'upcoming' && 'border-border bg-surface text-fg-subtle',
+        (state === 'upcoming' || state === 'available') && 'border-border bg-surface text-fg-subtle',
       )}
     >
       {state === 'done' ? <Check className="size-3.5" /> : n}
@@ -65,7 +67,7 @@ function Step({
   body: string
   children?: ReactNode
 }) {
-  const stateLabel = state === 'done' ? 'done' : state === 'current' ? 'current step' : 'to do'
+  const stateLabel = state === 'done' ? 'done' : state === 'current' ? 'current step' : state === 'available' ? 'available now' : 'to do'
   return (
     <li className="flex gap-3" aria-current={state === 'current' ? 'step' : undefined}>
       <StepMarker n={n} state={state} />
@@ -82,23 +84,46 @@ function Step({
 }
 
 /**
- * The first visit to alerting, as a checklist the reader can act on.
+ * The first visit to alerting.
  *
- * The three numbered cards used to restate the flow as decoration, with the
- * real action — the channel buttons — below them under a small grey label; and
- * on a project with no scan they promised "three steps and you are live" when
- * nothing could ever fire. Now the channel picker IS step 1 (or 2),
- * each step says whether it is done, and a missing scan is step 0.
+ * With a scan in place there is ONE primary path: the quick card, which
+ * creates a destination and a daily-digest rule in a single step. Building it
+ * by hand (any of the eight channels, then a rule of your own) sits behind a
+ * single link, so the screen never shows two channel pickers at once. Without
+ * a scan nothing can ever fire, so the page says that first and offers only the
+ * manual picker; there is no quick card to compete with.
  */
 export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }: AlertingGuidedSetupProps) {
-  // The steps stay on screen for a viewer — they explain what alerting is on a
-  // project that has none, which is exactly the question a viewer landing here
-  // has. Only the controls that would 403 come off.
+  // A viewer still sees what alerting is on a project that has none; only the
+  // controls that would 403 come off.
   const canWrite = useCanWriteProject()
-  // Step numbers shift by one when the scan step is shown, so it reads 1-2-3(-4)
-  // rather than starting at 0.
-  const offset = hasScans ? 0 : 1
-  const channelState: StepState = hasScans ? 'current' : 'upcoming'
+  const [manualOpen, setManualOpen] = useState(false)
+
+  const channelPicker = canWrite && (
+    <div id="guided-manual-channels" className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+      {channels.map(({ channel, label, Icon }) => (
+        <button
+          key={channel}
+          type="button"
+          // Named by the channel alone; the one-liner describes it.
+          aria-labelledby={`guided-channel-${channel}`}
+          aria-describedby={`guided-channel-${channel}-hint`}
+          onClick={() => onPickChannel(channel)}
+          className="flex items-center gap-3 rounded-card border border-border bg-surface px-3 py-2.5 text-left transition-colors hover:border-(--accent) hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-bg-sunken">
+            <Icon aria-hidden="true" className="size-4" />
+          </span>
+          <span className="grid min-w-0">
+            <span id={`guided-channel-${channel}`} className="text-body-sm font-medium text-fg">{label}</span>
+            <span id={`guided-channel-${channel}-hint`} className="truncate text-caption text-fg-subtle">
+              {CHANNEL_HINT[channel]}
+            </span>
+          </span>
+        </button>
+      ))}
+    </div>
+  )
 
   return (
     <Panel
@@ -106,9 +131,6 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
       subtitle={hasScans ? 'No destinations or rules yet' : 'Nothing is being watched yet'}
     >
       <div className="grid gap-5 p-4">
-        <p className="m-0 max-w-prose text-body text-fg-subtle">
-          Alerting sends the anomalies tripl detects to the channels your team already watches.
-        </p>
         {!canWrite && (
           <ReadOnlyNotice>
             You have the viewer role in this project, so the first destination is created by an
@@ -116,16 +138,33 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
           </ReadOnlyNotice>
         )}
 
-        {/* With a scan in place the common case is one step: a channel, and
-            a digest of volume and release changes on it. The checklist below
-            stays for every other channel and for a rule built by hand. */}
-        {hasScans && <QuickAlertsCard slug={slug} canWrite={canWrite} />}
-        {hasScans && (
-          <p className="m-0 text-body-sm text-fg-subtle">Or pick any channel and build the alert rule yourself:</p>
-        )}
-
-        <ol className="m-0 grid list-none gap-5 p-0">
-          {!hasScans && (
+        {hasScans ? (
+          <>
+            <QuickAlertsCard slug={slug} canWrite={canWrite} />
+            {canWrite && (
+              <div className="grid gap-3">
+                <div>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0"
+                    aria-expanded={manualOpen}
+                    onClick={() => setManualOpen(open => !open)}
+                  >
+                    {manualOpen ? 'Hide manual setup' : 'Set it up manually'}
+                  </Button>
+                  <p className="m-0 mt-1 text-body-sm text-fg-subtle">
+                    Another channel (Jira, Linear, PagerDuty, a webhook…) or your own rule. Pick a channel,
+                    add its details, then choose what should alert.
+                  </p>
+                </div>
+                {manualOpen && <div role="group" aria-label="Pick a channel">{channelPicker}</div>}
+              </div>
+            )}
+          </>
+        ) : (
+          <ol className="m-0 grid list-none gap-5 p-0">
             <Step
               n={1}
               state="current"
@@ -137,52 +176,16 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
                 <GoToScansButton slug={slug} />
               </div>
             </Step>
-          )}
-          <Step
-            n={1 + offset}
-            state={channelState}
-            title="Pick a channel"
-            body="Where alerts land. You add its details next; nothing is sent until a rule says so."
-          >
-            {canWrite && (
-              <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-3">
-                {channels.map(({ channel, label, Icon }) => (
-                  <button
-                    key={channel}
-                    type="button"
-                    // Named by the channel alone; the one-liner describes it.
-                    aria-labelledby={`guided-channel-${channel}`}
-                    aria-describedby={`guided-channel-${channel}-hint`}
-                    onClick={() => onPickChannel(channel)}
-                    className="flex items-center gap-3 rounded-card border border-border bg-surface px-3 py-2.5 text-left transition-colors hover:border-(--accent) hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-bg-sunken">
-                      <Icon aria-hidden="true" className="size-4" />
-                    </span>
-                    <span className="grid min-w-0">
-                      <span id={`guided-channel-${channel}`} className="text-body-sm font-medium text-fg">{label}</span>
-                      <span id={`guided-channel-${channel}-hint`} className="truncate text-caption text-fg-subtle">
-                        {CHANNEL_HINT[channel]}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </Step>
-          <Step
-            n={2 + offset}
-            state="upcoming"
-            title="Create a destination"
-            body="Add the channel's credentials. Matched signals are delivered here."
-          />
-          <Step
-            n={3 + offset}
-            state="upcoming"
-            title="Add your first rule"
-            body="Choose what should alert — a rule opens prefilled on the new destination."
-          />
-        </ol>
+            <Step
+              n={2}
+              state="available"
+              title="Pick a channel"
+              body="Where alerts land. You add its details next, then a rule; nothing is sent until a rule says so."
+            >
+              {channelPicker}
+            </Step>
+          </ol>
+        )}
       </div>
     </Panel>
   )

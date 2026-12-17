@@ -81,14 +81,6 @@ export function DestinationsSection({
   // (deps.py `require_editor`), so a viewer gets the configuration as a
   // read-only report: every value stays on screen, nothing offers to change it.
   const canWrite = useCanWriteProject()
-  // One source of truth for the channel buttons so the zero-state CTA and the
-  // populated-state "add another" row stay in sync.
-  const channelButtons = CHANNEL_META.map(({ channel, label, Icon }) => (
-    <Button key={channel} variant="outline" size="sm" onClick={() => onCreateDestination(channel)}>
-      <Icon aria-hidden="true" />
-      {label}
-    </Button>
-  ))
   const demoChannelNotice = (
     <p className="text-body-sm text-fg-tertiary">
       This demo is local-only: alerts render to a built-in sink and are never sent to Slack,
@@ -97,9 +89,8 @@ export function DestinationsSection({
     </p>
   )
 
-  // The section's primary action, top-right like Monitors' "Add rule":
-  // adding a channel used to mean finding the dashed strip at the
-  // bottom of the list.
+  // The one way to add a channel, top-right like Monitors' "Add rule", in the
+  // empty state too: a second row of per-channel buttons restated this menu.
   const addDestinationMenu = canWrite && !isDemo && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -131,7 +122,7 @@ export function DestinationsSection({
     <Panel
       title="Destinations"
       subtitle="Signals route to destinations via rules."
-      right={hasDestinations ? addDestinationMenu : undefined}
+      right={addDestinationMenu || undefined}
     >
       <div className="min-w-0 space-y-3 p-4">
         {!hasDestinations && (
@@ -140,19 +131,12 @@ export function DestinationsSection({
             headingLevel={3}
             icon={Webhook}
             title="No alert destinations"
-            description="Connect Slack, Telegram, email, a webhook, Jira, Linear, PagerDuty or Microsoft Teams, then attach rules to it."
-            action={
-              isDemo ? (
-                <div className="max-w-sm">{demoChannelNotice}</div>
-              ) : !canWrite ? undefined : (
-                <div className="flex flex-col items-center gap-2">
-                  <span className="text-body-sm font-medium text-fg-tertiary">Add a channel</span>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {channelButtons}
-                  </div>
-                </div>
-              )
+            description={
+              canWrite && !isDemo
+                ? 'Use Add destination above to connect Slack, Telegram, email, a webhook, Jira, Linear, PagerDuty or Microsoft Teams, then attach rules to it.'
+                : 'Slack, Telegram, email, a webhook, Jira, Linear, PagerDuty or Microsoft Teams can be connected here, then rules attach to it.'
             }
+            action={isDemo ? <div className="max-w-sm">{demoChannelNotice}</div> : undefined}
           />
         )}
 
@@ -181,21 +165,9 @@ export function DestinationsSection({
           />
         ))}
 
-        {/* The per-channel buttons stay under a populated list too, so every
-            type is one click away without opening the menu above. Gone
-            entirely for a viewer: "Add another channel" over a row of buttons
-            that answer 403 is an invitation, not information. */}
-        {hasDestinations && (canWrite || isDemo) && (
-          <div className="flex flex-wrap items-center gap-2 rounded-card border border-dashed p-3">
-            {isDemo ? (
-              demoChannelNotice
-            ) : (
-              <>
-                <span className="text-body-sm font-medium text-fg-tertiary">Add another channel</span>
-                {channelButtons}
-              </>
-            )}
-          </div>
+        {/* A populated demo still says why there is no add menu. */}
+        {hasDestinations && isDemo && (
+          <div className="rounded-card border border-dashed p-3">{demoChannelNotice}</div>
         )}
       </div>
     </Panel>

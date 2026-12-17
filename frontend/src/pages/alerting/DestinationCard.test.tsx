@@ -370,3 +370,23 @@ describe('DestinationCard delete', () => {
     expect(screen.queryByRole('button', { name: /^Delete destination/ })).toBeNull()
   })
 })
+
+describe('DestinationCard — other messages sent here', () => {
+  it('names the weekly digest and plan changes the dialog turned on', () => {
+    renderCard(makeDestination({ type: 'slack', weekly_digest_enabled: true, plan_changes_enabled: true }))
+
+    expect(screen.getByText('Also sends: weekly digest, plan changes')).toBeInTheDocument()
+  })
+
+  it('says nothing for a disabled destination', () => {
+    renderCard(makeDestination({ type: 'slack', enabled: false, weekly_digest_enabled: true }))
+
+    expect(screen.queryByText(/Also sends/)).toBeNull()
+  })
+
+  it('says nothing for a channel that cannot receive them', () => {
+    renderCard(makeDestination({ type: 'telegram', weekly_digest_enabled: true, plan_changes_enabled: true }))
+
+    expect(screen.queryByText(/Also sends/)).toBeNull()
+  })
+})
