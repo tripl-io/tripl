@@ -803,7 +803,7 @@ describe('OverviewPage — active signals panel', () => {
 
     const changed = await screen.findByRole('region', { name: 'Changed sharply' })
     expect(await within(changed).findByRole('heading')).toHaveTextContent('Changed sharply8')
-    expect(within(changed).getByRole('link', { name: 'View all' })).toHaveAttribute(
+    expect(within(changed).getByRole('link', { name: /^View all/ })).toHaveAttribute(
       'href',
       '/p/demo/anomalies',
     )
@@ -1289,12 +1289,12 @@ describe('OverviewPage — what disagrees', () => {
 
     const undocumented = await screen.findByRole('region', { name: 'Undocumented' })
     expect(
-      await within(undocumented).findByRole('link', { name: 'View all' }),
+      await within(undocumented).findByRole('link', { name: /^View all/ }),
     ).toHaveAttribute('href', '/p/demo/reconciliation')
     expect(within(undocumented).getAllByRole('link', { name: /^undocumented_/ })).toHaveLength(5)
 
     const missing = screen.getByRole('region', { name: 'Missing' })
-    expect(await within(missing).findByRole('link', { name: 'View all' })).toHaveAttribute(
+    expect(await within(missing).findByRole('link', { name: /^View all/ })).toHaveAttribute(
       'href',
       '/p/demo/reconciliation',
     )
@@ -1302,7 +1302,7 @@ describe('OverviewPage — what disagrees', () => {
 
     // The Anomalies page's own number: the significant open signals.
     const changed = screen.getByRole('region', { name: 'Changed sharply' })
-    expect(await within(changed).findByRole('link', { name: 'View all' })).toHaveAttribute(
+    expect(await within(changed).findByRole('link', { name: /^View all/ })).toHaveAttribute(
       'href',
       '/p/demo/anomalies',
     )
@@ -1344,7 +1344,7 @@ describe('OverviewPage — what disagrees', () => {
       '/p/demo/variables',
     )
     // The bucket's own count stays the Anomalies page's.
-    expect(within(changed).getByRole('link', { name: 'View all' })).toBeInTheDocument()
+    expect(within(changed).getByRole('link', { name: /^View all/ })).toBeInTheDocument()
     const rows = within(changed).getAllByRole('link').map((link) => link.textContent ?? '')
     expect(rows.findIndex((text) => text.includes('lost property'))).toBeLessThan(
       rows.findIndex((text) => text.includes('Spike on')),

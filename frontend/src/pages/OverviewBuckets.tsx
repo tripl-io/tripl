@@ -298,7 +298,9 @@ function Bucket({
         <span className="text-caption text-fg-tertiary sm:flex-1">{caption}</span>
         {extraLink}
         {shown !== undefined && (
-          <PanelLink to={href}>View all</PanelLink>
+          <PanelLink to={href}>
+            View all<span className="sr-only"> {title}</span>
+          </PanelLink>
         )}
       </div>
       <div className="mt-1 divide-y border-border-subtle">

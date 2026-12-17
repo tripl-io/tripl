@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEventHandler, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 /** Class of a link in a panel header or a bucket header: one look for all of Home. */
@@ -15,7 +15,7 @@ export function PanelLink({
   children,
 }: {
   to: string
-  onClick?: React.MouseEventHandler<HTMLAnchorElement>
+  onClick?: MouseEventHandler<HTMLAnchorElement>
   children: ReactNode
 }) {
   return (

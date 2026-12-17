@@ -48,7 +48,7 @@ import { useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
 import { formatPlanCoverage, planCoverageTone } from '@/lib/coverage'
-import { DATA_SOURCE_HEALTH, dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
+import { dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import { APP_LOCALE, formatNumber } from '@/lib/format'
 import { formatRatioDelta } from '@/lib/percentDelta'
@@ -191,8 +191,8 @@ export default function OverviewPage() {
 
   // Failing or stale sources (a source never tested is not a warning, it is new).
   const attentionSources = sources.filter((source) => {
-    const { label } = sourceHealth(source)
-    return label === DATA_SOURCE_HEALTH.failing.label || label === DATA_SOURCE_HEALTH.stale.label
+    const { tone } = sourceHealth(source)
+    return tone === 'danger' || tone === 'warning'
   })
 
   // "Open signals" comes from the SAME array the "Changed sharply" bucket renders —
@@ -874,7 +874,7 @@ function OverviewStatus({
   const parts: ReactNode[] = []
   // Open signals and source health are not here: the stat strip right under
   // this line carries the signal count, and a stale or failing source gets its
-  // own banner, so the same facts were said three times.
+  // own banner, so the same facts would be said three times.
   if (openIncidents > 0) {
     parts.push(
       <Link to={getAlertingPath(slug)} className={linkClass}>
@@ -918,7 +918,7 @@ function OverviewStatus({
 function SourceAttentionBanner({ sources }: { sources: DataSource[] }) {
   return (
     <Panel
-      tone="warning"
+      tone={sources.some((source) => sourceHealth(source).tone === 'danger') ? 'danger' : 'warning'}
       title={sources.length === 1 ? 'A data source needs attention' : 'Data sources need attention'}
     >
       <ul className="m-0 list-none divide-y p-0 border-border-subtle">
