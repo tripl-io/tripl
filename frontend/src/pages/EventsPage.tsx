@@ -67,6 +67,7 @@ import { useSavedViews } from './events/useSavedViews'
 import { unappliedChartFilters } from './events/utils'
 import { useCanWriteProject } from '@/lib/permissions'
 import { ReadOnlyNotice } from '@/components/states'
+import { ReviewQueueNote } from './events/ReviewQueueNote'
 import { usersKey } from '@/lib/queryKeys'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { countOf } from '@/lib/plural'
@@ -194,6 +195,8 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     filterOpenQuestions,
     filterOwnedByMe,
     setFilterOwnedByMe,
+    filterNeedsOwner,
+    setFilterNeedsOwner,
     setFilterOpenQuestions,
     filterProperty,
     setFilterProperty,
@@ -302,6 +305,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     filterReviewed,
     filterOpenQuestions,
     filterOwnedByMe,
+    filterNeedsOwner,
     filterProperty,
     filterTag,
     hiddenColumns,
@@ -772,6 +776,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
       {!blockingError && (
         <>
           {!canWrite && <ReadOnlyNotice className="mb-3" />}
+          {activeTab === 'review' && !hasNoEvents && <ReviewQueueNote canWrite={canWrite} />}
           {hasNoEvents ? (
             <EventsFirstRun
               slug={slug}
@@ -795,6 +800,8 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
               filterOpenQuestions={filterOpenQuestions}
               filterOwnedByMe={filterOwnedByMe}
               onFilterOwnedByMeChange={setFilterOwnedByMe}
+              filterNeedsOwner={filterNeedsOwner}
+              onFilterNeedsOwnerChange={setFilterNeedsOwner}
               onFilterOpenQuestionsChange={setFilterOpenQuestions}
               filterProperty={filterProperty}
               onClearFilterProperty={() => setFilterProperty('')}
@@ -867,6 +874,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
                 filterReviewed,
                 filterOpenQuestions,
                 filterOwnedByMe,
+                filterNeedsOwner,
                 filterProperty,
                 hasColumnFilters:
                   Object.values(fieldFilters).some(Boolean) || Object.values(metaFilters).some(Boolean),

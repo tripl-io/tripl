@@ -416,7 +416,7 @@ describe('EventsPage', () => {
     expect(screen.queryByText('Active signals')).not.toBeInTheDocument()
     // The scope note is a focusable button, not hover-only chrome.
     expect(
-      screen.getByRole('button', { name: /Open anomalies on the volume the chart shows/ }),
+      screen.getByRole('button', { name: /Open anomalies on the series this page charts/ }),
     ).toBeInTheDocument()
   }, 10_000)
 

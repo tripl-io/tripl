@@ -152,6 +152,8 @@ async def list_events(
     status: Annotated[list[EventStatus] | None, Query()] = None,
     tag: FreeTextFilter | None = None,
     silent_since_days: int | None = Query(None, ge=0, le=3650),
+    # The complement of `silent_since_days`: events seen within the last N days.
+    active_since_days: int | None = Query(None, ge=0, le=3650),
     # `reviewed` is an axis of its own — an event can be marked reviewed and
     # still carry status=in_review — and it had no filter at all, so the UI's
     # "Mark reviewed" wrote a flag nobody could isolate afterwards.
@@ -176,7 +178,11 @@ async def list_events(
     # no user id to ask; a user id names anyone else. Omit for "any owner".
     owner: Annotated[
         FreeTextFilter | None,
-        Query(description="`me` or a user id: only events with this owner."),
+        Query(
+            description=(
+                "`me` or a user id: only events with this owner. `none`: only events nobody owns."
+            )
+        ),
     ] = None,
     # Events the caller watches (an unmuted subscription); False keeps the
     # rest. Omit for "any".
@@ -199,7 +205,8 @@ async def list_events(
     # any other value.
     order_by: Literal["catalog", "volume", "health"] = Query("catalog"),
 ) -> EventListResponse:
-    owner_id = _owner_filter(owner, user)
+    unowned = owner is not None and owner.strip().lower() == "none"
+    owner_id = None if unowned else _owner_filter(owner, user)
     items, total = await event_service.list_events(
         session,
         slug,
@@ -218,6 +225,8 @@ async def list_events(
         order_by=order_by,
         property_ref=property,
         owner_id=owner_id,
+        unowned=unowned,
+        active_since_days=active_since_days,
         watched_by=user.id if watched is not None else None,
         watched=watched,
     )

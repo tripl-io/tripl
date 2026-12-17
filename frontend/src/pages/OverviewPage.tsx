@@ -12,6 +12,9 @@ import NotFoundPage from '@/pages/NotFoundPage'
 import { ErrorState } from '@/components/error-state'
 import { AuthContext } from '@/components/auth-context'
 import { NewcomerCard, type NewcomerRole } from '@/components/newcomer-card'
+import { FirstWordsCard } from '@/components/first-words-card'
+import { OverviewStartHere } from '@/components/overview-start-here'
+import { buildStartHere } from '@/lib/startHere'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
 import {
   countRealSources,
@@ -200,6 +203,14 @@ export default function OverviewPage() {
   // now the significant, all-scope signals — so the headline equals the sidebar
   // badge (monitoring_signal_count) and the Anomalies page.
   const signalCount = signals.length
+  const startHereActions = buildStartHere({
+    attentionSources,
+    failingScans: summary?.failing_scan_config_count ?? 0,
+    failingDestinations: summary?.failing_alert_destination_count ?? 0,
+    openIncidents: summary?.open_incident_count ?? 0,
+    significantSignals: signalCount,
+    reviewCount: summary?.review_pending_event_count ?? 0,
+  })
   const reviewCount = summary?.review_pending_event_count ?? 0
   // Events CREATED per day (main branch) — NOT a history of the "Active events"
   // stat beside it. The series was captioned "Active trend" / "Active events by
@@ -260,6 +271,13 @@ export default function OverviewPage() {
   // state below points at it instead of repeating its first step.
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
+  const showStartHere = Boolean(
+    slug && !isBlankProject && summary && signalsQuery.data && sourcesQuery.isSuccess,
+  )
+  // One source needing attention is already named by the first Start here row;
+  // the banner would say the same thing twice. Several sources keep it, since
+  // it names each one and the row only counts them.
+  const startHereNamesSource = showStartHere && attentionSources.length === 1
 
   // A nonexistent slug is a 404 on the project query itself: replace the whole
   // widget grid with the app's full-page not-found. Non-404 project
@@ -321,6 +339,14 @@ export default function OverviewPage() {
         />
       )}
 
+      {/* Words first, then what to do: the numbers below are written in them. */}
+      {slug && <FirstWordsCard slug={slug} />}
+
+      {/* Three prioritised actions from the project's own state, so the
+          numbers below are not an unordered wall. Waits for the data it is
+          derived from rather than showing a partial list that then reshuffles. */}
+      {showStartHere && <OverviewStartHere slug={slug!} actions={startHereActions} />}
+
       {isBlankProject ? (
         <EmptyState
           icon={Database}
@@ -352,10 +378,12 @@ export default function OverviewPage() {
               A pending value is a skeleton, never a "0". */}
           <MiniStat
             label="Active events"
+            labelAddon={<ScopeNote>in the plan</ScopeNote>}
             value={summary ? formatNumber(summary.active_event_count) : <StatValueSkeleton />}
           />
           <MiniStat
             label="Implemented"
+            labelAddon={<ScopeNote>found in code</ScopeNote>}
             value={summary ? formatNumber(summary.implemented_event_count) : <StatValueSkeleton />}
           />
           {/* "In review", the one name for the status count everywhere:
@@ -363,12 +391,14 @@ export default function OverviewPage() {
           <KpiLink to={slug ? projectPath(currentOrgSlug(), slug, '/events/review') : undefined}>
             <MiniStat
               label="In review"
+              labelAddon={<ScopeNote>found by scans</ScopeNote>}
               value={summary ? formatNumber(reviewCount) : <StatValueSkeleton />}
             />
           </KpiLink>
           <KpiLink to={slug ? projectPath(currentOrgSlug(), slug, '/anomalies') : undefined}>
             <MiniStat
-              label="Open signals"
+              label="Significant signals"
+              labelAddon={<ScopeNote>any scope</ScopeNote>}
               value={signalsQuery.data ? formatNumber(signalCount) : <StatValueSkeleton />}
               tone={signalsQuery.data && signalCount > 0 ? 'danger' : 'neutral'}
               valueTone={signalsQuery.data && signalCount > 0 ? 'danger' : undefined}
@@ -386,6 +416,7 @@ export default function OverviewPage() {
           <KpiLink to={slug ? projectPath(currentOrgSlug(), slug, '/coverage') : undefined}>
             <MiniStat
               label="Plan coverage"
+              labelAddon={<ScopeNote>implemented of active</ScopeNote>}
               // Nothing planned yet reads "—": no score, rather than a 0%.
               value={
                 summary ? (
@@ -439,7 +470,7 @@ export default function OverviewPage() {
 
       {/* A source that is stale or failing, said before the lists: its health
           sat at the very bottom of the page, under eight other panels. */}
-      {projectQuery.isSuccess && !sourcesQuery.isError && attentionSources.length > 0 && (
+      {projectQuery.isSuccess && !sourcesQuery.isError && attentionSources.length > 0 && !startHereNamesSource && (
         <SourceAttentionBanner sources={attentionSources} />
       )}
 
@@ -872,7 +903,7 @@ function OverviewStatus({
   if (openIncidents > 0) {
     parts.push(
       <Link to={getAlertingPath(slug)} className={linkClass}>
-        {countOf(openIncidents, 'open incident', 'open incidents')}
+        {countOf(openIncidents, 'open incident', 'open incidents')} from alert rules
       </Link>,
     )
   }
@@ -1103,4 +1134,9 @@ function newcomerRoleFor(
   if (!user || !project || project.is_demo) return null
   if (canManageProject(user, project)) return null
   return canWriteProject(user, project) ? 'editor' : 'viewer'
+}
+
+/** Says what a headline number counts, next to its caption, in the caption's own quiet voice. */
+function ScopeNote({ children }: { children: ReactNode }) {
+  return <span className="font-normal normal-case tracking-normal text-fg-faint">· {children}</span>
 }
