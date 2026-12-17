@@ -22,3 +22,12 @@ export const EDITIONS_DOCS_URL = `${DOCS_SITE_URL}/editions`
 /** Signing everyone on an instance in through one OpenID Connect provider or
  *  Google, set with environment variables: Community's own single sign-on. */
 export const INSTANCE_SIGN_IN_DOCS_URL = `${DOCS_SITE_URL}/administer/admin-guide#instance-sign-in`
+
+/** Installing the `tripl` command line, which runs `tripl reproduce`. */
+export const CLI_INSTALL_DOCS_URL = `${DOCS_SITE_URL}/run/cli#install`
+
+/** `tripl reproduce`: what it compares and what it reports. */
+export const REPRODUCE_DOCS_URL = `${DOCS_SITE_URL}/run/cli#tripl-reproduce`
+
+/** `tripl journey-capture`: how healthy.json / suspect.json are written. */
+export const JOURNEY_CAPTURE_DOCS_URL = `${DOCS_SITE_URL}/run/cli#tripl-journey-capture`

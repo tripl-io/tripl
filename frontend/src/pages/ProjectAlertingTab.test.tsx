@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { alertingApi } from '@/api/alerting'
@@ -529,6 +529,19 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
     return { inboxUrls }
   }
 
+  /** The route's own wiring: the path id is the delivery id, `?incident=` the incident. */
+  function RouteBoundTab() {
+    const { itemId } = useParams()
+    const [params] = useSearchParams()
+    return (
+      <ProjectAlertingTab
+        slug="demo"
+        focusDeliveryId={itemId}
+        focusIncidentId={params.get('incident') ?? undefined}
+      />
+    )
+  }
+
   /** Exposes the live URL so the `?status=` round trip is assertable. */
   function LocationProbe() {
     const location = useLocation()
@@ -549,6 +562,43 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
       </QueryClientProvider>,
     )
   }
+
+  // `/alerting/:itemId` is a delivery id by contract, but `#incident-` anchors
+  // hand it an incident id: that used to land on the Delivery log with an error.
+  it('opens the incident when the path id is not a delivery but an incident', async () => {
+    mockPagedInbox([makeInboxGroup()], {
+      pinned: makeInboxGroup({ correlation_group_id: 'grp-old', scope_ref: 'scope-old' }),
+    })
+    const inner = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      if (/\/alert-deliveries\/grp-old$/.test(String(input))) {
+        return new Response(JSON.stringify({ detail: 'Alert delivery not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return inner(input, init)
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/p/demo/settings/alerting/grp-old']}>
+          <LocationProbe />
+          <Routes>
+            <Route
+              path="/p/demo/settings/alerting/:itemId?"
+              element={<RouteBoundTab />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(
+      await screen.findByText('alerting-location:/p/demo/settings/alerting?incident=grp-old'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(document.getElementById('incident-grp-old')).not.toBeNull())
+  })
 
   it('asks for a full page of open incidents, until a filter says otherwise', async () => {
     const { inboxUrls } = mockPagedInbox([makeInboxGroup()])
@@ -815,7 +865,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
     })
     renderInboxTab('grp-old')
 
-    expect(await screen.findByText(/Linked from an alert/)).toBeInTheDocument()
+    expect(await screen.findByText(/Opened by link, outside the list below/)).toBeInTheDocument()
     expect(screen.getByText('settings/choose_model')).toBeInTheDocument()
   })
 })

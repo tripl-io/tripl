@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -11,6 +11,7 @@ import {
 import { toast } from 'sonner'
 
 import { alertingApi } from '@/api/alerting'
+import { ApiError } from '@/api/client'
 import { eventTypesApi } from '@/api/eventTypes'
 import { projectsApi } from '@/api/projects'
 import { scansApi } from '@/api/scans'
@@ -420,13 +421,46 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   // active filters. Fetching it by id and pinning it above the list is what
   // makes the link outlive the list: without this the reader lands on an audit
   // page that does not contain the row the message told them to look at.
-  const { data: focusedDelivery } = useQuery({
+  const { data: focusedDelivery, error: deliveryError } = useQuery({
     queryKey: alertDeliveryKey(slug, focusDeliveryId),
     queryFn: () => alertingApi.getDelivery(slug, focusDeliveryId!),
     // Audit is the only section that renders it, so it is not worth a request
     // while the reader is on another one.
     enabled: !!focusDeliveryId && section === 'audit',
+    // A 404 is not necessarily an error: `/alerting/:itemId` also receives
+    // incident ids (from `#incident-` anchors). Silent, so the fallback below
+    // can decide whether the reader gets a toast at all.
+    meta: SILENT_ERROR_META,
+    retry: (count, error) =>
+      !(error instanceof ApiError && error.status === 404) && count < 3,
   })
+  const deliveryNotFound =
+    deliveryError instanceof ApiError && deliveryError.status === 404
+  const { data: itemAsIncident, isError: itemIsNotIncident } = useQuery({
+    queryKey: alertInboxGroupItemKey(slug, focusDeliveryId),
+    queryFn: () => alertingApi.getInboxGroup(slug, focusDeliveryId!),
+    enabled: !!focusDeliveryId && !focusIncidentId && deliveryNotFound,
+    meta: SILENT_ERROR_META,
+    retry: false,
+  })
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  // The id was an incident's: move it to `?incident=` so the Inbox opens that
+  // card, instead of an error toast on a Delivery log that has no such row.
+  useEffect(() => {
+    if (!itemAsIncident || !focusDeliveryId) return
+    const params = new URLSearchParams(searchParams)
+    params.set('incident', focusDeliveryId)
+    params.delete('section')
+    navigate(
+      { pathname: pathname.replace(/\/[^/]+\/?$/, ''), search: `?${params.toString()}` },
+      { replace: true },
+    )
+  }, [itemAsIncident, focusDeliveryId, navigate, pathname, searchParams])
+  // Neither a delivery nor an incident: say so once.
+  useEffect(() => {
+    if (deliveryNotFound && itemIsNotIncident) surfaceError(deliveryError)
+  }, [deliveryNotFound, itemIsNotIncident, deliveryError])
   const pinnedDelivery = focusedDelivery
     && !deliveries?.items.some(item => item.id === focusedDelivery.id)
     ? focusedDelivery
