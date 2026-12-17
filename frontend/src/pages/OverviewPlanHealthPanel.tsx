@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { healthApi } from '@/api/health'
@@ -25,6 +24,7 @@ import {
 import { projectHealthKey } from '@/lib/queryKeys'
 import type { ProjectHealthResponse } from '@/types/health'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
+import { PanelLink } from './OverviewPanelLink'
 
 /**
  * The Overview's "Plan health" card (F15, #268): the main plan's mean score,
@@ -57,13 +57,9 @@ export function OverviewPlanHealthPanel({
       subtitle="Main plan, fixed weights. Open an event for its breakdown."
       right={
         data && data.scored_events > 0 ? (
-          <Link
-            to={sortLink.to}
-            onClick={sortLink.onClick}
-            className="rounded-md px-2 py-1 text-body-sm no-underline transition-colors hover:bg-[var(--surface-hover)] text-accent"
-          >
+          <PanelLink to={sortLink.to} onClick={sortLink.onClick}>
             Least healthy first
-          </Link>
+          </PanelLink>
         ) : undefined
       }
     >

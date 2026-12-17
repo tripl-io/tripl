@@ -277,7 +277,7 @@ describe('OverviewPage', () => {
     ).toBeInTheDocument()
     // The headline is the last 24 hours (10 + 25), not the newest bucket.
     expect(await screen.findByText('35')).toBeInTheDocument()
-    expect(screen.getByText('last 24h')).toBeInTheDocument()
+    expect(screen.getByText('last 24h · chart covers 7d')).toBeInTheDocument()
   })
 
   it('says in the volume card that a demo is still filling in its history', async () => {
@@ -444,7 +444,10 @@ describe('OverviewPage', () => {
     mockFetch({ topEvents })
     renderOverview()
 
-    const label = await screen.findByText('feature_flag:flag_use:growthbook')
+    // Past the split length the name is a sr-only full text inside the sized wrapper.
+    const label = (await screen.findByText('feature_flag:flag_use:growthbook')).closest(
+      '[title]',
+    ) as HTMLElement
     // The column tracks the panel width instead of being pinned at w-40, so a
     // wide panel shows the whole name — capped narrower than before so the bar
     // no longer starts mid-card, and full width (name above bar) on a phone.
@@ -783,10 +786,11 @@ describe('OverviewPage', () => {
     })
     renderOverview()
 
-    expect(await screen.findByText('Shared warehouse')).toBeInTheDocument()
-    expect(screen.getByText('Demo synthetic')).toBeInTheDocument()
+    const health = await screen.findByRole('region', { name: 'Source health' })
+    expect(await within(health).findByText('Shared warehouse')).toBeInTheDocument()
+    expect(within(health).getByText('Demo synthetic')).toBeInTheDocument()
     // A source owned by a different project must not leak into this rail.
-    expect(screen.queryByText('Other project source')).not.toBeInTheDocument()
+    expect(within(health).queryByText('Other project source')).not.toBeInTheDocument()
   })
 })
 
@@ -800,8 +804,12 @@ describe('OverviewPage — active signals panel', () => {
     })
     renderOverview()
 
-    const link = await screen.findByRole('link', { name: 'View all (8)' })
-    expect(link).toHaveAttribute('href', '/p/demo/anomalies')
+    const changed = await screen.findByRole('region', { name: 'Changed sharply' })
+    expect(await within(changed).findByRole('heading')).toHaveTextContent('Changed sharply8')
+    expect(within(changed).getByRole('link', { name: /^View all/ })).toHaveAttribute(
+      'href',
+      '/p/demo/anomalies',
+    )
   })
 
   it('renders both signals when two scans flag the same event on the same bucket', async () => {
@@ -919,6 +927,7 @@ function makeSource(overrides: {
   id: string
   name: string
   project_id: string | null
+  last_test_status?: string
 }) {
   return {
     db_type: 'clickhouse',
@@ -992,10 +1001,8 @@ describe('OverviewPage — design review follow-ups', () => {
     })
     renderOverview()
 
-    // "Open signals", the KPI's word for the same count, not "open anomalies".
-    const signals = await screen.findByRole('link', { name: '1 open signal' })
-    expect(signals).toHaveAttribute('href', '/p/demo/anomalies')
-    expect(screen.getByRole('link', { name: '2 open incidents' })).toHaveAttribute(
+    // The signal count is the stat strip's, not repeated in this line.
+    expect(await screen.findByRole('link', { name: '2 open incidents' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )
@@ -1164,14 +1171,15 @@ describe('OverviewPage — design review follow-ups', () => {
     })
     renderOverview()
 
-    const synthetic = (await screen.findByText('Synthetic warehouse')).closest('a') as HTMLElement
+    const health = await screen.findByRole('region', { name: 'Source health' })
+    const synthetic = (await within(health).findByText('Synthetic warehouse')).closest('a') as HTMLElement
     expect(synthetic).toHaveAttribute('href', '/settings/data-sources/s-syn')
     // The badge says "Synthetic"; the engine name no longer repeats it.
     expect(within(synthetic).queryByText('synthetic')).not.toBeInTheDocument()
     expect(within(synthetic).getByText('Synthetic')).toBeInTheDocument()
     // A real engine still shows, since it adds information, by the name the
     // Data sources page gives it rather than the raw type key.
-    const real = screen.getByText('Demo warehouse').closest('a') as HTMLElement
+    const real = within(health).getByText('Demo warehouse').closest('a') as HTMLElement
     expect(within(real).getByText('ClickHouse')).toBeInTheDocument()
     expect(within(real).queryByText('clickhouse')).not.toBeInTheDocument()
     // The status is a toned chip (the check is months old here, so "Stale").
@@ -1202,7 +1210,8 @@ describe('OverviewPage — source freshness in Source health (F16, #269)', () =>
     })
     renderOverview()
 
-    const row = (await screen.findByText('Events warehouse')).closest('a') as HTMLElement
+    const health = await screen.findByRole('region', { name: 'Source health' })
+    const row = (await within(health).findByText('Events warehouse')).closest('a') as HTMLElement
     expect(await within(row).findByText('Data late · 7h')).toHaveAttribute('data-tone', 'warning')
     const late = screen.getByRole('list', { name: 'Late or overdue scans' })
     expect(within(late).getByRole('link', { name: 'App events' })).toHaveAttribute('href', '/p/demo/scans/scan-1')
@@ -1284,12 +1293,12 @@ describe('OverviewPage — what disagrees', () => {
 
     const undocumented = await screen.findByRole('region', { name: 'Undocumented' })
     expect(
-      await within(undocumented).findByRole('link', { name: 'View all (12)' }),
+      await within(undocumented).findByRole('link', { name: /^View all/ }),
     ).toHaveAttribute('href', '/p/demo/reconciliation')
     expect(within(undocumented).getAllByRole('link', { name: /^undocumented_/ })).toHaveLength(5)
 
     const missing = screen.getByRole('region', { name: 'Missing' })
-    expect(await within(missing).findByRole('link', { name: 'View all (7)' })).toHaveAttribute(
+    expect(await within(missing).findByRole('link', { name: /^View all/ })).toHaveAttribute(
       'href',
       '/p/demo/reconciliation',
     )
@@ -1297,15 +1306,17 @@ describe('OverviewPage — what disagrees', () => {
 
     // The Anomalies page's own number: the significant open signals.
     const changed = screen.getByRole('region', { name: 'Changed sharply' })
-    expect(await within(changed).findByRole('link', { name: 'View all (6)' })).toHaveAttribute(
+    expect(await within(changed).findByRole('link', { name: /^View all/ })).toHaveAttribute(
       'href',
       '/p/demo/anomalies',
     )
     expect(within(changed).getAllByText(/^Spike on Event · event_/)).toHaveLength(5)
 
+    // The counts are in the bucket headings; the subtitle no longer repeats them.
     expect(
-      await screen.findByText('12 undocumented events · 7 missing events · 6 changed sharply'),
-    ).toBeInTheDocument()
+      screen.queryByText('12 undocumented events · 7 missing events · 6 changed sharply'),
+    ).not.toBeInTheDocument()
+    expect(within(undocumented).getByRole('heading')).toHaveTextContent('Undocumented12')
     // One short page of undocumented events, asked for with the list's filter.
     const shadowCalls = fetchSpy.mock.calls
       .map(([input]) => String(input))
@@ -1337,21 +1348,22 @@ describe('OverviewPage — what disagrees', () => {
       '/p/demo/variables',
     )
     // The bucket's own count stays the Anomalies page's.
-    expect(within(changed).getByRole('link', { name: 'View all (1)' })).toBeInTheDocument()
+    expect(within(changed).getByRole('link', { name: /^View all/ })).toBeInTheDocument()
     const rows = within(changed).getAllByRole('link').map((link) => link.textContent ?? '')
     expect(rows.findIndex((text) => text.includes('lost property'))).toBeLessThan(
       rows.findIndex((text) => text.includes('Spike on')),
     )
   })
 
-  it('leaves a list that failed out of the summary line', async () => {
+  it('leaves a list that failed without a count', async () => {
     mockFetch({
       shadow: { items: [makeShadow(0)], total: 1, new_count: 1 },
       deadFails: true,
     })
     renderOverview()
 
-    expect(await screen.findByText('1 undocumented event · 0 changed sharply')).toBeInTheDocument()
+    const undocumented = await screen.findByRole('region', { name: 'Undocumented' })
+    expect(await within(undocumented).findByRole('heading')).toHaveTextContent('Undocumented1')
     const missing = screen.getByRole('region', { name: 'Missing' })
     expect(await within(missing).findByText('Could not load this list.')).toBeInTheDocument()
   })
@@ -1365,6 +1377,9 @@ describe('OverviewPage — what disagrees', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('No undocumented events.')).toBeInTheDocument()
     expect(screen.getByText('No missing events.')).toBeInTheDocument()
+    // An empty bucket is one line and links to no list with nothing in it.
+    const undocumented = screen.getByRole('region', { name: 'Undocumented' })
+    expect(within(undocumented).queryByRole('link', { name: /^View all/ })).not.toBeInTheDocument()
   })
 
   it('gives no all-clear before any scan has run', async () => {
@@ -1466,7 +1481,7 @@ describe('OverviewPage — mine', () => {
     expect(within(list).getByRole('link', { name: /^Purchase/ })).toHaveTextContent('Event type · watching')
     expect(within(list).queryByText('Not mine')).not.toBeInTheDocument()
     expect(links).toHaveLength(4)
-    expect(screen.getByRole('link', { name: 'Events I own (1)' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Owned events (1)' })).toHaveAttribute(
       'href',
       '/p/demo/events?owner=me',
     )
@@ -1492,5 +1507,66 @@ describe('OverviewPage — mine', () => {
     expect(
       await screen.findByText(/Watch an event or an event type, or become its owner/),
     ).toBeInTheDocument()
+  })
+})
+
+describe('OverviewPage — layout', () => {
+  it('warns about a stale source above the lists, naming it once more than the footer row', async () => {
+    mockFetch({
+      sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
+    })
+    renderOverview()
+
+    const banner = await screen.findByRole('region', { name: 'A data source needs attention' })
+    expect(within(banner).getByRole('link', { name: /Old warehouse/ })).toHaveAttribute(
+      'href',
+      '/settings/data-sources/s-old',
+    )
+    // Above the buckets, not under eight panels.
+    const buckets = screen.getByRole('region', { name: 'What disagrees' })
+    expect(
+      banner.compareDocumentPosition(buckets) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('uses the danger tone and a plural title when several sources need attention', async () => {
+    mockFetch({
+      sources: [
+        makeSource({ id: 's-bad', name: 'Broken warehouse', project_id: null, last_test_status: 'failed' }),
+        makeSource({ id: 's-old', name: 'Old warehouse', project_id: null }),
+      ],
+    })
+    renderOverview()
+
+    const banner = await screen.findByRole('region', { name: 'Data sources need attention' })
+    expect(within(banner).getByRole('link', { name: /Broken warehouse/ })).toBeInTheDocument()
+    expect(within(banner).getByRole('link', { name: /Old warehouse/ })).toBeInTheDocument()
+  })
+
+  it('keeps another project\'s stale source out of the banner', async () => {
+    mockFetch({
+      sources: [makeSource({ id: 's-other', name: 'Other project source', project_id: 'project-2' })],
+    })
+    renderOverview()
+
+    await screen.findByRole('region', { name: 'What disagrees' })
+    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+  })
+
+  it('puts the stat strip above the lists it summarises', async () => {
+    mockFetch()
+    renderOverview()
+
+    const strip = (await screen.findByText('Active events')).closest('dl') as HTMLElement
+    const buckets = await screen.findByRole('region', { name: 'What disagrees' })
+    expect(strip.compareDocumentPosition(buckets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('collapses an empty Mine to one line without a panel', async () => {
+    mockFetch()
+    renderOverview()
+
+    expect(await screen.findByText(/Watch an event or an event type/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Mine' })).not.toBeInTheDocument()
   })
 })
