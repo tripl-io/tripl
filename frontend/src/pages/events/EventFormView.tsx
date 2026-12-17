@@ -1046,7 +1046,7 @@ export function EventForm({
                     // The name as it will be sent, filling in as the fields below
                     // are typed; the parts still empty stay as `{field}`. The box
                     // above is read-only here, so this says where it comes from.
-                    <p className="mt-1 text-body-sm text-fg-secondary" data-testid="name-preview">
+                    <p className="mt-1 text-body-sm text-fg-secondary" data-testid="name-preview" aria-live="polite">
                       Name preview:{' '}
                       <code className="mono">
                         {generatedName.name.split(/(\{[^}]+\})/).map((part, i) =>

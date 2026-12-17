@@ -10,7 +10,7 @@ import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
 import {
   buildExamplePayload,
   buildSpecMarkdown,
-  fieldRequirement,
+  rowRequirement,
   parseJsonValue,
   specIdentity,
   type SpecRow,
@@ -98,8 +98,7 @@ export function EventSpecCard({
   const branchLink = useBranchLinkProps()
   const identity = specIdentity(event)
   const rule = eventType?.event_name_format ?? null
-  const requirement = (row: SpecRow) =>
-    fieldRequirement(row.field, row.namesTheEvent ? new Set([row.field.name]) : new Set())
+  const requirement = rowRequirement
   const rows = useMemo<SpecRow[]>(() => {
     const naming = nameFormatBaseColumns(rule)
     const valueByField = new Map(event.field_values.map(fv => [fv.field_definition_id, fv]))
@@ -248,7 +247,7 @@ export function EventSpecCard({
                   {/* A floor on the width: the documented values beside it took
                       the room and left the value ten characters wide. */}
                   <TableCell
-                    className={`${TD} mono min-w-[14rem] break-words text-caption`}
+                    className={`${TD} mono break-words md:min-w-[14rem] text-caption`}
                     style={{ color: 'var(--fg-muted)' }}
                   >
                     {row.value ? <pre className="m-0 whitespace-pre-wrap break-words font-[inherit]">{formatValue(row)}</pre> : '—'}

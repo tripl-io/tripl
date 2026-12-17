@@ -30,6 +30,28 @@ describe('buildExamplePayload', () => {
     expect(JSON.parse(JSON.stringify(payload))).toEqual({ extra: { type: 'a' } })
     expect(JSON.stringify(payload)).not.toContain('\\"')
   })
+
+  it('inserts a documented json value as structure into a token inside a template', () => {
+    const r: SpecRow = {
+      ...row('extra', 'json', '{"extra":"${extra}","tag":"v-${v}"}'),
+      contexts: [
+        { variable_name: 'extra', values: ['{"sports":[],"type":"x"}'] },
+        { variable_name: 'v', values: ['2'] },
+      ] as unknown as SpecRow['contexts'],
+    }
+    const payload = buildExamplePayload([r])
+    expect(JSON.parse(JSON.stringify(payload))).toEqual({
+      extra: { extra: { sports: [], type: 'x' }, tag: 'v-2' },
+    })
+  })
+
+  it('keeps an undocumented token and a non-json documented value as text', () => {
+    const r: SpecRow = {
+      ...row('extra', 'json', '{"a":"${a}","b":"${b}"}'),
+      contexts: [{ variable_name: 'a', values: ['5'] }] as unknown as SpecRow['contexts'],
+    }
+    expect(buildExamplePayload([r])).toEqual({ extra: { a: '5', b: '${b}' } })
+  })
 })
 
 describe('required-ness', () => {
