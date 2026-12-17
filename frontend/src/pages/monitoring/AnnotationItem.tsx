@@ -36,7 +36,8 @@ export function AnnotationItem({
   const url = safeAnnotationUrl(annotation.url)
   const sourceLabel = annotationSourceLabel(annotation.source)
   // "Release 15.2" already says where it came from; the chip is for the rest.
-  const showSource = automatic && !annotation.label.toLowerCase().startsWith(sourceLabel.toLowerCase())
+  const showSource =
+    automatic && !new RegExp(`^${sourceLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(annotation.label)
   return (
     <li className={`flex items-center justify-between gap-2 py-2${inset ? ' px-4' : ''}`}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">

@@ -180,9 +180,13 @@ export default function DuplicatesPage() {
     try {
       for (let i = 0; i < pairs.length; i += DISMISS_BATCH) {
         const batch = pairs.slice(i, i + DISMISS_BATCH)
-        await Promise.all(
-          batch.map(([a, b]) => dismissPairMutation.mutateAsync({ a: a.id, b: b.id }).then(() => { done += 1 })),
+        // allSettled so `done` is exact when one pair fails mid-batch.
+        const results = await Promise.allSettled(
+          batch.map(([a, b]) => dismissPairMutation.mutateAsync({ a: a.id, b: b.id })),
         )
+        done += results.filter(r => r.status === 'fulfilled').length
+        const failed = results.find(r => r.status === 'rejected')
+        if (failed) throw (failed as PromiseRejectedResult).reason
       }
       toast.success(`${countOf(cluster.events.length, 'event', 'events')} are no longer reported as duplicates of each other.`)
       setKeepers(current => {
@@ -367,6 +371,7 @@ function ClusterPanel({
           <Button
             size="sm"
             variant="ghost"
+            aria-expanded={open}
             onClick={() => setOpen(value => !value)}
           >
             {open ? 'Hide events' : 'Show events'}
@@ -428,10 +433,18 @@ function ClusterPanel({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" sideOffset={6}>
-                      <DropdownMenuItem className="text-body-sm" onSelect={() => onReplace(event)}>
+                      <DropdownMenuItem
+                        className="text-body-sm"
+                        aria-label={`Set ${eventNameLabel(kept.name)} as successor of ${label} and deprecate ${label}`}
+                        onSelect={() => onReplace(event)}
+                      >
                         Set successor &amp; deprecate
                       </DropdownMenuItem>
-                      <DropdownMenuItem className="text-body-sm" onSelect={() => onDismiss(event)}>
+                      <DropdownMenuItem
+                        className="text-body-sm"
+                        aria-label={`${label} is not a duplicate of ${eventNameLabel(kept.name)}`}
+                        onSelect={() => onDismiss(event)}
+                      >
                         Not a duplicate
                       </DropdownMenuItem>
                     </DropdownMenuContent>

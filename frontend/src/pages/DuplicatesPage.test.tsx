@@ -81,10 +81,10 @@ afterEach(() => {
 })
 
 // The two per-row actions live in a menu, opened from the row's trigger.
-async function chooseRowAction(eventName: string, item: string) {
+async function chooseRowAction(eventName: string, item: 'successor' | 'dismiss') {
   const trigger = await screen.findByRole('button', { name: `Actions for ${eventName}` })
   fireEvent.keyDown(trigger, { key: 'Enter' })
-  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: item === 'successor' ? /as successor of .* and deprecate/ : /is not a duplicate of/ }))
 }
 
 describe('DuplicatesPage (F12, #265)', () => {
@@ -103,7 +103,7 @@ describe('DuplicatesPage (F12, #265)', () => {
   it('deprecates the other member with the kept one as successor, after a confirm', async () => {
     renderPage()
 
-    await chooseRowAction('paywall_screen_view', 'Set successor & deprecate')
+    await chooseRowAction('paywall_screen_view', 'successor')
     const dialog = await screen.findByRole('alertdialog')
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Set successor & deprecate' }))
@@ -123,7 +123,7 @@ describe('DuplicatesPage (F12, #265)', () => {
     renderPage()
 
     fireEvent.click(await screen.findByRole('radio', { name: 'Keep paywall_screen_view' }))
-    await chooseRowAction('paywall_view', 'Set successor & deprecate')
+    await chooseRowAction('paywall_view', 'successor')
     const dialog = await screen.findByRole('alertdialog')
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Set successor & deprecate' }))
@@ -142,7 +142,7 @@ describe('DuplicatesPage (F12, #265)', () => {
   it('dismisses the pair on "Not a duplicate"', async () => {
     renderPage()
 
-    await chooseRowAction('paywall_screen_view', 'Not a duplicate')
+    await chooseRowAction('paywall_screen_view', 'dismiss')
     await waitFor(() =>
       expect(duplicatesApi.dismiss).toHaveBeenCalledWith(
         'demo',

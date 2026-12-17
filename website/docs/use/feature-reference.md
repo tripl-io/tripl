@@ -2659,9 +2659,9 @@ page proposes the event to keep (most volume, then most advanced status); the
 **Keep** radio button picks another. Clusters load 25 at a time and **Load
 more** fetches the next ones.
 
-For each event other than the kept one:
+For each event other than the kept one, the **Open** link and an actions menu (the three-dot button) hold:
 
-- **Open** the event.
+- **Open** the event (a link beside the menu).
 - **Set successor & deprecate**: the "merge" action. After a confirmation it
   sets that event to `deprecated` with the kept event as **Replaced by**,
   through the ordinary event edit, so branch rules, the

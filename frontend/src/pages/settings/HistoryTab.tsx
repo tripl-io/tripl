@@ -538,7 +538,7 @@ function DiffPanel({
       </p>
     )
   }
-  return <HistoryDiff diff={diff} />
+  return <HistoryDiff key={`${compareTo ?? ''}:${effectiveSelected}`} diff={diff} />
 }
 
 /** The branch review's order and words for the kinds. */
