@@ -1,4 +1,3 @@
-import { MiddleTruncatedName } from './OverviewMiddleName'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -20,6 +19,7 @@ import {
 } from '@/lib/queryKeys'
 import type { MonitoringSignal } from '@/types'
 import { PanelLink } from './OverviewPanelLink'
+import { MiddleTruncatedName } from './OverviewMiddleName'
 import { SignalRow } from './OverviewSignalRow'
 
 /** Rows a bucket shows before its "View all" link takes over. */
@@ -235,8 +235,9 @@ export function OverviewBuckets({
 }
 
 /**
- * The one line over the buckets: their counts, or that nothing disagrees. A
- * list that failed to load is left out of the line rather than guessed.
+ * The one line over the buckets: only the all-clear. With anything to show,
+ * each bucket's heading carries its own count. A list that failed to load is
+ * not counted as zero, so it never produces the all-clear.
  */
 function BucketsSummary({
   loading,

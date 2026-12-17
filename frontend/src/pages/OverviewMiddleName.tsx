@@ -1,3 +1,5 @@
+import { cn } from '@/lib/utils'
+
 const TAIL_CHARS = 12
 const SPLIT_FROM = 28
 
@@ -11,13 +13,13 @@ const SPLIT_FROM = 28
 export function MiddleTruncatedName({ name, className }: { name: string; className?: string }) {
   if (name.length <= SPLIT_FROM) {
     return (
-      <span className={`truncate ${className ?? ''}`} title={name}>
+      <span className={cn('truncate', className)} title={name}>
         {name}
       </span>
     )
   }
   return (
-    <span className={`flex min-w-0 ${className ?? ''}`} title={name}>
+    <span className={cn('flex min-w-0', className)} title={name}>
       <span className="sr-only">{name}</span>
       <span aria-hidden="true" className="truncate">
         {name.slice(0, -TAIL_CHARS)}
