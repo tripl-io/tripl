@@ -43,7 +43,7 @@ import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
  * `table-fixed` plus explicit widths: without it the multi-kilobyte summary
  * cell's max-width never bound, every short column collapsed to min-content and
  * a single timestamp wrapped over four lines, inflating rows to ~100px.
- * The min-width is what the eight columns actually need; the
+ * The min-width is what the eight columns actually need (the fixed ones add up to 724px; 940 leaves "What fired" ~215px); the
  * Table's own container scrolls, so the page body never does.
  *
  * Below `md` each row is a card instead: time · status, then the
@@ -54,7 +54,7 @@ import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
  */
 export function DeliveryTable({ children }: { children: ReactNode }) {
   return (
-    <Table className="table-fixed max-md:block md:min-w-[860px]">
+    <Table className="table-fixed max-md:block md:min-w-[940px]">
       <TableHeader className="max-md:sr-only">
         <TableRow>
           <TableHead className="w-[92px]">Time</TableHead>

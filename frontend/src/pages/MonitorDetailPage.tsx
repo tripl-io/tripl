@@ -232,6 +232,8 @@ export default function MonitorDetailPage() {
       <DestinationPanel slug={slug} monitor={monitor} />
 
       <FiredHistoryTimeline
+        // Keyed so an expanded page count does not carry over to another rule.
+        key={slug}
         slug={slug}
         items={historyQuery.data?.items ?? []}
         total={historyQuery.data?.total ?? 0}

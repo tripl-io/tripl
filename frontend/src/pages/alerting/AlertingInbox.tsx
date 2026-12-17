@@ -1140,8 +1140,11 @@ const IncidentCard = memo(function IncidentCard({
           <ActionSlot caption={INBOX_ACTION_CAPTIONS.acknowledge} captionId={`${captionId}-ack`}>
             <Button
               size="sm"
-              variant="default"
+              // Filled only while it is the move on offer: a disabled solid
+              // accent button on a handled card read as a call to action.
+              variant={group.status === 'open' ? 'default' : 'outline'}
               className="max-sm:h-9 max-sm:px-3"
+              title={INBOX_ACTION_CAPTIONS.acknowledge}
               aria-label={`Acknowledge ${target}`}
               aria-describedby={`${captionId}-ack`}
               disabled={isPending || group.status !== 'open'}
@@ -1184,6 +1187,7 @@ const IncidentCard = memo(function IncidentCard({
             // deliberate; the slot below is written the same way for the same
             // reason.
             aria-label={isMuted ? `Change mute on ${target}` : muteName(target)}
+            title={INBOX_ACTION_CAPTIONS.mute}
             aria-describedby={`${captionId}-mute`}
             disabled={isPending}
             onClick={() => setMuteOpen(current => !current)}
