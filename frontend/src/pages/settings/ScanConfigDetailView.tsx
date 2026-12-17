@@ -328,7 +328,10 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
           <TabsTrigger value="configuration">Configuration</TabsTrigger>
         </TabsList>
         <TabsContent value="overview">
+          {/* Keyed by scan: the run-list and streak expanders must not carry
+              over when the route switches to another scan. */}
           <ScanDetail
+            key={sc.id}
             slug={slug}
             scanConfig={sc as ScanConfig}
             eventTypes={eventTypes}

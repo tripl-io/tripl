@@ -424,7 +424,7 @@ export function ScanDetail({
       <div className="grid items-start gap-3 lg:grid-cols-2">
         <Panel title="Event mapping">
           {/* "Auto-detect" claimed a detection that never happened: with no
-              event type AND no event type column a scan cannot name anything,
+              event type AND no event name column a scan cannot name anything,
               and every run of it fails. The form asks the two together now, so
               this row says which of the two answers the config gave. */}
           <KV

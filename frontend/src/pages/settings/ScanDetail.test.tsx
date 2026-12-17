@@ -12,6 +12,7 @@ import {
 import { liveLoopState } from '@/demo/scenarioTestState'
 import type { Project, ScanConfig } from '@/types'
 import { ScanDetail } from './ScanDetail'
+import { ActiveProjectContext } from '@/components/active-project-context'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { at } from '@/test/at'
 import { authAs } from '@/test/auth'
@@ -744,6 +745,40 @@ it('collapses a wall of consecutive failed runs behind an expander', async () =>
     // Retry rides only on the latest settled failure: on the older ones it
     // offered nothing Run again does not (#247).
     expect(screen.getAllByRole('button', { name: 'Retry scan' })).toHaveLength(1)
+  })
+})
+
+describe('ScanDetail — streak banner for a read-only project role', () => {
+  it('shows the failure streak without a Run again button', async () => {
+    const failedJob = (id: string, at: string) => ({
+      id, scan_config_id: 'scan-1', status: 'failed', started_at: at, completed_at: at,
+      result_summary: null, error_message: 'Read timed out.', created_at: at, updated_at: at,
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor(2))
+      if (url.endsWith('/platform-presence')) {
+        return mockJsonResponse({ scan_config_id: 'scan-1', platform_column: null, platforms: [], items: [] })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) {
+        return mockJsonResponse([failedJob('j1', '2026-01-02T00:00:00Z'), failedJob('j2', '2026-01-01T00:00:00Z')])
+      }
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // can_mutate is what the app shell resolves for a viewer grant.
+    const project = { can_mutate: false, my_role: 'viewer' } as unknown as Project
+    render(
+      <AuthContext.Provider value={authAs('member')}>
+        <ActiveProjectContext.Provider value={project}>
+          <QueryClientProvider client={queryClient}>
+            <ScanDetail slug="demo" scanConfig={scanConfig} eventTypes={[]} />
+          </QueryClientProvider>
+        </ActiveProjectContext.Provider>
+      </AuthContext.Provider>,
+    )
+    expect(await screen.findByText(/Failed last 2 runs/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Run again/ })).not.toBeInTheDocument()
   })
 })
 

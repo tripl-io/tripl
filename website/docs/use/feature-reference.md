@@ -582,7 +582,7 @@ pasting into your warehouse's console.
 
 The identity filters follow the scan's naming: with an event name format, only
 the columns the format uses (so `{category}:{action}` filters on those two and
-not on `label`); without one, every field. The event type column is filtered
+not on `label`); without one, every field. The event name column is filtered
 when the scan groups types by it. A value that is a single `${variable}` is
 left out, because the event takes every value of that column. What cannot be
 written as an exact filter is left out and named above the query, with a note
@@ -2514,11 +2514,11 @@ refused and says so — accept on `main`, or pick a type the branch still has.
 An accepted event carries the identity the scan observed and **no field
 values**: nothing in the inbox could have supplied them. Its required fields
 therefore open empty until somebody fills them in, which is the honest state —
-the scan has seen the event, the plan has not been written yet. In a scan grouped by an event type column one
+the scan has seen the event, the plan has not been written yet. In a scan grouped by an event name column one
 generated identity can turn up under more than one event type, and such an
 identity is a single inbox row carrying the combined volume across those types,
 attributed to the event type that contributed most of it. That happens because
-the identity is built from the row's own column values and the event type column
+the identity is built from the row's own column values and the event name column
 is normally reserved out of that set, so two types collide whenever the values
 the name *is* built from coincide. Naming the **Event name column** in the
 **Event name format** is the one route that puts the type into the identity (see
@@ -3023,7 +3023,7 @@ reports how many it left out. The [dry run](#the-dry-run--what-this-scan-would-c
 answers for the setting the form holds: with the inbox chosen it still lists
 the new events, under the warning *This scan sends undocumented events to the
 reconciliation inbox: the N new event(s) below would not be added to the
-tracking plan.* In a scan grouped by an event type column, a second warning names
+tracking plan.* In a scan grouped by an event name column, a second warning names
 the new event names more than one type shares: the inbox lists each such name
 once, under the type with the most volume, and the field's hint says the same. A saved scan's **Configuration** tab shows the setting as **Events
 the plan does not have**. In the API it is `auto_create_events` on the scan
@@ -3112,7 +3112,7 @@ Four more things it reports, each answering a question the raw rows could not:
 - **Fields.** A field is either `json` or `string`. That is the entire type
   inference a scan performs; claiming `integer` or `timestamp` would be a claim
   about something the scan does not do. Fields are only reported as "would be
-  added" on the event type column path, which is the path that
+  added" on the event name column path, which is the path that
   creates them; with an explicit event type, columns the event type does not
   declare are listed as **unmapped** instead, because a run would skip them.
   The panel says so in those words — *a run only fills the fields this event
