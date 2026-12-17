@@ -1,9 +1,10 @@
-import { useMemo, useState, type CSSProperties } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
 import { Button } from '@/components/ui/button'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
@@ -20,10 +21,8 @@ import type { Event, EventType } from '@/types'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { countOf } from '@/lib/plural'
 
-const CARD = 'overflow-hidden rounded-card border'
-const CARD_STYLE = { background: 'var(--surface)', borderColor: 'var(--border)' } as const
-const TH = 'h-auto px-[14px] py-2 text-left micro-label text-[var(--fg-subtle)]'
-const TD = 'px-[14px] py-[9px] text-body-sm align-top'
+const TH = 'h-auto px-4 py-2 text-left micro-label text-fg-subtle'
+const TD = 'px-4 py-2 text-body-sm align-top'
 
 /** The `${…}` names a field value uses. */
 function templateTokens(value: string): Set<string> {
@@ -143,22 +142,22 @@ export function EventSpecCard({
     })
 
   return (
-    <section className={CARD} style={CARD_STYLE} aria-label="Spec" data-testid="event-spec-card">
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 border-border-subtle">
-        <span className="text-body-sm font-semibold">Spec</span>
+    <Card role="region" className="overflow-hidden" aria-label="Spec" data-testid="event-spec-card">
+      <CardHeader className="flex-row flex-wrap items-center gap-2">
+        <CardTitle as="h2">Spec</CardTitle>
         <span className="text-caption text-fg-tertiary">
           what to send, and where it must land
         </span>
         <div className="flex-1" />
         <Button variant="outline" size="sm" onClick={() => copyText(payloadJson, 'JSON')}>
-          <Copy className="mr-1.5 h-3.5 w-3.5" />
+          <Copy aria-hidden="true" />
           Copy as JSON
         </Button>
         <Button variant="outline" size="sm" onClick={() => copyText(markdown(), 'Markdown')}>
-          <Copy className="mr-1.5 h-3.5 w-3.5" />
+          <Copy aria-hidden="true" />
           Copy as Markdown
         </Button>
-      </div>
+      </CardHeader>
 
       <div className="space-y-2 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -194,13 +193,10 @@ export function EventSpecCard({
         // there is more to the right on a phone; the card is
         // `--surface`, so the fade's cover is set to match. A phone drops the
         // field type, the column a reader of the spec needs least.
-        <div
-          className="border-t"
-          style={{ borderColor: 'var(--border-subtle)', '--scroll-x-bg': 'var(--surface)' } as CSSProperties}
-        >
+        <div className="border-t border-border-subtle">
           <Table aria-label="Spec fields">
             <TableHeader>
-              <TableRow className="hover:bg-transparent" style={{ background: 'var(--bg-sunken)' }}>
+              <TableRow className="bg-bg-sunken hover:bg-bg-sunken">
                 <TableHead scope="col" className={TH}>Field</TableHead>
                 <TableHead scope="col" className={`${TH} hidden md:table-cell`}>Type</TableHead>
                 <TableHead scope="col" className={TH}>Value</TableHead>
@@ -211,24 +207,24 @@ export function EventSpecCard({
               {shownRows.map(row => (
                 <TableRow
                   key={row.field.id}
-                  className="hover:bg-transparent"
-                  style={{ borderColor: 'var(--border-subtle)' }}
+                  className="border-border-subtle hover:bg-transparent"
                 >
                   <TableCell className={TD}>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="mono text-body-sm">{row.field.name}</span>
                       {requirement(row) === 'required' && (
-                        <span className="text-micro text-danger">required</span>
+                        <Chip size="xs" tone="danger">required</Chip>
                       )}
                       {/* Optional in the type, but an empty value gives a name no
                           scan matches: say which of the two it is. */}
                       {requirement(row) === 'by-name' && (
-                        <span
-                          className="text-micro text-danger"
+                        <Chip
+                          size="xs"
+                          tone="danger"
                           title="Optional in the event type, but the event name is built from it"
                         >
                           required by name
-                        </span>
+                        </Chip>
                       )}
                       {/* A kind tag, so the outline pill. */}
                       {row.namesTheEvent && (
@@ -247,8 +243,7 @@ export function EventSpecCard({
                   {/* A floor on the width: the documented values beside it took
                       the room and left the value ten characters wide. */}
                   <TableCell
-                    className={`${TD} mono break-words md:min-w-[14rem] text-caption`}
-                    style={{ color: 'var(--fg-muted)' }}
+                    className={`${TD} mono break-words text-caption text-fg-muted md:min-w-[14rem]`}
                   >
                     {row.value ? <pre className="m-0 whitespace-pre-wrap break-words font-[inherit]">{formatValue(row)}</pre> : '—'}
                   </TableCell>
@@ -305,6 +300,6 @@ export function EventSpecCard({
           {payloadJson}
         </pre>
       </div>
-    </section>
+    </Card>
   )
 }

@@ -114,6 +114,10 @@ export function FactTablesList({ slug }: { slug?: string }) {
   // Loaded with no fact tables — the true "nothing here yet" state, distinct
   // from loading and error.
   const isEmpty = !factTablesQuery.isError && !!data && factTables.length === 0
+  // More tables on the server than arrived: the counts below cover the loaded
+  // rows only, so they read "N+" instead of undercounting.
+  const isPartial = !!data && factTables.length < data.total
+  const countLabel = (n: number) => `${formatNumber(n)}${isPartial ? '+' : ''}`
 
   return (
     <div className={isEmpty ? 'flex min-h-[calc(100vh-14rem)] flex-col gap-6' : 'space-y-6'}>
@@ -137,7 +141,7 @@ export function FactTablesList({ slug }: { slug?: string }) {
             label="Tables in use"
             value={
               data ? (
-                formatNumber(factTables.filter(t => (t.metric_count ?? 0) > 0).length)
+                countLabel(factTables.filter(t => (t.metric_count ?? 0) > 0).length)
               ) : (
                 <StatValueSkeleton />
               )
@@ -150,7 +154,7 @@ export function FactTablesList({ slug }: { slug?: string }) {
             label="Unused"
             value={
               data ? (
-                formatNumber(factTables.filter(t => (t.metric_count ?? 0) === 0).length)
+                countLabel(factTables.filter(t => (t.metric_count ?? 0) === 0).length)
               ) : (
                 <StatValueSkeleton />
               )
@@ -403,7 +407,7 @@ function FactTableRow({
             {countOf(table.metric_count, 'metric', 'metrics')}
           </Link>
         ) : (
-          <span style={{ color: table.metric_count ? 'var(--fg-subtle)' : 'var(--fg-faint)' }} title={usedByTitle}>
+          <span className={table.metric_count ? 'text-fg-subtle' : 'text-fg-faint'} title={usedByTitle}>
             {table.metric_count ? countOf(table.metric_count, 'metric', 'metrics') : 'No metrics'}
           </span>
         )}

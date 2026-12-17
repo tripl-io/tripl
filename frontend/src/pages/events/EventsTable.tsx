@@ -59,7 +59,6 @@ import {
 import { useFillViewportHeight } from './useFillViewportHeight'
 import type { EventsSortOrder } from './useEventsQuery'
 import { EMPTY_WINDOW_POINTS, ROW_METRICS_LABEL } from './utils'
-import { EVENT_ATTRIBUTE_LABEL } from '@/lib/eventAttributes'
 import { InfoTip } from '@/components/info-tip'
 import { eventColumn } from './eventColumns'
 import { variablesKey } from '@/lib/queryKeys'
@@ -507,7 +506,7 @@ export function EventsTable({
                     className="tripl-pin-l border-r"
                     style={{ ...PINNED_EVENT_CELL_STYLE, borderColor: 'var(--border)' }}
                   >
-                    Event
+                    {eventColumn('event').label}
                   </TableHead>
                   {/* Volume and trend first after the name, then state, then
                       the type (already in the sparkline colour and the
@@ -540,10 +539,10 @@ export function EventsTable({
                           aria-label={leastHealthyFirst ? 'Health, least healthy first. Sort by plan order' : 'Health. Sort least healthy first'}
                         >
                           {leastHealthyFirst && <ArrowUp className="size-3" aria-hidden="true" />}
-                          Health
+                          {eventColumn('health').label}
                         </button>
                       ) : (
-                        'Health'
+                        eventColumn('health').label
                       )}
                       <HeadHelp col="health" />
                     </TableHead>
@@ -581,15 +580,15 @@ export function EventsTable({
                     <TableHead className="w-24 text-caption">{eventColumn('last_seen').label}</TableHead>
                   )}
                   {!hideStatus && <TableHead>{eventColumn('status').label}</TableHead>}
-                  {!activeEt && <TableHead>Type</TableHead>}
+                  {!activeEt && <TableHead>{eventColumn('type').label}</TableHead>}
                   {!hideReviewed && (
                     <TableHead className="w-20 text-center text-caption">
-                      {EVENT_ATTRIBUTE_LABEL.reviewed}
+                      {eventColumn('reviewed').label}
                     </TableHead>
                   )}
                   {!hideTags && (
                     <FilterableHead
-                      label="Tags"
+                      label={eventColumn('tags').label}
                       filter={
                         allTags.length > 0 ? (
                           <ColumnFilter
@@ -603,7 +602,7 @@ export function EventsTable({
                       }
                     />
                   )}
-                  {!hideOwner && <TableHead className="w-28 text-caption">Owner</TableHead>}
+                  {!hideOwner && <TableHead className="w-28 text-caption">{eventColumn('owner').label}</TableHead>}
                   {visibleFieldColumns.map((f) => {
                     const enumOpts = fieldEnumOptions[f.id]
                     const filterType: ColumnFilterType | null =

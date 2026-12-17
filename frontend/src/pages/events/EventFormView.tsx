@@ -1222,8 +1222,7 @@ export function EventForm({
                   type="button"
                   onClick={() => aiDescribeMut.mutate()}
                   disabled={aiDescribeMut.isPending}
-                  className="mt-[6px] inline-flex items-center gap-[5px] text-caption transition-colors hover:text-[var(--accent)]"
-                  style={{ color: 'var(--fg-subtle)' }}
+                  className="mt-[6px] inline-flex items-center gap-[5px] text-caption text-fg-subtle transition-colors hover:text-accent"
                 >
                   {aiDescribeMut.isPending
                     ? <Loader2 className="animate-spin" size={12} aria-hidden="true" />

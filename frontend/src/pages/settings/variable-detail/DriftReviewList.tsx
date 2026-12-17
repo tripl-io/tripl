@@ -118,7 +118,7 @@ export function DriftReviewList({
       {/* These buttons act on their own, so a Save or Cancel elsewhere does
           not undo them; saying so ends the guess. */}
       {canWrite && hasActive && (
-        <p className="mb-1.5 text-caption text-fg-tertiary">Each action applies at once.</p>
+        <p className="mb-1.5 text-caption text-fg-tertiary">Changes here save at once; they do not wait for Save.</p>
       )}
       {visibleDrifts.length > 0 && (
         <ul className="space-y-1.5">

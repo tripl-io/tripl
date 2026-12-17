@@ -186,7 +186,7 @@ function DefinitionChangeNotice() {
         borderColor: 'color-mix(in oklab, var(--warning, var(--border)) 40%, var(--border))',
       }}
     >
-      <AlertTriangle size={14} className="mt-px shrink-0" aria-hidden="true" style={{ color: 'var(--warning, var(--fg-muted))' }} />
+      <AlertTriangle size={14} className="mt-px shrink-0 text-warning" aria-hidden="true" />
       <span>{DEFINITION_CHANGE_MESSAGE}</span>
     </div>
   )
