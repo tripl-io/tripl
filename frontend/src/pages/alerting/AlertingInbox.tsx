@@ -440,7 +440,7 @@ export function AlertingInbox({
           mid-sentence; viewers get the sentence without it, since a rule is
           an editor write. */}
       {!hasRules && (
-        <Panel>
+        <Panel title={<span className="sr-only">Inbox</span>}>
           <EmptyState
             size="sm"
             headingLevel={3}
@@ -474,7 +474,7 @@ export function AlertingInbox({
                 of rows nobody has seen, not a sweep of the page in front of
                 you, which today costs 50 ticks on 16px boxes. */}
             {canWrite && selectableIds.length > 0 && (
-              <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5">
                 <Checkbox
                   checked={allShownSelected ? true : selectedShownCount > 0 ? 'indeterminate' : false}
                   onCheckedChange={checked => setIncidentsSelected(selectableIds, checked === true)}
@@ -484,7 +484,7 @@ export function AlertingInbox({
                 <span className="whitespace-nowrap text-caption text-fg-tertiary">
                   Select all {selectableIds.length} shown
                 </span>
-              </div>
+              </span>
             )}
           </span>
         }

@@ -72,7 +72,7 @@ export function ownerNotificationReason(row: AlertOwnerNotification): string {
 }
 
 /**
- * One sentence for what a "Email owners now" click did. A click that emailed
+ * One sentence for what an "Email owners now" click did. A click that emailed
  * nobody must say so — "Done" over a skipped owner reads as delivered. A
  * `skipped` row carries the server's reason, so an owner held back by the
  * manual cooldown reads "Not sent to Oleg (notified 4 minutes ago)".
