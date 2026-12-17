@@ -253,10 +253,10 @@ the top includes stale checks as well as failed ones.
 
 - **Green** — the last test succeeded recently.
 - **Amber** — the last successful test is now stale (older than seven days), so
-  tripl no longer treats it as a confident "healthy". Click **Re-test
-  connection** to refresh it.
+  tripl no longer treats it as a confident "healthy". Click **Re-test**
+  in the card footer to refresh it.
 - **Red** — the last test failed; the card shows the error message and offers
-  **Re-test connection** and **Edit connection** inline.
+  **Re-test** and **Edit** in its footer.
 
 :::note A test only checks reachability
 A successful test means tripl can reach the warehouse right now. Connections can
@@ -1050,7 +1050,7 @@ If you're rolling tripl out on real data, this order tends to work well:
 | Symptom | Most likely cause | What to do |
 | --- | --- | --- |
 | Charts say "no metrics data" | No scan has collected counts yet | Connect a source, run a scan, wait for collection |
-| Data source card is amber | Last successful test is stale | Click **Re-test connection** |
+| Data source card is amber | Last successful test is stale | Click **Re-test** on the card |
 | Data source card is red | Connection failed | Fix credentials, **Edit** then **Re-test** |
 | "By version" tab missing | Scan has no app-version column | Set the version column on the scan (optional) |
 | A deleted scan property comes back | Its source binding is still present | Use **Exclude from scans**; restore it later if needed |

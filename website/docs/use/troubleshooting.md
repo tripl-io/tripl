@@ -365,7 +365,7 @@ a real answer, not a broken panel. Six causes, in the order worth checking:
 
 1. **Nothing tells the scan how to name events.** A scan names its events one of
    two ways: an **Event type**, which makes every row the same event, or an
-   **Event type column**, whose values become the event names. With neither, the
+   **Event name column**, whose values become the event names. With neither, the
    panel says so — *Nothing tells this scan how to name events yet* — and asks
    nothing of your warehouse, because there is nothing it could answer. This is
    also why **Create scan** stays disabled: a config with neither cannot ingest a
@@ -529,7 +529,7 @@ to every curated message rather than leaving each raise site to remember it:
 - **Misconfigured event typing.** *"Scan failed: This scan has no Event type and
   no Event type column, so it cannot name any events. Set one under the scan's
   Configuration tab."* The config names neither, so it cannot name a single event. The scan form no
-  longer lets one be created or saved — **Event type** and **Event type column**
+  longer lets one be created or saved — **Event type** and **Event name column**
   are asked for together in the always-visible block, and **Create scan** stays
   disabled until one of them is answered — so a config in this state was made
   through the API or predates that gate. Open it under **Data**, answer
@@ -544,7 +544,7 @@ to every curated message rather than leaving each raise site to remember it:
   (see [Schema drift](./feature-reference.md#schema-drift)). A missing JSON
   *path* no longer produces this error — a row that does not carry the key
   contributes an empty segment instead — so the message now really does mean the
-  query stopped supplying a **base column**. Naming the **Event type column** in
+  query stopped supplying a **base column**. Naming the **Event name column** in
   the format is supported as well, and no longer produces it either.
 - **A replay period that reaches into the interval still filling.** *"Scan
   failed: the replay end 2026-09-12 14:00 UTC falls inside the current `6h`

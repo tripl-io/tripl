@@ -249,7 +249,7 @@ export const MONITORING_INCOMPLETE_TITLE =
 
 /** Hover text when the scan has no answer to "where do event names come from?". */
 export const EVENT_NAMING_INCOMPLETE_TITLE =
-  'Pick an Event type, or the Event type column your event names are in.'
+  'Pick an Event type, or the Event name column your event names are in.'
 
 /** Hover text when the Event + properties setup is missing one of its columns. */
 export const PRESET_INCOMPLETE_TITLE =

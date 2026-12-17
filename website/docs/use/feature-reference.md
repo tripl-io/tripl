@@ -781,7 +781,7 @@ to it.** The binding is what tells the scan where to put the events it collects,
 and the database clears it on delete rather than refusing — so without the
 guard the scan kept running, kept listing, and quietly collected nothing. The
 message names every scan involved. Point the scan at another event type, give
-it an **Event type column** so it discovers its types from the data, or delete
+it an **Event name column** so it discovers its types from the data, or delete
 the scan; then delete the type. A branch's copy of a type is bound by nothing
 and deletes as before. Merging a branch that removed the type is refused the
 same way, for the same reason.
@@ -819,7 +819,7 @@ without it, and deleting the field would fail every subsequent collection with
 column, the scan and its format. Fix it by editing the scan's
 [**Event name format**](#event-detail--editing) so it no longer references the column, then
 accept the drift. A **grouped** scan counts too — one with no bound event type
-*and* an **Event type column**, which discovers its event types from the data
+*and* an **Event name column**, which discovers its event types from the data
 and so can produce events for any event type in the project. A scan with
 neither does not: it discovers nothing and names nothing, so its format governs
 no event type at all.
@@ -2520,7 +2520,7 @@ identity is a single inbox row carrying the combined volume across those types,
 attributed to the event type that contributed most of it. That happens because
 the identity is built from the row's own column values and the event type column
 is normally reserved out of that set, so two types collide whenever the values
-the name *is* built from coincide. Naming the **Event type column** in the
+the name *is* built from coincide. Naming the **Event name column** in the
 **Event name format** is the one route that puts the type into the identity (see
 [What the scan form asks](#what-the-scan-form-asks)), and it usually separates
 them — but it is not a guarantee, because an event group rule that rewrites both
@@ -2851,13 +2851,13 @@ preview** button, **How events are stored** (the
 [Event + properties](#event-properties-setup) setup or **Custom**),
 [**Parse as JSON**](#parse-as-json) (ClickHouse, BigQuery, Databricks, Snowflake, Trino and Athena sources), then either
 **Event column**, **Properties column** and **Event type**, or **Event type**
-and **Event type column**, **Time column**
+and **Event name column**, **Time column**
 (required in Catalog + monitoring, an optional run bound in Catalog only), — in
 Catalog + monitoring only — **Schedule**, and finally the preview panel. The schedule is one of *Every 15 min* (`15m`),
 *Every hour* (`1h`), *Every 6 hours* (`6h`), *Every day* (`1d`), or *Every week*
 (`1w`).
 
-**Event type** and **Event type column** are one question — where the name of
+**Event type** and **Event name column** are one question — where the name of
 each event comes from — so they are asked together. Choose an event type and
 every row becomes that event; leave it on *Name events from a column* and each
 distinct value of the chosen column becomes its own event type. One of the two is
@@ -2905,7 +2905,7 @@ What a run then does:
 
 The setup fills in the **Event names and grouping** settings for you — the
 event name format is `{<event column>}`, no JSON values are kept as literals,
-there is no Event type column and no group rules — so that section is hidden.
+there is no Event name column and no group rules — so that section is hidden.
 Switch to **Custom** to change any of them; the form keeps what you had entered
 for each setup, so switching back restores it.
 
@@ -2944,7 +2944,7 @@ A row whose text is not a JSON **object** — malformed JSON, a bare number or
 string, an array, an empty value or `NULL` — does not fail the scan: it reads
 as a row carrying none of the keys, so it lowers their presence rate. The
 column itself is no longer a plain value for the scan, so it cannot also be
-the event column, the Event type column, the time, app version or platform
+the event column, the Event name column, the time, app version or platform
 column, or a plain breakdown or drift field (pick one of its properties
 instead). After ticking or unticking a column, **Reload preview** to see it
 read the new way; the pickers count a ticked column as JSON straight away.
@@ -2989,7 +2989,7 @@ changed. The shared number of releases to retain lives under **Settings → Proj
 → General**. The platform column powers the platform-presence matrix. Reserved
 role columns (event type, time, version, platform) cannot simultaneously be
 selected as scalar breakdown/drift fields. The **Event name format** is the
-exception that may name the **Event type column**: a column the format names is
+exception that may name the **Event name column**: a column the format names is
 never reserved away, and the row's own value fills the placeholder, so the
 `{action}:{category}` shape the field's hint advertises works. The value goes
 into the name only — that column still carries no per-event field value of its
@@ -3052,7 +3052,7 @@ built from more than three `column=value` segments — the answer carries a
 warning to narrow the event name format or the grouping before the first run
 writes them all into the plan.
 
-A brand-new scan picks its **Event type column** from the very rows this button
+A brand-new scan picks its **Event name column** from the very rows this button
 loads, so on the first click there is often nothing yet that says how events are
 named. The panel says so and asks nothing of your warehouse — *Nothing tells this
 scan how to name events yet* — and once you answer, with an **Event type** or
@@ -3070,7 +3070,7 @@ Nothing is written: the planner is a pure function and the dry run holds no
 transaction open on your plan.
 
 It counts events the way a run creates them: one per **event type**, not one per
-name. A scan that groups on an **Event type column** runs the planner once per
+name. A scan that groups on an **Event name column** runs the planner once per
 group, exactly as the real scan does, so if two event types both produce the
 name `home` you get two entries — and each is labelled *new* or *already in your
 plan* against its own event type.

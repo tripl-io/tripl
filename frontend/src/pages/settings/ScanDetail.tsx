@@ -186,6 +186,8 @@ export function ScanDetail({
   // Leading identical failed runs collapse behind one expander; the streak
   // banner already summarizes them.
   const [streakExpanded, setStreakExpanded] = useState(false)
+  // The page loads 50 runs; ten rows say how the scan is doing.
+  const [runsShown, setRunsShown] = useState(RUNS_PAGE_SIZE)
   const [applyGroupsMessage, setApplyGroupsMessage] = useState('')
   const [highlightedJobId, setHighlightedJobId] = useState<string | null>(null)
   const { confirm, dialog } = useConfirm()
@@ -434,7 +436,7 @@ export function ScanDetail({
                 : <NoneTag />)
             }
           />
-          <KV label="Event type column" value={scanConfig.event_type_column || <NoneTag />} mono={!!scanConfig.event_type_column} />
+          <KV label="Event name column" value={scanConfig.event_type_column || <NoneTag />} mono={!!scanConfig.event_type_column} />
           <KV
             label="App version column"
             value={
@@ -540,15 +542,19 @@ export function ScanDetail({
                 <XCircle className="size-3.5" aria-hidden="true" />
                 Failed last {failingStreakShown} runs
               </span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => retryMut.mutate()}
-                disabled={retryMut.isPending}
-              >
-                <RotateCcw className="size-3" aria-hidden="true" />
-                {retryMut.isPending ? 'Starting…' : 'Run again'}
-              </Button>
+              {/* Run is an editor's action: a viewer gets the failure, not a
+                  button the backend would refuse. */}
+              {canRun && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => retryMut.mutate()}
+                  disabled={retryMut.isPending}
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  {retryMut.isPending ? 'Starting…' : 'Run again'}
+                </Button>
+              )}
             </div>
             {streakError && (
               <div className="text-body-sm text-danger">
@@ -608,14 +614,23 @@ export function ScanDetail({
                   {streakExpanded && streakJobs.map(renderJobRow)}
                 </>
               )}
-              {restJobs.map(renderJobRow)}
+              {restJobs.slice(0, runsShown).map(renderJobRow)}
             </TableBody>
           </Table>
+        )}
+        {restJobs.length > runsShown && (
+          <div className="border-t px-4 py-2 border-border-subtle">
+            <Button variant="ghost" size="sm" onClick={() => setRunsShown(n => n + RUNS_PAGE_SIZE)}>
+              Show more runs ({restJobs.length - runsShown})
+            </Button>
+          </div>
         )}
       </Panel>
     </div>
   )
 }
+
+const RUNS_PAGE_SIZE = 10
 
 // Columns a phone can do without; the row keeps when, rows read and status.
 const LOW_VALUE_COLUMN = 'hidden md:table-cell'

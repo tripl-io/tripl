@@ -486,7 +486,7 @@ describe('DataSourcesPage', () => {
     expect(healthLabels('Stale')).toHaveLength(0)
     expect(screen.getByText('Connection successful')).toBeInTheDocument()
     // A confidently healthy source does not need recovery affordances.
-    expect(screen.queryByRole('button', { name: 'Re-test connection' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Re-test' })).not.toBeInTheDocument()
   })
 
   it('surfaces inline recovery actions on a failed source and re-tests on click', async () => {
@@ -534,9 +534,9 @@ describe('DataSourcesPage', () => {
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
     expect(await screen.findByText('Connection refused')).toBeInTheDocument()
-    const retest = screen.getByRole('button', { name: 'Re-test connection' })
+    const retest = screen.getByRole('button', { name: 'Re-test' })
     expect(retest).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit connection' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
 
     fireEvent.click(retest)
 
@@ -546,7 +546,7 @@ describe('DataSourcesPage', () => {
     expect(await screen.findByText('Connection successful')).toBeInTheDocument()
     // Once recovered, the inline re-test affordance is no longer needed.
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Re-test connection' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Re-test' })).not.toBeInTheDocument()
     })
   })
 
@@ -563,8 +563,8 @@ describe('DataSourcesPage', () => {
 
     expect(await screen.findByText('Warehouse')).toBeInTheDocument()
     expect(healthLabels('Stale')).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Re-test connection' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit connection' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Re-test' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
   })
 
   it('renders the JSON path discovery select for a ClickHouse create form and submits its value', async () => {
@@ -1055,8 +1055,7 @@ describe('DataSourcesPage', () => {
     renderDataSourcesPage('/settings/data-sources', 'member')
 
     expect(await screen.findByText('Connection refused')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Re-test connection' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Edit connection' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Re-test' })).not.toBeInTheDocument()
   })
 
   it('asks before Escape throws away a typed-in create form, and keeps it on Cancel', async () => {

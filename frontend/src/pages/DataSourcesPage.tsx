@@ -611,7 +611,9 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
           <MiniStat
             label="Warnings"
             value={statsPending ? <StatValueSkeleton /> : String(warningCount)}
-            tone={!statsPending && warningCount > 0 ? 'danger' : 'neutral'}
+            // Amber, not red: a stale check is "re-test to confirm", and red above
+            // scans that all succeed read as an outage.
+            tone={!statsPending && warningCount > 0 ? 'warning' : 'neutral'}
           />
         </MiniStatStrip>
         {canAddConnection && (
@@ -887,10 +889,9 @@ function DataSourceCard({
   // last-test row now leads with the health word; the chip only stands in
   // when there is no row (an untested source).
   const hasTestRow = !!(ds.last_test_status && ds.last_test_message)
-  // A failed test or a stale "healthy" check both leave the user stuck with a
-  // problem and no obvious next step, so we surface inline recovery actions
-  // (re-test / edit) right where the failure is reported, not just in the
-  // card's management footer.
+  // A failed test or a stale "healthy" check reads "Re-test" on the footer's
+  // one Test button. The banner used to repeat Re-test and Edit connection
+  // above the same footer's Test and Edit.
   const needsRecovery = stale || ds.last_test_status === 'failed'
   // BigQuery has no port (the adapter deletes it) and no username, so the usual
   // host:port/database summary would print a meaningless ":8123". It is a
@@ -1025,18 +1026,6 @@ function DataSourceCard({
               </span>
             )}
           </div>
-          {canManage && needsRecovery && (
-            <div className="flex items-center gap-1 px-2.5 pb-2.5">
-              <Button variant="outline" size="xs" onClick={onTest} disabled={testing}>
-                <Plug className="h-3 w-3" />
-                {testing ? 'Re-testing…' : 'Re-test connection'}
-              </Button>
-              <Button variant="ghost" size="xs" onClick={onEdit}>
-                <Pencil className="h-3 w-3" />
-                Edit connection
-              </Button>
-            </div>
-          )}
         </div>
       )}
 
@@ -1055,7 +1044,7 @@ function DataSourceCard({
         >
           <Button variant="ghost" size="sm" onClick={onTest} disabled={testing}>
             <Plug className="h-3 w-3" />
-            {testing ? 'Testing…' : 'Test'}
+            {testing ? 'Testing…' : needsRecovery ? 'Re-test' : 'Test'}
           </Button>
           <Button variant="ghost" size="sm" onClick={onEdit}>
             <Pencil className="h-3 w-3" />

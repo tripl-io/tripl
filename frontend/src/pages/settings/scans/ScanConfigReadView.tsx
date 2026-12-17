@@ -60,7 +60,7 @@ export function ScanConfigReadView({
     : [
         sc.event_type_id
           ? { label: 'Event type', value: eventType?.display_name ?? null }
-          : { label: 'Event type column', value: token(sc.event_type_column) },
+          : { label: 'Event name column', value: token(sc.event_type_column) },
         { label: 'Event name format', value: token(sc.event_name_format) },
       ]
 

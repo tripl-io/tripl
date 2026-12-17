@@ -193,6 +193,8 @@ describe('metricsFreshness (#247)', () => {
     expect(formatDueIn(now + 48 * 60_000, now)).toBe('in 48m')
     expect(formatDueIn(now + 3 * 3_600_000, now)).toBe('in 3h')
     expect(formatDueIn(now - 1000, now)).toBe('due now')
+    expect(formatDueIn(now - 58 * 60_000, now)).toBe('overdue by 58m')
+    expect(formatDueIn(now - 3 * 3_600_000, now)).toBe('overdue by 3h')
   })
 })
 

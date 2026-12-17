@@ -228,10 +228,24 @@ export function metricsFreshness(
   }
 }
 
-/** "in 48m" / "in 3h" / "due now" — the future twin of `formatRelativeTime`. */
+/** Past the scheduler's tick a run is late, not "due now". */
+const OVERDUE_GRACE_MIN = 5
+
+/**
+ * "in 48m" / "in 3h" / "due now" / "overdue by 58m" — the future twin of
+ * `formatRelativeTime`. Within a scheduler tick of the slot it is "due now";
+ * further past it, the lateness is stated instead of a due-now that
+ * contradicted an hour-old hourly run.
+ */
 export function formatDueIn(at: number, now: number = Date.now()): string {
   const diffMin = Math.round((at - now) / 60_000)
-  if (diffMin <= 0) return 'due now'
+  if (diffMin <= 0 && diffMin > -OVERDUE_GRACE_MIN) return 'due now'
+  if (diffMin <= -OVERDUE_GRACE_MIN) {
+    const late = -diffMin
+    if (late < 60) return `overdue by ${late}m`
+    if (late < 24 * 60) return `overdue by ${Math.floor(late / 60)}h`
+    return `overdue by ${Math.floor(late / (24 * 60))}d`
+  }
   if (diffMin < 60) return `in ${diffMin}m`
   if (diffMin < 24 * 60) return `in ${Math.floor(diffMin / 60)}h`
   return `in ${Math.floor(diffMin / (24 * 60))}d`

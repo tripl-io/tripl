@@ -118,7 +118,7 @@ export type EventGroupRule = Schemas['EventGroupRule']
  * `setup_preset` says how it was set up (F23.4c): `event_properties` names
  * events from `event_name_column` and catalogues every key of
  * `properties_column` as a property, the backend deriving the name format,
- * JSON value paths, Event type column and group rules from those two columns;
+ * JSON value paths, Event name column and group rules from those two columns;
  * `custom` takes every field as set. `json_string_columns` are String
  * (ClickHouse) / STRING (BigQuery, Databricks) columns every read of the
  * source parses as JSON (F23.9), so their keys become properties like a JSON

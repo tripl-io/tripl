@@ -187,7 +187,7 @@ describe('ScanFormSections — progressive disclosure', () => {
 })
 
 describe('ScanFormSections — where event names come from', () => {
-  // "Event type column" used to live in the collapsed "Event names and grouping"
+  // "Event name column" used to live in the collapsed "Event names and grouping"
   // section, under a header telling the user to leave it alone — while the
   // Event type default read "Auto-detect", which detected nothing without it.
   // Where the name comes from is ONE question, so it is asked in one place.
@@ -198,7 +198,7 @@ describe('ScanFormSections — where event names come from', () => {
     await screen.findByText('New scan')
 
     const eventType = screen.getByLabelText('Event type')
-    const column = screen.getByLabelText('Event type column')
+    const column = screen.getByLabelText('Event name column')
     expect(column).toBeInTheDocument()
     expect(eventType.compareDocumentPosition(column)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
@@ -244,7 +244,7 @@ describe('ScanFormSections — where event names come from', () => {
     expect(create).toBeDisabled()
     // The reason is visible text the button points at (#237).
     expect(create).toHaveAccessibleDescription(
-      'Pick an Event type, or the Event type column your event names are in.',
+      'Pick an Event type, or the Event name column your event names are in.',
     )
     expect(document.body.textContent).not.toMatch(/event_type_id|event_type_column/)
   })
@@ -257,7 +257,7 @@ describe('ScanFormSections — where event names come from', () => {
 
     await screen.findByText('New scan')
 
-    expect(screen.getByLabelText('Event type column')).toBeDisabled()
+    expect(screen.getByLabelText('Event name column')).toBeDisabled()
     expect(screen.queryByText(/without it this scan cannot name a single event/)).toBeNull()
   })
 })
@@ -286,7 +286,7 @@ describe('ScanFormSections — the answer comes after the questions', () => {
 
     const panel = await screen.findByTestId('scan-preview-panel')
 
-    for (const label of ['Event type', 'Event type column', 'Time column', 'Schedule']) {
+    for (const label of ['Event type', 'Event name column', 'Time column', 'Schedule']) {
       expect(screen.getByLabelText(label).compareDocumentPosition(panel)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       )
