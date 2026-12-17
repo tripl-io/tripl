@@ -35,7 +35,8 @@ const CHANNEL_HINT: Record<DestinationChannel, string> = {
   teams: 'Post a card to a channel',
 }
 
-type StepState = 'done' | 'current' | 'upcoming'
+// `available`: not the blocking step, but its control works right now.
+type StepState = 'done' | 'current' | 'upcoming' | 'available'
 
 function StepMarker({ n, state }: { n: number; state: StepState }) {
   return (
@@ -45,7 +46,7 @@ function StepMarker({ n, state }: { n: number; state: StepState }) {
         'flex size-6 shrink-0 items-center justify-center rounded-full border text-caption font-semibold tnum',
         state === 'done' && 'border-transparent bg-(--success-soft) text-(--success)',
         state === 'current' && 'border-transparent bg-accent-solid text-accent-solid-fg',
-        state === 'upcoming' && 'border-border bg-surface text-fg-subtle',
+        (state === 'upcoming' || state === 'available') && 'border-border bg-surface text-fg-subtle',
       )}
     >
       {state === 'done' ? <Check className="size-3.5" /> : n}
@@ -66,7 +67,7 @@ function Step({
   body: string
   children?: ReactNode
 }) {
-  const stateLabel = state === 'done' ? 'done' : state === 'current' ? 'current step' : 'to do'
+  const stateLabel = state === 'done' ? 'done' : state === 'current' ? 'current step' : state === 'available' ? 'available now' : 'to do'
   return (
     <li className="flex gap-3" aria-current={state === 'current' ? 'step' : undefined}>
       <StepMarker n={n} state={state} />
@@ -149,7 +150,6 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
                     size="sm"
                     className="h-auto p-0"
                     aria-expanded={manualOpen}
-                    aria-controls="guided-manual-channels"
                     onClick={() => setManualOpen(open => !open)}
                   >
                     {manualOpen ? 'Hide manual setup' : 'Set it up manually'}
@@ -178,7 +178,7 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
             </Step>
             <Step
               n={2}
-              state="upcoming"
+              state="available"
               title="Pick a channel"
               body="Where alerts land. You add its details next, then a rule; nothing is sent until a rule says so."
             >

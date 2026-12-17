@@ -378,6 +378,12 @@ describe('DestinationCard — other messages sent here', () => {
     expect(screen.getByText('Also sends: weekly digest, plan changes')).toBeInTheDocument()
   })
 
+  it('says nothing for a disabled destination', () => {
+    renderCard(makeDestination({ type: 'slack', enabled: false, weekly_digest_enabled: true }))
+
+    expect(screen.queryByText(/Also sends/)).toBeNull()
+  })
+
   it('says nothing for a channel that cannot receive them', () => {
     renderCard(makeDestination({ type: 'telegram', weekly_digest_enabled: true, plan_changes_enabled: true }))
 

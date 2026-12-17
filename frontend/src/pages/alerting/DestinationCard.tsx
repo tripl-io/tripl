@@ -110,7 +110,8 @@ export function DestinationCard({
     || destination.teams_webhook_set
   // What else this channel is sent besides rule alerts: the dialog's "Other
   // messages sent here", so the card does not hide what the dialog configures.
-  const alsoSent = [
+  // A disabled destination sends nothing, so the line would contradict the chip.
+  const alsoSent: string[] = !destination.enabled ? [] : [
     receivesWeeklyDigest(destination.type) && destination.weekly_digest_enabled && 'weekly digest',
     receivesPlanChanges(destination.type) && destination.plan_changes_enabled && 'plan changes',
   ].filter((label): label is string => !!label)
