@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TableScroll } from '@/components/ui/table'
 import { Chip } from "@/components/primitives/chip"
 import { Search } from "lucide-react"
 import { RunStatusPill, ScanListRow } from "./scans/ScanConfigRow"
@@ -411,7 +412,7 @@ export function ScansTab({ slug }: { slug: string }) {
                   <Button asChild size="sm">
                     <Link to={settingsPath('/settings/data-sources')}>
                       <Plus className="size-3.5" />
-                      Add connection
+                      New data source
                     </Link>
                   </Button>
                 ) : undefined
@@ -446,6 +447,7 @@ export function ScansTab({ slug }: { slug: string }) {
                 />
               </div>
             ) : (
+              <TableScroll>
               <table className="w-full border-collapse">
                 {/* Phones get the rows as stacked cards (ScanListRow), so the
                     column headings have nothing to head there. */}
@@ -490,6 +492,7 @@ export function ScansTab({ slug }: { slug: string }) {
                   })}
                 </tbody>
               </table>
+              </TableScroll>
             )}
           </Panel>
 

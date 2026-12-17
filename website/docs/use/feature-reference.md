@@ -88,7 +88,7 @@ Audit log carry no count.
 **Keyboard shortcuts.** Letter keys work anywhere outside a text field. **?**
 opens the shortcut sheet, which lists them all. **c** presses the page's
 **New …** button (New event, New metric), or the create button a page marks as
-its own when it is labelled otherwise (**New rule**, **Add connection**,
+its own when it is labelled otherwise (**New rule**,
 **Create key**). **/** focuses the list's search box, and **Ctrl K** (**⌘K** on a
 Mac) opens **Search or jump**. **Esc** closes a dialog, menu or drawer.
 Inside a project, **g** then a letter, pressed within a second, goes to a page:
@@ -3269,7 +3269,7 @@ list of its settings rather than a disabled form. The **Danger zone** on a scan'
 tab holds only **Delete**; replays start from **Replay a period…** in the page
 header. **Apply to existing events** sits on the Event mapping tab's **Event
 group rules** row. The Configuration tab's save bar appears only once you have
-edits, with **Discard** and **Save changes**. A project with no scans shows a
+edits, with **Discard** and **Save**. A project with no scans shows a
 single empty state in place of the list.
 
 **Warehouse rows · 24h** counts warehouse rows only: those metrics runs read,

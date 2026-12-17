@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { DatabricksAuthType, DbType, PostgresSslMode, SnowflakeAuthType } from '@/types'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -356,14 +357,16 @@ export function ConnectionSettingsFields({
             PEM content, stored encrypted and never shown again — like the password.
           </p>
           {sslkeySet && (
-            <label className="flex items-center gap-2 text-body-sm text-fg-tertiary">
-              <input
-                type="checkbox"
+            <div className="flex items-center gap-2 text-body-sm text-fg-tertiary">
+              <Checkbox
+                id={`${idPrefix}-clear-sslkey`}
                 checked={value.clearSslkey}
-                onChange={(e) => onChange({ clearSslkey: e.target.checked, sslkey: '' })}
+                onCheckedChange={(checked) => onChange({ clearSslkey: checked === true, sslkey: '' })}
               />
-              Remove the stored client private key
-            </label>
+              <Label htmlFor={`${idPrefix}-clear-sslkey`} className="font-normal text-fg-tertiary">
+                Remove the stored client private key
+              </Label>
+            </div>
           )}
         </div>
       </>

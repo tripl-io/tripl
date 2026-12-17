@@ -218,7 +218,7 @@ export function ScanConfigurationTab({
             disabled={updateMut.isPending || !dirty || saveBlocker !== null}
             {...(dirty ? disabledReasonAria('save-scan', saveBlocker) : {})}
           >
-            {updateMut.isPending ? 'Saving…' : 'Save changes'}
+            {updateMut.isPending ? 'Saving…' : 'Save'}
           </Button>
         </SaveBar>
       )}

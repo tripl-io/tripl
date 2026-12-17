@@ -135,12 +135,12 @@ describe('DataSourcesPage sign-in checks', () => {
     const sent = mockApi(TRINO_SOURCE)
     renderPage('/settings/data-sources')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'trino' } })
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Lake' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'trino.internal' } })
     fireEvent.change(screen.getByLabelText('Catalog'), { target: { value: 'hive' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() =>
       expect(screen.getByLabelText('Username')).toHaveAttribute('aria-invalid', 'true'),
@@ -148,7 +148,7 @@ describe('DataSourcesPage sign-in checks', () => {
     expect(sent).toEqual([])
 
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'tripl' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).toMatchObject({ method: 'POST', body: { db_type: 'trino', username: 'tripl' } })

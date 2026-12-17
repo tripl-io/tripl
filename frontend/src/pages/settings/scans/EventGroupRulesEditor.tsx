@@ -166,7 +166,7 @@ export function EventGroupRulesEditor({
                     onClick={() => toggleOpen(rule._uid)}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left text-body-sm"
                   >
-                    <Chevron className="size-3.5 shrink-0" style={{ color: 'var(--fg-subtle)' }} aria-hidden="true" />
+                    <Chevron className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
                     <span className="w-40 shrink-0 truncate font-medium">{label}</span>
                     <span className="mono min-w-0 flex-1 truncate text-caption text-fg-tertiary">
                       {conditionSummary(rule)}

@@ -21,12 +21,12 @@ left, or **Settings** in the sidebar of **All projects**) and choose **Data
 sources** in the **Organization** group. A connection belongs to the
 organization, so every project in it can scan from it.
 
-![Settings → Data sources, with one healthy connection and the Add connection button](/img/screenshots/data-sources.light.webp#gh-light-mode-only)
-![Settings → Data sources, with one healthy connection and the Add connection button](/img/screenshots/data-sources.dark.webp#gh-dark-mode-only)
+![Settings → Data sources, with one healthy connection and the New data source button](/img/screenshots/data-sources.light.webp#gh-light-mode-only)
+![Settings → Data sources, with one healthy connection and the New data source button](/img/screenshots/data-sources.dark.webp#gh-dark-mode-only)
 
 ## 2. Add the connection
 
-Press **Add connection**, give it a name your team will recognize, and pick the
+Press **New data source**, give it a name your team will recognize, and pick the
 **Type**. The form asks for what that warehouse needs:
 
 | Warehouse | What to fill in |
@@ -59,7 +59,7 @@ Trino and Athena.
 ![The New data source dialog for ClickHouse](/img/screenshots/data-source-add.light.webp#gh-light-mode-only)
 ![The New data source dialog for ClickHouse](/img/screenshots/data-source-add.dark.webp#gh-dark-mode-only)
 
-Press **Test connection** before **Create**: it tries the credentials without
+Press **Test connection** before **Create data source**: it tries the credentials without
 saving anything.
 
 :::tip Give tripl its own read-only user

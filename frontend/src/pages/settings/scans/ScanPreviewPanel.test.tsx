@@ -165,7 +165,7 @@ describe('ScanPreviewPanel — the answer leads, the rows are evidence', () => {
     ).toBeInTheDocument()
     // Without this the panel is a dead end: the rows are loaded, so nothing on
     // screen would ask the question again.
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRecheck).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Show sample rows (5)' }))

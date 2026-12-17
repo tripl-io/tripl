@@ -34,7 +34,7 @@ export function JsonStringColumnsPicker({
     <Field
       label="Parse as JSON"
       htmlFor={false}
-      hint="Text columns that hold JSON. A scan reads them as JSON columns, so every key becomes a property. A row whose text is not a JSON object counts as carrying no keys."
+      hint="Text columns that hold JSON. A scan reads each key as a property; a row that is not a JSON object carries none."
     >
       <div
         role="group"

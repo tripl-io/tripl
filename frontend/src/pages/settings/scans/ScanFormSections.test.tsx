@@ -744,7 +744,7 @@ describe('ScanFormSections — source scoping', () => {
 
     expect(rowCap).toHaveAttribute('aria-invalid', 'true')
     expect(rowCap).toHaveAccessibleDescription(/whole number of 1 or more/)
-    const save = screen.getByRole('button', { name: 'Save changes' })
+    const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
     // Visible beside Save, not in a `title` a disabled button never shows (#237).
     expect(save).toHaveAccessibleDescription('Fix Row cap per run.')
