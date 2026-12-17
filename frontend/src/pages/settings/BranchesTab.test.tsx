@@ -2293,7 +2293,7 @@ describe('BranchesTab review flows', () => {
 
     expect(await screen.findByText('This branch:')).toBeInTheDocument()
     expect(screen.getByText('Main now:')).toBeInTheDocument()
-    expect(screen.getByText('Was (when the branch opened):')).toBeInTheDocument()
+    expect(screen.getByText('Was:')).toBeInTheDocument()
     expect(screen.getByText("Resolved: this branch's value")).toBeInTheDocument()
     const branchSide = screen.getByRole('button', { name: 'Keep this branch' })
     const mainSide = screen.getByRole('button', { name: 'Take main' })

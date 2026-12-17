@@ -71,9 +71,9 @@ export function BranchList({
   return (
     <Panel
       title="Branches"
-      // A long list scrolls inside its card on a wide screen, so the review
-      // beside it stays in view instead of 22 rows setting the page height.
-      bodyClassName="lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto"
+      // A long list scrolls inside its card, so the review beside it (wide
+      // screen) or below it (phone) is not pushed 22 rows down the page.
+      bodyClassName="max-h-[45vh] overflow-y-auto lg:max-h-[calc(100vh-14rem)]"
       right={
         <SegmentedControl
           size="sm"

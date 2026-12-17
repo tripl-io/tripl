@@ -164,7 +164,7 @@ export function DiffValue({
     value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)
   if (isEmpty) {
     return (
-      <span className="mono text-caption text-fg-tertiary">
+      <span className="mono text-caption text-fg-secondary" title="Empty">
         ∅
       </span>
     )

@@ -105,7 +105,7 @@ describe('HistoryTab — a revision row keeps its identity readable', () => {
     await screen.findByText(BRANCH_SUMMARY)
     // Each line is one string with its separators inside it, so a wrap or an
     // ellipsis can never leave a dangling "·" as the last glyph.
-    expect(screen.getByText('3 types · 10 fields · 18 events')).toBeInTheDocument()
+    expect(screen.getByText('Plan: 3 types · 10 fields · 18 events')).toBeInTheDocument()
   })
 })
 

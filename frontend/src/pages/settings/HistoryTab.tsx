@@ -432,7 +432,9 @@ function RevisionRow({
   const { kind } = rev
   const KindIcon = KIND_ROW[kind].icon
   const whenLine = [formatDateTime(rev.created_at), ...(author ? [`by ${author}`] : [])].join(' · ')
-  const countsLine = [
+  // The size of the plan at this revision, not of what the revision changed:
+  // the detail's "N changes" is a different number and said so only by luck.
+  const countsLine = 'Plan: ' + [
     `${rev.entity_counts.event_types ?? 0} types`,
     `${rev.entity_counts.fields ?? 0} fields`,
     `${rev.entity_counts.events ?? 0} events`,
@@ -624,7 +626,7 @@ function HistoryDiff({ diff }: { diff: PlanDiff }) {
           </button>
         ))}
         <span className="text-fg-tertiary">
-          {countOf(diff.entries.length, 'entry', 'entries')}
+          {countOf(diff.entries.length, 'change', 'changes')}
         </span>
       </div>
       <div className="max-h-[70vh] overflow-y-auto">

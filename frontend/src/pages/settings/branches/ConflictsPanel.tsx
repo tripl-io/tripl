@@ -454,7 +454,7 @@ function ConflictFieldRow({
         // sides being chosen between last: main when the branch opened, main
         // now, this branch.
         <div className="mono mt-1 grid grid-cols-1 gap-1">
-          <ConflictValue label="Was (when the branch opened)" value={field.base} />
+          <ConflictValue label="Was" hint="When the branch opened" value={field.base} />
           <ConflictValue label="Main now" value={field.ours} />
           <ConflictValue label="This branch" value={field.theirs} />
         </div>
@@ -487,7 +487,7 @@ function ConflictFieldRow({
   )
 }
 
-function ConflictValue({ label, value }: { label: string; value: unknown }) {
+function ConflictValue({ label, hint, value }: { label: string; hint?: string; value: unknown }) {
   // DiffValue, not `String(value ?? '∅')`: an empty string must read ∅ rather
   // than a blank cell, and collection fields (tags, field values, overrides)
   // arrive as structures now that every entity type reports its overlaps.
@@ -495,8 +495,8 @@ function ConflictValue({ label, value }: { label: string; value: unknown }) {
   // No `table`: the rows are peers, and a table in one of them would break
   // the alignment.
   return (
-    <div className="min-w-0 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-2">
-      <span className="text-fg-tertiary">{label}: </span>
+    <div className="min-w-0 sm:grid sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-2">
+      <span className="text-fg-tertiary" title={hint}>{label}: </span>
       <div className="min-w-0 break-words">
         <DiffValue value={value} />
       </div>
