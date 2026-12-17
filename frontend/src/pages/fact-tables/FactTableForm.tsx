@@ -592,7 +592,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
           className="mb-[18px]"
           back={<PageBackLink label="Fact tables" onClick={onClose} />}
           // The back link already names the parent on a new table.
-          eyebrow={factTable ? 'Quality · Fact table' : undefined}
+          eyebrow={factTable ? 'Checks · Fact table' : undefined}
           // The edited table is named, so two open editors are told apart.
           title={
             factTable
@@ -666,7 +666,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
             </Field>
           </SCard>
 
-          <SCard title="Warehouse and schedule" description="Where the query runs and what it reads. A read-only SELECT (WITH … SELECT works too).">
+          <SCard title="Data source and query" description="Where the query runs and what it reads. A read-only SELECT (WITH … SELECT works too).">
             <Field
               label="Data source"
               htmlFor={noDataSources ? false : 'fact-data-source'}

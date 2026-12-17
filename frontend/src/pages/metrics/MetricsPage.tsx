@@ -53,7 +53,7 @@ export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
     <PageContainer>
       <div className="space-y-4">
         <PageHeader
-          eyebrow="Quality"
+          eyebrow="Checks"
           title="Metrics"
           actions={action}
         />

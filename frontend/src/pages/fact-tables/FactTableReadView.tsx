@@ -98,7 +98,7 @@ export function FactTableReadView({
         <PageHeader
           className="mb-[18px]"
           back={<PageBackLink label="Fact tables" onClick={onClose} />}
-          eyebrow="Quality · Fact table"
+          eyebrow="Checks · Fact table"
           title={factTable.display_name || factTable.name}
         />
         <ReadOnlyNotice className="mb-[18px]" />
