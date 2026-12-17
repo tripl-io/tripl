@@ -439,7 +439,7 @@ export default function OverviewPage() {
 
       {/* A source that is stale or failing, said before the lists: its health
           sat at the very bottom of the page, under eight other panels. */}
-      {!sourcesQuery.isError && attentionSources.length > 0 && (
+      {projectQuery.isSuccess && !sourcesQuery.isError && attentionSources.length > 0 && (
         <SourceAttentionBanner sources={attentionSources} />
       )}
 

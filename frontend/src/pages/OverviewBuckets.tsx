@@ -27,7 +27,7 @@ const BUCKET_ROWS = 5
 const DRIFT_ROWS = 2
 
 const rowClass =
-  'flex min-h-(--row-h) items-center gap-2 py-1 no-underline transition-colors hover:bg-[var(--surface-hover)] text-inherit'
+  'flex min-w-0 min-h-(--row-h) items-center gap-2 py-1 no-underline transition-colors hover:bg-[var(--surface-hover)] text-inherit'
 
 /**
  * A property drift in the words an analyst uses: "event X lost property Y".

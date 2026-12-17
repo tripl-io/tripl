@@ -924,6 +924,7 @@ function makeSource(overrides: {
   id: string
   name: string
   project_id: string | null
+  last_test_status?: string
 }) {
   return {
     db_type: 'clickhouse',
@@ -1523,6 +1524,30 @@ describe('OverviewPage — layout', () => {
     expect(
       banner.compareDocumentPosition(buckets) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('uses the danger tone and a plural title when several sources need attention', async () => {
+    mockFetch({
+      sources: [
+        makeSource({ id: 's-bad', name: 'Broken warehouse', project_id: null, last_test_status: 'failed' }),
+        makeSource({ id: 's-old', name: 'Old warehouse', project_id: null }),
+      ],
+    })
+    renderOverview()
+
+    const banner = await screen.findByRole('region', { name: 'Data sources need attention' })
+    expect(within(banner).getByRole('link', { name: /Broken warehouse/ })).toBeInTheDocument()
+    expect(within(banner).getByRole('link', { name: /Old warehouse/ })).toBeInTheDocument()
+  })
+
+  it('keeps another project\'s stale source out of the banner', async () => {
+    mockFetch({
+      sources: [makeSource({ id: 's-other', name: 'Other project source', project_id: 'project-2' })],
+    })
+    renderOverview()
+
+    await screen.findByRole('region', { name: 'What disagrees' })
+    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
   })
 
   it('puts the stat strip above the lists it summarises', async () => {
