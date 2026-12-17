@@ -509,7 +509,7 @@ describe('OverviewPage', () => {
     // 404 short-circuit), so the signals stat resolves a tick after the panel —
     // await it rather than reading synchronously.
     const tile = await screen.findByRole('link', { name: /Significant signals/ })
-    await waitFor(() => expect(tile).toHaveTextContent(/Significant signals\s*0/))
+    await waitFor(() => expect(tile).toHaveTextContent(/Significant signals.*0$/))
     expect(screen.queryByText('5')).not.toBeInTheDocument()
   })
 
@@ -1530,22 +1530,45 @@ describe('OverviewPage — mine', () => {
 })
 
 describe('OverviewPage — layout', () => {
-  it('warns about a stale source above the lists, naming it once more than the footer row', async () => {
+  it('names a single stale source once, in Start here, not again in a banner', async () => {
     mockFetch({
       sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
     })
     renderOverview()
 
-    const banner = await screen.findByRole('region', { name: 'A data source needs attention' })
-    expect(within(banner).getByRole('link', { name: /Old warehouse/ })).toHaveAttribute(
+    const link = await screen.findByRole('link', { name: /Check data source Old warehouse/ })
+    expect(link).toHaveAttribute('href', '/settings/data-sources/s-old')
+    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+  })
+
+  it('sends several attention sources to the data sources list and keeps the banner that names them', async () => {
+    mockFetch({
+      sources: [
+        makeSource({ id: 's-a', name: 'Warehouse A', project_id: null }),
+        makeSource({ id: 's-b', name: 'Warehouse B', project_id: null }),
+      ],
+    })
+    renderOverview()
+
+    expect(await screen.findByRole('link', { name: /Check 2 data sources/ })).toHaveAttribute(
       'href',
-      '/settings/data-sources/s-old',
+      '/settings/data-sources',
     )
+    const banner = await screen.findByRole('region', { name: 'Data sources need attention' })
     // Above the buckets, not under eight panels.
     const buckets = screen.getByRole('region', { name: 'What disagrees' })
     expect(
       banner.compareDocumentPosition(buckets) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('says what each headline number counts next to its caption', async () => {
+    mockFetch()
+    renderOverview()
+
+    expect(await screen.findByText('· in the plan')).toBeInTheDocument()
+    expect(screen.getByText('· found by scans')).toBeInTheDocument()
+    expect(screen.getByText('· any scope')).toBeInTheDocument()
   })
 
   it('uses the danger tone and a plural title when several sources need attention', async () => {

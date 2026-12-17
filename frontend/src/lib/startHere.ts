@@ -29,6 +29,7 @@ export interface StartHereAction {
   /** Route key resolved by the caller, so this file knows no URLs. */
   target:
     | { kind: 'source'; sourceId: string }
+    | { kind: 'sources' }
     | { kind: 'scans' }
     | { kind: 'alerting' }
     | { kind: 'anomalies' }
@@ -48,7 +49,7 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
         ? `Check ${countOf(input.attentionSources.length, 'data source', 'data sources')}`
         : `Check data source ${firstSource.name}`,
       why: 'It is failing or has not been checked recently, so what Home shows may be out of date.',
-      target: many ? { kind: 'scans' } : { kind: 'source', sourceId: firstSource.id },
+      target: many ? { kind: 'sources' } : { kind: 'source', sourceId: firstSource.id },
     })
   }
   if (input.failingScans > 0) {

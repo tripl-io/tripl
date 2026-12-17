@@ -35,7 +35,7 @@ describe('buildStartHere', () => {
     expect(actions[0]?.target).toEqual({ kind: 'review' })
   })
 
-  it('sends several attention sources to the scans page', () => {
+  it('sends several attention sources to the data sources list', () => {
     const [a] = buildStartHere({
       ...none,
       attentionSources: [
@@ -44,5 +44,6 @@ describe('buildStartHere', () => {
       ],
     })
     expect(a?.label).toBe('Check 2 data sources')
+    expect(a?.target).toEqual({ kind: 'sources' })
   })
 })

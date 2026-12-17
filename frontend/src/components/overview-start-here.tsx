@@ -9,6 +9,8 @@ function hrefFor(slug: string, target: StartHereAction['target']): string {
   switch (target.kind) {
     case 'source':
       return settingsPath(`/settings/data-sources/${target.sourceId}`)
+    case 'sources':
+      return settingsPath('/settings/data-sources')
     case 'scans':
       return projectPath(currentOrgSlug(), slug, '/scans')
     case 'alerting':
