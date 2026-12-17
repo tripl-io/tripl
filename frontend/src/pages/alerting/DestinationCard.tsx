@@ -133,7 +133,7 @@ export function DestinationCard({
               clip its own tail, and the tail is the chat id — the only value
               that says WHICH Telegram chat this destination points at.
               */}
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1 max-sm:basis-full">
             <div className="flex flex-wrap items-center gap-2">
               {/* The channel as its icon and its name, not the raw uppercase
                   enum (`WEBHOOK`, `DEMO_SINK`) it used to be. */}
@@ -145,6 +145,7 @@ export function DestinationCard({
               <span className="font-semibold">{destination.name}</span>
               <span className="text-body-sm text-fg-tertiary">{channelLabel(destination.type)}</span>
               {!destination.enabled && <Chip size="xs">Disabled</Chip>}
+              {hasStoredCredential && <Chip size="xs">Configured</Chip>}
               {destination.is_local && (
                 <Chip variant="outline">
                   local · nothing is sent
@@ -195,12 +196,6 @@ export function DestinationCard({
                 {' · '}
                 {countOf(destination.incident_count, 'incident', 'incidents')}
               </span>
-              {hasStoredCredential && (
-                <>
-                  {' · '}
-                  <span>Configured</span>
-                </>
-              )}
             </p>
           </div>
           {/* The whole control cluster goes for a viewer — a test send puts a
