@@ -1102,21 +1102,21 @@ function RuleActionsMenu({
           <DropdownMenuItem
             disabled={isMutePending}
             onSelect={() => onMute(null)}
-            aria-label={unmuteName(ruleName)}
+            aria-label={unmuteName(`rule ${ruleName}`)}
           >
             <Bell aria-hidden="true" />
-            Unmute
+            Unmute rule
           </DropdownMenuItem>
         ) : (
           <>
-            <DropdownMenuLabel className="text-caption font-normal text-fg-subtle">Mute for</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-caption font-normal text-fg-subtle">Mute rule for</DropdownMenuLabel>
             {MUTE_PRESETS.map(preset => (
               <DropdownMenuItem
                 key={preset.label}
                 disabled={isMutePending}
                 // MUTE_PRESETS' `ms` is `number`, so this call is statically
                 // confined to the "for <duration>" branch of `muteChoiceName`.
-                aria-label={muteChoiceName(ruleName, preset)}
+                aria-label={muteChoiceName(`rule ${ruleName}`, preset)}
                 onSelect={() => onMute(muteUntilIso(preset.ms))}
               >
                 <BellOff aria-hidden="true" />

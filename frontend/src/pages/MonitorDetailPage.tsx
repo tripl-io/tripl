@@ -342,8 +342,8 @@ function MuteControl({
     return (
       <ActionButton
         icon={<Bell className="h-3.5 w-3.5" />}
-        label="Unmute"
-        ariaLabel={unmuteName(ruleName)}
+        label="Unmute rule"
+        ariaLabel={unmuteName(`rule ${ruleName}`)}
         onClick={onUnmute}
         disabled={isPending}
       />
@@ -356,7 +356,7 @@ function MuteControl({
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="outline" size="sm" disabled={isPending}>
           <BellOff aria-hidden="true" />
-          Mute
+          Mute rule
           <ChevronDown aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
@@ -370,7 +370,7 @@ function MuteControl({
             // here without importing `INDEFINITE_MUTE` or `INBOX_MUTE_CHOICES`
             // by name, which is forbidden on a rule surface:
             // `is_rule_muted()` reads a NULL `muted_until` as NOT MUTED.
-            aria-label={muteChoiceName(ruleName, preset)}
+            aria-label={muteChoiceName(`rule ${ruleName}`, preset)}
             onSelect={() => onMute(preset.ms)}
           >
             For {preset.label}

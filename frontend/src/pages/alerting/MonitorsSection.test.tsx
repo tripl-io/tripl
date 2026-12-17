@@ -326,7 +326,7 @@ describe('MonitorsSection mute', () => {
     // The duration is on the control, so no mute is silent — the same labels
     // the Inbox uses, in a menu rather than an inline reveal that pushed the
     // row's columns sideways.
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute Prod drops for 24h' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute rule Prod drops for 24h' }))
 
     await waitFor(() => expect(mute).toHaveBeenCalled())
     expect(at(mute.mock.calls, 0)[0]).toBe('acme-ios')
@@ -342,7 +342,7 @@ describe('MonitorsSection mute', () => {
 
     expect(await screen.findByText(/^muted until /)).toBeInTheDocument()
     await openRowMenu()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute Prod drops' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute rule Prod drops' }))
 
     await waitFor(() => expect(unmute).toHaveBeenCalledWith('acme-ios', 'rule-1'))
   })
@@ -391,8 +391,8 @@ describe('MonitorsSection mute', () => {
     // And the menu offers Mute, not Unmute — the row agrees with itself
     // about which state the rule is in.
     await openRowMenu()
-    expect(screen.getByRole('menuitem', { name: 'Mute Prod drops for 24h' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Unmute Prod drops' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Mute rule Prod drops for 24h' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Unmute rule Prod drops' })).toBeNull()
   })
 
   it('can only mute a rule for a fixed time — no open-ended choice here', async () => {
@@ -411,7 +411,7 @@ describe('MonitorsSection mute', () => {
     await openRowMenu()
 
     for (const label of ['1h', '24h', '7d']) {
-      expect(screen.getByRole('menuitem', { name: `Mute Prod drops for ${label}` }))
+      expect(screen.getByRole('menuitem', { name: `Mute rule Prod drops for ${label}` }))
         .toBeInTheDocument()
     }
     // The COUNT as well, per surface. Three surfaces map `MUTE_PRESETS` and each
@@ -419,7 +419,7 @@ describe('MonitorsSection mute', () => {
     // of this row — not something one assertion in another file can hold for it.
     // A predicate, not an interpolated RegExp: the target is a rule name a user
     // typed, and a `(` in it would quietly match something else.
-    const presetPrefix = 'Mute Prod drops for '
+    const presetPrefix = 'Mute rule Prod drops for '
     expect(
       screen.getAllByRole('menuitem', { name: (name: string) => name.startsWith(presetPrefix) }),
     ).toHaveLength(3)
@@ -434,7 +434,7 @@ describe('MonitorsSection mute', () => {
     // It also replaces a canary this row gave up when it moved to the shared helpers. The component
     // used to write `Mute ${ruleName} for ${preset.label}` as a literal, so it
     // was LEXICALLY incapable of the open-ended phrasing: a leak would have
-    // rendered the visibly broken "Mute Prod drops for Until I unmute". It now
+    // rendered the visibly broken "Mute rule Prod drops for Until I unmute". It now
     // calls `muteChoiceName`, which contains that branch, so the same leak
     // would read as grammatical English. This assertion is the replacement.
     expect(
@@ -891,7 +891,7 @@ describe('MonitorsSection row writes that fail say why', () => {
     renderSection()
 
     await openRowMenu()
-    fireEvent.click(screen.getAllByRole('menuitem', { name: /^Mute Prod drops for / })[0]!)
+    fireEvent.click(screen.getAllByRole('menuitem', { name: /^Mute rule Prod drops for / })[0]!)
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Forbidden', expect.anything()))
   })
@@ -1145,7 +1145,7 @@ describe('MonitorsSection — rows read as sentences', () => {
 
     await screen.findByRole('link', { name: 'Prod drops' })
     // No bell-with-slash on an unmuted row: mute is an action in the menu.
-    expect(screen.queryByRole('button', { name: 'Mute Prod drops' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mute rule Prod drops' })).toBeNull()
     const menu = await openRowMenu()
     expect(within(menu).getByRole('menuitem', { name: 'Replay Prod drops' })).toHaveTextContent('Replay')
   })

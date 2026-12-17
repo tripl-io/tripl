@@ -192,12 +192,12 @@ const HOUR_MS = 3_600_000
  * module now needs a witness that is not itself.
  */
 const expectedMutePresetName = (ruleName: string, presetLabel: string) =>
-  `Mute ${ruleName} for ${presetLabel}`
-const expectedUnmuteName = (ruleName: string) => `Unmute ${ruleName}`
+  `Mute rule ${ruleName} for ${presetLabel}`
+const expectedUnmuteName = (ruleName: string) => `Unmute rule ${ruleName}`
 
 /** The durations sit behind the header's "Mute" menu. */
 async function openMuteMenu() {
-  fireEvent.keyDown(await screen.findByRole('button', { name: 'Mute' }), { key: 'Enter' })
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Mute rule' }), { key: 'Enter' })
   return screen.findByRole('menu')
 }
 
@@ -241,7 +241,7 @@ describe('MonitorDetailPage', () => {
     // The failed delivery is on screen; only its Retry is withheld.
     expect(await screen.findByText('hourly events scan')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Retry/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Mute' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mute rule' })).not.toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent(/viewer role/)
     // Nothing to edit from here either: the rule editor is an editor's.
     expect(screen.queryByRole('link', { name: /Edit rule/ })).not.toBeInTheDocument()
@@ -379,7 +379,7 @@ describe('MonitorDetailPage', () => {
     // target is a rule NAME, which users write, and one carrying `(`, `+` or `?`
     // would either throw or quietly match something else — silently disarming
     // the one assertion in the suite that counts these buttons.
-    const presetPrefix = `Mute ${RULE} for `
+    const presetPrefix = `Mute rule ${RULE} for `
     expect(
       screen.getAllByRole('menuitem', { name: (name: string) => name.startsWith(presetPrefix) }),
     ).toHaveLength(3)
@@ -604,7 +604,7 @@ describe('MonitorDetailPage', () => {
     const heading = await screen.findByRole('heading', { level: 1, name: RULE })
     // The chip is the title's sibling, on the title's line.
     expect(heading.parentElement).toHaveTextContent('Firing')
-    expect(screen.getByRole('button', { name: 'Mute' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mute rule' })).toBeInTheDocument()
   })
 
   it('refreshes the Monitors list summary after a mute', async () => {
