@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { reconciliationApi } from '@/api/reconciliation'
 import { propertyDriftsApi, type PropertyDrift } from '@/api/propertyDrifts'
+import { cn } from '@/lib/utils'
 import { Dot } from '@/components/primitives/dot'
 import { Panel } from '@/components/settings/kit'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -187,7 +188,9 @@ export function OverviewBuckets({
               <span className="flex-1 truncate text-body-sm font-medium" title={item.name}>
                 {item.name}
               </span>
-              <span className="hidden shrink-0 text-caption sm:inline text-fg-tertiary">
+              {/* Kept on a phone too: the name truncates instead, so the
+                  "how long gone" half of the row is never the part dropped. */}
+              <span className="shrink-0 text-caption text-fg-tertiary">
                 {item.last_seen_at
                   ? `last seen ${formatRelativeTime(item.last_seen_at)}`
                   : 'never seen'}
@@ -284,6 +287,9 @@ function Bucket({
   // A zero over rows of another kind (property changes under no anomalies)
   // would contradict them, so the count and its link step aside.
   const shown = count !== undefined && (count > 0 || empty !== undefined) ? count : undefined
+  // An empty list is one line, "Undocumented 0 · none", with no link to a
+  // list that has nothing in it, rather than a block of its own.
+  const isEmpty = !error && !pending && count === 0 && !!empty
   return (
     <section aria-label={title} className="px-4 py-3">
       {/* Stacked below sm: title and count, then the hint at full width, then
@@ -295,22 +301,22 @@ function Bucket({
             <span className="tnum ml-1.5 text-fg-tertiary">{formatNumber(shown)}</span>
           )}
         </h3>
-        <span className="text-caption text-fg-tertiary sm:flex-1">{caption}</span>
+        <span className="text-caption text-fg-tertiary sm:flex-1">
+          {isEmpty ? empty : caption}
+        </span>
         {extraLink}
-        {shown !== undefined && (
+        {shown !== undefined && !isEmpty && (
           <PanelLink to={href}>
             View all<span className="sr-only"> {title}</span>
           </PanelLink>
         )}
       </div>
-      <div className="mt-1 divide-y border-border-subtle">
+      <div className={cn('divide-y border-border-subtle', !isEmpty && 'mt-1')}>
         {error ? (
           <div className="py-1 text-body-sm text-fg-tertiary">Could not load this list.</div>
         ) : pending ? (
           <Skeleton className="h-5 w-2/3" />
-        ) : count === 0 && empty ? (
-          <div className="py-1 text-body-sm text-fg-tertiary">{empty}</div>
-        ) : (
+        ) : isEmpty ? null : (
           children
         )}
       </div>

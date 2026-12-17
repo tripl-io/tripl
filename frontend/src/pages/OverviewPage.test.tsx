@@ -277,7 +277,7 @@ describe('OverviewPage', () => {
     ).toBeInTheDocument()
     // The headline is the last 24 hours (10 + 25), not the newest bucket.
     expect(await screen.findByText('35')).toBeInTheDocument()
-    expect(screen.getByText('last 24h')).toBeInTheDocument()
+    expect(screen.getByText('last 24h · chart covers 7d')).toBeInTheDocument()
   })
 
   it('says in the volume card that a demo is still filling in its history', async () => {
@@ -1373,6 +1373,9 @@ describe('OverviewPage — what disagrees', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('No undocumented events.')).toBeInTheDocument()
     expect(screen.getByText('No missing events.')).toBeInTheDocument()
+    // An empty bucket is one line and links to no list with nothing in it.
+    const undocumented = screen.getByRole('region', { name: 'Undocumented' })
+    expect(within(undocumented).queryByRole('link', { name: /^View all/ })).not.toBeInTheDocument()
   })
 
   it('gives no all-clear before any scan has run', async () => {

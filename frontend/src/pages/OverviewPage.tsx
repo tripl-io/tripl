@@ -550,7 +550,7 @@ export default function OverviewPage() {
                 )}
               </span>
               <span className="text-caption text-fg-tertiary">
-                last 24h
+                last 24h · chart covers {VOLUME_WINDOW_DAYS}d
               </span>
             </div>
             <div
