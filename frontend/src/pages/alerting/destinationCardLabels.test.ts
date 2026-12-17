@@ -5,7 +5,7 @@ import { describeTestFailure, destinationScheduleLabel } from './destinationCard
 describe('destinationScheduleLabel', () => {
   it('names the weekday cron and folds in what is held', () => {
     expect(destinationScheduleLabel('0 9 * * 1-5', 'UTC', 3)).toBe(
-      'Weekdays at 09:00 UTC · 3 held for next digest',
+      'Weekdays at 09:00 UTC · 3 held for the next batch',
     )
   })
 

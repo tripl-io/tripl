@@ -15,6 +15,7 @@ import { countOf } from "@/lib/plural"
 import { formatInProjectZone } from "./deliverySchedule"
 import { ChannelGlyph, channelLabel } from "./channelMeta"
 import { describeDeletionImpact } from "./deletionImpact"
+import { receivesPlanChanges, receivesWeeklyDigest } from "./destinationForm"
 import { describeTestFailure, destinationScheduleLabel } from "./destinationCardLabels"
 import { invalidateAlertingConfig } from "./alertingCache"
 
@@ -107,6 +108,12 @@ export function DestinationCard({
     || destination.linear_api_key_set
     || destination.pagerduty_routing_key_set
     || destination.teams_webhook_set
+  // What else this channel is sent besides rule alerts: the dialog's "Other
+  // messages sent here", so the card does not hide what the dialog configures.
+  const alsoSent = [
+    receivesWeeklyDigest(destination.type) && destination.weekly_digest_enabled && 'weekly digest',
+    receivesPlanChanges(destination.type) && destination.plan_changes_enabled && 'plan changes',
+  ].filter((label): label is string => !!label)
   const refusal = testResult && !testResult.ok ? describeTestFailure(testResult.error, testResult) : null
   const testTone = testDestinationMut.isPending
     ? 'pending'
@@ -151,12 +158,18 @@ export function DestinationCard({
                 <Chip variant="outline">header {destination.webhook_header_name}</Chip>
               )}
             </div>
+            {(alsoSent.length > 0) && (
+              <p className="text-body-sm text-fg-tertiary">
+                Also sends:{' '}
+                {alsoSent.join(', ')}
+              </p>
+            )}
             {destination.delivery_schedule_cron && (
               <p
                 className="text-body-sm text-fg-tertiary"
                 title={
                   destination.next_digest_at
-                    ? `Next digest ${formatInProjectZone(destination.next_digest_at, destination.project_timezone)}`
+                    ? `Next batch ${formatInProjectZone(destination.next_digest_at, destination.project_timezone)}`
                     : undefined
                 }
               >

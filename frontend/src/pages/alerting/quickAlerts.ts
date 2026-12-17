@@ -94,7 +94,7 @@ export function quickAlertsOwnerInstructions(pageUrl: string): string {
     '',
     `1. Open ${pageUrl}`,
     '2. Under "Where should alerts go?", pick Slack, Telegram or Email and fill in the channel.',
-    '3. Press "Create alerts".',
+    '3. Press "Create daily digest".',
     '',
     'That creates a destination and an alert rule that sends a daily digest of volume changes and release regressions.',
     'Creating destinations needs the editor or owner role, which I do not have.',

@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps } from 'react'
+import { useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Eye, EyeOff, Send } from 'lucide-react'
 
@@ -121,6 +121,30 @@ const CHANNEL_FIELDS: Record<DestinationFormState['type'], readonly (keyof Desti
   pagerduty: ['pagerduty_routing_key', 'pagerduty_severity'],
   teams: ['teams_webhook_url'],
   demo_sink: [],
+}
+
+/**
+ * A channel's setup instructions, folded away. They are read once, on the first
+ * destination of a channel, so they should not stand between the fields and
+ * Save every time the dialog opens.
+ */
+function ChannelHelp({ summary = 'How to get this', children }: { summary?: string; children: ReactNode }) {
+  return (
+    <details className="group text-body-sm text-fg-tertiary">
+      <summary className="w-fit cursor-pointer select-none text-fg-secondary hover:text-fg">{summary}</summary>
+      <div className="mt-1 grid gap-1">{children}</div>
+    </details>
+  )
+}
+
+/** A titled cluster of settings, so "on", "when" and "what else" read as three questions. */
+function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="m-0 grid min-w-0 gap-2 border-0 border-t border-border p-0 pt-3">
+      <legend className="float-left mb-2 w-full p-0 text-body font-semibold">{title}</legend>
+      {children}
+    </fieldset>
+  )
 }
 
 /**
@@ -394,18 +418,20 @@ export function DestinationDialog({
                   placeholder: existing?.webhook_set ? 'Leave empty to keep current webhook' : examplePlaceholder('https://hooks.slack.com/...'),
                 })}
                 {/* Where the URL comes from, which the form never said. */}
-                <p className="text-body-sm text-fg-tertiary">
-                  Create an Incoming Webhook in Slack (Apps → Incoming Webhooks),
-                  pick the channel, and paste its URL here.{' '}
-                  <a
-                    href="https://api.slack.com/messaging/webhooks"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline underline-offset-2 hover:text-foreground"
-                  >
-                    Slack's guide
-                  </a>
-                </p>
+                <ChannelHelp>
+                  <p className="m-0">
+                    Create an Incoming Webhook in Slack (Apps → Incoming Webhooks),
+                    pick the channel, and paste its URL here.{' '}
+                    <a
+                      href="https://api.slack.com/messaging/webhooks"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline underline-offset-2 hover:text-foreground"
+                    >
+                      Slack's guide
+                    </a>
+                  </p>
+                </ChannelHelp>
               </div>
             )}
 
@@ -442,7 +468,7 @@ export function DestinationDialog({
                       {secretField('webhook_header_value', 'dest-header-value', 'Secret header value', {
                         placeholder: reenter.webhook_header_value
                           ? 'Enter it again for the new URL'
-                          : existing?.webhook_header_name ? 'Leave empty to keep current value' : examplePlaceholder('Bearer …'),
+                          : existing?.webhook_header_name ? 'Leave empty to keep current value' : examplePlaceholder('Bearer ...'),
                         optional: !reenter.webhook_header_value,
                       })}
                     </div>
@@ -458,9 +484,9 @@ export function DestinationDialog({
                     )}
                   </>
                 )}
-                <p className="text-body-sm text-fg-tertiary">
+                <ChannelHelp summary="How it works"><p className="m-0">
                   Alerts POST a JSON payload (project, rule, scan, message, items). The optional secret header is sent with every request — use it for auth (e.g. Authorization).
-                </p>
+                </p></ChannelHelp>
               </div>
             )}
 
@@ -479,9 +505,9 @@ export function DestinationDialog({
                     optional: true,
                   })}
                 </div>
-                <p className="text-body-sm text-fg-tertiary">
+                <ChannelHelp summary="How it works"><p className="m-0">
                   SMTP settings (host/port/credentials) come from the instance config. Recipients are comma-separated. Subject supports {`\${project_name}`}, {`\${rule_name}`}, {`\${destination_name}`}, {`\${matched_count}`}.
-                </p>
+                </p></ChannelHelp>
               </div>
             )}
 
@@ -498,7 +524,7 @@ export function DestinationDialog({
                 {secretField('jira_api_token', 'dest-jira-api-token', 'API token', {
                   placeholder: reenter.jira_api_token
                     ? 'Enter it again for the new site'
-                    : existing?.jira_api_token_set ? 'Leave empty to keep current token' : 'Atlassian API token',
+                    : existing?.jira_api_token_set ? 'Leave empty to keep current token' : examplePlaceholder('ATATT3x...'),
                 })}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {textField('jira_project_key', 'dest-jira-project-key', 'Project key', {
@@ -508,17 +534,17 @@ export function DestinationDialog({
                   {textField('jira_issue_type', 'dest-jira-issue-type', 'Issue type', { placeholder: examplePlaceholder('Task') })}
                 </div>
                 {/* What happens, not how the API is called. */}
-                <p className="text-body-sm text-fg-tertiary">
+                <ChannelHelp><p className="m-0">
                   Each alert opens a new issue in this Jira project. Sign in with your Atlassian
                   email and an API token from id.atlassian.com → Security → API tokens.
-                </p>
+                </p></ChannelHelp>
               </div>
             )}
 
             {form.type === 'linear' && (
               <div className="grid gap-3">
                 {secretField('linear_api_key', 'dest-linear-api-key', 'API key', {
-                  placeholder: existing?.linear_api_key_set ? 'Leave empty to keep current key' : examplePlaceholder('lin_api_…'),
+                  placeholder: existing?.linear_api_key_set ? 'Leave empty to keep current key' : examplePlaceholder('lin_api_...'),
                 })}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {textField('linear_team_id', 'dest-linear-team-id', 'Team ID', {
@@ -536,11 +562,11 @@ export function DestinationDialog({
                 {/* Where each value lives, not which GraphQL mutation runs.
                     Pickers that fetch teams, states and labels once
                     the key is in are the longer-term fix. */}
-                <p className="text-body-sm text-fg-tertiary">
+                <ChannelHelp><p className="m-0">
                   Each alert opens a new issue in this Linear team. Create the API key in Linear
                   under Settings → API; the team ID is the team's UUID, shown in that team's
                   settings. Leave State ID empty to use the team's default state.
-                </p>
+                </p></ChannelHelp>
               </div>
             )}
 
@@ -550,7 +576,7 @@ export function DestinationDialog({
                   {secretField('pagerduty_routing_key', 'dest-pagerduty-routing-key', 'Integration key', {
                     placeholder: existing?.pagerduty_routing_key_set
                       ? 'Leave empty to keep current key'
-                      : '32-character routing key',
+                      : examplePlaceholder('0123456789abcdef0123456789abcdef'),
                   })}
                   <div className="grid gap-2">
                     <Label htmlFor="dest-pagerduty-severity">Severity</Label>
@@ -567,13 +593,13 @@ export function DestinationDialog({
                 </div>
                 {/* Where the key comes from, and the one behaviour no other
                     channel has: tripl closes the page it opened. */}
-                <p className="text-body-sm text-fg-tertiary">
+                <ChannelHelp><p className="m-0">
                   In PagerDuty, add an <strong>Events API V2</strong> integration to a service
                   (Service → Integrations) and paste its integration key. Each incident pages
                   once and is updated, not duplicated, while it keeps firing; when tripl closes
                   it — the scope stops firing or someone resolves it in the Inbox — the page is
                   resolved too.
-                </p>
+                </p></ChannelHelp>
               </div>
             )}
 
@@ -582,13 +608,13 @@ export function DestinationDialog({
                 {secretField('teams_webhook_url', 'dest-teams-webhook-url', 'Webhook URL', {
                   placeholder: existing?.teams_webhook_set
                     ? 'Leave empty to keep current URL'
-                    : examplePlaceholder('https://….webhook.office.com/…'),
+                    : examplePlaceholder('https://example.webhook.office.com/...'),
                 })}
-                <p className="text-body-sm text-fg-tertiary">
+                <ChannelHelp><p className="m-0">
                   In the Teams channel, add a Workflows flow from the template “Post to a channel
                   when a webhook request is received” (or an Incoming Webhook connector) and
                   paste the URL it gives you. Alerts arrive as an Adaptive Card.
-                </p>
+                </p></ChannelHelp>
               </div>
             )}
 
@@ -602,41 +628,51 @@ export function DestinationDialog({
               </p>
             )}
 
-            <DeliveryScheduleField
-              value={form.delivery_schedule_cron}
-              onChange={cron => set('delivery_schedule_cron', cron)}
-              onValidityChange={setScheduleValid}
-              projectTimezone={resolveScheduleTimezone(project, existing)}
-              nextDigestAt={existing?.next_digest_at}
-              serverError={server.fields.delivery_schedule_cron}
-            />
-
-            <label className="flex items-center gap-2 text-body">
-              <Checkbox
-                checked={form.enabled}
-                onCheckedChange={checked => set('enabled', !!checked)}
+            <SettingsGroup title="Delivery timing">
+              <DeliveryScheduleField
+                value={form.delivery_schedule_cron}
+                onChange={cron => set('delivery_schedule_cron', cron)}
+                onValidityChange={setScheduleValid}
+                projectTimezone={resolveScheduleTimezone(project, existing)}
+                nextDigestAt={existing?.next_digest_at}
+                serverError={server.fields.delivery_schedule_cron}
               />
-              Destination enabled
-            </label>
+            </SettingsGroup>
 
-            {receivesWeeklyDigest(form.type) && (
+            <SettingsGroup title="Status">
               <label className="flex items-center gap-2 text-body">
                 <Checkbox
-                  checked={form.weekly_digest_enabled}
-                  onCheckedChange={checked => set('weekly_digest_enabled', !!checked)}
+                  checked={form.enabled}
+                  onCheckedChange={checked => set('enabled', !!checked)}
                 />
-                Also send the weekly digest here
+                Destination enabled
               </label>
-            )}
+              <p className="m-0 text-body-sm text-fg-tertiary">
+                Off means nothing is sent here: not alerts, not the messages below.
+              </p>
+            </SettingsGroup>
 
-            {receivesPlanChanges(form.type) && (
-              <label className="flex items-center gap-2 text-body">
-                <Checkbox
-                  checked={form.plan_changes_enabled}
-                  onCheckedChange={checked => set('plan_changes_enabled', !!checked)}
-                />
-                Post plan changes here when a branch merges
-              </label>
+            {(receivesWeeklyDigest(form.type) || receivesPlanChanges(form.type)) && (
+              <SettingsGroup title="Other messages sent here">
+                {receivesWeeklyDigest(form.type) && (
+                  <label className="flex items-center gap-2 text-body">
+                    <Checkbox
+                      checked={form.weekly_digest_enabled}
+                      onCheckedChange={checked => set('weekly_digest_enabled', !!checked)}
+                    />
+                    Also send the weekly digest here
+                  </label>
+                )}
+                {receivesPlanChanges(form.type) && (
+                  <label className="flex items-center gap-2 text-body">
+                    <Checkbox
+                      checked={form.plan_changes_enabled}
+                      onCheckedChange={checked => set('plan_changes_enabled', !!checked)}
+                    />
+                    Post plan changes here when a branch merges
+                  </label>
+                )}
+              </SettingsGroup>
             )}
 
             {alertMessage && (

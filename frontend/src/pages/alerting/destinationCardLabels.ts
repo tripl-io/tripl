@@ -3,7 +3,7 @@ import { describeCron } from './deliverySchedule'
 
 /**
  * A destination's delivery schedule as a sentence, with what it is holding
- * folded in: "Weekdays at 09:00 UTC · 3 held for next digest".
+ * folded in: "Weekdays at 09:00 UTC · 3 held for the next batch".
  *
  * The card used to show "Custom schedule (0 9 * * 1-5) · UTC" and a separate
  * "nothing held" pill. {@link describeCron} names the cadence, the weekday
@@ -15,7 +15,7 @@ export function destinationScheduleLabel(
   heldCount: number | null | undefined,
 ): string {
   const zone = timezone ? ` ${timezone}` : ''
-  const held = heldCount ? ` · ${heldCount} held for next digest` : ''
+  const held = heldCount ? ` · ${heldCount} held for the next batch` : ''
   return `${describeCron(cron)}${zone}${held}`
 }
 

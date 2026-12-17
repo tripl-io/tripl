@@ -405,7 +405,7 @@ A signal only helps if someone hears about it. Open **Alerts**:
 
 On a project with a scan and no alerts yet, the page opens on **Where should
 alerts go?**. Pick Slack, Telegram or email, fill in the channel, and press
-**Create alerts**: tripl creates the destination and an alert rule on it in one
+**Create daily digest**: tripl creates the destination and an alert rule on it in one
 step. The rule sends volume changes and release regressions only, as a digest
 every morning at 09:00 in the project's time zone. Everything else stays off
 until you turn it on in the rule. Creating a destination needs the editor or

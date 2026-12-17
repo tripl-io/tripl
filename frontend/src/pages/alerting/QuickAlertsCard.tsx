@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { alertingApi } from '@/api/alerting'
+import { examplePlaceholder } from '@/components/forms/placeholders'
 import { OwnerInstructionsButton } from '@/components/OwnerInstructionsButton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -77,16 +78,15 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
       <div className="grid gap-1">
         <h2 id="quick-alerts-title" className="m-0 text-body font-semibold">Where should alerts go?</h2>
         <p className="m-0 max-w-prose text-body-sm text-fg-secondary">
-          One step: tripl creates a destination and an alert rule on it. You get a digest every morning at 09:00
-          (project time) with volume changes and release regressions. Other findings stay off until you turn them on
-          in the rule.
+          One step creates the destination and a daily digest rule on it: volume changes and release regressions,
+          sent every morning at 09:00 (project time). Everything else stays off until you turn it on in the rule.
         </p>
       </div>
 
       {canWrite ? (
         <form className="grid gap-3" onSubmit={onSubmit} aria-labelledby="quick-alerts-title">
-          {/* Radios, not toggle buttons: the checklist below already has a
-              button per channel, and one name should mean one control. */}
+          {/* Radios, not toggle buttons: the manual picker has a button per
+              channel, and one name should mean one control. */}
           <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0" disabled={orphan !== null}>
             <legend className="sr-only">Channel</legend>
             {CHANNEL_OPTIONS.map(option => (
@@ -112,7 +112,7 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
                 id="quick-alerts-webhook"
                 value={draft.webhookUrl}
                 onChange={e => set({ webhookUrl: e.target.value })}
-                placeholder="https://hooks.slack.com/services/…"
+                placeholder={examplePlaceholder('https://hooks.slack.com/...')}
                 disabled={orphan !== null}
               />
             </div>
@@ -125,7 +125,7 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
                   id="quick-alerts-bot-token"
                   value={draft.botToken}
                   onChange={e => set({ botToken: e.target.value })}
-                  placeholder="123456:ABC…"
+                  placeholder={examplePlaceholder('123456:ABC...')}
                   disabled={orphan !== null}
                 />
               </div>
@@ -147,7 +147,7 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
                 id="quick-alerts-recipients"
                 value={draft.emailRecipients}
                 onChange={e => set({ emailRecipients: e.target.value })}
-                placeholder="analytics@example.com, team@example.com"
+                placeholder={examplePlaceholder('alice@example.com', 'bob@example.com')}
                 disabled={orphan !== null}
               />
             </div>
@@ -161,7 +161,7 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
           )}
           <div>
             <Button type="submit" size="sm" disabled={(!orphan && !quickDraftComplete(draft)) || create.isPending}>
-              {create.isPending ? 'Creating…' : orphan ? 'Add the alert rule' : 'Create alerts'}
+              {create.isPending ? 'Creating…' : orphan ? 'Add the alert rule' : 'Create daily digest'}
             </Button>
           </div>
         </form>

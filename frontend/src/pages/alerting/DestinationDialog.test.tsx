@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 
@@ -204,5 +204,30 @@ describe('DestinationDialog — plan changes opt-in', () => {
     renderDialog({ mode: 'edit', destination: makeSlack({ plan_changes_enabled: true }) })
 
     expect(screen.getByLabelText(LABEL)).toBeChecked()
+  })
+})
+
+describe('DestinationDialog — grouped settings', () => {
+  it('separates timing, status and the other messages under their own headings', () => {
+    renderDialog({ mode: 'create', type: 'slack', handOffToRule: false })
+
+    expect(screen.getByRole('group', { name: 'Delivery timing' })).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: 'Status' })).getByLabelText('Destination enabled')).toBeChecked()
+    expect(
+      within(screen.getByRole('group', { name: 'Other messages sent here' }))
+        .getByLabelText('Also send the weekly digest here'),
+    ).toBeChecked()
+  })
+
+  it('omits the other-messages group on a channel that receives neither', () => {
+    renderDialog({ mode: 'create', type: 'telegram', handOffToRule: false })
+
+    expect(screen.queryByRole('group', { name: 'Other messages sent here' })).toBeNull()
+  })
+
+  it('folds the channel instructions behind "How to get this"', () => {
+    renderDialog({ mode: 'create', type: 'slack', handOffToRule: false })
+
+    expect(screen.getByText('How to get this').closest('details')).not.toHaveAttribute('open')
   })
 })
