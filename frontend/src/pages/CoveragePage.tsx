@@ -86,8 +86,8 @@ export default function CoveragePage() {
   const summary = projectQuery.data?.summary
   const allDeadItems = deadQuery.data?.items ?? []
   const deadItems = allDeadItems.filter(item => !isPlaceholderName(item.name))
-  const deadTotal =
-    (deadQuery.data?.total ?? allDeadItems.length) - (allDeadItems.length - deadItems.length)
+  const hiddenPlaceholders = allDeadItems.length - deadItems.length
+  const deadTotal = (deadQuery.data?.total ?? allDeadItems.length) - hiddenPlaceholders
   // One type on every row ("Old") says nothing; show it only when it tells rows apart.
   const mixedTypes = new Set(deadItems.map(item => item.event_type_name ?? '')).size > 1
 
@@ -263,6 +263,15 @@ export default function CoveragePage() {
                   </div>
                 )
               )}
+            </div>
+          )}
+          {hiddenPlaceholders > 0 && slug && (
+            <div className="border-t px-4 py-2 text-caption text-fg-tertiary border-border-subtle">
+              {countOf(hiddenPlaceholders, 'event', 'events')} with placeholder names hidden —{' '}
+              <Link to={projectPath(currentOrgSlug(), slug, '/reconciliation')} className="text-accent">
+                see Reconciliation
+              </Link>
+              .
             </div>
           )}
         </Panel>

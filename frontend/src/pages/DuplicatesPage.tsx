@@ -93,6 +93,14 @@ export default function DuplicatesPage() {
       void qc.invalidateQueries({ queryKey: duplicateClustersKey(slug, branchId) })
     },
   })
+  // Cluster dismissal fires one request per pair: its own mutation, so the
+  // clusters refetch once after the loop and not after every pair.
+  const dismissPairMutation = useMutation({
+    meta: SILENT_ERROR_META,
+    mutationFn: ({ a, b }: { a: string; b: string }) =>
+      duplicatesApi.dismiss(slug!, { event_a_id: a, event_b_id: b }, branchId),
+  })
+  const [dismissingCluster, setDismissingCluster] = useState(false)
 
   const replace = async (retired: DuplicateClusterEvent, kept: DuplicateClusterEvent) => {
     if (!slug) return
@@ -161,10 +169,13 @@ export default function DuplicatesPage() {
       variant: 'primary',
     })
     if (!ok) return
+    let done = 0
+    setDismissingCluster(true)
     try {
       for (let i = 0; i < pairs.length; i += DISMISS_BATCH) {
+        const batch = pairs.slice(i, i + DISMISS_BATCH)
         await Promise.all(
-          pairs.slice(i, i + DISMISS_BATCH).map(([a, b]) => dismissMutation.mutateAsync({ a: a.id, b: b.id })),
+          batch.map(([a, b]) => dismissPairMutation.mutateAsync({ a: a.id, b: b.id }).then(() => { done += 1 })),
         )
       }
       toast.success(`${countOf(cluster.events.length, 'event', 'events')} are no longer reported as duplicates of each other.`)
@@ -174,7 +185,10 @@ export default function DuplicatesPage() {
         return next
       })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not dismiss the cluster')
+      const reason = err instanceof Error ? err.message : 'Could not dismiss the cluster'
+      toast.error(`${reason} (${done} of ${pairs.length} pairs dismissed)`)
+    } finally {
+      setDismissingCluster(false)
       void qc.invalidateQueries({ queryKey: duplicateClustersKey(slug, branchId) })
     }
   }
@@ -252,7 +266,7 @@ export default function DuplicatesPage() {
               defaultOpen={index < OPEN_CLUSTERS}
               kept={kept}
               canWrite={canWrite}
-              busy={dismissMutation.isPending}
+              busy={dismissMutation.isPending || dismissingCluster}
               onKeep={id => setKeepers(current => ({ ...current, [key]: id }))}
               onReplace={retired => {
                 if (kept) void replace(retired, kept)
@@ -347,7 +361,6 @@ function ClusterPanel({
           <Button
             size="sm"
             variant="ghost"
-            aria-expanded={open}
             onClick={() => setOpen(value => !value)}
           >
             {open ? 'Hide events' : 'Show events'}
@@ -383,7 +396,7 @@ function ClusterPanel({
               <Chip size="xs" tone={EVENT_STATUS_TONE[event.status]}>
                 {EVENT_STATUS_LABELS[event.status]}
               </Chip>
-              <span className="tnum w-20 shrink-0 text-caption text-fg-tertiary sm:text-right">{volumeLabel(event.volume_7d)}</span>
+              <span className="tnum shrink-0 text-caption text-fg-tertiary sm:w-32 sm:text-right">{volumeLabel(event.volume_7d)}</span>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <Button asChild size="sm" variant="ghost">
                   <Link to={duplicateEventPath(slug, event.id)} className="no-underline" aria-label={`Open ${label}`}>
