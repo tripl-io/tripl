@@ -847,16 +847,16 @@ function AnomalyRow({
         )}
         {(signal.incident_child || triageStatus || (slug && incidentId)) && (
           <span className="flex flex-wrap items-center gap-x-1.5">
-        {signal.incident_child && (
-          <span
-            // `relative` lifts it over the row link so its tooltip still shows.
-            className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
-            title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
-          >
-            {/* Says what it means; "part of total" read as a data annotation.
-                A child is keyed to its parent by direction too, so a
-                drop child sits under a total drop, never a spike. */}
-            within total {isDrop ? 'drop' : 'spike'}
+          {signal.incident_child && (
+            <span
+              // `relative` lifts it over the row link so its tooltip still shows.
+              className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
+              title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
+            >
+              {/* Says what it means; "part of total" read as a data annotation.
+                  A child is keyed to its parent by direction too, so a
+                  drop child sits under a total drop, never a spike. */}
+              within total {isDrop ? 'drop' : 'spike'}
           </span>
         )}
         {/* The verdict a user gave this signal. A hidden one is
@@ -866,7 +866,7 @@ function AnomalyRow({
             className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
             title={(signal.verdict ? signal.verdict.note : signal.expected_note) ?? undefined}
           >
-            {signal.incident_child ? '· ' : ''}{triageStatus}
+            {triageStatus}
           </span>
         )}
         {/* The incident a rule routed this signal into, so the queue that

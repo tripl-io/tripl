@@ -781,7 +781,7 @@ describe('MonitoringDetailPage back affordance', () => {
 })
 
 describe('MonitoringDetailPage event detail', () => {
-  it('renders the event-aware detail with signal banner and routes Edit to the edit page', async () => {
+  it('renders the event-aware detail with signal summary and routes Edit to the edit page', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
 
@@ -1015,7 +1015,7 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument()
   })
 
-  it('surfaces an inline volume-vs-baseline mini-chart beside the signal banner', async () => {
+  it('surfaces an inline volume-vs-baseline mini-chart beside the signal summary', async () => {
     installEventDetailFetch({
       latestSignal: dropToZeroSignal(),
       metricsData: [
@@ -1144,6 +1144,36 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(screen.getByRole('button', { name: /^Discussion/ })).toBeInTheDocument()
     // Annotate lives with the flagged bucket's sentence, next to the chart.
     expect(await screen.findByRole('button', { name: 'Annotate' })).toBeInTheDocument()
+  })
+
+  it('marks one event as verified from the overflow menu', async () => {
+    const spy = installEventDetailFetch()
+    const base = spy.getMockImplementation()!
+    spy.mockImplementation(async (input, init) => {
+      if (String(input).includes('/api/v1/projects/demo/events/bulk-update')) return mockJsonResponse({})
+      return base(input, init)
+    })
+    renderEventDetail()
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More actions' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Mark as verified/ }))
+
+    await waitFor(() => {
+      const post = spy.mock.calls.find(([url]) => String(url).includes('/events/bulk-update'))
+      expect(post).toBeDefined()
+      const body = JSON.parse(String(post![1]?.body)) as Record<string, unknown>
+      expect(body).toMatchObject({ event_ids: ['event-1'], reviewed: true })
+    })
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Marked as verified'))
+  })
+
+  it('omits the signal mini-chart when the event has no active anomaly', async () => {
+    installEventDetailFetch() // latest_signal defaults to null → no signal, no chart
+    renderEventDetail()
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+
+    expect(screen.queryByTestId('signal-volume-chart')).not.toBeInTheDocument()
   })
 
   it('states the flagged bucket as one sentence and says why it was flagged', async () => {

@@ -119,7 +119,7 @@ export function SignalActions({
               {incidentId ? 'Open incident' : 'View alerts'}
             </Link>
           </DropdownMenuItem>
-          {/* The detail page's banner Annotate, from here: its Volume tab with
+          {/* The detail page's signal-summary Annotate, from here: its Volume tab with
               the form prefilled on this bucket. */}
           {href && canWrite && (
             <DropdownMenuItem
