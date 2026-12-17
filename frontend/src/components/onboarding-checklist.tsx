@@ -16,6 +16,11 @@ import {
 } from '@/components/onboarding-steps'
 import type { ProjectSummary } from '@/types'
 import { cn } from '@/lib/utils'
+import {
+  coverageRatio,
+  MATURE_COVERAGE_RATIO,
+  OPTIONAL_STEP_IDS,
+} from '@/components/onboarding-visibility'
 import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
 import { setOnboardingDismissed, useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
@@ -59,15 +64,6 @@ import {
  * steps written out for the owner.
  */
 
-// Steps a mature owner can legitimately leave undone forever. Alerting is opt-in:
-// a high-coverage project that never wires up a destination should not be nagged
-// by a checklist that, by design, can never reach 4 of 4.
-const OPTIONAL_STEP_IDS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepId>(['alert'])
-
-// Reconciliation coverage (implemented ÷ active planned events) at/above this
-// ratio marks a project as genuinely established rather than mid-onboarding.
-const MATURE_COVERAGE_RATIO = 0.8
-
 const DISMISS_LABEL = 'Dismiss getting-started checklist'
 
 type StepState = 'done' | 'active' | 'upcoming' | 'owner-only'
@@ -86,12 +82,6 @@ interface OnboardingChecklistProps {
    * be stuck at "3 of 4" forever. Hide the checklist entirely for demos.
    */
   isDemo?: boolean
-}
-
-/** Reconciliation coverage: share of active planned events actually arriving. */
-function coverageRatio(summary: ProjectSummary): number {
-  if (summary.active_event_count <= 0) return 0
-  return summary.implemented_event_count / summary.active_event_count
 }
 
 export function OnboardingChecklist({

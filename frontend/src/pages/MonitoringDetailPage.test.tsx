@@ -764,7 +764,7 @@ describe('MonitoringDetailPage back affordance', () => {
 
   it('names Checks and the scope in the eyebrow of a project-total drilldown', async () => {
     // navigation.ts assigns /monitoring/project-total/ (and /monitoring/
-    // event-type/) to Anomalies, under More › Checks. The eyebrow names the nav
+    // event-type/) to Anomalies, under More › Quality. The eyebrow names the nav
     // group and the scope, as on every Checks page, in place of the separate back
     // button that sat above the header; it must never point the
     // reader at Events, where they had not been.
@@ -774,7 +774,7 @@ describe('MonitoringDetailPage back affordance', () => {
     // Titled for what it shows; the eyebrow still names the scope.
     await screen.findByRole('heading', { level: 1, name: 'Total volume' })
     expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent(
-      'Checks · Project total',
+      'Quality · Project total',
     )
     expect(screen.queryByRole('button', { name: /back to/i })).toBeNull()
   })

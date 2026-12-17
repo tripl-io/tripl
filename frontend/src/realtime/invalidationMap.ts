@@ -186,8 +186,31 @@ export function invalidateForEvent(
   type: ProjectEventType,
   slug: string,
 ): void {
+  const projectsList = projectsKey().join('/')
   for (const queryKey of invalidationKeysFor(type, slug)) {
     if (keySegment(queryKey, 0) === 'events') void refreshEventsLists(queryClient, queryKey)
+    else if (queryKey.join('/') === projectsList) invalidateProjectsListSoon(queryClient)
     else void queryClient.invalidateQueries({ queryKey })
   }
+}
+
+/**
+ * How long a burst of signal / summary events is folded into one refetch of the
+ * projects list. Every `signals.updated` re-marks it stale, and a scan emits
+ * dozens in a second; the list is the sidebar counts and the Home cards, so a
+ * short trailing wait is invisible but saves a request per event.
+ */
+export const PROJECTS_LIST_COALESCE_MS = 750
+
+const pendingProjectsInvalidation = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>()
+
+function invalidateProjectsListSoon(queryClient: QueryClient): void {
+  if (pendingProjectsInvalidation.has(queryClient)) return
+  pendingProjectsInvalidation.set(
+    queryClient,
+    setTimeout(() => {
+      pendingProjectsInvalidation.delete(queryClient)
+      void queryClient.invalidateQueries({ queryKey: projectsKey() })
+    }, PROJECTS_LIST_COALESCE_MS),
+  )
 }

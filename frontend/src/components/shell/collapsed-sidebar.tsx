@@ -142,8 +142,7 @@ export function CollapsedSidebar({
             aria-label={`Search or jump — ${commandPaletteShortcutLabel()}`}
             onClick={onOpenPalette}
             {...{ [COMMAND_PALETTE_TRIGGER_ATTR]: '' }}
-            className={ICON_BUTTON_CLASS}
-            style={{ color: 'var(--fg-muted)' }}
+            className={`${ICON_BUTTON_CLASS} text-fg-muted`}
           >
             <Search className="size-3.5" aria-hidden="true" />
           </button>

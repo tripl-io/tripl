@@ -64,7 +64,7 @@ describe('resolveCrumbs: create and edit pages', () => {
     expect(resolveCrumbs('/p/demo/metrics/fact-tables/ft-1/edit', 'demo', 'Demo')).toEqual({
       crumbs: [
         PROJECT,
-        { label: 'Checks' },
+        { label: 'Quality' },
         { label: 'Metrics', to: '/p/demo/metrics' },
         { label: 'Fact tables', to: '/p/demo/metrics/fact-tables' },
       ],
@@ -72,7 +72,7 @@ describe('resolveCrumbs: create and edit pages', () => {
       entityAction: 'Edit',
     })
     expect(resolveCrumbs('/p/demo/metrics/new', 'demo', 'Demo')).toEqual({
-      crumbs: [PROJECT, { label: 'Checks' }, { label: 'Metrics', to: '/p/demo/metrics' }],
+      crumbs: [PROJECT, { label: 'Quality' }, { label: 'Metrics', to: '/p/demo/metrics' }],
       title: 'New metric',
     })
   })

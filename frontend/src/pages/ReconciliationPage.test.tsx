@@ -182,8 +182,8 @@ describe('ReconciliationPage', () => {
     mockFetch()
     renderPage()
 
-    // A main page now: no "Checks" eyebrow names an area it left.
-    expect(screen.queryByText('Checks')).not.toBeInTheDocument()
+    // A main page now: no "Quality" eyebrow names an area it left.
+    expect(screen.queryByText('Quality')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Reconciliation' })).toBeInTheDocument()
     expect(
       screen.getByText(

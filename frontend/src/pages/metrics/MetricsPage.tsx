@@ -19,7 +19,7 @@ const TABS: { id: MetricsTab; label: string; path: (slug: string) => string }[] 
 ]
 
 /**
- * Metrics surface (area "Checks"). The header + tab bar are URL-driven: each
+ * Metrics surface (area "Quality"). The header + tab bar are URL-driven: each
  * tab is its own route (`/metrics` and `/metrics/fact-tables`), so tabs are
  * deep-linkable and browser back/forward switches them. Fact tables exist only
  * to back fact metrics, so they live here as a tab rather than as a standalone
@@ -53,7 +53,7 @@ export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
     <PageContainer>
       <div className="space-y-4">
         <PageHeader
-          eyebrow="Checks"
+          eyebrow="Quality"
           title="Metrics"
           actions={action}
         />

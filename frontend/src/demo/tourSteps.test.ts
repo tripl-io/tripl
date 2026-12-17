@@ -61,7 +61,7 @@ describe('buildTourSteps', () => {
     // A page folded under More says how to get there.
     expect(byId.get('branches')?.area).toBe(placeOf('branches'))
     expect(byId.get('branches')?.area).toBe('More › Plan')
-    expect(byId.get('coverage')?.area).toBe('More › Checks')
+    expect(byId.get('coverage')?.area).toBe('More › Quality')
     // Search is the command palette, not a sidebar item: no chip at all.
     expect(byId.get('search')?.area).toBeNull()
   })

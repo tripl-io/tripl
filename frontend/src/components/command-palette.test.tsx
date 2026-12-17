@@ -1563,7 +1563,7 @@ describe('CommandPalette reach and noise (#238)', () => {
 
     // The palette never folds: a search has to find every page.
     expect(screen.getByText('Anomalies')).toBeInTheDocument()
-    for (const heading of ['Pages — Demo', 'More › Plan — Demo', 'More › Checks — Demo', 'Settings & help — Demo']) {
+    for (const heading of ['Pages — Demo', 'More › Plan — Demo', 'More › Quality — Demo', 'Settings & help — Demo']) {
       expect(screen.getByText(heading)).toBeInTheDocument()
     }
     expect(screen.queryByText(/^(Observe|Govern) — /)).toBeNull()

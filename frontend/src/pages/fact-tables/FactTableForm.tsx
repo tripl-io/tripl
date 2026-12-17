@@ -592,7 +592,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
           className="mb-[18px]"
           back={<PageBackLink label="Fact tables" onClick={onClose} />}
           // The back link already names the parent on a new table.
-          eyebrow={factTable ? 'Checks · Fact table' : undefined}
+          eyebrow={factTable ? 'Quality · Fact table' : undefined}
           // The edited table is named, so two open editors are told apart.
           title={
             factTable

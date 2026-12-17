@@ -65,7 +65,7 @@ demo project that has been open for a minute, so its first scans have landed.
 1. **Say what it is for (15 s).** One sentence: *tripl checks your team's
    tracking plan against the events that arrive in the warehouse and posts to
    your channel when something breaks.*
-2. **Open an incident (20 s).** **More › Checks › Anomalies**. Open a spike: the
+2. **Open an incident (20 s).** **More › Quality › Anomalies**. Open a spike: the
    chart shows the hour the warehouse disagreed with the event's usual volume.
 3. **Show the slice that explains it (25 s).** Under *Why it changed*, the
    platform column names one value, `platform = ios`, carrying most of the
@@ -94,7 +94,7 @@ A good order, once the first chapter is done:
 | --- | --- |
 | **Events** | The tracking plan: every event, its status, its fields and how busy it is. |
 | **Home** | The state of the project on one screen. |
-| **More › Checks › Anomalies** | The moves detection found, waiting for a verdict. |
+| **More › Quality › Anomalies** | The moves detection found, waiting for a verdict. |
 | **Alerts** | The incidents alert rules raised, and what was sent. |
 | **Reconciliation** | Events in the data but not in the plan, and the reverse. |
 

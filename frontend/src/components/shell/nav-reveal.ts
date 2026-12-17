@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react'
  * unfold More when that page's item is folded inside it.
  *
  * The demo guide rings the sidebar link that leads to its step's page, and the
- * product tour names the place a step's page sits ("More › Checks"); neither
+ * product tour names the place a step's page sits ("More › Quality"); neither
  * can ring or name a row nobody can see. They live in other subtrees than the
  * sidebar, so they say where they point here instead of reaching into it.
  */

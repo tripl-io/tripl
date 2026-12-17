@@ -12,7 +12,7 @@ import {
 
 /**
  * One top-bar crumb. With `to` it is a link to that surface ("Alerts › Rules"
- * where Alerts and Rules open their lists); a nav group ("Plan", "Checks") is
+ * where Alerts and Rules open their lists); a nav group ("Plan", "Quality") is
  * not a page and stays plain text.
  */
 export type Crumb = { label: string; to?: string }
@@ -118,10 +118,10 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
     return { crumbs: withProject(nav('Events')), title: DETAIL_PENDING_TITLE }
   }
   // Catalog-metric drilldowns belong to the Metrics surface, so their
-  // breadcrumb reads "… › Checks › Metrics" (matching the metrics list nav).
+  // breadcrumb reads "… › Quality › Metrics" (matching the metrics list nav).
   // Check before the generic /monitoring/ branch.
   if (pathname.includes('/monitoring/metric/')) {
-    return { crumbs: withProject('Checks', nav('Metrics')), title: DETAIL_PENDING_TITLE }
+    return { crumbs: withProject('Quality', nav('Metrics')), title: DETAIL_PENDING_TITLE }
   }
   // What is left — event-type and project-total volume drilldowns — is named
   // from the entity, not from the route the reader happened to arrive by: the
@@ -132,9 +132,9 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
   if (pathname.includes('/monitoring/event-type/')) {
     return { crumbs: withProject('Plan', nav('Event types')), title: DETAIL_PENDING_TITLE }
   }
-  // The project total sits where detection does, under Checks.
+  // The project total sits where detection does, under Quality.
   if (pathname.includes('/monitoring/')) {
-    return { crumbs: withProject('Checks'), title: DETAIL_PENDING_TITLE }
+    return { crumbs: withProject('Quality'), title: DETAIL_PENDING_TITLE }
   }
   // An alert rule's history: "Alerts › Rules › <rule>", the tab the rule
   // lives on, instead of a bare "<rule>" (#241, #238).
@@ -144,7 +144,7 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
     return { crumbs: withProject(alerts, rules), title: DETAIL_PENDING_TITLE }
   }
 
-  // Map the route to its nav area (none for a main page; Plan, Checks or
+  // Map the route to its nav area (none for a main page; Plan, Quality or
   // Admin under More) using the same model the sidebar renders from.
   const navLocation = slug ? resolveNavLocation(slug, pathname) : null
   if (navLocation) {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { QueryClient, type InfiniteData, type QueryKey } from '@tanstack/react-query'
 import {
+  PROJECTS_LIST_COALESCE_MS,
   PROJECT_EVENT_TYPES,
   invalidateForEvent,
   invalidationKeysFor,
@@ -11,6 +12,7 @@ import {
   overviewKpiSeriesKey,
   overviewTopEventsKey,
   overviewVolumeRootKey,
+  projectsKey,
 } from '@/lib/queryKeys'
 
 const SLUG = 'demo'
@@ -140,5 +142,23 @@ describe('invalidateForEvent', () => {
     expect(after.pageParams).toEqual([0])
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
     queryClient.clear()
+  })
+})
+
+describe('projects list invalidation is coalesced', () => {
+  it('folds a burst of signals.updated into one invalidation of the projects list', () => {
+    vi.useFakeTimers()
+    try {
+      const client = new QueryClient()
+      const spy = vi.spyOn(client, 'invalidateQueries')
+      for (let i = 0; i < 5; i++) invalidateForEvent(client, 'signals.updated', 'demo')
+      const countProjects = () =>
+        spy.mock.calls.filter(([filters]) => filters?.queryKey?.join('/') === projectsKey().join('/')).length
+      expect(countProjects()).toBe(0)
+      vi.advanceTimersByTime(PROJECTS_LIST_COALESCE_MS + 1)
+      expect(countProjects()).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -4,7 +4,7 @@
  * the page only renders what this returns.
  *
  * Order is by what costs the most if left: a source that stopped delivering
- * (everything below it goes stale), then a broken alert channel or failing scan
+ * (everything below it goes stale), then a broken destination or failing scan
  * (incidents fire and nobody hears them), then incidents nobody triaged, then
  * sharp deviations, then the review queue.
  */
@@ -62,7 +62,7 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
   } else if (input.failingDestinations > 0) {
     actions.push({
       id: 'delivery',
-      label: `Fix ${countOf(input.failingDestinations, 'broken alert channel', 'broken alert channels')}`,
+      label: `Fix ${countOf(input.failingDestinations, 'broken destination', 'broken destinations')}`,
       why: 'Incidents fire but the message does not reach anyone.',
       target: { kind: 'alerting' },
     })

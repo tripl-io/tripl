@@ -800,7 +800,7 @@ describe('TopBar bell notifications tab (#259)', () => {
 
     renderTopBar()
     fireEvent.click(await screen.findByRole('button', { name: /unread notification/ }))
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: /Signals/ }))
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /Incidents/ }))
 
     expect(await screen.findByText('Spike on Event type · Page View')).toBeInTheDocument()
   })
@@ -811,7 +811,7 @@ describe('TopBar bell notifications tab (#259)', () => {
     renderTopBar()
     fireEvent.click(screen.getByRole('button', { name: 'Alerts' }))
 
-    expect(await screen.findByRole('tab', { name: /Signals/, selected: true })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: /Incidents/, selected: true })).toBeInTheDocument()
     expect(screen.queryByTestId('notifications-unread-badge')).toBeNull()
   })
 })

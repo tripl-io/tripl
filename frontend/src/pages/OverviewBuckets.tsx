@@ -136,10 +136,12 @@ export function OverviewBuckets({
         ) : (
           <BucketsSummary
             loading={loading}
-            undocumented={shadow?.total}
-            missing={dead?.total}
-            changed={signalsError ? undefined : signals.length}
-            brokenProperties={driftTotal}
+            allClear={[
+              shadow?.total,
+              dead?.total,
+              signalsError ? undefined : signals.length,
+              driftTotal,
+            ].every((count) => count === 0)}
           />
         )
       }
@@ -239,24 +241,9 @@ export function OverviewBuckets({
  * each bucket's heading carries its own count. A list that failed to load is
  * not counted as zero, so it never produces the all-clear.
  */
-function BucketsSummary({
-  loading,
-  undocumented,
-  missing,
-  changed,
-  brokenProperties,
-}: {
-  loading: boolean
-  undocumented: number | undefined
-  missing: number | undefined
-  changed: number | undefined
-  brokenProperties: number | undefined
-}) {
+function BucketsSummary({ loading, allClear }: { loading: boolean; allClear: boolean }) {
   if (loading) return <span>Comparing the tracking plan with your warehouse…</span>
-  const counts = [undocumented, missing, changed, brokenProperties]
-  if (counts.every((count) => count === 0)) {
-    return <span>Nothing undocumented, missing or changed sharply.</span>
-  }
+  if (allClear) return <span>Nothing undocumented, missing or changed sharply.</span>
   // Otherwise silent: each bucket's heading carries its own count, and the
   // same four numbers up here said every one of them twice.
   return null

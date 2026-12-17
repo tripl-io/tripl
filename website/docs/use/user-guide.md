@@ -24,7 +24,7 @@ investigating a signal, inviting the team.
 
 Inside a project, the left sidebar starts with five pages — **Home**,
 **Events**, **Alerts**, **Data** and **Reconciliation** — and folds the rest
-under **More**, in three sub-headings: **Plan**, **Checks** and **Admin**. The
+under **More**, in three sub-headings: **Plan**, **Quality** and **Admin**. The
 menu is the same for every role. More opens by itself when the page you are on,
 or the page the demo guide or the product tour points at, is inside it, and it
 remembers whether you left it open. **Connect** is not in the sidebar: wiring

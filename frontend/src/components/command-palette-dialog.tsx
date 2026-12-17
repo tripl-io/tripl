@@ -624,7 +624,7 @@ export default function CommandPalette({
   const projectNavGroups: PaletteGroup[] = activeProject
     ? buildNavGroups(activeProject.slug, activeProject.summary).map(group => {
         // Where the sidebar files the rows: "Pages" for its main pages, which
-        // sit under no heading there, and "More › Checks" for a group folded
+        // sit under no heading there, and "More › Quality" for a group folded
         // under More. Not the bare project name: the Projects group lists
         // that as a row of its own.
         const place = navGroupPlace(group) ?? 'Pages'
