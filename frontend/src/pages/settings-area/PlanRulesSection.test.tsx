@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { branchSettingsApi } from '@/api/branchSettings'
 import PlanRulesSection from './PlanRulesSection'
 
 /**
@@ -12,9 +14,11 @@ import PlanRulesSection from './PlanRulesSection'
 describe('Project · Plan rules', () => {
   const renderPage = (slug?: string) =>
     render(
-      <MemoryRouter>
-        <PlanRulesSection slug={slug} />
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <PlanRulesSection slug={slug} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     )
 
   it('lists the gates that run in the project', () => {
@@ -53,6 +57,18 @@ describe('Project · Plan rules', () => {
     expect(screen.getByRole('link', { name: 'Plan branches › Merge policy' })).toHaveAttribute(
       'href',
       '/p/demo/branches',
+    )
+  })
+
+  it('states the merge policy that is in force', async () => {
+    vi.spyOn(branchSettingsApi, 'get').mockResolvedValue({
+      min_approvals: 2,
+      block_self_approval: true,
+    } as Awaited<ReturnType<typeof branchSettingsApi.get>>)
+    renderPage('demo')
+
+    expect(await screen.findByTestId('merge-policy-values')).toHaveTextContent(
+      /2 approvals required; the author cannot approve their own branch/,
     )
   })
 })

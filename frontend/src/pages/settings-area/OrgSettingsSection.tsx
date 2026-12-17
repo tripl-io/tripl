@@ -24,6 +24,7 @@ import { OrgAiFields } from './org-settings/OrgAiFields'
 import { OrgEmailFields } from './org-settings/OrgEmailFields'
 import { OrgLimitFields } from './org-settings/OrgLimitFields'
 import { OrgSearchFields } from './org-settings/OrgSearchFields'
+import { PlatformTwinBanner } from './org-settings/OrgSettingsPrimitives'
 import {
   EMPTY_DRAFTS,
   ORG_SECTIONS,
@@ -224,6 +225,7 @@ function OrgSettingsForm({ org, section }: { org: string; section: OrgSection })
 
   return (
     <div className="min-w-0 space-y-5">
+      <PlatformTwinBanner settings={settings} section={section} twin={PLATFORM_TWIN[section]} />
       {note && (
         <p role="note" className="text-body-sm text-fg-tertiary">
           {note}

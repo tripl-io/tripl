@@ -74,6 +74,21 @@ export const SMTP_SECURITY_HINTS: Readonly<Record<string, string>> = {
   none: 'No encryption at all. Only reasonable for a relay on localhost or a network path you already trust.',
 }
 
+/**
+ * A warning when the port and the security mode disagree, or null. Such a
+ * pair gives no error anywhere: the send just hangs, so the select says so.
+ */
+export function smtpSecurityMismatch(port: unknown, security: string): string | null {
+  const number = Number(port)
+  if (security === 'starttls' && number === 465) {
+    return 'Port 465 expects Implicit TLS, not STARTTLS: the connection will hang. Pick Implicit TLS or use port 587.'
+  }
+  if (security === 'implicit_tls' && (number === 587 || number === 2525)) {
+    return `Port ${number} expects STARTTLS, not Implicit TLS: the connection will hang. Pick STARTTLS or use port 465.`
+  }
+  return null
+}
+
 /** Where photos can be written, in one order on both pages. */
 export const PHOTO_BACKEND_OPTIONS = [
   { value: 'local', label: "The server's disk" },

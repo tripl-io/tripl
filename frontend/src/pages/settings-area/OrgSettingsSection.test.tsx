@@ -18,7 +18,7 @@ function renderSection(section: OrgSection, settings: OrgSettings = orgSettingsF
   const get = vi.spyOn(orgSettingsApi, 'get').mockResolvedValue(settings)
   const update = vi.spyOn(orgSettingsApi, 'update').mockResolvedValue(settings)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ActiveOrgContext.Provider value={{ slug: 'acme', membership: null, orgs: [] }}>
         <MemoryRouter>
@@ -27,7 +27,7 @@ function renderSection(section: OrgSection, settings: OrgSettings = orgSettingsF
       </ActiveOrgContext.Provider>
     </QueryClientProvider>,
   )
-  return { get, update }
+  return { get, update, view }
 }
 
 function input(label: string): HTMLElement {
@@ -153,6 +153,30 @@ describe('Organization › Email', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
 
     await waitFor(() => expect(update).toHaveBeenCalledWith('acme', { email: { smtp_host: null } }))
+  })
+
+  it('shows the shared Platform banner: inherits without an own value, overrides with one, linked to its twin', async () => {
+    const first = renderSection('email')
+    const banner = await screen.findByTestId('platform-twin-banner')
+    expect(banner).toHaveTextContent('Inherits Platform › Mail relay')
+    expect(within(banner).getByRole('link', { name: /Platform › Mail relay/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/settings/instance/email'),
+    )
+    first.view.unmount()
+
+    const base = orgSettingsFixture()
+    renderSection('email', { ...base, sources: { ...base.sources, 'email.smtp_host': 'org' } })
+    expect(await screen.findByTestId('platform-twin-banner')).toHaveTextContent('Overrides Platform › Mail relay')
+  })
+
+  it('warns when the port and the security mode disagree', async () => {
+    const base = orgSettingsFixture()
+    renderSection('email', {
+      ...base,
+      email: { ...base.email, smtp_port: 465, smtp_security: 'starttls' },
+    })
+    expect(await screen.findByText(/Port 465 expects Implicit TLS/)).toBeInTheDocument()
   })
 
   it('names a self-hosted default organization as the operator scope, with no ceilings', async () => {

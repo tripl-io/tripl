@@ -1086,7 +1086,7 @@ export function SettingsSaveBar({
           with nothing to save neither one looks like the live action. */}
       <Button type="button" onClick={onSave} disabled={!dirty || invalid || pending}>
         <Save className="h-3.5 w-3.5" aria-hidden="true" />
-        {pending ? 'Saving...' : saveLabel}
+        {pending ? 'Saving…' : saveLabel}
       </Button>
     </SaveBar>
   )

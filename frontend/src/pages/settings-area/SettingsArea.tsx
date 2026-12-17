@@ -34,6 +34,9 @@ const CheckRunsSection = lazyWithReload(() => import('./CheckRunsSection'))
 const ProjectMembersSection = lazyWithReload(() => import('./ProjectMembersSection'))
 const MembersSection = lazyWithReload(() => import('./MembersSection'))
 const OrganizationGeneralSection = lazyWithReload(() => import('./OrganizationGeneralSection'))
+const NewOrganizationSection = lazyWithReload(() =>
+  import('./OrganizationGeneralSection').then(module => ({ default: module.NewOrganizationSection })),
+)
 const InvitationsSection = lazyWithReload(() => import('./InvitationsSection'))
 const DataSourcesSection = lazyWithReload(() => import('./DataSourcesSection'))
 const ApiKeysSection = lazyWithReload(() => import('./ApiKeysSection'))
@@ -237,6 +240,7 @@ function isProjectScopedSection(section: string): boolean {
 
 const ACCOUNT_SECTIONS: ReadonlySet<string> = new Set([
   'organization/general',
+  'organization/new',
   'organization/groups',
   'members',
   'invitations',
@@ -286,6 +290,7 @@ function renderSection({
     if (publicDemo) return <NotOnPublicDemo section={railPathFor(section)} />
   }
   if (section === 'organization/general') return <OrganizationGeneralSection />
+  if (section === 'organization/new') return <NewOrganizationSection />
   if (section === 'organization/groups') return <OrgGroupsSection />
   if (section === 'members') return <MembersSection />
   if (section === 'invitations') return <InvitationsSection />

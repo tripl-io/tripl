@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import type { OrgSettings, OrgSettingSource } from '@/api/orgSettings'
 import { Chip, type ChipTone, type ChipVariant } from '@/components/primitives/chip'
 import { Field, TextInput } from '@/components/settings/kit'
@@ -16,6 +17,8 @@ import {
   sourceOf,
 } from './orgSettingsModel'
 import { formatNumber } from '@/lib/format'
+import { settingsPath } from '@/lib/navigation'
+import { PLATFORM_SECTION_LABELS, platformSectionPath, type PlatformSectionKey } from '@/components/settings/platform-sections'
 
 const SOURCE_BADGE: Record<
   Exclude<OrgSettingSource, 'default'>,
@@ -227,5 +230,54 @@ export function OrgTextField({
         </p>
       )}
     </Field>
+  )
+}
+
+/**
+ * The one line that says how an Organization page relates to its Platform
+ * twin: whether this organization's own values override the platform's (or,
+ * on a self-hosted default organization, are the platform's own), and a link
+ * to the twin. Shared by Email, AI, Semantic search, Photos and Limits so the
+ * relation reads the same on each.
+ */
+export function PlatformTwinBanner({
+  settings,
+  section,
+  twin,
+}: {
+  settings: OrgSettings
+  section: OrgSection
+  twin: PlatformSectionKey
+}) {
+  const twinLabel = `Platform › ${PLATFORM_SECTION_LABELS[twin]}`
+  const operator = settings.scope === 'operator'
+  const overrides =
+    !operator &&
+    Object.entries(settings.sources).some(([key, source]) => key.startsWith(`${section}.`) && source === 'org')
+  const text = operator
+    ? `Same values as ${twinLabel}`
+    : overrides
+      ? `Overrides ${twinLabel}`
+      : `Inherits ${twinLabel}`
+  return (
+    <div
+      data-testid="platform-twin-banner"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body-sm text-fg-secondary"
+    >
+      {operator ? (
+        <Chip tone="info" variant="soft" size="xs">Platform</Chip>
+      ) : (
+        // An override is badged "Organization" on each of its fields; the
+        // banner's own chip is for the value in force when none is.
+        !overrides && <OrgSourceBadge source="override" />
+      )}
+      <span>{text}</span>
+      <Link
+        to={settingsPath(`/settings/${platformSectionPath(twin)}`)}
+        className="font-medium text-accent no-underline hover:underline"
+      >
+        Open {twinLabel}
+      </Link>
+    </div>
   )
 }

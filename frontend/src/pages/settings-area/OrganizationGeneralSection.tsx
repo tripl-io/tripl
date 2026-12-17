@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 
 import { orgsApi, type OrgUpdate } from '@/api/orgs'
 import { AUTH_QUERY_KEY } from '@/components/auth-context'
@@ -50,15 +50,11 @@ const DEFAULT_ACCESS_HINTS: Readonly<Record<DefaultProjectRole, string>> = {
  * links already sent must keep working), its default access to projects (F20
  * PR15: what a member gets on a project with no row of theirs; an owner or
  * admin sets it) — name and default access saved together by the page's save
- * bar — "Create organization" (where the edition creates more than
- * one: a platform admin's, or anyone's in hosted mode; Community shows a
- * platform admin that it is Enterprise's), and the danger zone, where an owner deletes it. The default
+ * bar — and the danger zone, where an owner deletes it. The default
  * organization cannot be deleted, so its danger zone is not drawn.
  */
 export default function OrganizationGeneralSection() {
   const { slug } = useActiveOrg()
-  const canCreateOrg = useCanCreateOrg()
-  const orgCreationIsEnterprise = useOrgCreationIsEnterprise()
 
   return (
     <div>
@@ -69,11 +65,28 @@ export default function OrganizationGeneralSection() {
       {slug ? <OrganizationCards org={slug} /> : (
         <ReadOnlyNotice className="mb-5">You are not a member of any organization.</ReadOnlyNotice>
       )}
+    </div>
+  )
+}
+
+/**
+ * Organization › New organization (`/settings/organization/new`, reached from
+ * the switcher): not a rail item, and not on Details, whose cards all belong
+ * to the organization you are in.
+ */
+export function NewOrganizationSection() {
+  const canCreateOrg = useCanCreateOrg()
+  const orgCreationIsEnterprise = useOrgCreationIsEnterprise()
+  return (
+    <div>
+      <SHeader
+        title="New organization"
+        description="A separate organization on this instance, with its own members, projects and settings."
+      />
       {canCreateOrg && <CreateOrganizationCard />}
-      {orgCreationIsEnterprise && (
-        <div className="mt-5">
-          <EnterpriseFeature teaser={ORG_CREATION_TEASER} />
-        </div>
+      {orgCreationIsEnterprise && <EnterpriseFeature teaser={ORG_CREATION_TEASER} />}
+      {!canCreateOrg && !orgCreationIsEnterprise && (
+        <ReadOnlyNotice className="mb-5">You cannot create organizations on this instance.</ReadOnlyNotice>
       )}
     </div>
   )
@@ -317,8 +330,7 @@ function ProjectAccessCard({
 /**
  * "Create organization": a platform admin's, and in hosted mode every
  * signed-in account's (`POST /orgs` allows both). The creator becomes its owner and
- * lands in its (empty) workspace. `?create=1` — the switcher's menu item —
- * brings the form into view.
+ * lands in its (empty) workspace.
  */
 function CreateOrganizationCard() {
   const qc = useQueryClient()
@@ -326,18 +338,11 @@ function CreateOrganizationCard() {
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [slugError, setSlugError] = useState<string | null>(null)
-  const [searchParams, setSearchParams] = useSearchParams()
-  const wantsCreate = searchParams.get('create') === '1'
 
+  // Arriving from the switcher's "Create organization": the form is the page.
   useEffect(() => {
-    if (!wantsCreate) return
-    const input = document.getElementById('new-org-name')
-    input?.scrollIntoView?.({ block: 'center' })
-    input?.focus({ preventScroll: true })
-    const next = new URLSearchParams(searchParams)
-    next.delete('create')
-    setSearchParams(next, { replace: true })
-  }, [wantsCreate, searchParams, setSearchParams])
+    document.getElementById('new-org-name')?.focus({ preventScroll: true })
+  }, [])
 
   const createMut = useMutation({
     meta: SILENT_ERROR_META,

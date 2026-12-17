@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Field, SCard, NativeSelect, TextInput } from '@/components/settings/kit'
 import { examplePlaceholder } from '@/components/forms/placeholders'
 import { DisabledReason, disabledReasonAria } from '@/components/states'
-import { FIELD_COPY, SMTP_CARD_TITLE, SMTP_SECURITY_HINTS, SMTP_SECURITY_OPTIONS } from './fieldCopy'
-import { NumberSettingInput, SourceBadge, StatusBadge } from './ServiceSettingsPrimitives'
+import { FIELD_COPY, SMTP_CARD_TITLE, SMTP_SECURITY_HINTS, smtpSecurityMismatch, SMTP_SECURITY_OPTIONS } from './fieldCopy'
+import { NumberSettingInput, SecurityMismatch, SourceBadge, StatusBadge } from './ServiceSettingsPrimitives'
 import type {
   EditableSettings,
   SecretDrafts,
@@ -91,7 +91,12 @@ export function EmailSection({
           // mean STARTTLS, which is why a 465 relay was unreachable however it
           // was set.
           stacked
-          hint={SMTP_SECURITY_HINTS[form.email.smtp_security]}
+          hint={
+            <>
+              {SMTP_SECURITY_HINTS[form.email.smtp_security]}
+              <SecurityMismatch warning={smtpSecurityMismatch(form.email.smtp_port, form.email.smtp_security)} />
+            </>
+          }
         >
           <NativeSelect
             id="email-smtp-security"

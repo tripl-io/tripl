@@ -8,7 +8,7 @@ import { authAs } from '@/test/auth'
 import type { DefaultProjectRole, OrgMembership, Role } from '@/types'
 import UsersPage from '@/pages/UsersPage'
 import InvitationsSection from './InvitationsSection'
-import OrganizationGeneralSection from './OrganizationGeneralSection'
+import OrganizationGeneralSection, { NewOrganizationSection } from './OrganizationGeneralSection'
 
 /**
  * Organization settings (F20 PR7): Details (rename, read-only slug, delete with
@@ -318,7 +318,7 @@ describe('Organization › Details', () => {
   it('lets a platform admin create an organization and opens it', async () => {
     const calls = mockApi()
     answerStatus({ multi_org: true })
-    renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
+    renderSection(<NewOrganizationSection />, { platformAdmin: true })
 
     const card = (await screen.findByRole('heading', { name: 'Create organization' })).closest('section') ?? document.body
     fireEvent.change(within(card as HTMLElement).getByLabelText('Name'), { target: { value: 'Beta' } })
@@ -334,17 +334,21 @@ describe('Organization › Details', () => {
   it('tells a platform admin that more organizations are Enterprise, where the edition runs one', async () => {
     mockApi()
     answerStatus({ multi_org: false })
-    renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
+    renderSection(<NewOrganizationSection />, { platformAdmin: true })
     expect(
       await screen.findByRole('heading', { name: 'Creating more organizations: part of tripl Enterprise' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
   })
 
-  it('hides "Create organization" from everyone but a platform admin', async () => {
+  it('keeps "Create organization" off Details, and from everyone but a platform admin on its own page', async () => {
     mockApi()
-    renderSection(<OrganizationGeneralSection />)
+    const details = renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
     expect(await screen.findByLabelText('Name')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
+    details.unmount()
+    renderSection(<NewOrganizationSection />)
+    expect(await screen.findByText('You cannot create organizations on this instance.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
   })
 
@@ -367,7 +371,7 @@ describe('Organization › Details', () => {
       }
       return answer(input, init)
     })
-    renderSection(<OrganizationGeneralSection />)
+    renderSection(<NewOrganizationSection />)
     expect(await screen.findByRole('heading', { name: 'Create organization' })).toBeInTheDocument()
   })
 })

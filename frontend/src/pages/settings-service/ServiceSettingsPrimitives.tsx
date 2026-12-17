@@ -275,3 +275,13 @@ export function ResetSectionCard({
     />
   )
 }
+
+/** The warning line a port/security mismatch adds under the security select. */
+export function SecurityMismatch({ warning }: { warning: string | null }) {
+  if (!warning) return null
+  return (
+    <span role="status" className="mt-1 block text-(--warning)">
+      {warning}
+    </span>
+  )
+}
