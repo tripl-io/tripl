@@ -7,7 +7,14 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
-import { buildExamplePayload, buildSpecMarkdown, specIdentity, type SpecRow } from '@/lib/eventSpec'
+import {
+  buildExamplePayload,
+  buildSpecMarkdown,
+  rowRequirement,
+  parseJsonValue,
+  specIdentity,
+  type SpecRow,
+} from '@/lib/eventSpec'
 import { nameFormatBaseColumns } from '@/pages/events/utils'
 import type { Event, EventType } from '@/types'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
@@ -21,6 +28,38 @@ const TD = 'px-[14px] py-[9px] text-body-sm align-top'
 /** The `${…}` names a field value uses. */
 function templateTokens(value: string): Set<string> {
   return new Set(Array.from(value.matchAll(/\$\{([^}]+)\}/g), match => match[1] ?? ''))
+}
+
+/** How many documented values a row lists before the rest sit behind a toggle. */
+const DOCUMENTED_PREVIEW = 2
+
+/** A json field's value, indented when it parses to structure; else as stored. */
+function formatValue(row: SpecRow): string {
+  if (row.field.field_type !== 'json' || !row.value) return row.value
+  const parsed = parseJsonValue(row.value)
+  return typeof parsed === 'object' && parsed !== null ? JSON.stringify(parsed, null, 2) : row.value
+}
+
+/** One variable's documented values: a short preview, the rest on request. */
+function DocumentedValues({ values }: { values: string[] }) {
+  const [open, setOpen] = useState(false)
+  const shown = open ? values : values.slice(0, DOCUMENTED_PREVIEW)
+  const hidden = values.length - DOCUMENTED_PREVIEW
+  return (
+    <span className="mono text-fg-secondary">
+      {' '}= {shown.join(', ')}
+      {hidden > 0 && (
+        <button
+          type="button"
+          aria-expanded={open}
+          className="ml-1 text-accent underline underline-offset-2"
+          onClick={() => setOpen(v => !v)}
+        >
+          {open ? 'show fewer' : `+${hidden} more`}
+        </button>
+      )}
+    </span>
+  )
 }
 
 /** Optional, unset and not part of the name: nothing to send, so folded away. */
@@ -59,6 +98,7 @@ export function EventSpecCard({
   const branchLink = useBranchLinkProps()
   const identity = specIdentity(event)
   const rule = eventType?.event_name_format ?? null
+  const requirement = rowRequirement
   const rows = useMemo<SpecRow[]>(() => {
     const naming = nameFormatBaseColumns(rule)
     const valueByField = new Map(event.field_values.map(fv => [fv.field_definition_id, fv]))
@@ -177,8 +217,18 @@ export function EventSpecCard({
                   <TableCell className={TD}>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="mono text-body-sm">{row.field.name}</span>
-                      {(row.field.is_required || row.namesTheEvent) && (
+                      {requirement(row) === 'required' && (
                         <span className="text-micro text-danger">required</span>
+                      )}
+                      {/* Optional in the type, but an empty value gives a name no
+                          scan matches: say which of the two it is. */}
+                      {requirement(row) === 'by-name' && (
+                        <span
+                          className="text-micro text-danger"
+                          title="Optional in the event type, but the event name is built from it"
+                        >
+                          required by name
+                        </span>
                       )}
                       {/* A kind tag, so the outline pill. */}
                       {row.namesTheEvent && (
@@ -194,11 +244,13 @@ export function EventSpecCard({
                   <TableCell className={`${TD} mono hidden text-caption md:table-cell`}>
                     {row.field.field_type}
                   </TableCell>
+                  {/* A floor on the width: the documented values beside it took
+                      the room and left the value ten characters wide. */}
                   <TableCell
-                    className={`${TD} mono break-all text-caption`}
+                    className={`${TD} mono break-words md:min-w-[14rem] text-caption`}
                     style={{ color: 'var(--fg-muted)' }}
                   >
-                    {row.value || '—'}
+                    {row.value ? <pre className="m-0 whitespace-pre-wrap break-words font-[inherit]">{formatValue(row)}</pre> : '—'}
                   </TableCell>
                   <TableCell className={`${TD} text-caption`}>
                     {row.contexts.length === 0 ? (
@@ -213,10 +265,7 @@ export function EventSpecCard({
                                 ${'{'}{context.variable_name}{'}'}
                               </Link>
                               {context.values.length > 0 ? (
-                                <span className="mono text-fg-secondary">
-                                  {' '}= {context.values.slice(0, 10).join(', ')}
-                                  {context.values.length > 10 ? ` … +${context.values.length - 10}` : ''}
-                                </span>
+                                <DocumentedValues values={context.values} />
                               ) : (
                                 <span className="text-fg-tertiary"> — no documented values yet</span>
                               )}

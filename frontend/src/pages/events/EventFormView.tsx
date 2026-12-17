@@ -44,6 +44,7 @@ import { DuplicateHints, DuplicateLiveRegion } from '@/components/duplicates/Dup
 import { visibleDuplicates } from '@/components/duplicates/duplicateHints'
 import { useDuplicateCheck } from '@/components/duplicates/useDuplicateCheck'
 import { validateJsonWithVars } from './jsonTemplate'
+import { fieldRequirement } from '@/lib/eventSpec'
 import { applyEventNameFormat, nameFormatBaseColumns } from './utils'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { EvField, EvInput, EvTextarea, EventsBackButton, SelectControl, SurfCard } from './eventFormLayout'
@@ -905,7 +906,7 @@ export function EventForm({
   // "Fill field values for" above, which already blocks Save). The server
   // refuses the event without it.
   for (const field of sortedFields) {
-    if (!field.is_required || namingColumns.has(field.name)) continue
+    if (fieldRequirement(field, namingColumns) !== 'required') continue
     if ((fieldValues[field.id] ?? '') !== '') continue
     missingLabels.push(field.display_name)
     requiredErrors[`field-${field.id}`] = REQUIRED_MESSAGE
@@ -1041,6 +1042,23 @@ export function EventForm({
               }
               notes={
                 <>
+                  {generatedName && (
+                    // The name as it will be sent, filling in as the fields below
+                    // are typed; the parts still empty stay as `{field}`. The box
+                    // above is read-only here, so this says where it comes from.
+                    <p className="mt-1 text-body-sm text-fg-secondary" data-testid="name-preview" aria-live="polite">
+                      Name preview:{' '}
+                      <code className="mono">
+                        {generatedName.name.split(/(\{[^}]+\})/).map((part, i) =>
+                          generatedName.missing.some(key => part === `{${key}}`) ? (
+                            <span key={i} className="text-fg-tertiary">{part}</span>
+                          ) : (
+                            <Fragment key={i}>{part}</Fragment>
+                          ),
+                        )}
+                      </code>
+                    </p>
+                  )}
                   {generatedName && generatedName.missing.length > 0 && (
                     // Muted until a Save attempt: on a fresh form red read as an
                     // error nobody had made yet. It blocks Save, so then red.

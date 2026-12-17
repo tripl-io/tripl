@@ -60,4 +60,21 @@ describe('EventFieldsTable', () => {
     const actionRow = rows.find(r => within(r).queryByText('action', { exact: true }))!
     expect(within(actionRow).queryByTestId('field-observed-values')).toBeNull()
   })
+
+  it('counts a field the name is built from as required, and says why', () => {
+    const requiredPage = { ...PAGE, is_required: true }
+    const eventType = {
+      event_name_format: '{page}:{action}',
+      field_definitions: [requiredPage, ACTION],
+    } as unknown as EventType
+    render(
+      <EventFieldsTable
+        eventType={eventType}
+        event={EVENT}
+        fieldDefMap={new Map([[PAGE.id, requiredPage], [ACTION.id, ACTION]])}
+      />,
+    )
+    expect(screen.getByText('2 · 2 required')).toBeInTheDocument()
+    expect(screen.getByText('required by name')).toBeInTheDocument()
+  })
 })

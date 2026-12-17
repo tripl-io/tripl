@@ -9,9 +9,92 @@ export interface SpecRow {
   contexts: EventFieldVariableValue[]
 }
 
+/**
+ * Whether a value must be sent, from the one place every surface reads.
+ * `required` is the type's own flag; `by-name` is a field the type leaves
+ * optional but the scan rule builds the event name from, so an empty value
+ * gives a name that never matches. The Fields table, the Spec and the New
+ * event form each had their own reading (two, three and three "required"),
+ * which is how the same event showed 2 required in one place and 3 in another.
+ */
+export type Requirement = 'required' | 'by-name' | 'optional'
+
+export function fieldRequirement(
+  field: Pick<FieldDefinition, 'name' | 'is_required'>,
+  namingColumns: ReadonlySet<string>,
+): Requirement {
+  if (field.is_required) return 'required'
+  return namingColumns.has(field.name) ? 'by-name' : 'optional'
+}
+
+export function countRequired(
+  fields: readonly Pick<FieldDefinition, 'name' | 'is_required'>[],
+  namingColumns: ReadonlySet<string>,
+): number {
+  return fields.filter(field => fieldRequirement(field, namingColumns) !== 'optional').length
+}
+
 /** The identity a scan matches on: `source_name` where the row has one, else the name. */
 export function specIdentity(event: Pick<Event, 'name' | 'source_name'>): string {
   return event.source_name || event.name
+}
+
+/**
+ * A json field's text as structure, so the payload is serialised once. A value
+ * saved as a JSON string of JSON (`"{\"a\":1}"`) parses to a string; one more
+ * parse unwraps it, instead of printing the inner object escaped inside quotes.
+ * Text that is not JSON once filled (a template still in it) stays as text.
+ */
+export function parseJsonValue(text: string): unknown {
+  let outer: unknown
+  try {
+    outer = JSON.parse(text)
+  } catch {
+    return text
+  }
+  if (typeof outer !== 'string') return outer
+  try {
+    const inner: unknown = JSON.parse(outer)
+    // Only structure is unwrapped: `"5"` is a string someone meant.
+    if (typeof inner === 'object' && inner !== null) return inner
+  } catch {
+    // A plain quoted string.
+  }
+  return outer
+}
+
+/** Requirement of a spec row; the row already knows whether it names the event. */
+export function rowRequirement(row: SpecRow): Requirement {
+  return row.field.is_required ? 'required' : row.namesTheEvent ? 'by-name' : 'optional'
+}
+
+const WHOLE_TOKEN = /^\$\{([^}]+)\}$/
+
+/**
+ * Fills the tokens inside a parsed json template. A string that is exactly one
+ * token and whose documented value is itself a JSON object or array becomes
+ * that structure; any other token is replaced inside the string as plain text,
+ * so no quote ever has to be escaped by hand (the old string-level replace put
+ * `{"sports": []}` between the template's quotes and broke the JSON).
+ */
+function fillTemplate(node: unknown, documented: (name: string) => string | undefined): unknown {
+  if (typeof node === 'string') {
+    const whole = WHOLE_TOKEN.exec(node)
+    if (whole) {
+      const text = documented(whole[1] ?? '')
+      if (text === undefined) return node
+      const parsed = parseJsonValue(text)
+      return typeof parsed === 'object' && parsed !== null ? parsed : text
+    }
+    return node.replace(TOKEN, (token, name: string) => documented(name) ?? token)
+  }
+  if (Array.isArray(node)) return node.map(item => fillTemplate(item, documented))
+  if (typeof node === 'object' && node !== null) {
+    return Object.fromEntries(
+      Object.entries(node).map(([key, value]) => [key, fillTemplate(value, documented)]),
+    )
+  }
+  return node
 }
 
 /**
@@ -23,19 +106,18 @@ export function buildExamplePayload(rows: SpecRow[]): Record<string, unknown> {
   const payload: Record<string, unknown> = {}
   for (const row of rows) {
     if (!row.value) continue
-    const filled = row.value.replace(TOKEN, (token, name: string) => {
-      const context = row.contexts.find(c => c.variable_name === name)
-      return context?.values[0] ?? token
-    })
+    const documented = (name: string) => row.contexts.find(c => c.variable_name === name)?.values[0]
     if (row.field.field_type === 'json') {
-      try {
-        payload[row.field.name] = JSON.parse(filled)
+      // A template that is valid JSON is filled as structure; only one that is
+      // not (a bare token as a value) is filled as text and parsed after.
+      const template = parseJsonValue(row.value)
+      if (typeof template === 'object' && template !== null) {
+        payload[row.field.name] = fillTemplate(template, documented)
         continue
-      } catch {
-        // Not valid JSON once filled (a template still in it): keep the text.
       }
     }
-    payload[row.field.name] = filled
+    const filled = row.value.replace(TOKEN, (token, name: string) => documented(name) ?? token)
+    payload[row.field.name] = row.field.field_type === 'json' ? parseJsonValue(filled) : filled
   }
   return payload
 }
@@ -68,7 +150,7 @@ export function buildSpecMarkdown({
       const documented = row.contexts
         .map(c => `${c.variable_name}: ${c.values.slice(0, 10).join(', ')}`)
         .join('; ')
-      const required = row.field.is_required || row.namesTheEvent ? 'yes' : ''
+      const required = rowRequirement(row) === 'optional' ? '' : 'yes'
       const marks = row.namesTheEvent ? ' (names the event)' : ''
       lines.push(
         `| \`${row.field.name}\`${marks} | ${row.field.field_type} | ${required} | ${row.value ? `\`${row.value}\`` : ''} | ${documented} |`,

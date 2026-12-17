@@ -2,6 +2,8 @@ import { Chip } from '@/components/primitives/chip'
 import { SensitivityChip } from '@/components/primitives/sensitivity-chip'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { VariableValueContextTrigger } from '@/components/variable-value-contexts'
+import { countRequired, fieldRequirement } from '@/lib/eventSpec'
+import { nameFormatBaseColumns } from '@/pages/events/utils'
 import type { Event as TEvent, EventType, FieldDefinition } from '@/types'
 import { FieldObservedValues } from '@/pages/events/FieldObservedValues'
 import { SURFACE_CARD, SURFACE_STYLE } from './surface'
@@ -20,7 +22,10 @@ export function EventFieldsTable({
 }) {
   const fields = [...(eventType?.field_definitions ?? [])].sort((a, b) => a.order - b.order)
   const valueByField = new Map(event.field_values.map(fv => [fv.field_definition_id, fv]))
-  const requiredCount = fields.filter(f => f.is_required).length
+  // The same reading the Spec and the New event form use: a field the name is
+  // built from counts even when the type leaves it optional.
+  const naming = nameFormatBaseColumns(eventType?.event_name_format)
+  const requiredCount = countRequired(fields, naming)
   // Hide the Sensitivity column when no field carries a sensitivity label —
   // otherwise it renders a "—" for every row, adding noise without signal.
   const showSensitivity = fields.some(f => (fieldDefMap.get(f.id) ?? f).sensitivity !== 'none')
@@ -56,7 +61,15 @@ export function EventFieldsTable({
                 <TableRow key={field.id} style={{ borderColor: 'var(--border-subtle)' }}>
                   <TableCell className={EV_TD_CLASS}>
                     <span className="mono text-body-sm">{def.name}</span>
-                    {def.is_required && <span className="ml-[3px] text-danger">*</span>}
+                    {fieldRequirement(def, naming) === 'required' && <span className="ml-[3px] text-danger">*</span>}
+                    {fieldRequirement(def, naming) === 'by-name' && (
+                      <span
+                        className="ml-1.5 text-micro text-danger"
+                        title="Optional in the event type, but the event name is built from it"
+                      >
+                        required by name
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className={`${EV_TD_CLASS} hidden md:table-cell`}>
                     <Chip size="xs" variant="outline">{def.field_type}</Chip>
