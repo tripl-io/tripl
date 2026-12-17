@@ -396,12 +396,15 @@ describe('EventForm scan-rule generated names', () => {
     // The raw template is a placeholder, not a value that looks typed.
     expect(nameInput.value).toBe('')
     expect(nameInput).toHaveAttribute('placeholder', 'pv:{variant}')
+    // The live preview shows the name as sent, open parts still in braces.
+    expect(screen.getByTestId('name-preview').textContent).toBe('Name preview: pv:{variant}')
 
     // "Variant*", not "Variant": a column the name is built from is required in
     // practice, so the row carries the mark and the control carries the
     // attribute.
     fireEvent.change(screen.getByLabelText(/^Variant/), { target: { value: 'b2' } })
     expect(nameInput.value).toBe('pv:b2')
+    expect(screen.getByTestId('name-preview').textContent).toBe('Name preview: pv:b2')
     expect(screen.queryByText(/Fill field values for/)).not.toBeInTheDocument()
   })
 

@@ -95,6 +95,33 @@ describe('EventSpecCard', () => {
     expect(screen.queryByRole('link', { name: 'PROJ-4563' })).not.toBeInTheDocument()
   })
 
+  it('says a name-building field is required by name when the type leaves it optional', () => {
+    renderCard()
+    expect(screen.getAllByText('required by name')).toHaveLength(3)
+  })
+
+  it('formats a json value and caps the documented values with an expand', () => {
+    const many = {
+      ...EVENT,
+      field_values: EVENT.field_values.map(fv =>
+        fv.field_definition_id === 'f-property'
+          ? { ...fv, variable_values: [{ ...fv.variable_values![0]!, values: ['a', 'b', 'c', 'd'] }] }
+          : fv,
+      ),
+    } as Event
+    render(
+      <MemoryRouter>
+        <EventSpecCard slug="demo" event={many} eventType={EVENT_TYPE} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/= a, b/)).toBeInTheDocument()
+    expect(screen.queryByText(/c, d/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+2 more' }))
+    expect(screen.getByText(/a, b, c, d/)).toBeInTheDocument()
+    // The json value is indented, not one run of text.
+    expect(screen.getByText(/"how": "\$\{property\.how\}"/).tagName).toBe('PRE')
+  })
+
   it('renders an example payload with documented values filled in and copies it as JSON', async () => {
     const writeText = vi.fn((text: string) => Promise.resolve(text).then(() => undefined))
     Object.assign(navigator, { clipboard: { writeText } })

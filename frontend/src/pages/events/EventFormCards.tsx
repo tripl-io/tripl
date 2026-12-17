@@ -25,6 +25,7 @@ import {
 import { FieldObservedValues } from './FieldObservedValues'
 import { breakdownChipId, focusBreakdownChip } from './eventFormValues'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
+import { fieldRequirement } from '@/lib/eventSpec'
 
 export function TagsBreakdownsCard({
   tags,
@@ -228,7 +229,7 @@ export function FieldValuesCard({
         // made the form's own marks disagree with what it enforces — on
         // acme-ios's `se` type none of the three columns that build the name
         // carries the flag.
-        const required = f.is_required || namesEvent
+        const required = fieldRequirement(f, namingColumns) !== 'optional'
         const value = fieldValues[f.id] ?? ''
         const inputId = `field-${f.id}`
         const error = errors[inputId]
