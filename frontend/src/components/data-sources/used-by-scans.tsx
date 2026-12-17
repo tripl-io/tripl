@@ -21,7 +21,11 @@ export function UsedByScans({ ds }: { ds: DataSource }) {
         <summary className="cursor-pointer select-none hover:text-fg">{usedBy.label}</summary>
         <ul className="mt-1 space-y-0.5 pl-3">
           {usedBy.links.map((link) => (
-            <li key={link.id} className="truncate">
+            <li
+              key={link.id}
+              className="truncate"
+              title={link.projectName ? `${link.name} (${link.projectName})` : link.name}
+            >
               <Link to={link.href} className="hover:underline text-fg">
                 {link.name}
               </Link>
