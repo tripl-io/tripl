@@ -524,6 +524,25 @@ describe('MonitorsSection guided-setup handoff', () => {
   })
 })
 
+describe('MonitorsSection ?edit=<rule>', () => {
+  it("opens that rule's editor on arrival and drops the param", async () => {
+    vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
+    renderSection({ entry: '/p/acme-ios/alerting?section=monitors&edit=rule-1' })
+
+    expect(await screen.findByText('Edit alert rule')).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Prod drops')
+    await waitFor(() => expect(screen.getByTestId('location-search').textContent).toBe('?section=monitors'))
+  })
+
+  it('does not open the editor for a viewer', async () => {
+    vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
+    renderSection({ canWrite: false, entry: '/p/acme-ios/alerting?section=monitors&edit=rule-1' })
+
+    await screen.findByRole('link', { name: 'Prod drops' })
+    expect(screen.queryByText('Edit alert rule')).toBeNull()
+  })
+})
+
 describe('MonitorsSection ?new=rule', () => {
   it('opens a blank rule form on arrival', async () => {
     vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())

@@ -446,6 +446,30 @@ export function MonitorsSection({
     setRuleDialogOpen(true)
   }
 
+  // `?edit=<rule id>` opens that rule's editor on arrival — the rule detail
+  // page's "Edit rule" links here. Latched once the rule is in the list, then
+  // the param is dropped so Back or a refresh does not reopen it.
+  const editRuleRequested = searchParams.get('edit')
+  const [editRuleConsumed, setEditRuleConsumed] = useState<string | null>(null)
+  if (editRuleRequested && canWrite && editRuleConsumed !== editRuleRequested) {
+    const requested = rules.find(rule => rule.id === editRuleRequested)
+    if (requested) {
+      setEditRuleConsumed(editRuleRequested)
+      openEditRule(requested)
+    }
+  }
+  useEffect(() => {
+    if (!editRuleRequested || editRuleConsumed !== editRuleRequested) return
+    setSearchParams(
+      current => {
+        const params = new URLSearchParams(current)
+        params.delete('edit')
+        return params
+      },
+      { replace: true },
+    )
+  }, [editRuleRequested, editRuleConsumed, setSearchParams])
+
   const handleDeleteRule = async (rule: RuleWithDestination) => {
     const ok = await confirm({
       title: 'Delete alert rule',
