@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { draftOf } from './detectorDraft'
 import { DetectorDryRunPanel } from './DetectorDryRunPanel'
 
 const SETTINGS = {
@@ -115,20 +116,28 @@ function mockApi(handlers: {
   return calls
 }
 
-function renderPanel(entry = '/settings', onSave = vi.fn().mockResolvedValue({})) {
+// The panel reads the Detection card's draft; this stands in for the card.
+let showSigma: (value: string) => void = () => {}
+
+function renderPanel(entry = '/settings', sigma = '3') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const tree = (value: string) => (
     <MemoryRouter initialEntries={[entry]}>
       <QueryClientProvider client={queryClient}>
-        <DetectorDryRunPanel slug="demo" settings={SETTINGS as never} onSave={onSave} />
+        <DetectorDryRunPanel
+          slug="demo"
+          settings={SETTINGS as never}
+          draft={{ ...draftOf(SETTINGS as never), sigma_threshold: value }}
+        />
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   )
-  return { onSave }
+  const view = render(tree(sigma))
+  showSigma = value => view.rerender(tree(value))
 }
 
 function setSigma(value: string) {
-  fireEvent.change(screen.getByLabelText('Try sigma threshold'), { target: { value } })
+  act(() => showSigma(value))
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -267,16 +276,7 @@ describe('DetectorDryRunPanel', () => {
     await waitFor(() => expect(calls.posts.some(call => call.url.endsWith('/dry-runs/job-1/cancel'))).toBe(true))
   })
 
-  it('saves only the difference without needing a preview', async () => {
-    mockApi({})
-    const { onSave } = renderPanel()
-    setSigma('5')
-    fireEvent.click(screen.getByRole('button', { name: 'Save these settings' }))
-
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ sigma_threshold: 5 }))
-  })
-
-  it('counts planned signals in the tab labels and blocks saving what was not previewed', async () => {
+  it('counts planned signals in the tab labels and says a result is out of date once the fields move on', async () => {
     mockApi({
       get: () =>
         json(
@@ -288,18 +288,17 @@ describe('DetectorDryRunPanel', () => {
           }),
         ),
     })
-    const { onSave } = renderPanel('/settings?dryRun=job-1')
+    renderPanel('/settings?dryRun=job-1', '5')
 
     expect(await screen.findByRole('tab', { name: 'Disappeared (123)' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Appeared (4)' })).toBeInTheDocument()
 
-    // The run scored sigma 5; the box now holds 6, which was never previewed.
+    // The run scored sigma 5; the fields now hold 6, which it never scored.
+    expect(screen.queryByText(/Preview again to refresh it/)).toBeNull()
     setSigma('6')
-    expect(screen.getByRole('button', { name: 'Save these settings' })).toBeDisabled()
-    expect(screen.getByText(/Preview again to save them/)).toBeInTheDocument()
+    expect(screen.getByText(/Preview again to refresh it/)).toBeInTheDocument()
     setSigma('5')
-    expect(screen.getByRole('button', { name: 'Save these settings' })).toBeEnabled()
-    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Preview again to refresh it/)).toBeNull()
   })
 
   it('shows a failed run', async () => {

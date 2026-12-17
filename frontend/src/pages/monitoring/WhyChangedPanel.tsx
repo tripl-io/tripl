@@ -49,12 +49,16 @@ export function WhyChangedPanel({
   const volumeScope = ATTRIBUTED_SCOPES.has(signal.scope_type)
 
   let body: ReactNode
+  // An empty state is one muted line, not a framed card of its own: a card
+  // holding only "nothing to show" was dead weight above the chart.
+  let emptyNote = false
   if (attribution) {
     body = <AttributionBody attribution={attribution} signal={signal} valueHref={valueHref} />
   } else if (status === 'no_breakdown_columns') {
+    emptyNote = true
     body = (
-      <p className="mt-1 text-body-sm text-fg-secondary" data-testid="why-changed-empty">
-        No breakdown columns configured
+      <p className="text-body-sm text-fg-secondary" data-testid="why-changed-empty">
+        Why it changed: no breakdown columns configured
         {scanSettingsHref ? (
           <>
             {' — '}
@@ -67,8 +71,9 @@ export function WhyChangedPanel({
       </p>
     )
   } else if (status === 'not_computed' && volumeScope) {
+    emptyNote = true
     body = (
-      <p className="mt-1 text-body-sm text-fg-tertiary">
+      <p className="text-body-sm text-fg-tertiary">
         No attribution is stored for this signal (detected before attribution existed, or no breakdown data for
         this scope).
       </p>
@@ -76,6 +81,8 @@ export function WhyChangedPanel({
   } else {
     return null
   }
+
+  if (emptyNote) return <div data-testid="why-changed-panel">{body}</div>
 
   return (
     <section

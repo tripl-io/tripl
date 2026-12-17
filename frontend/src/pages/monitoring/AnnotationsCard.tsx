@@ -45,7 +45,7 @@ export function AnnotationsCard({
   query: ReturnType<typeof useChartAnnotations>
   /**
    * A bucket to put in the form, e.g. the flagged one when the signal
-   * banner's "Annotate" sent the reader here.
+   * summary's "Annotate" sent the reader here.
    */
   prefillBucket?: string | null
   /** Where the collected series ends (the newest bucket's end), to say when a

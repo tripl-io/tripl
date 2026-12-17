@@ -113,10 +113,10 @@ function renderAnomalies(entry = '/p/demo/anomalies') {
   )
 }
 
-// The filters are FilterSelect chips: "Magnitude: Significant",
-// "Scan: All scans 7". A chip names itself "<Label> filter: <value>", so the
+// The filters are FilterSelect chips: "Show changes: Significant",
+// "Scan: All scans". A chip names itself "<Label> filter: <value>", so the
 // value is announced with it; these match the label part whatever is set.
-const MAGNITUDE = /^Magnitude filter: /
+const MAGNITUDE = /^Show changes filter: /
 const SCAN = /^Scan filter: /
 
 function filterChip(name: RegExp): HTMLElement {
@@ -293,7 +293,7 @@ describe('AnomaliesPage — scope names', () => {
     expect(row).not.toHaveTextContent('within total spike')
   })
 
-  it('keeps the direction prefix in the accessible name but hides it visually on phones', async () => {
+  it('keeps the direction prefix in the accessible name but never prints it before the name', async () => {
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([
       makeSignal({ scope_ref: 'metric-abc', scope_name: 'Checkout conversion' }),
     ])
@@ -301,9 +301,10 @@ describe('AnomaliesPage — scope names', () => {
     renderAnomalies()
 
     const link = await screen.findByRole('link', { name: 'Spike on Metric · Checkout conversion' })
-    // The arrow carries the direction below sm; the words return from sm up.
+    // The arrow and colour carry the direction, so the name gets the whole line.
     const prefix = within(link).getByText('Spike on')
-    expect(prefix).toHaveClass('sr-only', 'sm:not-sr-only')
+    expect(prefix).toHaveClass('sr-only')
+    expect(prefix).not.toHaveClass('sm:not-sr-only')
   })
 })
 
@@ -482,7 +483,7 @@ describe('AnomaliesPage — magnitude filter', () => {
 
     await screen.findByText(rowLabel(/Spike on Metric/))
     expect(filterChip(MAGNITUDE)).toBeVisible()
-    expect(filterChip(MAGNITUDE)).toHaveTextContent('Magnitude:Significant (≥50%)')
+    expect(filterChip(MAGNITUDE)).toHaveTextContent('Show changes:Significant (≥50%)')
   })
 
   it('names each level’s threshold in the % the rows show', async () => {
@@ -544,7 +545,7 @@ describe('AnomaliesPage — ?level= facet', () => {
 
     // Landed already widened: no click, and the sub-threshold row is on screen.
     expect(await screen.findByText(rowLabel('Spike on Event type · Tiny wiggle'))).toBeInTheDocument()
-    expect(filterChip(MAGNITUDE)).toHaveTextContent('Magnitude:All')
+    expect(filterChip(MAGNITUDE)).toHaveTextContent('Show changes:All')
   })
 
   it('writes the level back to the URL, and clears the parameter on the default', async () => {
@@ -571,7 +572,7 @@ describe('AnomaliesPage — ?level= facet', () => {
 
     expect(await screen.findByText(rowLabel('Spike on Event type · Signup'))).toBeInTheDocument()
     expect(screen.queryByText(rowLabel('Spike on Event type · Tiny wiggle'))).not.toBeInTheDocument()
-    expect(filterChip(MAGNITUDE)).toHaveTextContent('Magnitude:Significant (≥50%)')
+    expect(filterChip(MAGNITUDE)).toHaveTextContent('Show changes:Significant (≥50%)')
   })
 
   it('keeps ?scan= and ?level= independent of each other', async () => {
@@ -628,9 +629,9 @@ describe('AnomaliesPage — scan facet', () => {
 
     // The option label carries the count, so the size difference is legible
     // before clicking: 6 legacy against 1 live.
-    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans 7')
+    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans')
     expect(await filterOptions(SCAN)).toEqual([
-      'All scans 7',
+      'All scans',
       'Old events (iOS) 6',
       'Snowplow Events (iOS) 1',
     ])
@@ -640,7 +641,7 @@ describe('AnomaliesPage — scan facet', () => {
     expect(await screen.findByText(rowLabel('Spike on Event · Live tap'))).toBeInTheDocument()
     expect(screen.queryByText(rowLabel('Spike on Event · Legacy tap'))).not.toBeInTheDocument()
     // The subtitle attributes the omission to the scan filter, not the level.
-    expect(screen.getByText(/1 of 7 open · 6 in other scans/)).toBeInTheDocument()
+    expect(screen.getByText(/Not shown: 6 in other scans/)).toBeInTheDocument()
   })
 
   it('omits the facet when every signal comes from the same scan', async () => {
@@ -682,7 +683,7 @@ describe('AnomaliesPage — scan facet', () => {
 
     const options = await filterOptions(SCAN)
     expect(options).toContain('Catalog metrics 1')
-    expect(options).toContain('All scans 8')
+    expect(options).toContain('All scans')
 
     // And the option is reachable: selecting it keeps the metric row and drops
     // every scan-bound one, so the signal is not merely un-crashing but findable.
@@ -773,7 +774,7 @@ describe('AnomaliesPage — scan facet', () => {
     // The FULL list, both scans — not an empty state, not one scan.
     expect(await screen.findByText(rowLabel('Spike on Event · Live tap'))).toBeInTheDocument()
     expect(screen.getAllByText(rowLabel('Spike on Event · Legacy tap'))).toHaveLength(6)
-    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans 7')
+    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans')
     // No phantom option is manufactured for the id that does not exist.
     expect((await filterOptions(SCAN)).some((option) => option.includes('does-not-exist'))).toBe(false)
   })
@@ -823,7 +824,7 @@ describe('AnomaliesPage — scan facet', () => {
       .toBeInTheDocument()
 
     // ...and clearing it removes the parameter rather than leaving `scan=all`.
-    await chooseFilter(SCAN, 'All scans 7')
+    await chooseFilter(SCAN, 'All scans')
     expect(await screen.findByText('anomalies-location:/p/demo/anomalies')).toBeInTheDocument()
   })
 })
@@ -926,14 +927,14 @@ describe('AnomaliesPage — filter chips', () => {
     renderAnomalies()
 
     const chip = await screen.findByRole('combobox', { name: MAGNITUDE })
-    expect(chip).toHaveTextContent('Magnitude:Significant (≥50%)')
-    expect(chip).toHaveAccessibleName('Magnitude filter: Significant (≥50%)')
+    expect(chip).toHaveTextContent('Show changes:Significant (≥50%)')
+    expect(chip).toHaveAccessibleName('Show changes filter: Significant (≥50%)')
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
 
     await chooseFilter(MAGNITUDE, /^Major/)
     expect(await screen.findByText(/anomalies-location:.*level=major/)).toBeInTheDocument()
-    expect(filterChip(MAGNITUDE)).toHaveTextContent('Magnitude:Major (≥100%)')
-    expect(filterChip(MAGNITUDE)).toHaveAccessibleName('Magnitude filter: Major (≥100%)')
+    expect(filterChip(MAGNITUDE)).toHaveTextContent('Show changes:Major (≥100%)')
+    expect(filterChip(MAGNITUDE)).toHaveAccessibleName('Show changes filter: Major (≥100%)')
   })
 })
 
@@ -1005,7 +1006,7 @@ describe('AnomaliesPage — page states', () => {
     renderAnomalies()
 
     await screen.findByRole('link', { name: 'Spike on Metric · A' })
-    expect(screen.getByText(/Signals are what detection found/)).toBeInTheDocument()
+    expect(screen.getByText(/Signals are the changes \(spikes, drops and drifts\) detection found/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Alerts' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',

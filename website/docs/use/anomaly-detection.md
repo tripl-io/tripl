@@ -175,9 +175,9 @@ These live in the project's **Detection settings** (route `/p/<slug>/settings/mo
 On the page the dials are grouped into **Sensitivity** (`sigma_threshold`,
 `min_expected_count` and the fallback baseline's window and history) and
 **Timing** (`recent_signal_window_hours`, `anomaly_ingestion_settling_minutes`),
-each group with a **Learn more** link to this page. A value outside its allowed
+one **How detection works** disclosure explains them all. Edits are drafted on the card and written together by **Save changes** (**Discard** drops them; a **Saved** note confirms). A value outside its allowed
 range stays in the box, marked **Not saved**, until it is corrected; nothing
-out of range is written. Turning `anomaly_detection_enabled` off asks for
+out of range is written. Where scopes carry a false-positive override of the sigma threshold or min expected count, the field says how many, linking to **Scope overrides** below the preview. Turning `anomaly_detection_enabled` off asks for
 confirmation first, and while detection is off a banner says so on Detection
 settings and on **Alerting › Rules**, so alert rules that can no longer fire do
 not look healthy.
@@ -577,12 +577,10 @@ summed up in one sentence rather than a grid of raw figures: *"Sep 25, 6:00 PM:
 5,767 events, 82% above the expected 3,174 (16.0σ)."*, followed by a **Why
 flagged:** line (how far from the expected value it was, against the scope's
 threshold when the page knows it; a drop to zero or a bucket with no baseline
-says so instead of quoting a σ). The signal banner offers **Annotate** (the
-Volume tab, with the annotation form prefilled on the flagged bucket),
-**Discuss** (the event's discussion thread) and **View alerts**, and the page
-header carries a **View alerts** link to the Alerts page too. On a
-project-total or event-type page, which has no discussion, the signal summary
-carries its own **Annotate**, and so does a metric's page. The **Volume**
+says so instead of quoting a σ). An event's signal is stated once, in the **Signal** card under the chart
+(its incident chip opens the Alerts page); the header's **Discussion** chip
+jumps to the event's thread. The signal summary carries **Annotate**, which
+opens the annotation form prefilled on the flagged bucket, on every scope. The **Volume**
 chart's caption says how fresh the series is — *Hourly · newest bucket 12m ago ·
 collected 8m ago · next Sep 26, 3:00 PM*, or *next collection due now* — from
 `last_collected_at` and `next_collection_at`, which the event, event-type and
@@ -604,7 +602,7 @@ where a name belongs reads as a name (*"Spike on Event d4c684dd"*).
 
 Signals from those endpoints also carry **`relative_effect`**: how big the
 signal is relative to what was expected, and the value both the Anomalies page's
-"Significant" magnitude filter and the sidebar badge gate on (at `0.5`). It is
+"Show changes: Significant" filter and the sidebar badge gate on (at `0.5`). It is
 computed server-side because only the server knows whether a catalog metric's
 series is count-shaped, which decides whether the denominator is floored at 1:
 for a count it is `|actual − expected| / max(expected, 1)`, so a scope with
@@ -937,7 +935,7 @@ its country. Holidays are UTC days, since buckets are UTC.
 
 ### Preview the impact of a change {#preview-impact}
 
-Before you save a different sigma threshold or window, **Detection settings › Preview impact** shows what it would do. Edit the draft values in the panel (sigma threshold, min expected count, baseline window, min history, and which scopes are scored), pick the last 1, 2 or 4 weeks (2 by default), and press **Preview impact**. Nothing is saved, written to the detection tables or sent: the preview is a background job, and **Save these settings** is a separate step that never needs a preview first.
+Before you save a different sigma threshold or window, **Detection settings › Preview impact** shows what it would do. Edit the values in the **Detection** card above it (sigma threshold, min expected count, baseline window, min history, and which scopes are scored) without saving, pick the last 1, 2 or 4 weeks (2 by default), and press **Preview impact**: the preview scores what the card shows, saved or not, so there is one set of inputs. Nothing is saved, written to the detection tables or sent: the preview is a background job, and **Save changes** on the Detection card is a separate step that never needs a preview first.
 
 **What it promises.** It scores that period once, as of now, under the saved settings and again under the draft, and lists the signals that differ. It answers "what would the Anomalies page show for this period". It does **not** answer "what would have alerted at the time": the live detector judges each bucket many times as data arrives, with settling and late-data holds, and a preview sees the finished period in hindsight. The panel says so: *As of now, for this period; not a count of alerts that were sent.* Both sides are scored fresh, so the counts never mix in rows stored under older settings; the stored count appears only as a reference line. Stored per-scope overrides apply to both sides, and one **Ignore per-scope overrides** switch drops them from both.
 

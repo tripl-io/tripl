@@ -69,7 +69,7 @@ import { countHiddenSignals, signalIncidentId, triageStatusLabel } from './anoma
 // The last column is the row's action menu. On a phone it spans both
 // lines of the two-line card, so the other cells keep their two columns.
 const ANOMALY_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 px-4 sm:grid-cols-[minmax(0,1.7fr)_80px_88px_minmax(0,1fr)_120px_28px]'
+  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 px-4 sm:grid-cols-[minmax(0,1.7fr)_80px_112px_minmax(0,1fr)_120px_28px]'
 
 // ───────── Magnitude filter ─────────
 //
@@ -445,13 +445,12 @@ export default function AnomaliesPage() {
         description={
           slug ? (
             <>
-              Signals are what detection found. Incidents, in{' '}
+              Signals are the changes (spikes, drops and drifts) detection found. Give each a verdict from its row’s
+              menu; the ones an alert rule routed to your team are incidents in{' '}
               <Link to={getAlertingPath(slug)} className="text-accent">
                 Alerts
               </Link>
-              , are the ones an alert rule routed to your team. Give each signal a verdict —
-              expected, tracking bug, false positive or real issue — from its row’s menu; on a
-              routed signal it updates the incident. Acknowledge or mute the rest there too.
+              .
             </>
           ) : undefined
         }
@@ -567,10 +566,12 @@ export default function AnomaliesPage() {
         ) : (
           <Panel
             title="Active signals"
+            // The "N of M open" count is the stat strip's; saying it again here
+            // made one number appear three times. Only what the filters hide.
             subtitle={
               signalsQuery.data
                 ? hiddenCount > 0
-                  ? `${visibleCount} of ${total} open · ${[
+                  ? `Not shown: ${[
                       otherVerdictCount > 0
                         ? verdictFilter === 'needs'
                           ? `${otherVerdictCount} with a verdict`
@@ -583,12 +584,12 @@ export default function AnomaliesPage() {
                     ]
                       .filter(Boolean)
                       .join(' · ')}`
-                  : `${visibleCount} open`
+                  : undefined
                 : undefined
             }
             right={
               // Filter chips, the one filter idiom: each shows its
-              // current value ("Magnitude: Significant") and applies instantly.
+              // current value ("Show changes: Significant") and applies instantly.
               // A segmented control is for switching views, not for filtering.
               <FilterBar className="min-w-0 max-w-full">
                 {/* Muted / expected signals, back in the list on demand. */}
@@ -623,7 +624,7 @@ export default function AnomaliesPage() {
                     value={activeScanId}
                     onValueChange={setScanId}
                     anyValue={ALL_SCANS}
-                    anyLabel={`All scans ${byMagnitude.length}`}
+                    anyLabel="All scans"
                     options={scanOptions.map((option) => ({ value: option.id, label: option.label }))}
                     className="max-w-[18rem]"
                   />
@@ -631,7 +632,7 @@ export default function AnomaliesPage() {
                 {/* Each level names its bar in the % the rows show, so why a
                     row is or is not "Major" reads off the control. */}
                 <FilterSelect
-                  label="Magnitude"
+                  label="Show changes"
                   value={level}
                   onValueChange={(next) => setLevel(toMagnitudeLevel(next))}
                   anyValue="all"
@@ -800,13 +801,19 @@ function AnomalyRow({
   // leaves that space at the line start, where it collapses away.
   const text = (
     <>
-      <span className="sr-only sm:not-sr-only">{isDrop ? 'Drop' : 'Spike'} on</span>{' '}
+      <span className="sr-only">{isDrop ? 'Drop' : 'Spike'} on</span>{' '}
       {label ?? <UnnamedScope signal={signal} />}
     </>
   )
-  // Two lines on a phone rather than "Event · Home Sc…": the kind prefix is
-  // what tells the event Home Screen View from the event type Screen View.
-  const textClass = 'line-clamp-2 break-words text-body-sm font-medium sm:line-clamp-1'
+  // Two lines at every width rather than "Event · Home Sc…": the kind prefix is
+  // what tells the event Home Screen View from the event type Screen View. The
+  // "Spike/Drop on" words are screen-reader only; sighted users get the arrow
+  // and colour beside it, so the name has the whole line;
+  // the badges sit on a line of their own and cannot push it out.
+  // `anywhere` rather than `break-words`: a long snake_case name then starts on
+  // the line after "Event ·" instead of being pushed whole onto the second
+  // line, which left "Event ·" alone on the first.
+  const textClass = 'line-clamp-2 [overflow-wrap:anywhere] text-body-sm font-medium'
 
   return (
     <div
@@ -822,6 +829,7 @@ function AnomalyRow({
             shimmered and motion stopped meaning "new". */}
         <Dot tone={signalDirectionTone(signal.direction)} size={7} />
         <DirIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: severityColor }} />
+        <span className="flex min-w-0 flex-1 flex-col">
         {href ? (
           <ScenarioCoachMark step={coachStep} when={coached}>
             <Link
@@ -837,17 +845,18 @@ function AnomalyRow({
             {text}
           </span>
         )}
-        {signal.incident_child && (
-          <span
-            // Dropped on phones, where it left the scope name a few letters.
-            // `relative` lifts it over the row link so its tooltip still shows.
-            className="relative hidden shrink-0 whitespace-nowrap text-micro sm:inline text-fg-tertiary"
-            title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
-          >
-            {/* Says what it means; "part of total" read as a data annotation.
-                A child is keyed to its parent by direction too, so a
-                drop child sits under a total drop, never a spike. */}
-            · within total {isDrop ? 'drop' : 'spike'}
+        {(signal.incident_child || triageStatus || (slug && incidentId)) && (
+          <span className="flex flex-wrap items-center gap-x-1.5">
+          {signal.incident_child && (
+            <span
+              // `relative` lifts it over the row link so its tooltip still shows.
+              className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
+              title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
+            >
+              {/* Says what it means; "part of total" read as a data annotation.
+                  A child is keyed to its parent by direction too, so a
+                  drop child sits under a total drop, never a spike. */}
+              within total {isDrop ? 'drop' : 'spike'}
           </span>
         )}
         {/* The verdict a user gave this signal. A hidden one is
@@ -857,7 +866,7 @@ function AnomalyRow({
             className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
             title={(signal.verdict ? signal.verdict.note : signal.expected_note) ?? undefined}
           >
-            · {triageStatus}
+            {triageStatus}
           </span>
         )}
         {/* The incident a rule routed this signal into, so the queue that
@@ -871,8 +880,7 @@ function AnomalyRow({
             aria-label={incidentStatus ? `Incident · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}` : undefined}
           >
             Incident
-            {/* The status only from sm up: on a phone it left the scope name a
-                few letters, as "within total" did. */}
+            {/* The status only from sm up, to keep the second line short on a phone. */}
             {incidentStatus && (
               <span className="sr-only sm:not-sr-only">
                 {` · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}`}
@@ -880,6 +888,9 @@ function AnomalyRow({
             )}
           </Link>
         )}
+          </span>
+        )}
+        </span>
       </span>
       {/* The shape of the move, flagged bucket marked: a one-off spike, a
           sustained rise and a slow drift read differently at a glance.
@@ -895,7 +906,13 @@ function AnomalyRow({
           />
         ) : seriesPending && signal.scope_type !== 'metric' ? (
           <SparklineSkeleton width={80} height={20} />
-        ) : null}
+        ) : (
+          // A muted dash, not an empty gap: the column reads as intentionally
+          // blank on the rows with no series (a drop to zero, an old signal).
+          <span aria-hidden="true" className="text-caption text-fg-faint" title="No volume series for this signal">
+            —
+          </span>
+        )}
       </span>
       {/* The change first, in the direction colour: "+203%" where the row used
           to print z=40.7. The magnitude word rides underneath and the
@@ -904,7 +921,7 @@ function AnomalyRow({
           the figure over the row link so its tooltip shows. */}
       <span role="cell" className="flex flex-col items-end text-right">
         <span
-          className="tnum relative text-body-sm font-semibold"
+          className="tnum relative whitespace-nowrap text-body-sm font-semibold"
           style={{ color: severityColor }}
           title={effectDetail}
         >

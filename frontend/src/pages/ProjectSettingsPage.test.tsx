@@ -238,22 +238,24 @@ describe('ProjectSettingsPage', () => {
     const confirmOff = await screen.findByRole('alertdialog', { name: 'Stop detecting anomalies in this project?' })
     fireEvent.click(within(confirmOff).getByRole('button', { name: 'Turn off detection' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    // Numeric settings commit on blur, not per keystroke: saving as you type
-    // persisted every intermediate value ("168" wrote 1, then 16, then 168) as a
-    // live detection setting. Toggles still save immediately.
+    // Numeric settings are a draft saved together by "Save changes": saving
+    // per field persisted every intermediate value as a live detection
+    // setting, and the impact preview reads the same draft. Toggles still
+    // save immediately.
     const sigma = screen.getAllByDisplayValue('4.5')[0]!
     fireEvent.change(sigma, { target: { value: '5.5' } })
-    fireEvent.blur(sigma)
     const settling = screen.getAllByDisplayValue('36')[0]!
     fireEvent.change(settling, { target: { value: '48' } })
-    fireEvent.blur(settling)
+    expect(patchBodies).not.toContainEqual(expect.objectContaining({ sigma_threshold: 5.5 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await waitFor(() => {
       expect(patchBodies).toContainEqual({ anomaly_detection_enabled: false })
-      expect(patchBodies).toContainEqual({ sigma_threshold: 5.5 })
-      // Pins the wire field name: a typo here would 422 in production while a
+      // Pins the wire field names: a typo here would 422 in production while a
       // display-only assertion stayed green.
-      expect(patchBodies).toContainEqual({ recent_signal_window_hours: 48 })
+      expect(patchBodies).toContainEqual(
+        expect.objectContaining({ sigma_threshold: 5.5, recent_signal_window_hours: 48 }),
+      )
     })
   })
 

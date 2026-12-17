@@ -6,12 +6,10 @@ import { useSearchParams } from 'react-router-dom'
 import { anomalySettingsApi } from '@/api/anomalySettings'
 import { ApiError } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { NativeSelect, Panel } from '@/components/settings/kit'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import { anomalyDryRunKey, projectAnomalySettingsKey } from '@/lib/queryKeys'
+import { anomalyDryRunKey } from '@/lib/queryKeys'
 import {
   appearingVerdictText,
   disappearingVerdictText,
@@ -28,12 +26,9 @@ import {
   scopeTypeLabel,
 } from '@/lib/dryRunSummary'
 import { getErrorMessage } from '@/lib/utils'
-import type {
-  AnomalySettingsDraft,
-  AnomalySettingsDryRunJob,
-  ProjectAnomalySettings,
-} from '@/types'
+import type { AnomalySettingsDryRunJob, ProjectAnomalySettings } from '@/types'
 
+import { type DetectorDraft, previewChangesOf, previewKey, previewKeyOf } from './detectorDraft'
 import { DryRunSignalList } from './DryRunSignalList'
 
 const DRY_RUN_PARAM = 'dryRun'
@@ -41,55 +36,6 @@ const POLL_MS = 2000
 
 type Weeks = 1 | 2 | 4
 const WEEK_CHOICES: readonly Weeks[] = [1, 2, 4]
-
-const NUMBER_KNOBS = [
-  { key: 'sigma_threshold', label: 'Sigma threshold', min: 0.1, step: '0.1' },
-  { key: 'min_expected_count', label: 'Min expected count', min: 0, step: '1' },
-  { key: 'baseline_window_buckets', label: 'Baseline window (buckets)', min: 1, step: '1' },
-  { key: 'min_history_buckets', label: 'Min history (buckets)', min: 1, step: '1' },
-] as const
-
-const SCOPE_KNOBS = [
-  { key: 'detect_project_total', label: 'Project total' },
-  { key: 'detect_event_types', label: 'Event types' },
-  { key: 'detect_events', label: 'Events' },
-  { key: 'detect_metrics', label: 'Metrics' },
-] as const
-
-type NumberKey = (typeof NUMBER_KNOBS)[number]['key']
-type ScopeKey = (typeof SCOPE_KNOBS)[number]['key']
-type SavedKnobs = Pick<ProjectAnomalySettings, NumberKey | ScopeKey>
-
-/** The draft: numbers stay text while typed so an empty field is not read as 0. */
-type Draft = Record<NumberKey, string> & Record<ScopeKey, boolean>
-
-function draftOf(settings: SavedKnobs): Draft {
-  return {
-    sigma_threshold: String(settings.sigma_threshold),
-    min_expected_count: String(settings.min_expected_count),
-    baseline_window_buckets: String(settings.baseline_window_buckets),
-    min_history_buckets: String(settings.min_history_buckets),
-    detect_project_total: settings.detect_project_total,
-    detect_event_types: settings.detect_event_types,
-    detect_events: settings.detect_events,
-    detect_metrics: settings.detect_metrics,
-  }
-}
-
-/** The knobs that differ from the saved settings; null while a number is unusable. */
-function changesOf(draft: Draft, saved: SavedKnobs): AnomalySettingsDraft | null {
-  const changes: Record<string, number | boolean> = {}
-  for (const knob of NUMBER_KNOBS) {
-    const text = draft[knob.key].trim()
-    const value = Number(text)
-    if (text === '' || !Number.isFinite(value) || value < knob.min) return null
-    if (value !== saved[knob.key]) changes[knob.key] = value
-  }
-  for (const knob of SCOPE_KNOBS) {
-    if (draft[knob.key] !== saved[knob.key]) changes[knob.key] = draft[knob.key]
-  }
-  return changes as AnomalySettingsDraft
-}
 
 function conflictJobId(error: unknown): string | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null
@@ -219,25 +165,16 @@ function DryRunResult({ slug, job }: { slug: string; job: AnomalySettingsDryRunJ
 export function DetectorDryRunPanel({
   slug,
   settings,
-  onSave,
+  draft,
 }: {
   slug: string
   settings: ProjectAnomalySettings
-  onSave: (data: Partial<ProjectAnomalySettings>) => Promise<unknown>
+  /** The Detection card's fields as drafted: the preview scores these, unsaved. */
+  draft: DetectorDraft
 }) {
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
   const jobId = params.get(DRY_RUN_PARAM)
-
-  const savedKey = JSON.stringify(draftOf(settings))
-  const [draft, setDraft] = useState<Draft>(() => draftOf(settings))
-  const [touched, setTouched] = useState(false)
-  const [seededFrom, setSeededFrom] = useState(savedKey)
-  // Adjust while rendering: an untouched draft follows the saved settings.
-  if (seededFrom !== savedKey) {
-    setSeededFrom(savedKey)
-    if (!touched) setDraft(draftOf(settings))
-  }
 
   const [weeks, setWeeks] = useState<Weeks>(2)
   const [ignoreOverrides, setIgnoreOverrides] = useState(false)
@@ -266,10 +203,10 @@ export function DetectorDryRunPanel({
   })
   const job = jobQuery.data
 
-  const changes = changesOf(draft, settings)
-  // Saving writes the draft on screen, so only what the shown run scored may be saved.
-  const shownDraft = job && job.result_summary ? JSON.stringify(draftOf(job.draft_settings)) : null
-  const unpreviewed = shownDraft !== null && shownDraft !== JSON.stringify(draft)
+  const changes = previewChangesOf(draft, settings)
+  // A shown result scored an earlier draft; say so once the fields moved on.
+  const staleResult =
+    !!job && !!job.result_summary && previewKeyOf(job.draft_settings) !== previewKey(draft)
   const active = !!job && !isFinalStatus(job.status)
   const canPreview = changes !== null && (Object.keys(changes).length > 0 || ignoreOverrides) && !active
 
@@ -302,25 +239,6 @@ export function DetectorDryRunPanel({
     },
   })
 
-  const saveMut = useMutation({
-    meta: SILENT_ERROR_META,
-    mutationFn: (data: Partial<ProjectAnomalySettings>) => onSave(data),
-    onSuccess: () => {
-      setTouched(false)
-      void qc.invalidateQueries({ queryKey: projectAnomalySettingsKey(slug) })
-      if (jobId) void qc.invalidateQueries({ queryKey: anomalyDryRunKey(slug, jobId) })
-    },
-  })
-
-  const setNumber = (key: NumberKey, value: string) => {
-    setTouched(true)
-    setDraft(previous => ({ ...previous, [key]: value }))
-  }
-  const setScope = (key: ScopeKey, value: boolean) => {
-    setTouched(true)
-    setDraft(previous => ({ ...previous, [key]: value }))
-  }
-
   const conflict = startMut.isError ? conflictJobId(startMut.error) : null
   const startError = startMut.isError && !conflict ? getErrorMessage(startMut.error) : null
   const pendingText = job ? queueText(job) : null
@@ -328,38 +246,9 @@ export function DetectorDryRunPanel({
   return (
     <Panel
       title="Preview impact"
-      subtitle="Try different detector settings on the last few weeks before you save them."
+      subtitle="Score the last few weeks with the settings above, saved or not, and list the signals that would change."
     >
       <div className="space-y-4 p-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {NUMBER_KNOBS.map(knob => (
-            <label key={knob.key} className="space-y-1 text-body-sm">
-              <span>Try {knob.label.charAt(0).toLowerCase() + knob.label.slice(1)}</span>
-              <Input
-                type="number"
-                min={knob.min}
-                step={knob.step}
-                value={draft[knob.key]}
-                onChange={event => setNumber(knob.key, event.target.value)}
-              />
-            </label>
-          ))}
-        </div>
-        <fieldset className="min-w-0">
-          <legend className="text-body-sm font-semibold">Scopes in the preview</legend>
-          <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
-            {SCOPE_KNOBS.map(scope => (
-              <label key={scope.key} className="flex items-center gap-2 text-body">
-                <Checkbox
-                  checked={draft[scope.key]}
-                  onCheckedChange={checked => setScope(scope.key, !!checked)}
-                                  />
-                Try {scope.label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2 text-body-sm">
             <span aria-hidden="true">Period</span>
@@ -391,24 +280,15 @@ export function DetectorDryRunPanel({
           >
             Preview impact
           </Button>
-          <Button
-            variant="outline"
-            disabled={
-              !changes || Object.keys(changes).length === 0 || saveMut.isPending || unpreviewed
-            }
-            onClick={() => { if (changes) saveMut.mutate(changes as Partial<ProjectAnomalySettings>) }}
-          >
-            Save these settings
-          </Button>
         </div>
-        {unpreviewed && (
+        {changes !== null && Object.keys(changes).length === 0 && !ignoreOverrides && !job && (
           <p className="text-caption text-fg-tertiary">
-            The fields changed since this preview. Preview again to save them.
+            Change a setting above to preview its impact; nothing is saved by previewing.
           </p>
         )}
-        {saveMut.isError && (
-          <p role="alert" className="text-body-sm text-destructive">
-            {getErrorMessage(saveMut.error)}
+        {staleResult && (
+          <p className="text-caption text-fg-tertiary">
+            The settings above changed since this preview. Preview again to refresh it.
           </p>
         )}
         {startError && (

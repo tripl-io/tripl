@@ -27,107 +27,58 @@ import { anomalyScopeOverridesKey, projectAnomalySettingsKey } from '@/lib/query
 import { HolidayCalendarPanel } from './HolidayCalendarPanel'
 import { DetectorDryRunPanel } from './DetectorDryRunPanel'
 import { countOf } from '@/lib/plural'
+import {
+  boundsOf,
+  draftOf,
+  fieldError,
+  NUMBER_FIELDS,
+  hasErrors,
+  patchOf,
+  SCOPE_FIELDS,
+  type DetectorDraft,
+  type NumberKey,
+  type ScopeKey,
+} from './detectorDraft'
 
-// How long the "Saved" hint stays up after an autosave lands.
-const SAVED_HINT_MS = 2000
+// How long the "Saved" hint stays up after a save lands.
+const SAVED_HINT_MS = 2500
 
 /**
- * A numeric detection setting that saves when you finish, not as you type.
+ * A numeric detection setting, controlled by the card's one draft.
  *
- * These inputs used to fire the mutation from `onChange`, so typing "168" into
- * Baseline window persisted 1, then 16, then 168 — and each intermediate value
- * was a live detection setting that a collection running in that window would
- * read. The field is also briefly empty whenever someone selects-all and
- * retypes, and `Number('')` is `0`, which is *valid* for `min_expected_count`
- * and `anomaly_ingestion_settling_minutes` (settling 0 = score immediately, the
- * very behaviour the allowance exists to prevent). Committing on blur/Enter
- * removes the whole class.
+ * These inputs used to fire a save on blur, next to a second copy of four of
+ * them in the preview card with its own Save. Typing "168" into Baseline window
+ * persisted 1, then 16, then 168 when it saved on change, and `Number('')` is
+ * `0`, which is *valid* for `min_expected_count` and settling (0 = score
+ * immediately, the very behaviour the allowance exists to prevent). Now every
+ * field edits the draft and one Save writes the difference, so the preview
+ * reads the same inputs and a half-typed number is never a live setting.
  *
- * Local state is seeded from the server value and re-seeded whenever it changes,
- * so an edit made elsewhere still lands here; empty and non-numeric input is
- * dropped and the field snaps back to the last saved value.
- *
- * Three more things an autosave owes the person typing. A value
- * outside `min`/`max` is refused here with the bound named, instead of being
- * sent to earn a 422. A rejected save puts the saved value back: the server
- * value never changed, so the re-seed above never ran and the input kept the
- * refused number beside the error — and a reload then brought the old one back.
- * And a save that lands says so, briefly, because a commit on blur is otherwise
- * invisible.
+ * A value outside `min`/`max` is refused here with the bound named, instead of
+ * being sent to earn a 422, and the refused number STAYS in the box beside the
+ * message so the reader can see what was rejected.
  */
-function NumberSetting({
+function NumberField({
   id,
   value,
   min,
   max,
   step,
-  onCommit,
+  error,
+  onChange,
   describedBy,
 }: {
   id: string
-  value: number
+  value: string
   min?: number
   max?: number
   step?: string
-  onCommit: (value: number) => Promise<unknown>
+  error: string | null
+  onChange: (value: string) => void
   /** The field's one-line hint, so a screen reader hears it with the input. */
   describedBy?: string
 }) {
-  // Re-seed from the server value when it changes, without an effect: this is
-  // React's documented "adjust state while rendering" pattern, and it lands the
-  // new value in the same pass rather than flashing the stale one first.
-  const [draft, setDraft] = useState(String(value))
-  const [seeded, setSeeded] = useState(value)
-  if (seeded !== value) {
-    setSeeded(value)
-    setDraft(String(value))
-  }
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
-  const [rangeError, setRangeError] = useState<string | null>(null)
-  const savedTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(savedTimer.current), [])
-  const hintId = useId()
-
-  const commit = () => {
-    const raw = draft.trim()
-    const parsed = Number(raw)
-    if (raw === '' || !Number.isFinite(parsed)) {
-      setDraft(String(value))
-      setRangeError(null)
-      return
-    }
-    if ((min !== undefined && parsed < min) || (max !== undefined && parsed > max)) {
-      // The refused number STAYS in the box beside the message. It used
-      // to snap back to the saved value while the red border and "Must be at
-      // least 0.1." stayed up under it: the reader could not see what had been
-      // rejected, and the error sat under a valid number until they typed again.
-      // Nothing is committed; typing clears the error.
-      setRangeError(
-        min !== undefined && max !== undefined
-          ? `${raw} is out of range: use ${min} to ${max}. Not saved.`
-          : min !== undefined
-            ? `${raw} is below the minimum (${min}). Not saved.`
-            : `${raw} is above the maximum (${max}). Not saved.`,
-      )
-      return
-    }
-    setRangeError(null)
-    if (parsed === value) return
-    setStatus('saving')
-    onCommit(parsed).then(
-      () => {
-        setStatus('saved')
-        window.clearTimeout(savedTimer.current)
-        savedTimer.current = window.setTimeout(() => setStatus('idle'), SAVED_HINT_MS)
-      },
-      () => {
-        // The refusal itself is rendered once, under the card.
-        setStatus('idle')
-        setDraft(String(value))
-      },
-    )
-  }
-
+  const errorId = useId()
   return (
     <div className="grid gap-1">
       <Input
@@ -136,24 +87,13 @@ function NumberSetting({
         min={min}
         max={max}
         step={step}
-        value={draft}
-        aria-invalid={rangeError ? true : undefined}
-        aria-describedby={[rangeError ? hintId : null, describedBy].filter(Boolean).join(' ') || undefined}
-        onChange={(e: ChangeEvent<HTMLInputElement>) => {
-          setDraft(e.target.value)
-          setRangeError(null)
-        }}
-        onBlur={commit}
-        onKeyDown={e => {
-          if (e.key === 'Enter') e.currentTarget.blur()
-        }}
+        value={value}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={[error ? errorId : null, describedBy].filter(Boolean).join(' ') || undefined}
+        onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
       />
-      {rangeError ? (
-        <p id={hintId} role="alert" className="text-body-sm text-destructive">{rangeError}</p>
-      ) : (
-        <p role="status" className="min-h-4 text-body-sm text-fg-tertiary">
-          {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : ''}
-        </p>
+      {error && (
+        <p id={errorId} role="alert" className="text-body-sm text-destructive">{error}</p>
       )}
     </div>
   )
@@ -174,15 +114,19 @@ const SCOPE_TYPE_LABELS: Record<string, string> = {
  * to see the override here and remove it. Deleting drops that scope straight
  * back to the project settings above; every other scope is untouched.
  */
-function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolean }) {
-  const qc = useQueryClient()
-  const { confirm, dialog } = useConfirm()
-  const { data, isPending, isError, error, refetch } = useQuery({
+function useScopeOverrides(slug: string) {
+  return useQuery({
     queryKey: anomalyScopeOverridesKey(slug),
     queryFn: () => anomalySettingsApi.listScopeOverrides(slug),
     // Rendered as an ErrorState in the card.
     meta: SILENT_ERROR_META,
   })
+}
+
+function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolean }) {
+  const qc = useQueryClient()
+  const { confirm, dialog } = useConfirm()
+  const { data, isPending, isError, error, refetch } = useScopeOverrides(slug)
 
   const removeMut = useMutation({
     // Its error is rendered under the list.
@@ -213,15 +157,14 @@ function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolea
     // labels were larger than it, so the hierarchy read upside down.
     <Panel
       title="Scope overrides"
-      subtitle="Scopes a false-positive mark made stricter, permanently"
+      subtitle="Scopes a false-positive mark made stricter, permanently."
     >
       {dialog}
       <div className="space-y-4 p-4">
         <p className="text-body-sm text-fg-tertiary">
-          Marking an alert a <strong>false positive</strong> makes the detector stricter on that
-          scope alone — permanently. These overrides replace the sigma threshold and min expected
-          count above for the scopes listed. Removing one puts that scope back on the project
-          settings.
+          A <strong>false positive</strong> mark makes the detector stricter on that scope alone. Each
+          override replaces the project sigma threshold and min expected count for its scope;
+          removing it puts the scope back on the project settings.
         </p>
 
         {/* A failed load is NOT an empty list. `data` is undefined either way, so
@@ -287,22 +230,23 @@ function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolea
 }
 
 /**
- * One setting: its label, the input, ONE line of help, and the full
- * explanation behind "Learn more". Each field used to carry three to
- * five lines of 12px text, so the page read as a wall of grey and paired
+ * One setting: its label, the input and ONE line of help; the longer
+ * explanations sit in one "How detection works" disclosure. Each field used to
+ * carry three to five lines of 12px text, so the page read as a wall of grey and paired
  * fields' help blocks misaligned their rows.
  */
 function SettingField({
   id,
   label,
   hint,
-  more,
+  note,
   children,
 }: {
   id: string
   label: string
   hint: ReactNode
-  more?: ReactNode
+  /** A fact about this field that lives elsewhere, e.g. scopes that override it. */
+  note?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -310,14 +254,7 @@ function SettingField({
       <Label htmlFor={id}>{label}</Label>
       {children}
       <p id={`${id}-hint`} className="m-0 text-caption text-fg-tertiary">{hint}</p>
-      {more && (
-        <details className="text-caption text-fg-tertiary">
-          <summary className="w-fit cursor-pointer select-none underline-offset-2 hover:underline">
-            Learn more
-          </summary>
-          <p className="mt-1 mb-0">{more}</p>
-        </details>
-      )}
+      {note && <p className="m-0 text-caption text-fg-secondary">{note}</p>}
     </div>
   )
 }
@@ -336,13 +273,6 @@ function SettingGroup({ title, lead, children }: { title: string; lead: string; 
   )
 }
 
-const SCOPE_CHECKBOXES = [
-  { key: 'detect_project_total', label: 'Project total' },
-  { key: 'detect_event_types', label: 'Event types' },
-  { key: 'detect_events', label: 'Events' },
-  { key: 'detect_metrics', label: 'Metrics' },
-] as const satisfies readonly { key: keyof ProjectAnomalySettings; label: string }[]
-
 export function MonitoringTab({ slug }: { slug: string }) {
   const qc = useQueryClient()
   const canWrite = useCanWriteProject()
@@ -354,13 +284,26 @@ export function MonitoringTab({ slug }: { slug: string }) {
     meta: SILENT_ERROR_META,
   })
   const settings = settingsQuery.data
+  const overrideCount = useScopeOverrides(slug).data?.items.length ?? 0
+
+  // One save model for the page: the fields edit `edits`, Save writes the
+  // difference in one request, and "Saved" says it landed. The master switch
+  // saves at once (after its confirm) through the same mutation and indicator.
+  const [edits, setEdits] = useState<Partial<DetectorDraft>>({})
+  const [savedVisible, setSavedVisible] = useState(false)
+  const savedTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(savedTimer.current), [])
 
   const updateMut = useMutation({
     // Its error is rendered under the card.
     meta: SILENT_ERROR_META,
     mutationFn: (data: Partial<ProjectAnomalySettings>) => anomalySettingsApi.update(slug, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: projectAnomalySettingsKey(slug) })
+    onSuccess: saved => {
+      qc.setQueryData(projectAnomalySettingsKey(slug), saved)
+      void qc.invalidateQueries({ queryKey: projectAnomalySettingsKey(slug) })
+      setSavedVisible(true)
+      window.clearTimeout(savedTimer.current)
+      savedTimer.current = window.setTimeout(() => setSavedVisible(false), SAVED_HINT_MS)
     },
   })
 
@@ -371,14 +314,9 @@ export function MonitoringTab({ slug }: { slug: string }) {
   const recentSignalWindowId = useId()
   const settlingMinutesId = useId()
 
-  // A NumberSetting reads the promise to reset its draft on a refusal and to say
-  // "Saved" on success; the error itself is rendered once, under the card, so
-  // the rejection is handled there rather than left unhandled here.
-  const commit = (data: Partial<ProjectAnomalySettings>) => updateMut.mutateAsync(data)
-
   // Turning detection off stops every new signal and every alert in the
-  // project the moment the switch moves (autosave) — further-reaching than a
-  // rule delete, which is confirmed. Switching it back on needs no warning.
+  // project the moment the switch moves — further-reaching than a rule delete,
+  // which is confirmed. Switching it back on needs no warning.
   const setDetectionEnabled = async (enabled: boolean) => {
     if (!enabled) {
       const ok = await confirm({
@@ -409,20 +347,55 @@ export function MonitoringTab({ slug }: { slug: string }) {
     return <PageSkeleton variant="settings" label="Loading detection settings…" />
   }
 
+  const draft: DetectorDraft = { ...draftOf(settings), ...edits }
+  const patch = patchOf(draft, settings)
+  const dirty = Object.keys(patch).length > 0
+  const invalid = hasErrors(draft, settings)
+
+  const setNumber = (key: NumberKey, value: string) => {
+    updateMut.reset()
+    setEdits(previous => {
+      const next = { ...previous, [key]: value }
+      if (value === String(settings[key])) delete next[key]
+      return next
+    })
+  }
+  const setScope = (key: ScopeKey, value: boolean) => {
+    updateMut.reset()
+    setEdits(previous => {
+      const next = { ...previous, [key]: value }
+      if (value === settings[key]) delete next[key]
+      return next
+    })
+  }
+  const save = async () => {
+    try {
+      await updateMut.mutateAsync(patch)
+      // Clear only what was sent: a field typed while the request was in
+      // flight is a new edit, not part of this save. The refetched value
+      // drops an edit that now equals it.
+      setEdits(previous => {
+        const next = { ...previous }
+        for (const key of Object.keys(patch) as (keyof DetectorDraft)[]) {
+          if (next[key] === draft[key]) delete next[key]
+        }
+        return next
+      })
+    } catch {
+      // The refusal is rendered under the card; the fields keep what was typed.
+    }
+  }
+
   // The settling allowance and the open signal window constrain each other: a
   // bucket held back past the window is already stale when it is finally scored,
   // so every signal on the project would read as closed on the Anomalies page
   // while alerts kept firing. The backend refuses that pair from both directions
-  // (see settling_window_conflict); these bounds are the hint that keeps an
-  // operator from walking into the 422.
-  const settlingCeilingMinutes = Math.max(
-    0,
-    Math.min(1440, settings.recent_signal_window_hours * 60 - 1),
-  )
-  const windowFloorHours = Math.max(
-    1,
-    Math.floor(settings.anomaly_ingestion_settling_minutes / 60) + 1,
-  )
+  // (see settling_window_conflict); these bounds, which follow the drafted pair,
+  // are the hint that keeps an operator from walking into the 422.
+  const windowBounds = boundsOf('recent_signal_window_hours', draft, settings)
+  const settlingBounds = boundsOf('anomaly_ingestion_settling_minutes', draft, settings)
+  const settlingCeilingMinutes = settlingBounds.max ?? 1440
+  const windowFloorHours = windowBounds.min
 
   // One line for the bucket pair. Deliberately says "the series being scored"
   // and not "the scan": these settings also govern catalog metrics, and a
@@ -437,19 +410,49 @@ export function MonitoringTab({ slug }: { slug: string }) {
     </>
   )
 
+  // Overrides replace these two numbers per scope, so say so where they are set.
+  const overrideNote =
+    overrideCount > 0 ? (
+      <button
+        type="button"
+        className="underline underline-offset-2"
+        onClick={() => {
+          const target = document.getElementById('scope-overrides')
+          target?.scrollIntoView?.({ block: 'start' })
+          target?.focus({ preventScroll: true })
+        }}
+      >
+        {overrideCount === 1 ? '1 scope overrides' : `${overrideCount} scopes override`} this
+      </button>
+    ) : null
+
+  const numberField = (key: NumberKey, id: string) => {
+    const field = NUMBER_FIELDS.find(f => f.key === key)!
+    const { min, max } = boundsOf(key, draft, settings)
+    return (
+      <NumberField
+        id={id}
+        min={min}
+        max={max}
+        step={field.step}
+        value={draft[key]}
+        error={fieldError(key, draft, settings)}
+        onChange={value => setNumber(key, value)}
+        describedBy={`${id}-hint`}
+      />
+    )
+  }
+
   return (
     <PageContainer className="space-y-4">
       {dialog}
       {/* "Detection settings" — the same words as the buttons on the Anomalies
-          and Alerting pages that lead here. The surface used to call itself
-          "Monitoring" while its only card called itself "Anomaly Detection",
-          giving one thing three names. Detection raises
-          SIGNALS; alert rules are layered on top. The shared page header gives
-          it a real h1. */}
+          and Alerting pages that lead here. Detection raises SIGNALS; alert
+          rules are layered on top. The shared page header gives it a real h1. */}
       <PageHeader
         eyebrow="Checks"
         title="Detection settings"
-        description="How tripl detects signals — spikes and drops in volume — across every scan in this project."
+        description="When tripl flags a spike or drop, across every scan in this project."
       />
 
       {!canWrite && <ReadOnlyNotice />}
@@ -465,7 +468,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
         </p>
       )}
       {settingsQuery.isError && (
-        // A failed refresh after an autosave keeps the settings on screen
+        // A failed refresh after a save keeps the settings on screen
         // rather than replacing the whole tab.
         <p role="alert" className="text-body-sm text-destructive">
           Couldn't refresh detection settings: {getErrorMessage(settingsQuery.error)}
@@ -484,6 +487,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
               <Switch
                 checked={settings.anomaly_detection_enabled}
                 onCheckedChange={checked => { void setDetectionEnabled(checked) }}
+                disabled={updateMut.isPending}
                 aria-label="Toggle signal detection"
               />
             </div>
@@ -505,15 +509,11 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 being raised for it; signals already raised stay on the Anomalies page.
               </p>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                {SCOPE_CHECKBOXES.map(scope => (
+                {SCOPE_FIELDS.map(scope => (
                   <label key={scope.key} className="flex items-center gap-2 text-body">
                     <Checkbox
-                      checked={settings[scope.key]}
-                      onCheckedChange={checked => {
-                        const patch: Partial<ProjectAnomalySettings> = {}
-                        patch[scope.key] = !!checked
-                        updateMut.mutate(patch)
-                      }}
+                      checked={draft[scope.key]}
+                      onCheckedChange={checked => setScope(scope.key, !!checked)}
                     />
                     {scope.label}
                   </label>
@@ -536,36 +536,17 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 id={sigmaThresholdId}
                 label="Sigma threshold"
                 hint="Higher is quieter; lower catches smaller moves."
-                more="How far a bucket has to sit from its baseline before it is flagged, counted in standard deviations of that baseline. Raise it for a quieter detector; lower it to catch smaller moves, at the cost of more signals."
+                note={overrideNote}
               >
-                <NumberSetting
-                  id={sigmaThresholdId}
-                  min={0.1}
-                  step="0.1"
-                  value={settings.sigma_threshold}
-                  onCommit={v => commit({ sigma_threshold: v })}
-                  describedBy={`${sigmaThresholdId}-hint`}
-                />
+                {numberField('sigma_threshold', sigmaThresholdId)}
               </SettingField>
               <SettingField
                 id={minExpectedCountId}
                 label="Min expected count"
                 hint="Skip scopes too quiet to judge. 0 scores every bucket."
-                more={
-                  <>
-                    A floor on the baseline, not on the bucket: any bucket whose baseline expects
-                    fewer than {settings.min_expected_count} is skipped, so a quiet series cannot
-                    raise a spike off a handful of events. 0 scores every bucket.
-                  </>
-                }
+                note={overrideNote}
               >
-                <NumberSetting
-                  id={minExpectedCountId}
-                  min={0}
-                  value={settings.min_expected_count}
-                  onCommit={v => commit({ min_expected_count: v })}
-                  describedBy={`${minExpectedCountId}-hint`}
-                />
+                {numberField('min_expected_count', minExpectedCountId)}
               </SettingField>
             </SettingGroup>
 
@@ -580,86 +561,122 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 id={baselineWindowId}
                 label="Baseline window (buckets)"
                 hint="How many past buckets make the baseline."
-                more={bucketNote}
               >
-                <NumberSetting
-                  id={baselineWindowId}
-                  min={1}
-                  value={settings.baseline_window_buckets}
-                  onCommit={v => commit({ baseline_window_buckets: v })}
-                  describedBy={`${baselineWindowId}-hint`}
-                />
+                {numberField('baseline_window_buckets', baselineWindowId)}
               </SettingField>
               <SettingField
                 id={minHistoryId}
                 label="Min history (buckets)"
                 hint="Buckets a series needs before it is scored."
               >
-                <NumberSetting
-                  id={minHistoryId}
-                  min={1}
-                  value={settings.min_history_buckets}
-                  onCommit={v => commit({ min_history_buckets: v })}
-                  describedBy={`${minHistoryId}-hint`}
-                />
+                {numberField('min_history_buckets', minHistoryId)}
               </SettingField>
               <SettingField
                 id={recentSignalWindowId}
                 label="Open signal window (hours)"
                 hint={`How long a signal stays open. ${windowFloorHours}–720 hours.`}
-                more={
-                  <>
-                    How long an anomaly keeps counting as an open signal on the Anomalies page
-                    and in the sidebar badge. Alert delivery is unaffected. The floor is the
-                    settling allowance beside it ({settings.anomaly_ingestion_settling_minutes} min):
-                    a window that does not outlast the allowance would close every signal before
-                    it could be scored.
-                  </>
-                }
               >
-                <NumberSetting
-                  id={recentSignalWindowId}
-                  min={windowFloorHours}
-                  max={720}
-                  value={settings.recent_signal_window_hours}
-                  onCommit={v => commit({ recent_signal_window_hours: v })}
-                  describedBy={`${recentSignalWindowId}-hint`}
-                />
+                {numberField('recent_signal_window_hours', recentSignalWindowId)}
               </SettingField>
               <SettingField
                 id={settlingMinutesId}
                 label="Ingestion settling (minutes)"
                 hint={`Wait for late rows before scoring. 0–${settlingCeilingMinutes} minutes.`}
-                more={
-                  <>
+              >
+                {numberField('anomaly_ingestion_settling_minutes', settlingMinutesId)}
+              </SettingField>
+            </SettingGroup>
+
+            {/* One disclosure for the page, not one per field: five "Learn
+                more" toggles under five one-line hints read as a hint wall. */}
+            <details className="text-caption text-fg-tertiary">
+              <summary className="w-fit cursor-pointer select-none underline-offset-2 hover:underline">
+                How detection works
+              </summary>
+              <dl className="mt-2 grid gap-2">
+                <div>
+                  <dt className="font-medium text-fg-secondary">Sigma threshold</dt>
+                  <dd className="m-0">
+                    How far a bucket has to sit from its baseline before it is flagged, counted in standard deviations of that baseline. Raise it for a quieter detector; lower it to catch smaller moves, at the cost of more signals.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Min expected count</dt>
+                  <dd className="m-0">
+                    <>
+                    A floor on the baseline, not on the bucket: any bucket whose baseline expects
+                    fewer than {settings.min_expected_count} is skipped, so a quiet series cannot
+                    raise a spike off a handful of events. 0 scores every bucket.
+                  </>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Baseline window and min history (buckets)</dt>
+                  <dd className="m-0">
+                    {bucketNote}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Open signal window (hours)</dt>
+                  <dd className="m-0">
+                    <>
+                    How long an anomaly keeps counting as an open signal on the Anomalies page
+                    and in the sidebar badge. Alert delivery is unaffected. The floor is the
+                    settling allowance beside it ({draft.anomaly_ingestion_settling_minutes} min):
+                    a window that does not outlast the allowance would close every signal before
+                    it could be scored.
+                  </>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Ingestion settling (minutes)</dt>
+                  <dd className="m-0">
+                    <>
                     How long a warehouse keeps delivering rows for a bucket after that bucket
                     closes. Those buckets are still collected and charted but raise no signal
                     until the allowance passes, so a half-delivered bucket is not read as a
                     drop — and the allowance is the detection latency you pay for that. The
                     ceiling is one minute under the open signal window beside it{' '}
-                    ({settings.recent_signal_window_hours}h), and never above 1440 (24 hours).
+                    ({draft.recent_signal_window_hours}h), and never above 1440 (24 hours).
                   </>
-                }
-              >
-                <NumberSetting
-                  id={settlingMinutesId}
-                  min={0}
-                  max={settlingCeilingMinutes}
-                  value={settings.anomaly_ingestion_settling_minutes}
-                  onCommit={v => commit({ anomaly_ingestion_settling_minutes: v })}
-                  describedBy={`${settlingMinutesId}-hint`}
-                />
-              </SettingField>
-            </SettingGroup>
-
-            <p className="text-caption text-fg-tertiary">
-              Changes apply from the next metrics collection. Chart markers appear only when a
-              scope&apos;s latest bucket is anomalous.
-            </p>
+                  </dd>
+                </div>
+              </dl>
+            </details>
 
             {updateMut.isError && (
-              <p className="text-body text-destructive">{getErrorMessage(updateMut.error)}</p>
+              <p role="alert" className="text-body text-destructive">
+                {getErrorMessage(updateMut.error)}
+              </p>
             )}
+
+            <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+              <Button disabled={!dirty || invalid || updateMut.isPending} onClick={() => { void save() }}>
+                Save changes
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!dirty || updateMut.isPending}
+                onClick={() => {
+                  updateMut.reset()
+                  setEdits({})
+                }}
+              >
+                Discard
+              </Button>
+              <span role="status" className="text-body-sm text-fg-tertiary">
+                {updateMut.isPending
+                  ? 'Saving…'
+                  : dirty
+                    ? 'Unsaved changes'
+                    : savedVisible
+                      ? 'Saved'
+                      : ''}
+              </span>
+              <span className="text-caption text-fg-tertiary">
+                Changes apply from the next metrics collection.
+              </span>
+            </div>
           </div>
         </Panel>
       ) : (
@@ -672,7 +689,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 { label: 'Detection', value: settings.anomaly_detection_enabled ? 'Enabled' : 'Disabled' },
                 {
                   label: 'Scored scopes',
-                  value: SCOPE_CHECKBOXES.filter(scope => settings[scope.key]).map(scope => scope.label).join(', ') || 'None',
+                  value: SCOPE_FIELDS.filter(scope => settings[scope.key]).map(scope => scope.label).join(', ') || 'None',
                 },
                 { label: 'Sigma threshold', value: String(settings.sigma_threshold) },
                 { label: 'Min expected count', value: String(settings.min_expected_count) },
@@ -687,7 +704,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
       )}
 
       {canWrite && settings.anomaly_detection_enabled && (
-        <DetectorDryRunPanel slug={slug} settings={settings} onSave={commit} />
+        <DetectorDryRunPanel slug={slug} settings={settings} draft={draft} />
       )}
       {canWrite && !settings.anomaly_detection_enabled && (
         <p className="text-body-sm text-fg-tertiary">
@@ -695,9 +712,11 @@ export function MonitoringTab({ slug }: { slug: string }) {
         </p>
       )}
 
-      <HolidayCalendarPanel slug={slug} country={settings.holiday_country ?? null} canWrite={canWrite} />
+      <div id="scope-overrides" tabIndex={-1} className="scroll-mt-4 outline-none">
+        <ScopeOverridesCard slug={slug} canWrite={canWrite} />
+      </div>
 
-      <ScopeOverridesCard slug={slug} canWrite={canWrite} />
+      <HolidayCalendarPanel slug={slug} country={settings.holiday_country ?? null} canWrite={canWrite} />
     </PageContainer>
   )
 }

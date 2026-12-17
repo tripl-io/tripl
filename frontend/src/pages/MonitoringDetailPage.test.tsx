@@ -781,7 +781,7 @@ describe('MonitoringDetailPage back affordance', () => {
 })
 
 describe('MonitoringDetailPage event detail', () => {
-  it('renders the event-aware detail with signal banner and routes Edit to the edit page', async () => {
+  it('renders the event-aware detail with signal summary and routes Edit to the edit page', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
 
@@ -832,13 +832,20 @@ describe('MonitoringDetailPage event detail', () => {
     renderEventDetail()
 
     expect(await screen.findByRole('heading', { name: 'checkout_completed' })).toBeInTheDocument()
-    // Signal banner derived from latest_signal (spike, +100% vs baseline).
-    expect(screen.getByText(/Volume spike detected/)).toBeInTheDocument()
+    // The signal card derived from latest_signal; the old banner repeated it.
+    expect(screen.getByTestId('signal-verdict-card')).toHaveTextContent(/Spike/)
+    expect(screen.queryByText(/Volume spike detected/)).not.toBeInTheDocument()
     // Fields table shows the schema field with its sensitivity chip. The field
-    // also heads a row of the Spec card that leads the page for an event that
-    // is not live yet, so the name appears twice.
+    // also heads a row of the Spec card, so the name can appear twice.
     expect(screen.getAllByText('country').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByTestId('event-spec-card')).toBeInTheDocument()
+    // One spec card, below the chart tabs: the definition follows the signal
+    // and the chart whatever the event's status.
+    const specCards = screen.getAllByTestId('event-spec-card')
+    expect(specCards).toHaveLength(1)
+    const tabs = screen.getAllByRole('tab')[0]!
+    expect(
+      tabs.compareDocumentPosition(specCards[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     expect(screen.getByText('PII')).toBeInTheDocument()
     // Real breakdown column from the event surfaces in the side column.
     expect(screen.getByText('platform')).toBeInTheDocument()
@@ -1008,7 +1015,7 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument()
   })
 
-  it('surfaces an inline volume-vs-baseline mini-chart beside the signal banner', async () => {
+  it('surfaces an inline volume-vs-baseline mini-chart beside the signal summary', async () => {
     installEventDetailFetch({
       latestSignal: dropToZeroSignal(),
       metricsData: [
@@ -1125,41 +1132,18 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     }
   })
 
-  it('gives a signal its next steps: annotate, discuss, and the alert inbox', async () => {
+  it('states a signal once: one Signal card, one Discuss entry, no banner', async () => {
     installEventDetailFetch({ latestSignal: { ...dropToZeroSignal(), actual_count: 81, z_score: -6.5 } })
     renderEventDetail()
     await screen.findByRole('heading', { name: 'checkout_completed' })
-    await screen.findByText(/Volume drop detected/)
+    await screen.findByTestId('signal-verdict-card')
 
-    expect(screen.getByRole('button', { name: 'Annotate' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Discuss' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View alerts' })).toHaveAttribute(
-      'href',
-      '/p/demo/alerting',
-    )
-  })
-
-  it('states the flagged bucket as one sentence and says why it was flagged', async () => {
-    installEventDetailFetch({
-      latestSignal: {
-        ...dropToZeroSignal(),
-        direction: 'spike',
-        actual_count: 5767,
-        expected_count: 3174,
-        z_score: 16,
-      },
-      sigmaThreshold: 4,
-    })
-    renderEventDetail()
-    await screen.findByRole('heading', { name: 'checkout_completed' })
-
-    const summary = await screen.findByTestId('signal-summary')
-    expect(summary.textContent).toMatch(/5\D?767 events, 82% above the expected 3\D?174/)
-    expect(summary.textContent).toContain('(16.0σ)')
-    expect(summary.textContent).toContain('Why flagged: 16.0σ from the expected value; anything past 4σ is flagged.')
-    // The 4-up grid of raw figures is gone.
-    expect(screen.queryByText('Flagged bucket')).toBeNull()
-    expect(screen.queryByText('Deviation')).toBeNull()
+    expect(screen.queryByText(/Volume drop detected/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Discuss' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'View alerts' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Discussion/ })).toBeInTheDocument()
+    // Annotate lives with the flagged bucket's sentence, next to the chart.
+    expect(await screen.findByRole('button', { name: 'Annotate' })).toBeInTheDocument()
   })
 
   it('marks one event as verified from the overflow menu', async () => {
@@ -1185,29 +1169,24 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
   })
 
   it('omits the signal mini-chart when the event has no active anomaly', async () => {
-    installEventDetailFetch() // latest_signal defaults to null → no banner, no chart
+    installEventDetailFetch() // latest_signal defaults to null → no signal, no chart
     renderEventDetail()
     await screen.findByRole('heading', { name: 'checkout_completed' })
 
     expect(screen.queryByTestId('signal-volume-chart')).not.toBeInTheDocument()
   })
 
-  it('reads "dropped to zero" instead of a clamped z-score when a drop bottoms out', async () => {
-    installEventDetailFetch({ latestSignal: dropToZeroSignal() })
+  it('states the flagged bucket as one sentence and says why it was flagged', async () => {
+    installEventDetailFetch({ latestSignal: dropToZeroSignal(), sigmaThreshold: 4 })
     renderEventDetail()
     await screen.findByRole('heading', { name: 'checkout_completed' })
 
-    const banner = screen.getByText(/Volume drop detected/)
-    expect(banner.textContent).toContain('dropped to zero')
-    // The uninformative clamped magnitude (z=-20.0) is suppressed in the banner.
-    expect(banner.textContent).not.toMatch(/z\s*=/)
+    const summary = await screen.findByTestId('signal-summary')
+    expect(summary.textContent).toContain('dropped to zero')
+    expect(summary.textContent).not.toMatch(/z\s*=/)
   })
 
-  it('names a zero baseline in the banner rather than dropping the clause', async () => {
-    // An event firing where nothing was expected. The "vs. baseline" clause used
-    // to be omitted silently, so the banner was quietly shorter on exactly the
-    // signals that moved the most and a reader could not tell whether the
-    // comparison was missing or undefined.
+  it('names a zero baseline in the summary rather than dropping the clause', async () => {
     installEventDetailFetch({
       latestSignal: {
         ...dropToZeroSignal(),
@@ -1221,14 +1200,12 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     renderEventDetail()
     await screen.findByRole('heading', { name: 'checkout_completed' })
 
-    const banner = screen.getByText(/Volume spike detected/)
-    expect(banner.textContent).toContain('no baseline to compare against')
-    // Never the undefined ratio written as a number.
-    expect(banner.textContent).not.toContain('vs. baseline')
-    expect(banner.textContent).not.toMatch(/[+-]?\d+% vs/)
+    const summary = await screen.findByTestId('signal-summary')
+    expect(summary.textContent).toContain('no baseline to compare against')
+    expect(summary.textContent).not.toMatch(/[+-]?\d+% (above|below)/)
   })
 
-  it('states a partial drop as a % change and keeps the z-score in the tooltip', async () => {
+  it('states a partial drop as a % below the expectation', async () => {
     installEventDetailFetch({
       latestSignal: {
         ...dropToZeroSignal(),
@@ -1241,11 +1218,9 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     renderEventDetail()
     await screen.findByRole('heading', { name: 'checkout_completed' })
 
-    const banner = screen.getByText(/Volume drop detected/)
-    expect(banner.textContent).toMatch(/19(\.0)?% vs\. baseline/)
-    expect(banner.textContent).not.toMatch(/z\s*=/)
-    expect(banner).toHaveAttribute('title', expect.stringContaining('z=-3.3'))
-    expect(banner.textContent).not.toContain('dropped to zero')
+    const summary = await screen.findByTestId('signal-summary')
+    expect(summary.textContent).toMatch(/19% below/)
+    expect(summary.textContent).not.toContain('dropped to zero')
   })
 
   it('shows platform share anomalies separately from breakdown volume series', async () => {

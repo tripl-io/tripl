@@ -2146,7 +2146,7 @@ the signal carries one), and **When** — the absolute start of the bucket it
 fired in, and under it when the detector found it ("found 16m ago"). On a daily
 or weekly scan that start can be days before the detection itself. On a phone
 each row folds onto two lines. Each row is a link to the monitoring detail for
-that scope, so it can be opened in a new tab. The scan and magnitude filters
+that scope, so it can be opened in a new tab. The scan filter and **Show changes**
 are dropdowns in the filter bar. When a series drops all the way to zero, the
 Change column reads **dropped to zero** instead of a percentage. A project where
 no monitoring scan has collected yet shows **Monitoring isn’t running yet**
@@ -2164,12 +2164,12 @@ itself zero is not held open: nothing was lost, so it ages out normally, and the
 open-signal rollup at the top of this page cannot accumulate zero-versus-zero
 rows forever — and no new ones arrive, because the detector no longer reports a
 bucket that had neither an expectation nor any traffic. Those rows sit below the
-default **Significant** magnitude filter, so what this changes is the rollup's
+default **Show changes: Significant** filter, so what this changes is the rollup's
 count rather than the list under it.
 When one incident trips several scopes on the same bucket,
 the child rows (event type / event) are still shown and tagged `within total
 spike` or `within total drop`, following the direction, rather than folded into
-the project-total row. A **magnitude filter**
+the project-total row. The **Show changes** filter
 (All / **Significant (≥50%)** / **Major (≥100%)**, defaulting to **Significant**)
 trims the list by relative effect (`|actual − expected| / max(expected, 1)`). A **scan filter** sits
 beside it whenever signals come from more than one scan, with a count on each
@@ -2178,7 +2178,7 @@ more events; catalog metrics are project-wide rather than scan-bound and get
 their own option. Both filters narrow the list already in memory — no extra
 request — and the counts on the scan options are taken from the whole stream, so
 raising the magnitude cannot make the option you are standing on disappear.
-**Both are in the page URL.** The magnitude filter is
+**Both are in the page URL.** The **Show changes** filter is
 `?level=<all|significant|major>`, and the default (**Significant**) writes no
 parameter; a level the page does not recognize degrades to that default. The
 scan filter is `?scan=<scan_config_id>`: it opens the page already
@@ -2346,7 +2346,7 @@ whole project. The [demo project](./demo-workspace.md) seeds one, *Spring promo
 
 **Preview impact.** Detection settings › **Preview impact** (editors and owners)
 scores the last 1, 2 or 4 weeks once, as of now, under the saved detector settings and
-again under a draft you type in the panel, and lists the signals that appear or
+again under the unsaved values on the Detection card above it, and lists the signals that appear or
 disappear. It saves nothing, writes nothing to the detection tables and sends no alerts,
 and it is not a count of alerts that were sent. One preview runs at a time per instance
 (others queue), within a 15-minute budget; a run that ends early is marked partial with

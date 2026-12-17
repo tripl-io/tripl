@@ -160,7 +160,7 @@ describe('WhyChangedPanel (#255)', () => {
   it('shows the empty state with a link to the scan settings', () => {
     renderPanel({ signal: signal({ attribution: null, attribution_status: 'no_breakdown_columns' }) })
     expect(screen.getByTestId('why-changed-empty')).toHaveTextContent(
-      'No breakdown columns configured — add one in scan settings.',
+      'Why it changed: no breakdown columns configured — add one in scan settings.',
     )
     expect(screen.getByRole('link', { name: 'add one in scan settings' })).toHaveAttribute('href', '/p/demo/scans/scan-1')
   })

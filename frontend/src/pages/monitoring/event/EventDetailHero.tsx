@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import {
-  ArrowDown, ArrowUp, BellRing, CalendarPlus, CheckCheck, Copy, Link2, MessageSquare, MoreHorizontal,
+  CheckCheck, Copy, Link2, MessageSquare, MoreHorizontal,
   Pencil, TrendingUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -12,6 +11,7 @@ import { MiniStat, MiniStatStrip, type MiniStatTone } from '@/components/primiti
 import { PageHeader } from '@/components/primitives/page-header'
 import { StatValueSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MetricsChart } from '@/components/ui/chart-lazy'
 import { WatchButton } from '@/components/watch-button'
@@ -19,13 +19,12 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { formatIncidentCount } from '@/lib/alertStatus'
-import { formatRelativeTime, formatTimestamp } from '@/lib/datetime'
+import { formatRelativeTime } from '@/lib/datetime'
 import { eventNameLabel } from '@/lib/eventName'
 import { EVENT_STATUS_LABELS, EVENT_STATUS_TONE, type EventStatus } from '@/lib/eventStatus'
 import { granularityForInterval } from '@/lib/metricAdapters'
-import { formatSignalEffectDetail } from '@/lib/monitoring'
-import { NO_BASELINE_LABEL, formatRatioDelta, ratioDelta } from '@/lib/percentDelta'
-import { signalDirectionTone, type SignalDirectionTone } from '@/lib/statusLexicon'
+import { NO_BASELINE_LABEL } from '@/lib/percentDelta'
+import { signalDirectionTone } from '@/lib/statusLexicon'
 import type { Event as TEvent, EventMetricPoint, EventMetricsResponse, EventType, MonitoringSignal } from '@/types'
 import { computeEventStats, type EventDetailStats } from './eventStats'
 import { SURFACE_STYLE } from './surface'
@@ -37,11 +36,9 @@ export function EventDetailHero({
   metrics,
   onEdit,
   onOpenCharts,
-  onAnnotate,
   discussionCount,
   onDiscuss,
   onMarkVerified,
-  alertsPath,
   slug,
 }: {
   event: TEvent
@@ -52,22 +49,17 @@ export function EventDetailHero({
   onEdit?: () => void
   /** Brings the page's chart tabs into view, on the Volume chart. */
   onOpenCharts: () => void
-  /** Opens the annotation form at a bucket; omitted for a viewer. */
-  onAnnotate?: (bucket: string) => void
   /** Comments on the event's discussion; undefined while they load. */
   discussionCount?: number
   /** Scrolls to the discussion below the tabs. */
   onDiscuss?: () => void
   /** Sets the verified flag on this one event; editors only, and only while unset. */
   onMarkVerified?: () => void
-  /** The alert inbox, where the signal's incident carries its triage actions. */
-  alertsPath?: string
   /** The project, for the Watch button (#259); omitted, there is none. */
   slug?: string
 }) {
   const stats = computeEventStats(metrics?.data)
   const signal = metrics?.latest_signal ?? null
-  const signalTone = signalDirectionTone(signal?.direction ?? 'spike')
   return (
     <div className="space-y-[18px]">
       <EventDetailHeader
@@ -82,15 +74,6 @@ export function EventDetailHero({
         slug={slug}
         stats={<EventStatStrip event={event} stats={stats} pending={metrics === undefined} />}
       />
-      {signal && (
-        <EventSignalBanner
-          signal={signal}
-          tone={signalTone}
-          onAnnotate={onAnnotate ? () => onAnnotate(signal.bucket) : undefined}
-          onDiscuss={onDiscuss}
-          alertsPath={alertsPath}
-        />
-      )}
       {signal && (
         <EventSignalMiniChart
           data={metrics?.data ?? []}
@@ -272,84 +255,9 @@ function EventActionOverflow({
   )
 }
 
-function EventSignalBanner({
-  signal,
-  tone,
-  onAnnotate,
-  onDiscuss,
-  alertsPath,
-}: {
-  signal: MonitoringSignal
-  tone: SignalDirectionTone
-  /** "Annotate" records the verdict on the flagged bucket; editors only. */
-  onAnnotate?: () => void
-  /** "Discuss" jumps to the event's thread, to ask whoever owns it. */
-  onDiscuss?: () => void
-  /** The alert inbox, where the incident's Ack / Mute live. */
-  alertsPath?: string
-}) {
-  // No baseline is a fact about the signal, not a missing value: dropping the
-  // clause left the banner silently shorter on exactly the anomalies that moved
-  // the most — an event firing where nothing was expected, a scope resuming
-  // after an outage — so it says so instead.
-  const delta = ratioDelta(signal.actual_count, signal.expected_count)
-  const Arrow = signal.direction === 'drop' ? ArrowDown : ArrowUp
-  return (
-    <div
-      className="flex flex-wrap items-center gap-[10px] rounded-card px-[14px] py-[10px]"
-      style={{
-        background: `var(--${tone}-soft)`,
-        border: `1px solid color-mix(in oklab, var(--${tone}) 35%, var(--border))`,
-      }}
-    >
-      <Arrow size={16} style={{ color: `var(--${tone})` }} />
-      {/* The % change is the sentence; the z-score moved to the tooltip, where
-          it no longer asks a PM to read statistics. A drop that
-          bottomed out says so: "−100%" is right but reads as a rounding. */}
-      <span
-        className="text-body-sm text-fg-secondary"
-        title={formatSignalEffectDetail(signal)}
-      >
-        {signal.direction === 'drop' ? 'Volume drop' : 'Volume spike'} detected
-        {signal.direction === 'drop' && signal.actual_count === 0
-          ? ' — dropped to zero.'
-          : delta === null
-            ? ` — ${NO_BASELINE_LABEL} to compare against.`
-            : ` — ${formatRatioDelta(delta)} vs. baseline.`}
-      </span>
-      <div className="flex-1" />
-      <span className="text-caption text-fg-tertiary">
-        {formatTimestamp(signal.bucket)}
-      </span>
-      {/* A signal is not a dead end: record a verdict on the
-          bucket, ask about it, or go to the incident's triage actions. */}
-      {onAnnotate && (
-        <Button variant="outline" size="sm" onClick={onAnnotate}>
-          <CalendarPlus aria-hidden="true" />
-          Annotate
-        </Button>
-      )}
-      {onDiscuss && (
-        <Button variant="outline" size="sm" onClick={onDiscuss}>
-          <MessageSquare aria-hidden="true" />
-          Discuss
-        </Button>
-      )}
-      {alertsPath && (
-        <Button variant="outline" size="sm" asChild>
-          <Link to={alertsPath}>
-            <BellRing aria-hidden="true" />
-            View alerts
-          </Link>
-        </Button>
-      )}
-    </div>
-  )
-}
-
 /**
- * Compact volume chart rendered beside {@link EventSignalBanner} so the anomaly
- * the banner describes is visible in context, without the extra click into the
+ * Compact volume chart rendered under the header so the anomaly the Signal
+ * card describes is visible in context, without the extra click into the
  * Volume tab. Reuses the already-fetched series and the same
  * {@link MetricsChart}; native granularity keeps the flagged point
  * un-aggregated, so its anomaly dot never merges into a neighbouring bucket.
@@ -383,6 +291,8 @@ function EventSignalMiniChart({
   /** The Volume tab's full chart, with its range controls. */
   onOpenFullChart: () => void
 }) {
+  // 104px with ~18 markers is unreadable at phone width.
+  const phone = useMediaQuery('(max-width: 639px)')
   if (data.length === 0) return null
   const granularity = granularityForInterval(interval) ?? 'hour'
   return (
@@ -413,7 +323,7 @@ function EventSignalMiniChart({
       </div>
       <MetricsChart
         data={data}
-        height={104}
+        height={phone ? 168 : 104}
         // The event type's colour, as on the Volume tab below, so the two
         // read as one series. The anomaly is marked by its danger mark, not by
         // painting the whole line red.
