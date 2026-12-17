@@ -424,7 +424,14 @@ A few more things about the Events page:
   jumps to the event's comment thread, and while the event is unverified the
   **⋯** menu offers editors **Mark as verified**, the list's bulk action for
   this one event. The header's **Charts** button brings the chart tabs into view
-  on the Volume chart.
+  on the Volume chart and **Spec** jumps to the specification. Under the header,
+  an **Overview / Specification / Monitoring / History** switch scrolls to each
+  section and writes the choice to the URL (`?section=`), so a link reopens on
+  it. The signal's chart leads with the flagged bucket and its own period (for
+  example "6:00 PM · 45 vs 93 · −52% · one hour"); the **Change vs prior 24h**
+  figure is labelled "last 24h", so the two comparisons do not read as a
+  contradiction. On **By version**, a version keeps one colour in both charts,
+  and the adoption share names its base ("of N events in 7d").
 - **Saved views** are kept in your browser and hold the search, filters and
   sort.
 - A viewer who follows a link to an event lands on its monitoring detail page.

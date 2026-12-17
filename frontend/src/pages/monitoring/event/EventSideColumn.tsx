@@ -246,7 +246,8 @@ export function EventSideColumn({
         </div>
       )}
 
-      <div className={SURFACE_CARD} style={SURFACE_STYLE}>
+      {/* The header's "History" switch scrolls here. */}
+      <div id="event-section-history" className={`${SURFACE_CARD} scroll-mt-4`} style={SURFACE_STYLE}>
         <h2 className="m-0 border-b px-4 py-3 text-body-sm font-semibold border-border-subtle">
           Recent activity
         </h2>

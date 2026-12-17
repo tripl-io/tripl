@@ -65,12 +65,35 @@ export function formatVersionLabel(version: AppVersionMetricSeries): string {
   return version.is_active ? `${label} · latest` : `${label} · pre-release`
 }
 
+/**
+ * One palette slot per version id, shared by every chart that draws versions.
+ * Slots were handed out by position in each chart's own (top-N) series list, so
+ * one version got a different colour on By version than on Version adoption
+ * whenever the two lists differed. Order follows first appearance across the
+ * lists given, the same order within each chart as before.
+ */
+export function pinVersionSlots(...lists: Array<AppVersionMetricSeries[] | undefined>): Map<string, number> {
+  const slots = new Map<string, number>()
+  for (const list of lists) {
+    for (const item of list ?? []) {
+      const key = versionSlotKey(item)
+      if (!slots.has(key)) slots.set(key, slots.size)
+    }
+  }
+  return slots
+}
+
+function versionSlotKey(item: Pick<AppVersionMetricSeries, 'version' | 'is_other'>): string {
+  return item.is_other ? '\u0000other' : item.version
+}
+
 export function buildVersionChartSeries(
   series: AppVersionMetricSeries[],
   granularity: MetricsGranularity,
   versionFilter: VersionFilter,
   latestVersion: string | null | undefined,
   rollupMode: MetricRollupMode = 'sum',
+  pinnedSlots?: Map<string, number>,
 ): VersionChartSeries[] {
   const legendValueKind = legendValueKindFor(rollupMode)
   return series
@@ -81,7 +104,7 @@ export function buildVersionChartSeries(
       // identity and highlight; a not-yet-active newest release is a pre-release.
       const isActiveLatest = isNewest && item.is_active
       const isPreRelease = isNewest && !item.is_active
-      const slot = seriesSlot(index)
+      const slot = seriesSlot(pinnedSlots?.get(versionSlotKey(item)) ?? index)
       return {
         label: formatVersionLabel(item),
         version: item.version,

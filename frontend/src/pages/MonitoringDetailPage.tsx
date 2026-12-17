@@ -78,6 +78,7 @@ import { useMetricCollect } from './monitoring/useMetricCollect'
 import {
   breakdownValueSearch,
   useMonitoringDetailSearch,
+  type EventSection,
   type MonitoringDetailTab,
 } from './monitoring/useMonitoringDetailSearch'
 import { WhyChangedPanel, type AttributionValueHref } from './monitoring/WhyChangedPanel'
@@ -349,11 +350,37 @@ export default function MonitoringDetailPage() {
     enabled: scope === 'event' && !!slug && !!scopeId,
     meta: SILENT_ERROR_META,
   })
+  // The header's section switch: the choice goes to the URL, and the section
+  // scrolls into view. A link carrying `?section=` scrolls once the page has
+  // painted the section (the event and its cards arrive after first render).
+  const scrollToSection = (section: EventSection) => {
+    const target = section === 'monitoring' ? chartsRef.current : document.getElementById(`event-section-${section}`)
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }
+  const deepLinkedSection = useRef<EventSection | null>(null)
+  const selectSection = (section: EventSection) => {
+    // Recorded so the deep-link effect does not scroll a second time.
+    deepLinkedSection.current = section
+    searchActions.setSection(section)
+    scrollToSection(section)
+  }
   const jumpToDiscussion = () => {
     document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     // Only a writer has a composer; a viewer just lands on the thread.
     document.getElementById('event-detail-discussion-body')?.focus({ preventScroll: true })
   }
+
+  const sectionReady = scope === 'event' && Boolean(eventQuery.data)
+  useEffect(() => {
+    if (!sectionReady || search.section === 'overview') return
+    if (deepLinkedSection.current === search.section) return
+    deepLinkedSection.current = search.section
+    // After the paint, so cards that mounted with the event are laid out.
+    const section = search.section
+    const frame = requestAnimationFrame(() => scrollToSection(section))
+    return () => cancelAnimationFrame(frame)
+    // Once per landing on a section; the click path scrolls for itself.
+  }, [sectionReady, search.section])
 
   // The Events list's bulk "Mark as verified", for this one event.
   const queryClient = useQueryClient()
@@ -591,6 +618,7 @@ export default function MonitoringDetailPage() {
         />
       )}
       {isEventScope && event ? (
+        <div id="event-section-overview" className="scroll-mt-4">
         <EventDetailHero
           event={event}
           eventType={eventType}
@@ -609,6 +637,9 @@ export default function MonitoringDetailPage() {
             searchActions.setTab('volume')
             chartsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }}
+          onOpenSpec={() => selectSection('spec')}
+          section={search.section}
+          onSelectSection={selectSection}
           discussionCount={discussionQuery.data?.length}
           onDiscuss={jumpToDiscussion}
           onMarkVerified={canWrite && !event.reviewed && !markVerifiedMutation.isPending
@@ -616,6 +647,7 @@ export default function MonitoringDetailPage() {
             : undefined}
           slug={slug}
         />
+        </div>
       ) : (
         <MonitoringDetailHeader
           slug={slug}
@@ -774,6 +806,7 @@ export default function MonitoringDetailPage() {
                 onRangeDaysChange={searchActions.setRangeDays}
                 onGranularityChange={setGranularity}
                 onVersionFilterChange={searchActions.setVersionFilter}
+                signal={latestSignal}
               />
             </TabsContent>
           )}
@@ -893,7 +926,9 @@ export default function MonitoringDetailPage() {
       )}
 
       {isEventScope && event && slug && (
-        <EventSpecCard slug={slug} event={event} eventType={eventType} />
+        <div id="event-section-spec" className="scroll-mt-4">
+          <EventSpecCard slug={slug} event={event} eventType={eventType} />
+        </div>
       )}
 
       {/* The event's health score and its breakdown (F15, #268). Main-plan
