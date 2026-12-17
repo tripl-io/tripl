@@ -1,8 +1,11 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Check, ChevronDown, ChevronUp, Lock, X } from 'lucide-react'
+import { ArrowRight, Check, Lock } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
+import { DisclosureChevron } from '@/components/primitives/disclosure-chevron'
+import { DismissButton } from '@/components/primitives/dismiss-button'
+import { GuideCard } from '@/components/primitives/guide-card'
 import { Panel } from '@/components/settings/kit'
 import { OwnerInstructionsButton } from '@/components/OwnerInstructionsButton'
 import {
@@ -12,6 +15,7 @@ import {
   type OnboardingStepId,
 } from '@/components/onboarding-steps'
 import type { ProjectSummary } from '@/types'
+import { cn } from '@/lib/utils'
 import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
 import { setOnboardingDismissed, useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
@@ -63,6 +67,8 @@ const OPTIONAL_STEP_IDS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepI
 // Reconciliation coverage (implemented ÷ active planned events) at/above this
 // ratio marks a project as genuinely established rather than mid-onboarding.
 const MATURE_COVERAGE_RATIO = 0.8
+
+const DISMISS_LABEL = 'Dismiss getting-started checklist'
 
 type StepState = 'done' | 'active' | 'upcoming' | 'owner-only'
 
@@ -171,9 +177,7 @@ export function OnboardingChecklist({
   const nextStep = remainingSteps[0]
   if (isMostlyDone && !expanded && nextStep) {
     return (
-      <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-4 py-2.5 bg-bg-sunken border-border-subtle"
-      >
+      <GuideCard aria-label="Getting started">
         <Chip tone="info" size="sm">{`${completed} of ${total}`}</Chip>
         {/* Wraps on a phone: truncating hid the step name, the part to act on. */}
         <span className="min-w-0 flex-1 basis-48 text-body-sm font-medium sm:truncate">
@@ -184,20 +188,13 @@ export function OnboardingChecklist({
           onClick={() => setExpanded(true)}
           aria-expanded={expanded}
           aria-controls={stepsId}
-          className="flex shrink-0 items-center gap-1 rounded-sm px-2 py-1 text-caption font-medium transition-colors hover:bg-[var(--surface-hover)] text-accent"
+          className="flex shrink-0 items-center gap-1 rounded-sm px-2 py-1 text-caption font-medium text-accent transition-colors hover:bg-surface-hover"
         >
           Show steps
-          <ChevronDown className="h-3 w-3" />
+          <DisclosureChevron open={false} />
         </button>
-        <button
-          type="button"
-          onClick={handleDismiss}
-          aria-label="Dismiss getting-started checklist"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm transition-colors hover:bg-[var(--surface-hover)] text-fg-tertiary"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+        <DismissButton label={DISMISS_LABEL} onClick={handleDismiss} />
+      </GuideCard>
     )
   }
 
@@ -219,7 +216,7 @@ export function OnboardingChecklist({
       title="Get started"
       subtitle={
         <>
-          {`${steps.length} steps to your first monitored event`} ·{' '}
+          {`${total} steps to your first monitored event`} ·{' '}
           {/* The glossary, for a reader who does not know the words the
               steps use yet (#238). */}
           <Link to={projectPath(currentOrgSlug(), slug, '/concepts')} className="text-accent no-underline hover:underline">
@@ -237,20 +234,13 @@ export function OnboardingChecklist({
               onClick={() => setExpanded(false)}
               aria-expanded={expanded}
               aria-controls={stepsId}
-              className="flex items-center gap-1 rounded-sm px-2 py-1 text-caption font-medium transition-colors hover:bg-[var(--surface-hover)] text-accent"
+              className="flex items-center gap-1 rounded-sm px-2 py-1 text-caption font-medium text-accent transition-colors hover:bg-surface-hover"
             >
               Hide steps
-              <ChevronUp className="h-3 w-3" aria-hidden="true" />
+              <DisclosureChevron open />
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleDismiss}
-            aria-label="Dismiss getting-started checklist"
-            className="flex h-6 w-6 items-center justify-center rounded-sm transition-colors hover:bg-[var(--surface-hover)] text-fg-tertiary"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <DismissButton label={DISMISS_LABEL} onClick={handleDismiss} />
         </div>
       }
     >
@@ -320,8 +310,10 @@ function StepRow({
           {/* Wrapped to two lines on a phone rather than cut to a few words:
               the hint is the only guidance the step gives. */}
           <div
-            className="line-clamp-2 text-body-sm font-medium sm:truncate"
-            style={{ color: state === 'done' ? 'var(--fg-subtle)' : 'var(--fg)' }}
+            className={cn(
+              'line-clamp-2 text-body-sm font-medium sm:truncate',
+              state === 'done' ? 'text-fg-subtle' : 'text-fg',
+            )}
           >
             {step.title}
           </div>
@@ -382,8 +374,7 @@ function StepIndicator({ state, number }: { state: StepState; number: number }) 
     return (
       <span
         aria-hidden="true"
-        className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full"
-        style={{ border: '1px solid var(--border)', background: 'var(--surface-hover)', color: 'var(--fg-faint)' }}
+        className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border border-border bg-surface-hover text-fg-faint"
       >
         <Lock className="h-3 w-3" />
       </span>
@@ -395,12 +386,12 @@ function StepIndicator({ state, number }: { state: StepState; number: number }) 
   return (
     <span
       aria-hidden="true"
-      className="tnum flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-caption font-semibold"
-      style={{
-        border: `1px solid ${isActive ? 'var(--accent)' : 'var(--border)'}`,
-        background: isActive ? 'var(--accent-soft)' : 'var(--bg-sunken)',
-        color: isActive ? 'var(--accent)' : 'var(--fg-faint)',
-      }}
+      className={cn(
+        'tnum flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border text-caption font-semibold',
+        isActive
+          ? 'border-accent bg-accent-soft text-accent'
+          : 'border-border bg-bg-sunken text-fg-faint',
+      )}
     >
       {number}
     </span>

@@ -346,9 +346,7 @@ export default function AuthPage() {
             {/* The same in either mode: it used to open "Sign in to…" above
                 the sign-up form as well. */}
             <p className="max-w-xl text-heading leading-7 text-fg-muted">
-              {publicDemo
-                ? 'Walk a ready-made workspace — a tracking plan, live scans, anomalies and alerts on a synthetic warehouse — with a guide that shows you where to click.'
-                : 'Write down what you intend to track, check it against what your apps actually send, and hear about it the moment the numbers look wrong.'}
+              {publicDemo ? PRODUCT_STORY.demoPitch : PRODUCT_STORY.pitch}
             </p>
           </div>
           {/* Names only: the welcome screen's descriptions run to forty words,
