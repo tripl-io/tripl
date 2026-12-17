@@ -835,10 +835,16 @@ describe('MonitoringDetailPage event detail', () => {
     // Signal banner derived from latest_signal (spike, +100% vs baseline).
     expect(screen.getByText(/Volume spike detected/)).toBeInTheDocument()
     // Fields table shows the schema field with its sensitivity chip. The field
-    // also heads a row of the Spec card that leads the page for an event that
-    // is not live yet, so the name appears twice.
+    // also heads a row of the Spec card, so the name can appear twice.
     expect(screen.getAllByText('country').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByTestId('event-spec-card')).toBeInTheDocument()
+    // One spec card, below the chart tabs: the definition follows the signal
+    // and the chart whatever the event's status.
+    const specCards = screen.getAllByTestId('event-spec-card')
+    expect(specCards).toHaveLength(1)
+    const tabs = screen.getAllByRole('tab')[0]
+    expect(
+      tabs.compareDocumentPosition(specCards[0]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     expect(screen.getByText('PII')).toBeInTheDocument()
     // Real breakdown column from the event surfaces in the side column.
     expect(screen.getByText('platform')).toBeInTheDocument()

@@ -67,7 +67,6 @@ import { EventFieldsTable } from './monitoring/event/EventFieldsTable'
 import { EventSideColumn } from './monitoring/event/EventSideColumn'
 import { EventLifecyclePanel } from './monitoring/event/EventLifecyclePanel'
 import { EventWarehouseSql } from './monitoring/event/EventWarehouseSql'
-import { LIVE_STATUSES } from './monitoring/event/surface'
 import { MonitoringDetailHeader } from './monitoring/MonitoringDetailHeader'
 import { useAnnotateHandoff } from './monitoring/useAnnotateHandoff'
 import { useCommentDraftHandoff } from './monitoring/useCommentDraftHandoff'
@@ -690,53 +689,6 @@ export default function MonitoringDetailPage() {
         <MetricDefinitionCard slug={slug} definition={metricDefinition} />
       )}
 
-      {/* The spec comes first for an event that is not yet live: that page is
-          where a developer is sent to instrument it, and the metrics below can
-          only say "no data" until they have. Once the event is
-          live the chart leads and the spec follows the fields. */}
-      {isEventScope && event && slug && !LIVE_STATUSES.has(event.status) && (
-        <EventSpecCard slug={slug} event={event} eventType={eventType} metaFieldMap={metaFieldMap} />
-      )}
-
-      {isEventScope && event && (
-        // grid-cols-1 is minmax(0, 1fr): an auto column grew to the Fields
-        // table's width on a phone and the page scrolled sideways.
-        <div className="grid grid-cols-1 items-start gap-[14px] lg:grid-cols-[1.5fr_1fr] [&>*]:min-w-0">
-          <EventFieldsTable eventType={eventType} event={event} fieldDefMap={fieldDefMap} />
-          <EventSideColumn
-            slug={slug ?? ''}
-            event={event}
-            eventType={eventType}
-            history={historyQuery.data ?? []}
-            historyError={historyQuery.isError ? historyQuery.error : undefined}
-            onRetryHistory={() => void historyQuery.refetch()}
-            metaFieldMap={metaFieldMap}
-          />
-        </div>
-      )}
-
-      {/* The event's property list (F23), read-only here: it is edited on the
-          event's own page. */}
-      {isEventScope && event && slug && (
-        <EventPropertiesGrid
-          slug={slug}
-          branchId={branchId}
-          eventId={event.id}
-          threshold={event.required_presence_threshold ?? null}
-          canWrite={false}
-          projectVariables={variablesQuery.data ?? EMPTY_VARIABLES}
-          fieldValues={event.field_values}
-        />
-      )}
-
-      {isEventScope && event && slug && (
-        <EventWarehouseSql slug={slug} branchId={branchId} eventId={event.id} />
-      )}
-
-      {isEventScope && event && slug && LIVE_STATUSES.has(event.status) && (
-        <EventSpecCard slug={slug} event={event} eventType={eventType} metaFieldMap={metaFieldMap} />
-      )}
-
       {/* The hero's "Charts" action scrolls here. The anchor used to be a
           separate span with -mt-5, which cancelled the page gap and glued the
           tab strip to the card above it. */}
@@ -906,6 +858,49 @@ export default function MonitoringDetailPage() {
           )}
         </Tabs>
       </div>
+
+      {/* The chart and its tabs lead; the definition (fields, properties, SQL,
+          spec) follows. The spec used to move above the chart for an event not
+          yet live and below the fields once it was, so the page changed shape
+          with the status and the spec could be mounted in either place. */}
+      {isEventScope && event && (
+        // grid-cols-1 is minmax(0, 1fr): an auto column grew to the Fields
+        // table's width on a phone and the page scrolled sideways.
+        <div className="grid grid-cols-1 items-start gap-[14px] lg:grid-cols-[1.5fr_1fr] [&>*]:min-w-0">
+          <EventFieldsTable eventType={eventType} event={event} fieldDefMap={fieldDefMap} />
+          <EventSideColumn
+            slug={slug ?? ''}
+            event={event}
+            eventType={eventType}
+            history={historyQuery.data ?? []}
+            historyError={historyQuery.isError ? historyQuery.error : undefined}
+            onRetryHistory={() => void historyQuery.refetch()}
+            metaFieldMap={metaFieldMap}
+          />
+        </div>
+      )}
+
+      {/* The event's property list (F23), read-only here: it is edited on the
+          event's own page. */}
+      {isEventScope && event && slug && (
+        <EventPropertiesGrid
+          slug={slug}
+          branchId={branchId}
+          eventId={event.id}
+          threshold={event.required_presence_threshold ?? null}
+          canWrite={false}
+          projectVariables={variablesQuery.data ?? EMPTY_VARIABLES}
+          fieldValues={event.field_values}
+        />
+      )}
+
+      {isEventScope && event && slug && (
+        <EventWarehouseSql slug={slug} branchId={branchId} eventId={event.id} />
+      )}
+
+      {isEventScope && event && slug && (
+        <EventSpecCard slug={slug} event={event} eventType={eventType} metaFieldMap={metaFieldMap} />
+      )}
 
       {/* The event's health score and its breakdown (F15, #268). Main-plan
           only: the card renders nothing on a branch or for an archived event. */}
