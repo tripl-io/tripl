@@ -381,7 +381,16 @@ export function MonitoringTab({ slug }: { slug: string }) {
   const save = async () => {
     try {
       await updateMut.mutateAsync(patch)
-      setEdits({})
+      // Clear only what was sent: a field typed while the request was in
+      // flight is a new edit, not part of this save. The refetched value
+      // drops an edit that now equals it.
+      setEdits(previous => {
+        const next = { ...previous }
+        for (const key of Object.keys(patch) as (keyof DetectorDraft)[]) {
+          if (next[key] === draft[key]) delete next[key]
+        }
+        return next
+      })
     } catch {
       // The refusal is rendered under the card; the fields keep what was typed.
     }
@@ -414,9 +423,17 @@ export function MonitoringTab({ slug }: { slug: string }) {
   // Overrides replace these two numbers per scope, so say so where they are set.
   const overrideNote =
     overrideCount > 0 ? (
-      <a href="#scope-overrides" className="underline underline-offset-2">
+      <button
+        type="button"
+        className="underline underline-offset-2"
+        onClick={() => {
+          const target = document.getElementById('scope-overrides')
+          target?.scrollIntoView?.({ block: 'start' })
+          target?.focus({ preventScroll: true })
+        }}
+      >
         {overrideCount === 1 ? '1 scope overrides' : `${overrideCount} scopes override`} this
-      </a>
+      </button>
     ) : null
 
   const numberField = (key: NumberKey, id: string) => {
@@ -480,6 +497,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
               <Switch
                 checked={settings.anomaly_detection_enabled}
                 onCheckedChange={checked => { void setDetectionEnabled(checked) }}
+                disabled={updateMut.isPending}
                 aria-label="Toggle signal detection"
               />
             </div>
@@ -675,7 +693,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
         </p>
       )}
 
-      <div id="scope-overrides" className="scroll-mt-4">
+      <div id="scope-overrides" tabIndex={-1} className="scroll-mt-4 outline-none">
         <ScopeOverridesCard slug={slug} canWrite={canWrite} />
       </div>
 

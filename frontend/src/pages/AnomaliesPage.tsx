@@ -445,7 +445,7 @@ export default function AnomaliesPage() {
         description={
           slug ? (
             <>
-              Signals are the spikes and drops detection found. Give each a verdict from its row’s
+              Signals are the changes (spikes, drops and drifts) detection found. Give each a verdict from its row’s
               menu; the ones an alert rule routed to your team are incidents in{' '}
               <Link to={getAlertingPath(slug)} className="text-accent">
                 Alerts
@@ -587,7 +587,7 @@ export default function AnomaliesPage() {
             }
             right={
               // Filter chips, the one filter idiom: each shows its
-              // current value ("Magnitude: Significant") and applies instantly.
+              // current value ("Show changes: Significant") and applies instantly.
               // A segmented control is for switching views, not for filtering.
               <FilterBar className="min-w-0 max-w-full">
                 {/* Muted / expected signals, back in the list on demand. */}
@@ -805,7 +805,8 @@ function AnomalyRow({
   )
   // Two lines at every width rather than "Event · Home Sc…": the kind prefix is
   // what tells the event Home Screen View from the event type Screen View. The
-  // direction is the arrow and colour beside it, so the name has the whole line;
+  // "Spike/Drop on" words are screen-reader only; sighted users get the arrow
+  // and colour beside it, so the name has the whole line;
   // the badges sit on a line of their own and cannot push it out.
   const textClass = 'line-clamp-2 break-words text-body-sm font-medium'
 
@@ -843,7 +844,6 @@ function AnomalyRow({
           <span className="flex flex-wrap items-center gap-x-1.5">
         {signal.incident_child && (
           <span
-            // Dropped on phones, where it left the scope name a few letters.
             // `relative` lifts it over the row link so its tooltip still shows.
             className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
             title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
@@ -851,7 +851,7 @@ function AnomalyRow({
             {/* Says what it means; "part of total" read as a data annotation.
                 A child is keyed to its parent by direction too, so a
                 drop child sits under a total drop, never a spike. */}
-            · within total {isDrop ? 'drop' : 'spike'}
+            within total {isDrop ? 'drop' : 'spike'}
           </span>
         )}
         {/* The verdict a user gave this signal. A hidden one is
@@ -861,7 +861,7 @@ function AnomalyRow({
             className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
             title={(signal.verdict ? signal.verdict.note : signal.expected_note) ?? undefined}
           >
-            · {triageStatus}
+            {signal.incident_child ? '· ' : ''}{triageStatus}
           </span>
         )}
         {/* The incident a rule routed this signal into, so the queue that
@@ -875,8 +875,7 @@ function AnomalyRow({
             aria-label={incidentStatus ? `Incident · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}` : undefined}
           >
             Incident
-            {/* The status only from sm up: on a phone it left the scope name a
-                few letters, as "within total" did. */}
+            {/* The status only from sm up, to keep the second line short on a phone. */}
             {incidentStatus && (
               <span className="sr-only sm:not-sr-only">
                 {` · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}`}
