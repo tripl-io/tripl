@@ -602,7 +602,7 @@ where a name belongs reads as a name (*"Spike on Event d4c684dd"*).
 
 Signals from those endpoints also carry **`relative_effect`**: how big the
 signal is relative to what was expected, and the value both the Anomalies page's
-"Significant" magnitude filter and the sidebar badge gate on (at `0.5`). It is
+"Show changes: Significant" filter and the sidebar badge gate on (at `0.5`). It is
 computed server-side because only the server knows whether a catalog metric's
 series is count-shaped, which decides whether the denominator is floored at 1:
 for a count it is `|actual − expected| / max(expected, 1)`, so a scope with
