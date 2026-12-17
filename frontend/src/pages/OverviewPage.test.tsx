@@ -444,7 +444,10 @@ describe('OverviewPage', () => {
     mockFetch({ topEvents })
     renderOverview()
 
-    const label = await screen.findByText('feature_flag:flag_use:growthbook')
+    // Past the split length the name is a sr-only full text inside the sized wrapper.
+    const label = (await screen.findByText('feature_flag:flag_use:growthbook')).closest(
+      '[title]',
+    ) as HTMLElement
     // The column tracks the panel width instead of being pinned at w-40, so a
     // wide panel shows the whole name — capped narrower than before so the bar
     // no longer starts mid-card, and full width (name above bar) on a phone.

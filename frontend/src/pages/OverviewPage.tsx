@@ -1,3 +1,4 @@
+import { MiddleTruncatedName } from './OverviewMiddleName'
 import { Fragment, useContext, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -630,12 +631,10 @@ export default function OverviewPage() {
                       card, and on a phone the name sits above its bar instead
                       of being squeezed beside it. Sans: a display name
                       is not code. */}
-                  <span
-                    className="w-full truncate text-body-sm sm:w-[min(40%,16rem)] sm:shrink-0"
-                    title={e.name}
-                  >
-                    {e.name}
-                  </span>
+                  <MiddleTruncatedName
+                    name={e.name}
+                    className="w-full text-body-sm sm:w-[min(40%,16rem)] sm:shrink-0"
+                  />
                   <span className="flex min-w-0 flex-1 items-center gap-3">
                     <span
                       aria-hidden="true"

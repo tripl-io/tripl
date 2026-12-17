@@ -1,3 +1,4 @@
+import { MiddleTruncatedName } from './OverviewMiddleName'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -157,9 +158,10 @@ export function OverviewBuckets({
           {shadow?.items.map((item) => (
             <Link key={item.id} to={reconciliationPath} className={rowClass}>
               <Dot tone="warning" size={7} />
-              <span className="flex-1 truncate text-body-sm font-medium" title={item.event_name}>
-                {item.event_name}
-              </span>
+              <MiddleTruncatedName
+                name={item.event_name}
+                className="flex-1 text-body-sm font-medium"
+              />
               <span className="tnum hidden shrink-0 text-caption sm:inline text-fg-tertiary">
                 {countOf(item.observed_count, 'row', 'rows')} · last seen{' '}
                 {formatRelativeTime(item.last_seen_at)}
@@ -185,9 +187,7 @@ export function OverviewBuckets({
               className={rowClass}
             >
               <Dot tone="neutral" size={7} />
-              <span className="flex-1 truncate text-body-sm font-medium" title={item.name}>
-                {item.name}
-              </span>
+              <MiddleTruncatedName name={item.name} className="flex-1 text-body-sm font-medium" />
               {/* Kept on a phone too: the name truncates instead, so the
                   "how long gone" half of the row is never the part dropped. */}
               <span className="shrink-0 text-caption text-fg-tertiary">
