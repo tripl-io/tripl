@@ -4,6 +4,7 @@ import { SaveBar } from '@/components/forms/SaveBar'
 import { examplePlaceholder, sqlPlaceholder } from '@/components/forms/placeholders'
 import { attentionSummary } from '@/components/forms/validation'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -591,7 +592,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
           className="mb-[18px]"
           back={<PageBackLink label="Fact tables" onClick={onClose} />}
           // The back link already names the parent on a new table.
-          eyebrow={factTable ? 'Checks · Fact table' : undefined}
+          eyebrow={factTable ? 'Quality · Fact table' : undefined}
           // The edited table is named, so two open editors are told apart.
           title={
             factTable
@@ -665,7 +666,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
             </Field>
           </SCard>
 
-          <SCard title="Source" description="The warehouse query this table reads. A read-only SELECT (WITH … SELECT works too).">
+          <SCard title="Warehouse and schedule" description="Where the query runs and what it reads. A read-only SELECT (WITH … SELECT works too).">
             <Field
               label="Data source"
               htmlFor={noDataSources ? false : 'fact-data-source'}
@@ -783,10 +784,9 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
                           {column.type}
                         </Chip>
                         <span className="flex justify-center">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={identifierColumns.includes(column.name)}
-                            onChange={() => toggleIdentifier(column.name)}
+                            onCheckedChange={() => toggleIdentifier(column.name)}
                             aria-label={`Use ${column.name} as an identifier column`}
                             title="Identifiers (user, session, order ids) can be counted distinct in fact metrics."
                           />

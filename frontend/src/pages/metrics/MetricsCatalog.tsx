@@ -767,7 +767,7 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
             label="With anomalies"
             value={
               summary ? (
-                <span style={{ color: anomalyCount > 0 ? 'var(--danger)' : undefined }}>
+                <span className={anomalyCount > 0 ? 'text-danger' : undefined}>
                   {formatNumber(anomalyCount)}
                 </span>
               ) : (
@@ -783,7 +783,7 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
             label="Stale"
             value={
               summary ? (
-                <span style={{ color: staleCount > 0 ? 'var(--warning)' : undefined }}>
+                <span className={staleCount > 0 ? 'text-warning' : undefined}>
                   {formatNumber(staleCount)}
                 </span>
               ) : (

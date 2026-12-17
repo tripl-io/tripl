@@ -201,7 +201,7 @@ describe('EventValueDriftPanel', () => {
     for (const name of ['Accept', 'Accept for event', 'Snooze 7d', 'False positive']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-    expect(screen.queryByText('Each action applies at once.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Changes here save at once; they do not wait for Save.')).not.toBeInTheDocument()
 
     // The collapsed rows stay readable, without the button that reopens them.
     fireEvent.click(screen.getByRole('button', { name: 'Show 1 resolved' }))

@@ -129,7 +129,7 @@ function deltaColor(pct: number): string {
 // bare "—" from reading as broken and lets it be told apart from a real 0.
 function NoData({ title, className }: { title: string; className?: string }): ReactNode {
   return (
-    <span className={className ?? 'text-caption'} style={{ color: 'var(--fg-faint)' }} title={title}>
+    <span className={`${className ?? 'text-caption'} text-fg-faint`} title={title}>
       —
     </span>
   )
@@ -586,8 +586,7 @@ export const EventRow = memo(function EventRow({
         const seenAt = ev.last_seen_at ?? seenInSeries
         return (
           <TableCell
-            className={`text-caption tnum ${PHONE_DROPPED_CELL}`}
-            style={{ color: seenAt ? 'var(--fg-subtle)' : 'var(--fg-faint)' }}
+            className={`text-caption tnum ${PHONE_DROPPED_CELL} ${seenAt ? 'text-fg-subtle' : 'text-fg-faint'}`}
             // Humanized like every other instant in the app, not the
             // raw ISO string.
             title={
