@@ -459,7 +459,7 @@ export function TextInput({
   onChange?: (value: string) => void
   placeholder?: string
   mono?: boolean
-  prefix?: string
+  prefix?: ReactNode
   suffix?: string
   type?: 'text' | 'password' | 'number' | 'email'
   disabled?: boolean

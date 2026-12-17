@@ -38,7 +38,7 @@ export default function OrgGroupsSection() {
     <div>
       <SHeader
         title="Groups"
-        description="Named sets of this organization's members, such as Analysts or On-call. Share a Docs note with a group instead of person by person. Only members of the organization can be in a group; someone who leaves the organization leaves its groups."
+        description="Named sets of organization members, such as Analysts or On-call, to share a Docs note with at once."
       />
       {slug ? (
         <OrgGroups key={slug} org={slug} />

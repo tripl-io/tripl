@@ -250,12 +250,16 @@ function OrganizationCards({ org }: { org: string }) {
           ) : (
             <InfoRow label="Name" value={current.name} mono={false} />
           )}
-          {/* Text, not a read-only input: a bordered box under an editable
-              Name looked editable too, beside a hint saying it is not. */}
-          <InfoRow label="Slug" value={current.slug} last />
-          <p className="m-0 px-4 pb-3 text-caption text-fg-tertiary">
-            Part of every address in this organization (/o/{current.slug}/…), so it cannot be changed.
-          </p>
+          {/* A disabled input, so the row lines up with the Name input above;
+              its dashed edge and the hint say it cannot be edited. */}
+          <Field
+            label="Slug"
+            htmlFor="org-slug"
+            hint={`Part of every address in this organization (/o/${current.slug}/…), so it cannot be changed.`}
+            last
+          >
+            <TextInput id="org-slug" value={current.slug} mono disabled />
+          </Field>
         </form>
       </SCard>
 

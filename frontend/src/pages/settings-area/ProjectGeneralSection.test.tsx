@@ -197,7 +197,10 @@ describe('ProjectGeneralSection', () => {
       // is the whole point — no literal can satisfy this on two different hosts.
       // The path is the one the app links: under the organization, as
       // Organization › Details says, not the bare legacy `/p/`.
-      expect(await screen.findByText(`${window.location.host}/o/acme/p/`)).toBeInTheDocument()
+      expect(await screen.findByText(window.location.host)).toBeInTheDocument()
+      expect(screen.getByText(window.location.host).parentElement).toHaveTextContent(
+        `${window.location.host}/o/acme/p/`,
+      )
     } finally {
       setCurrentOrgSlug(null)
     }

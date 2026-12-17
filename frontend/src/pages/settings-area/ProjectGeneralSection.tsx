@@ -77,8 +77,15 @@ const MAX_APP_VERSION_KEEP_RELEASES = 100
  * the reader's address bar, and the path the app links the project at: under
  * its organization (`/o/{org}/p/`), as Organization › Details says.
  */
-function projectUrlPrefix(): string {
-  return `${window.location.host}${projectPath(currentOrgSlug(), '')}`
+function projectUrlPrefix() {
+  // The host drops out on a phone: with it the affix was cut to "…windyapp.co/o/default/p/"
+  // and the part that tells projects apart is the path.
+  return (
+    <>
+      <span className="max-sm:hidden">{window.location.host}</span>
+      {projectPath(currentOrgSlug(), '')}
+    </>
+  )
 }
 
 // Query prefixes refreshed after a reset so the cleared state is reflected
@@ -575,20 +582,19 @@ function ProjectGeneralBody({
             </>
           )}
 
-          {/* Routine upkeep, apart from the one irreversible act below: three
-              resets beside "Delete project" diluted the danger signal.
-              Rows the reader cannot run are left out, not shown disabled;
-              with none left the card goes too. */}
-          {(canReindex || canDelete) && (
+          {/* Routine upkeep. The resets and the retirement delete data for
+              good, so they sit with "Delete project" under one danger card
+              rather than in unlike rows beside a harmless rebuild.
+              Rows the reader cannot run are left out, not shown disabled. */}
+          {canReindex && (
             <SCard
               title="Maintenance"
               icon={<Wrench className="size-4" />}
-              description={canDelete ? 'Resets delete detections for good; the index rebuild only refreshes search.' : undefined}
             >
               {canReindex && (
                 <div
                   className={DANGER_ROW_CONTAINER_CLASS}
-                  style={{ borderBottom: canDelete ? '1px solid var(--border-subtle)' : 'none' }}
+                  style={{ borderBottom: 'none' }}
                 >
                   <div className={DANGER_ROW_CLASS}>
                     <div className="min-w-0 flex-1">
@@ -621,88 +627,6 @@ function ProjectGeneralBody({
                   </div>
                 </div>
               )}
-              {canDelete && (
-                <>
-                  <DangerResetRow
-                    title="Reset anomalies"
-                    hint="Delete anomaly detections (and the signals derived from them) across the whole project for the chosen period."
-                    buttonLabel="Reset anomalies"
-                    period={anomaliesPeriod}
-                    onPeriodChange={setAnomaliesPeriod}
-                    onReset={() => {
-                      void handleResetAnomalies()
-                    }}
-                    busy={resetAnomaliesMut.isPending}
-                    feedback={
-                      resetAnomaliesMut.isSuccess ? (
-                        <div className="mt-2 text-body-sm text-success">
-                          {summarizeAnomalyCounts(resetAnomaliesMut.data)}
-                        </div>
-                      ) : resetAnomaliesMut.isError ? (
-                        <div className="mt-2 text-body-sm text-danger">
-                          {getErrorMessage(resetAnomaliesMut.error)}
-                        </div>
-                      ) : null
-                    }
-                  />
-                  <DangerResetRow
-                    title="Reset drifts"
-                    hint="Delete schema and distribution drift detections across the whole project for the chosen period."
-                    buttonLabel="Reset drifts"
-                    period={driftsPeriod}
-                    onPeriodChange={setDriftsPeriod}
-                    onReset={() => {
-                      void handleResetDrifts()
-                    }}
-                    busy={resetDriftsMut.isPending}
-                    feedback={
-                      resetDriftsMut.isSuccess ? (
-                        <div className="mt-2 text-body-sm text-success">
-                          {summarizeDriftCounts(resetDriftsMut.data)}
-                        </div>
-                      ) : resetDriftsMut.isError ? (
-                        <div className="mt-2 text-body-sm text-danger">
-                          {getErrorMessage(resetDriftsMut.error)}
-                        </div>
-                      ) : null
-                    }
-                  />
-                  <DangerRetireVariablesRow
-                    onPreview={() => {
-                      // The row shows one outcome, and an earlier retire's
-                      // result outranks the preview's: drop it, or a failed
-                      // preview would have nowhere to show.
-                      retireVariablesMut.reset()
-                      previewRetirementMut.mutate()
-                    }}
-                    onRetire={() => {
-                      void handleRetireVariables()
-                    }}
-                    busy={previewRetirementMut.isPending || retireVariablesMut.isPending}
-                    preview={retirementPreview}
-                    feedback={
-                      retireVariablesMut.isSuccess ? (
-                        <div className="mt-2 text-body-sm text-success">
-                          {summarizeRetirement(retireVariablesMut.data, true)}
-                        </div>
-                      ) : retireVariablesMut.isError ? (
-                        <div className="mt-2 text-body-sm text-danger">
-                          {getErrorMessage(retireVariablesMut.error)}
-                        </div>
-                      ) : previewRetirementMut.isError ? (
-                        <div className="mt-2 text-body-sm text-danger">
-                          {getErrorMessage(previewRetirementMut.error)}
-                        </div>
-                      ) : retirementPreview ? (
-                        <div className="mt-2 text-body-sm text-fg-tertiary">
-                          {summarizeRetirement(retirementPreview, false)}
-                        </div>
-                      ) : null
-                    }
-                    last
-                  />
-                </>
-              )}
             </SCard>
           )}
 
@@ -710,6 +634,83 @@ function ProjectGeneralBody({
               can never press. */}
           {canDelete && (
             <SCard title="Danger zone" tone="danger" icon={<TriangleAlert className="size-4" />}>
+              <DangerResetRow
+                title="Reset anomalies"
+                hint="Delete anomaly detections (and the signals derived from them) across the whole project for the chosen period."
+                buttonLabel="Reset anomalies"
+                period={anomaliesPeriod}
+                onPeriodChange={setAnomaliesPeriod}
+                onReset={() => {
+                  void handleResetAnomalies()
+                }}
+                busy={resetAnomaliesMut.isPending}
+                feedback={
+                  resetAnomaliesMut.isSuccess ? (
+                    <div className="mt-2 text-body-sm text-success">
+                      {summarizeAnomalyCounts(resetAnomaliesMut.data)}
+                    </div>
+                  ) : resetAnomaliesMut.isError ? (
+                    <div className="mt-2 text-body-sm text-danger">
+                      {getErrorMessage(resetAnomaliesMut.error)}
+                    </div>
+                  ) : null
+                }
+              />
+              <DangerResetRow
+                title="Reset drifts"
+                hint="Delete schema and distribution drift detections across the whole project for the chosen period."
+                buttonLabel="Reset drifts"
+                period={driftsPeriod}
+                onPeriodChange={setDriftsPeriod}
+                onReset={() => {
+                  void handleResetDrifts()
+                }}
+                busy={resetDriftsMut.isPending}
+                feedback={
+                  resetDriftsMut.isSuccess ? (
+                    <div className="mt-2 text-body-sm text-success">
+                      {summarizeDriftCounts(resetDriftsMut.data)}
+                    </div>
+                  ) : resetDriftsMut.isError ? (
+                    <div className="mt-2 text-body-sm text-danger">
+                      {getErrorMessage(resetDriftsMut.error)}
+                    </div>
+                  ) : null
+                }
+              />
+              <DangerRetireVariablesRow
+                onPreview={() => {
+                  // The row shows one outcome, and an earlier retire's
+                  // result outranks the preview's: drop it, or a failed
+                  // preview would have nowhere to show.
+                  retireVariablesMut.reset()
+                  previewRetirementMut.mutate()
+                }}
+                onRetire={() => {
+                  void handleRetireVariables()
+                }}
+                busy={previewRetirementMut.isPending || retireVariablesMut.isPending}
+                preview={retirementPreview}
+                feedback={
+                  retireVariablesMut.isSuccess ? (
+                    <div className="mt-2 text-body-sm text-success">
+                      {summarizeRetirement(retireVariablesMut.data, true)}
+                    </div>
+                  ) : retireVariablesMut.isError ? (
+                    <div className="mt-2 text-body-sm text-danger">
+                      {getErrorMessage(retireVariablesMut.error)}
+                    </div>
+                  ) : previewRetirementMut.isError ? (
+                    <div className="mt-2 text-body-sm text-danger">
+                      {getErrorMessage(previewRetirementMut.error)}
+                    </div>
+                  ) : retirementPreview ? (
+                    <div className="mt-2 text-body-sm text-fg-tertiary">
+                      {summarizeRetirement(retirementPreview, false)}
+                    </div>
+                  ) : null
+                }
+              />
               <DangerRow
                 title="Delete project"
                 hint="Permanently remove the plan, history and all ingested events. Cannot be undone."

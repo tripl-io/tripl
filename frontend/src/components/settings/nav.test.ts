@@ -7,8 +7,8 @@ describe('sectionIsWide', () => {
     expect(sectionIsWide('api-keys')).toBe(true)
   })
 
-  it('keeps the people sections narrow: they are rows and one-field forms', () => {
-    for (const path of ['project/members', 'members', 'organization/groups', 'invitations']) {
+  it('keeps the people and project sections narrow, so the title and Save bar stay put between project tabs', () => {
+    for (const path of ['project/members', 'members', 'organization/groups', 'invitations', 'project/check-runs']) {
       expect(sectionIsWide(path)).toBe(false)
     }
   })

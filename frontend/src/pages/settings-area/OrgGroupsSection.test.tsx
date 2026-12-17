@@ -200,7 +200,7 @@ describe('Organization › Groups', () => {
     expect(
       await screen.findByText('No groups yet. Create one above, then choose it when you share a note in Docs.'),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Share a Docs note with a group instead of person by person/)).toBeInTheDocument()
+    expect(screen.getByText(/Named sets of organization members, such as Analysts or On-call/)).toBeInTheDocument()
   })
 
   it('does not tell a member to create the group they cannot', async () => {

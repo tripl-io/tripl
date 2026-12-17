@@ -134,7 +134,6 @@ export const PROJECT_GROUPS: SettingsNavGroup[] = [
         label: 'Check runs',
         icon: ListChecks,
         path: 'project/check-runs',
-        wide: true,
         keywords: ['tripl check', 'ci', 'upload', 'used in code', 'repository', 'link template', 'pipeline', 'commit'],
       },
     ],

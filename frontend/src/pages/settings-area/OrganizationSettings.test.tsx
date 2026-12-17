@@ -159,9 +159,10 @@ describe('Organization › Details', () => {
     renderSection(<OrganizationGeneralSection />)
 
     const name = await screen.findByLabelText('Name')
-    // Text, not a read-only input that looks like the editable Name above it.
-    expect(screen.queryByLabelText('Slug')).toBeNull()
-    expect(screen.getByText('acme')).toBeInTheDocument()
+    // A disabled input in the Name row's layout, not loose text.
+    const slugInput = screen.getByLabelText('Slug')
+    expect(slugInput).toBeDisabled()
+    expect(slugInput).toHaveValue('acme')
     expect(screen.getByText(/\/o\/acme\/…\), so it cannot be changed/)).toBeInTheDocument()
 
     fireEvent.change(name, { target: { value: 'Acme Labs' } })

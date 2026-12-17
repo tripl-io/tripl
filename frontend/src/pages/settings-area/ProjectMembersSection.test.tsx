@@ -309,6 +309,8 @@ describe('Project · Access', () => {
         expect.stringMatching(/^\/settings\/invitations/),
       )
       expect(screen.queryByRole('button', { name: 'Add member' })).toBeNull()
+      // One line, not an empty card frame above the list.
+      expect(screen.queryByText('Add a member')).toBeNull()
       expect(screen.queryByText(/workspace/i)).toBeNull()
     })
 

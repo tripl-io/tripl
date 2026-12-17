@@ -181,12 +181,10 @@ function CodeLinkCard({ slug, canEdit }: { slug: string; canEdit: boolean }) {
               last
               hint={
                 <>
-                  An http(s) address with <code>{'{path}'}</code>, and any of{' '}
+                  An http(s) address with <code>{'{path}'}</code>. Optional:{' '}
                   <code>{'{line}'}</code>, <code>{'{commit}'}</code>, <code>{'{ref}'}</code>,{' '}
-                  <code>{'{repository}'}</code> (as the CI names it, <code>org/app</code>) and{' '}
-                  <code>{'{repository_url}'}</code> (the address the CI sent, at the start only and
-                  followed by <code>/</code>).
-                  For GitLab, <code>{'{repository_url}/-/blob/{commit}/{path}#L{line}'}</code>.
+                  <code>{'{repository}'}</code> and <code>{'{repository_url}'}</code> (the CI's address, at
+                  the start only).
                   {example && (
                     <>
                       {' '}
@@ -263,7 +261,10 @@ function HistoryCard({ slug }: { slug: string }) {
       title="History"
       description={
         listQuery.isSuccess
-          ? `${countOf(total, 'run', 'runs')}${filtered ? ' match the filters' : ''}, newest first.`
+          ? // The empty state below already says there are none.
+            total === 0 && !filtered
+            ? undefined
+            : `${countOf(total, 'run', 'runs')}${filtered ? ' match the filters' : ''}, newest first.`
           : 'Every uploaded run, newest first.'
       }
     >
