@@ -1771,9 +1771,9 @@ first. On **All projects** (the workspace pages) the tab lists **Projects needin
 worst first ("Checkout app · 1 open incident · 3 signals"): a project with an
 open incident links to its Inbox, one with only signals to its Anomalies list.
 Its footer link, **All projects**, opens the project list. See
-[Alerting](./alerting.md). The destination dialog has no Channel
-select on create — the channel comes from the **New destination** item that
-opened it — and edit shows the channel read-only.
+[Alerting](./alerting.md). The destination dialog has no Type
+select on create — the type comes from the **New destination** item that
+opened it — and edit shows it read-only as **Type**.
 
 ### Alert rules
 

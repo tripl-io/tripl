@@ -602,7 +602,7 @@ export function MonitorsSection({
                       )
                     : (
                         <Button size="sm" variant="outline" onClick={onGoToDestinations}>
-                          New destination
+                          Go to Destinations
                         </Button>
                       )
               }

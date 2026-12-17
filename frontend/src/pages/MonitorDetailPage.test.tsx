@@ -406,7 +406,7 @@ describe('MonitorDetailPage', () => {
     // same leak would read as grammatical English and could ship unnoticed.
     // This assertion is what replaces the broken grammar.
     expect(
-      screen.queryByRole('menuitem', { name: muteChoiceName(RULE, INDEFINITE_MUTE) }),
+      screen.queryByRole('menuitem', { name: muteChoiceName(`rule ${RULE}`, INDEFINITE_MUTE) }),
     ).toBeNull()
     expect(screen.queryByText(INDEFINITE_MUTE.label)).toBeNull()
   })

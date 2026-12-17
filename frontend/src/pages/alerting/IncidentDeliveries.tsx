@@ -120,7 +120,7 @@ export function IncidentDeliveries({
             disabled={query.isFetchingNextPage}
             onClick={() => void query.fetchNextPage()}
           >
-            {query.isFetchingNextPage ? 'Loading…' : 'Load older deliveries'}
+            {query.isFetchingNextPage ? 'Loading…' : 'Show more'}
           </Button>
         )}
       </div>

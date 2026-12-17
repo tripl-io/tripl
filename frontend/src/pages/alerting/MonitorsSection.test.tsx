@@ -438,7 +438,7 @@ describe('MonitorsSection mute', () => {
     // calls `muteChoiceName`, which contains that branch, so the same leak
     // would read as grammatical English. This assertion is the replacement.
     expect(
-      screen.queryByRole('menuitem', { name: muteChoiceName('Prod drops', INDEFINITE_MUTE) }),
+      screen.queryByRole('menuitem', { name: muteChoiceName('rule Prod drops', INDEFINITE_MUTE) }),
     ).toBeNull()
     expect(screen.queryByText(INDEFINITE_MUTE.label)).toBeNull()
   })
@@ -685,7 +685,7 @@ describe('MonitorsSection empty states', () => {
     const goToDestinations = vi.fn()
     renderSection({ rules: [], destinations: [], onGoToDestinations: goToDestinations })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'New destination' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Go to Destinations' }))
 
     expect(goToDestinations).toHaveBeenCalled()
   })

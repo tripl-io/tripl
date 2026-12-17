@@ -115,11 +115,11 @@ describe('IncidentDeliveries — more than one page', () => {
     renderCard()
 
     expect(await screen.findByText('Showing 50 of 52 deliveries.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Load older deliveries' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
 
     expect(await screen.findByText('Dest 51')).toBeInTheDocument()
     expect(screen.queryByText(/Showing \d+ of/)).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Load older deliveries' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
     await waitFor(() =>
       expect(alertingApi.listDeliveries).toHaveBeenLastCalledWith(
         'demo',
@@ -138,7 +138,7 @@ describe('IncidentDeliveries — more than one page', () => {
     )
 
     renderCard()
-    fireEvent.click(await screen.findByRole('button', { name: 'Load older deliveries' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
 
     expect(await screen.findByText('Dest 51')).toBeInTheDocument()
     expect(screen.getAllByText('Dest 49')).toHaveLength(1)
@@ -152,7 +152,7 @@ describe('IncidentDeliveries — more than one page', () => {
     )
 
     renderCard()
-    fireEvent.click(await screen.findByRole('button', { name: 'Load older deliveries' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
 
     expect(await screen.findByText('Dest 51')).toBeInTheDocument()
     expect(alertingApi.listDeliveries).toHaveBeenLastCalledWith(
@@ -161,7 +161,7 @@ describe('IncidentDeliveries — more than one page', () => {
     )
     const lastCall = vi.mocked(alertingApi.listDeliveries).mock.lastCall
     expect(lastCall?.[1]).not.toHaveProperty('offset')
-    expect(screen.queryByRole('button', { name: 'Load older deliveries' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 
   it('titles the summary column the way the Delivery log does', async () => {

@@ -54,7 +54,7 @@ A rule decides which signals are worth interrupting someone for. On the
 3. **Where:** the destination from step 1.
 
 The sentence at the bottom of the dialog reads the rule back in plain words.
-Check it, then press **Create**.
+Check it, then press **Create rule**.
 
 ## 3. Replay it before you rely on it
 
