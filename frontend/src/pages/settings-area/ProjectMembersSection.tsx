@@ -224,18 +224,17 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
         <p className="m-0 mb-5 text-body-sm text-fg-tertiary">
           {viewerIsOrgAdmin ? (
             <>
-              No one to add yet: organization owners and admins already see every project, and
-              every other member has a role here. Invite people from{' '}
+              No one to add yet. Invite people from{' '}
               <Link
                 to={settingsPath('/settings/invitations')}
                 className="font-medium text-accent underline underline-offset-2"
               >
                 Organization › Invitations
               </Link>
-              , then add them here.
+              .
             </>
           ) : (
-            'No one to add yet. Ask an organization owner or admin to invite more people, then add them here.'
+            'No one to add yet. Ask an organization owner or admin to invite people.'
           )}
         </p>
       )}
@@ -415,7 +414,9 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
                 className="flex flex-wrap items-center gap-3 border-b px-4 py-2.5 last:border-0 border-border-subtle"
               >
                 <UserAvatar name={who} size={28} />
-                <div className="min-w-0 flex-1">
+                {/* On a phone the identity takes the row's full width (minus the avatar) so the
+                    controls drop below it instead of squeezing the address into a sliver. */}
+                <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-2.5rem)]">
                   {/* Wrap rather than cut: on a phone the address is the part that tells people apart. */}
                   <div className="text-body-sm font-medium leading-tight [overflow-wrap:anywhere]">{who}</div>
                   {member.email !== who && (

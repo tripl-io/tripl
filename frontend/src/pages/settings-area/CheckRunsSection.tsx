@@ -181,10 +181,14 @@ function CodeLinkCard({ slug, canEdit }: { slug: string; canEdit: boolean }) {
               last
               hint={
                 <>
-                  An http(s) address with <code>{'{path}'}</code>. Optional:{' '}
-                  <code>{'{line}'}</code>, <code>{'{commit}'}</code>, <code>{'{ref}'}</code>,{' '}
-                  <code>{'{repository}'}</code> and <code>{'{repository_url}'}</code> (the CI's address, at
-                  the start only).
+                  An http(s) address with <code>{'{path}'}</code>.{' '}
+                  {/* The optional placeholders are reference material: folded, the hint is one line. */}
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-accent">More placeholders</summary>
+                    <code>{'{line}'}</code>, <code>{'{commit}'}</code>, <code>{'{ref}'}</code>,{' '}
+                    <code>{'{repository}'}</code> and <code>{'{repository_url}'}</code> (the CI's address,
+                    at the start only).
+                  </details>
                   {example && (
                     <>
                       {' '}

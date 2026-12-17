@@ -69,7 +69,7 @@ export type SettingsNavItem = {
    */
   tag?: string
   /**
-   * A section built around a wide table (data sources, API keys, the audit
+   * A section built around a wide table (data sources, the audit
    * log, the platform console): its content column widens to the room there
    * is instead of the narrow form width every other section shares, so
    * columns are not cut off behind a horizontal scroll on a wide screen.
@@ -195,7 +195,6 @@ const CORE_WORKSPACE_GROUPS: SettingsNavGroup[] = [
         label: 'API keys',
         icon: Key,
         path: 'api-keys',
-        wide: true,
         keywords: ['token', 'api key', 'integration'],
       },
       // The organization's own settings (F20 PR9-PR12): its mail relay, AI

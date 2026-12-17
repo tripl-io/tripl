@@ -471,7 +471,9 @@ export default function ApiKeysSection() {
                         : 'All projects'}
                     </div>
                     <div
-                      className="text-caption @min-[560px]:w-[150px] @min-[560px]:shrink-0 @min-[560px]:text-right text-fg-tertiary"
+                      // One wrapping line under the chips when narrow (a stacked block
+                      // came out ragged), the right-aligned column from 560px up.
+                      className="flex basis-full flex-wrap gap-x-3 text-caption @min-[560px]:block @min-[560px]:w-[150px] @min-[560px]:shrink-0 @min-[560px]:basis-auto @min-[560px]:text-right text-fg-tertiary"
                     >
                       <div>created {formatDate(k.created_at)}</div>
                       <div>

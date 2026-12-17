@@ -54,6 +54,7 @@ function OrgGroups({ org }: { org: string }) {
   const canManage = useIsOwner()
   const { confirm, dialog } = useConfirm()
   const [selected, setSelected] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
   const groupsQuery = useQuery({ queryKey: orgGroupsKey(org), queryFn: () => orgGroupsApi.list(org) })
 
   if (groupsQuery.isPending) return <SectionSkeleton variant="list" rows={3} label="Loading groups…" />
@@ -98,14 +99,31 @@ function OrgGroups({ org }: { org: string }) {
           Owners and admins of the organization manage its groups.
         </ReadOnlyNotice>
       )}
-      {canManage && <CreateGroupCard org={org} onCreated={setSelected} />}
+      {/* Behind a button: an open form above an empty list read as the page's main content. */}
+      {canManage && !creating && (
+        <div className="mb-4 flex justify-end">
+          <Button type="button" size="sm" onClick={() => setCreating(true)}>
+            New group
+          </Button>
+        </div>
+      )}
+      {canManage && creating && (
+        <CreateGroupCard
+          org={org}
+          onCreated={id => {
+            setSelected(id)
+            setCreating(false)
+          }}
+          onCancel={() => setCreating(false)}
+        />
+      )}
       <SCard
         title="Groups"
         description={
           groups.length
             ? undefined
             : canManage
-              ? 'No groups yet. Create one above, then choose it when you share a note in Docs.'
+              ? 'No groups yet. Create one with New group, then choose it when you share a note in Docs.'
               : 'No groups yet.'
         }
       >
@@ -157,7 +175,15 @@ function OrgGroups({ org }: { org: string }) {
   )
 }
 
-function CreateGroupCard({ org, onCreated }: { org: string; onCreated: (id: string) => void }) {
+function CreateGroupCard({
+  org,
+  onCreated,
+  onCancel,
+}: {
+  org: string
+  onCreated: (id: string) => void
+  onCancel: () => void
+}) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -184,6 +210,9 @@ function CreateGroupCard({ org, onCreated }: { org: string; onCreated: (id: stri
               {getErrorMessage(createMut.error)}
             </p>
           )}
+          <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={createMut.isPending}>
+            Cancel
+          </Button>
           <Button type="submit" form={CREATE_FORM_ID} size="sm" disabled={!name.trim() || createMut.isPending}>
             {createMut.isPending ? 'Creating…' : 'Create group'}
           </Button>

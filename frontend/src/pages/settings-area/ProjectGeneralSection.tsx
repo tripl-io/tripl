@@ -72,20 +72,14 @@ const MAX_APP_VERSION_KEEP_RELEASES = 100
  * reliably know its own public origin behind a proxy — the same reason
  * api/invitations.ts returns a path and lets the client join it to
  * window.location.origin — and the one value that records it, the instance's
- * app_base_url, is owner-only while this page is open to every editor. So take
- * the host the page was actually served from, which is by definition the one in
- * the reader's address bar, and the path the app links the project at: under
- * its organization (`/o/{org}/p/`), as Organization › Details says.
+ * app_base_url, is owner-only while this page is open to every editor. So show
+ * the path the app links the project at (the host is the one in the reader's
+ * address bar): under its organization (`/o/{org}/p/`), as Organization › Details says.
  */
 function projectUrlPrefix() {
-  // The host drops out on a phone: with it the affix was cut to "…windyapp.co/o/default/p/"
-  // and the part that tells projects apart is the path.
-  return (
-    <>
-      <span className="max-sm:hidden">{window.location.host}</span>
-      {projectPath(currentOrgSlug(), '')}
-    </>
-  )
+  // Path only: the host made the affix grow with a long production domain and was cut on a
+  // phone, while the part that tells projects apart is the path.
+  return projectPath(currentOrgSlug(), '')
 }
 
 // Query prefixes refreshed after a reset so the cleared state is reflected
