@@ -22,7 +22,7 @@ export default function InvitationsSection() {
       {isOwner ? (
         <InviteMemberCard actorIsOrgOwner={actorIsOrgOwner} />
       ) : (
-        <ReadOnlyNotice className="mb-5">Only owners and admins can invite people.</ReadOnlyNotice>
+        <ReadOnlyNotice>Only owners and admins can invite people.</ReadOnlyNotice>
       )}
     </div>
   )

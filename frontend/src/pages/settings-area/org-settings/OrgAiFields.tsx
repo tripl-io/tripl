@@ -189,7 +189,7 @@ export function OrgAiFields({
               {...disabledReasonAria('org-ai-test', testBlocker)}
             >
               <KeyRound className="h-3.5 w-3.5" />
-              {testMut.isPending ? 'Testing...' : 'Test AI'}
+              {testMut.isPending ? 'Testing…' : 'Test AI'}
             </Button>
             <span role="status" aria-live="polite" aria-atomic="true" className="inline-flex">
               {testMut.isError ? (

@@ -61,7 +61,7 @@ export default function CheckRunsSection({ slug }: { slug: string }) {
         title="Check runs"
         description="What tripl check found in CI, uploaded with tripl check --upload. The latest run on each repository's default branch is what an event's Used in code shows; every other run is kept as history, for 90 days by default."
       />
-      {projectQuery.isSuccess && !canEdit && <ReadOnlyNotice className="mb-4" />}
+      {projectQuery.isSuccess && !canEdit && <ReadOnlyNotice />}
       {/* Keyed by project: a draft template or a filter of one project must
           never show, or be saved, on the next one the rail switches to. */}
       <CodeLinkCard key={`link:${slug}`} slug={slug} canEdit={canEdit} />

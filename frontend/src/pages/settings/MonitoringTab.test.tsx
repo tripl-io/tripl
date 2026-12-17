@@ -123,13 +123,13 @@ describe('MonitoringTab — catalog metric detection', () => {
     expect(screen.getByLabelText('Events')).toBeChecked()
   })
 
-  it('patches detect_metrics once Save changes is pressed', async () => {
+  it('patches detect_metrics once Save is pressed', async () => {
     const { patches } = mockSettingsFetch()
     renderTab()
 
     fireEvent.click(await screen.findByLabelText('Metrics'))
     expect(patches).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(patches).toHaveLength(1))
     expect(patches[0]).toEqual({ detect_metrics: false })
@@ -289,7 +289,7 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
     // Inside the bounds the page knows, so it is the server that refuses it.
     const settling = await screen.findByLabelText('Ingestion settling (minutes)')
     fireEvent.change(settling, { target: { value: '600' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(
       await screen.findByText(/must stay below the open signal window/i),
@@ -310,7 +310,7 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
     // valid-looking saved value sitting under a red "must be".
     expect(settling).toHaveValue(5000)
     expect(settling).toHaveAttribute('aria-invalid', 'true')
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(patches).toEqual([])
 
     // Typing a valid value clears the error at once.
@@ -337,7 +337,7 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
     const sigma = await screen.findByLabelText('Sigma threshold')
     fireEvent.change(sigma, { target: { value: '4' } })
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(patches).toEqual([{ sigma_threshold: 4 }]))
     expect(await screen.findByText('Saved')).toBeInTheDocument()
@@ -354,7 +354,7 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
 
     fireEvent.change(screen.getByLabelText('Sigma threshold'), { target: { value: '4' } })
     fireEvent.change(screen.getByLabelText('Min history (buckets)'), { target: { value: '48' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patches).toEqual([{ sigma_threshold: 4, min_history_buckets: 48 }]))
   })
 
@@ -370,11 +370,11 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
 
     const settling = await screen.findByLabelText('Ingestion settling (minutes)')
     fireEvent.change(settling, { target: { value: '300' } })
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Open signal window (hours)'), { target: { value: '12' } })
     expect(settling).toHaveAttribute('max', '719')
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(patches).toEqual([
         { recent_signal_window_hours: 12, anomaly_ingestion_settling_minutes: 300 },
@@ -534,7 +534,7 @@ describe('MonitoringTab — a failed refresh after a save', () => {
 
     const sigma = await screen.findByLabelText('Sigma threshold')
     fireEvent.change(sigma, { target: { value: '4' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText(/Couldn't refresh detection settings/)).toBeInTheDocument()
     expect(screen.getByLabelText('Sigma threshold')).toBeInTheDocument()

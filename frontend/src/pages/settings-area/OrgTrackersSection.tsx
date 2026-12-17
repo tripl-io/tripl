@@ -6,6 +6,7 @@ import { ErrorState } from '@/components/error-state'
 import { Field, SCard, SHeader, SettingsSaveBar, TextInput } from '@/components/settings/kit'
 import { useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { orgTrackerDefaultsKey, trackerConfigRootKey } from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
@@ -47,7 +48,7 @@ export default function OrgTrackersSection() {
       {slug ? (
         <OrgTrackersForm key={slug} org={slug} />
       ) : (
-        <ReadOnlyNotice className="mb-5">You are not a member of any organization.</ReadOnlyNotice>
+        <ReadOnlyNotice>You are not a member of any organization.</ReadOnlyNotice>
       )}
     </div>
   )
@@ -109,11 +110,10 @@ function OrgTrackersForm({ org }: { org: string }) {
 
   return (
     <div className="min-w-0 space-y-5">
-      <p className="text-body-sm text-fg-tertiary">
+      <InlineAlert tone="info" title="Projects can override these defaults">
         A project&rsquo;s own tracker settings win field by field; these fill in what it leaves
-        empty. Each project still turns its tracker on itself. Organization: this
-        organization&rsquo;s value. No badge: not set, so projects need their own.
-      </p>
+        empty. No badge means not set here, so projects need their own.
+      </InlineAlert>
       <SettingsSaveBar
         note="Projects of this organization use the saved defaults from their next ticket on."
         error={saveMut.isError ? getErrorMessage(saveMut.error) : undefined}

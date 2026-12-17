@@ -688,7 +688,7 @@ export default function UsersPage() {
       {/* The one read-only notice, not a loose paragraph larger than the
           section description (#237). */}
       {!isOwner && (
-        <ReadOnlyNotice className="mb-5">Only owners and admins can change roles or invite people.</ReadOnlyNotice>
+        <ReadOnlyNotice>Only owners and admins can change roles or invite people.</ReadOnlyNotice>
       )}
 
       {removedNote && (
@@ -720,7 +720,7 @@ export default function UsersPage() {
           </div>
         )}
         {listQuery.isLoading ? (
-          <div aria-busy="true" aria-label="Loading users">
+          <div aria-busy="true" aria-label="Loading members">
             {[0, 1, 2].map((index) => (
               <div
                 key={index}
@@ -737,12 +737,12 @@ export default function UsersPage() {
           </div>
         ) : listQuery.isError ? (
           /* Before the error branch existed, a failed fetch fell through to
-             "No users yet." — a page that always contains at least the reader,
+             "No members yet." — a page that always contains at least the reader,
              claiming to be empty, with nowhere to retry. */
           <div className="p-4">
             <ErrorState
               compact
-              title="Couldn't load users"
+              title="Couldn't load members"
               error={listQuery.error}
               onRetry={() => {
                 void listQuery.refetch()
@@ -750,7 +750,7 @@ export default function UsersPage() {
             />
           </div>
         ) : users.length === 0 ? (
-          <EmptyState size="sm" headingLevel={3} title="No users yet." />
+          <EmptyState size="sm" headingLevel={3} title="No members yet." />
         ) : shownUsers.length === 0 ? (
           <EmptyState size="sm" headingLevel={3} title={`No member matches “${memberQuery.trim()}”`} />
         ) : (

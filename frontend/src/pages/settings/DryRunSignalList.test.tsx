@@ -61,9 +61,9 @@ describe('DryRunSignalList', () => {
     expect(link.getAttribute('href')).toContain('/monitoring/event/event-1')
     expect(screen.getAllByText('Real issue').length).toBeGreaterThan(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
     expect(await screen.findByRole('link', { name: /signup_2/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument()
   })
 
   it('sends the verdict filter and restarts from the first page', async () => {

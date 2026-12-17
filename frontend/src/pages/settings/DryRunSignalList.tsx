@@ -145,7 +145,7 @@ export function DryRunSignalList({
           disabled={query.isFetchingNextPage}
           onClick={() => { void query.fetchNextPage() }}
         >
-          {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          {query.isFetchingNextPage ? 'Loading…' : 'Show more'}
         </Button>
       )}
     </div>

@@ -96,7 +96,7 @@ describe('UsersPage', () => {
 
   it('surfaces a failed users fetch instead of claiming the instance is empty', async () => {
     // A page that by definition contains at least its reader used to answer a
-    // failed fetch with "No users yet." — no error, no retry, nowhere to go.
+    // failed fetch with "No members yet." — no error, no retry, nowhere to go.
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       if (isRoster(urlOf(input))) {
         return Promise.resolve(jsonResponse({ detail: 'boom' }, 500))
@@ -106,8 +106,8 @@ describe('UsersPage', () => {
 
     renderUsersPage()
 
-    expect(await screen.findByText("Couldn't load users")).toBeInTheDocument()
-    expect(screen.queryByText('No users yet.')).not.toBeInTheDocument()
+    expect(await screen.findByText("Couldn't load members")).toBeInTheDocument()
+    expect(screen.queryByText('No members yet.')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /retry|try again/i })).toBeInTheDocument()
   })
 

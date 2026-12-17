@@ -43,7 +43,7 @@ export default function OrgGroupsSection() {
       {slug ? (
         <OrgGroups key={slug} org={slug} />
       ) : (
-        <ReadOnlyNotice className="mb-5">You are not a member of any organization.</ReadOnlyNotice>
+        <ReadOnlyNotice>You are not a member of any organization.</ReadOnlyNotice>
       )}
     </div>
   )
@@ -95,7 +95,7 @@ function OrgGroups({ org }: { org: string }) {
     <>
       {dialog}
       {!canManage && (
-        <ReadOnlyNotice className="mb-5">
+        <ReadOnlyNotice>
           Owners and admins of the organization manage its groups.
         </ReadOnlyNotice>
       )}
@@ -210,7 +210,7 @@ function CreateGroupCard({
               {getErrorMessage(createMut.error)}
             </p>
           )}
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={createMut.isPending}>
+          <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={createMut.isPending}>
             Cancel
           </Button>
           <Button type="submit" form={CREATE_FORM_ID} size="sm" disabled={!name.trim() || createMut.isPending}>
@@ -263,7 +263,7 @@ function GroupDetailCard({ org, groupId, canManage }: { org: string; groupId: st
   return (
     <>
       {canManage && managed && (
-        <ReadOnlyNotice className="mb-5">
+        <ReadOnlyNotice>
           {group.name} is managed by SCIM. Change its name and members, or delete it, in your identity
           provider. Its description stays editable here.
         </ReadOnlyNotice>

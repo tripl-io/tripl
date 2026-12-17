@@ -399,8 +399,8 @@ export function ScansTab({ slug }: { slug: string }) {
               title="No data sources"
               description={
                 isOwner
-                  ? 'Add a data source connection first to create a scan.'
-                  : 'An owner has to add a data source connection before scans can be created.'
+                  ? 'Add a data source first to create a scan.'
+                  : 'An owner has to add a data source before scans can be created.'
               }
               action={
                 // The empty state used to name the page that fixes it and leave the
