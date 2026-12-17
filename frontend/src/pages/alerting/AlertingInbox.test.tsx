@@ -263,6 +263,12 @@ describe('AlertingInbox — one size per card', () => {
  * button that carries it is the same slot that says "Unmute" on a muted card.
  */
 describe('AlertingInbox — the undo for a mute is called Unmute', () => {
+  it('shows "Mute incident" as the visible text, apart from the rule-level Mute', () => {
+    renderInbox()
+    const button = screen.getByRole('button', { name: /^Mute / })
+    expect(button).toHaveTextContent(/^Mute incident$/)
+  })
+
   it('names the muted card\'s undo "Unmute", not "Reopen"', () => {
     renderInbox({
       inbox: makeInbox({
@@ -1400,7 +1406,7 @@ describe('AlertingInbox — the card leads with what broke and by how much', () 
     renderInbox({ hasRules: false, onGoToMonitors })
 
     expect(screen.getByRole('heading', { name: 'No alert rules yet' })).toBeInTheDocument()
-    expect(screen.queryByText("0 incidents")).toBeNull()
+    expect(screen.queryByText('0 incidents')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Create a rule' }))
     expect(onGoToMonitors).toHaveBeenCalledTimes(1)
   })

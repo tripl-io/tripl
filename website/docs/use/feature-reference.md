@@ -2423,7 +2423,7 @@ two rules can mean two emails. Each delivery's detail lists its **owner
 notifications** (sent / failed / skipped / pending — pending being a short
 in-progress claim, reclaimed after 15 minutes); a retried delivery re-attempts
 skipped and failed owners. Incident cards and the drilldown **Signal** card show
-**Event type owners: @…** (a catalog metric's: **Owner: @…**) and, for editors, a **Email owners now** button for a one-off email
+**Event type owners: @…** (a catalog metric's: **Owner: @…**) and, for editors, an **Email owners now** button for a one-off email
 (on a routed signal the button is on its incident card), which also reaches the
 owners of a signal no rule routed; it notifies at most 20 owners and skips an
 owner notified by hand in the last 10 minutes. See

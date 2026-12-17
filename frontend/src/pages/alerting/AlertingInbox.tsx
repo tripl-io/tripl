@@ -1145,7 +1145,6 @@ const IncidentCard = memo(function IncidentCard({
               className="max-sm:h-9 max-sm:px-3"
               aria-label={`Acknowledge ${target}`}
               aria-describedby={`${captionId}-ack`}
-              title="Stops re-delivery until the scope goes quiet, then this reopens by itself. Reversible."
               disabled={isPending || group.status !== 'open'}
               onClick={() => runAction('acknowledge')}
             >
@@ -1163,7 +1162,6 @@ const IncidentCard = memo(function IncidentCard({
               className="max-sm:h-9 max-sm:px-3"
               aria-label={`Resolve ${target}`}
               aria-describedby={`${captionId}-resolve`}
-              title="Files this as handled. Like Acknowledge, it stops re-delivery until the scope goes quiet, then reopens by itself. Reversible."
               disabled={isPending || group.status === 'resolved'}
               onClick={() => runAction('resolve')}
             >
@@ -1188,7 +1186,6 @@ const IncidentCard = memo(function IncidentCard({
             // reason.
             aria-label={isMuted ? `Change mute on ${target}` : muteName(target)}
             aria-describedby={`${captionId}-mute`}
-            title="Silences this exact scan + rule + scope + signal kind + direction — for a preset duration, or until you unmute it. The only action that survives the scope going quiet."
             disabled={isPending}
             onClick={() => setMuteOpen(current => !current)}
           >
@@ -1356,7 +1353,7 @@ function ActionSlot({
   children: ReactNode
 }) {
   return (
-    <div className={cn('flex flex-col items-start', hidden && 'invisible')}>
+    <div className={cn('flex min-w-[6.5rem] flex-col items-start', hidden && 'invisible')}>
       {children}
       {/* sr-only, not drawn: a hint under every button of every card was a wall
           of grey text, and the buttons' own words now say the difference

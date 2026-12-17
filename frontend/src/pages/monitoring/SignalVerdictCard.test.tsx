@@ -192,7 +192,7 @@ describe('SignalVerdictCard owners (F07, #260)', () => {
     renderCard({ signal: makeSignal({ owners }) })
 
     expect(screen.getByText('Event type owner: @anna')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of signup_completed by email' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email owners of signup_completed now' }))
 
     expect(await screen.findByText('Emailed anna.')).toBeInTheDocument()
     expect(alertingApi.notifySignalOwners).toHaveBeenCalledWith('demo', {
@@ -209,7 +209,7 @@ describe('SignalVerdictCard owners (F07, #260)', () => {
     ])
     renderCard({ signal: makeSignal({ owners }) })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of signup_completed by email' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email owners of signup_completed now' }))
 
     expect(await screen.findByText('Not sent to anna (notified 3 minutes ago).')).toBeInTheDocument()
   })
@@ -219,12 +219,12 @@ describe('SignalVerdictCard owners (F07, #260)', () => {
       signal: makeSignal({ owners, incident: { id: 'grp-1', status: 'open' } }),
     })
     expect(screen.getByText('Event type owner: @anna')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
   })
 
   it('offers no button to a viewer', () => {
     renderCard({ signal: makeSignal({ owners }), canWrite: false })
-    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
   })
 })
 
