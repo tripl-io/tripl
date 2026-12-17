@@ -100,7 +100,7 @@ describe('AuthPage', () => {
     await renderAuth()
 
     // The register tab is the only "Create account" control while login mode is active.
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     expect(
       screen.getByRole('heading', { name: 'Create your tripl account' }),
@@ -116,11 +116,11 @@ describe('AuthPage', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('restores the sign-in copy when switching back to Existing account', async () => {
+  it('restores the sign-in copy when switching back to the Sign in tab', async () => {
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Existing account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Sign in' }))
 
     expect(
       screen.getByRole('heading', { name: 'Sign in to tripl' }),
@@ -133,17 +133,17 @@ describe('AuthPage', () => {
   it('gives the register tab and submit button distinct accessible names', async () => {
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     // Tab and submit no longer collide on the same accessible name.
-    expect(screen.getByRole('button', { name: 'Create account' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Create account' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create your account' })).toBeInTheDocument()
   })
 
   it('advertises the unified password policy on the register form', async () => {
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     const password = screen.getByLabelText('Password') as HTMLInputElement
     expect(password.minLength).toBe(12)
@@ -248,14 +248,14 @@ describe('AuthPage', () => {
     mockStatus(false)
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     expect(
       await screen.findByText(/The first account on a new instance becomes the owner/),
     ).toBeInTheDocument()
 
     // The note is register-only: it disappears back in login mode.
-    fireEvent.click(screen.getByRole('button', { name: 'Existing account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Sign in' }))
     expect(
       screen.queryByText(/The first account on a new instance becomes the owner/),
     ).not.toBeInTheDocument()
@@ -266,7 +266,7 @@ describe('AuthPage', () => {
 
     // Let the /auth/status query settle (defaults to has_users: true).
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     expect(
       screen.queryByText(/The first account on a new instance becomes the owner/),
@@ -287,7 +287,7 @@ describe('AuthPage', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Settings → Instance/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Create account' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Create account' })).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Create your account' }),
     ).not.toBeInTheDocument()
@@ -301,7 +301,7 @@ describe('AuthPage', () => {
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
 
     expect(
-      await screen.findByRole('button', { name: 'Create account' }),
+      await screen.findByRole('tab', { name: 'Create account' }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Sign-ups are closed on this instance/)).not.toBeInTheDocument()
   })
@@ -326,7 +326,7 @@ describe('AuthPage', () => {
   it('names the password rule under the field on a short register password', async () => {
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.com' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short' } })
     const submit = screen.getByRole('button', { name: 'Create your account' })
@@ -347,7 +347,7 @@ describe('AuthPage', () => {
     await renderAuth()
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.com' } })
     fireEvent.change(screen.getByLabelText('Password'), {
       target: { value: 'correcthorsebattery' },
@@ -388,7 +388,7 @@ describe('AuthPage', () => {
     })
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.com' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } })
     const submit = screen.getByRole('button', { name: 'Create your account' })
@@ -431,7 +431,7 @@ describe('AuthPage', () => {
     await renderAuth()
     expect(screen.getByLabelText('Password')).toHaveAttribute('placeholder', 'Enter your password')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     expect(screen.getByLabelText('Password')).not.toHaveAttribute('placeholder')
     expect(screen.getByText('At least 12 characters, with a number and symbol.')).toBeInTheDocument()
   })
@@ -440,7 +440,7 @@ describe('AuthPage', () => {
     await renderAuth()
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     expect(
       await screen.findByText(
@@ -458,7 +458,7 @@ describe('AuthPage', () => {
     mockStatus(false)
     await renderAuth()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
     expect(
       await screen.findByText(/The first account on a new instance becomes the owner/),
@@ -498,7 +498,7 @@ describe('AuthPage', () => {
     // On a public demo the form is useless, and it was what visitors saw.
     expect(screen.getByText(CHECKING_SIGN_IN_OPTIONS)).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Create account' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Create account' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Forgot your password?' })).not.toBeInTheDocument()
 
     answerStatus(jsonResponse({ has_users: true, registration_enabled: true }))
@@ -575,8 +575,7 @@ describe('AuthPage', () => {
       await renderAuth('/auth', { settle: false })
       await act(() => vi.advanceTimersByTimeAsync(30_000))
 
-      const notice = await screen.findByRole('alert')
-      expect(notice).toHaveTextContent("Couldn't load all sign-in options.")
+      expect(await screen.findByText("Couldn't load all sign-in options.")).toBeInTheDocument()
       // The first try and three retries.
       expect(calls).toBe(4)
       // An operator can still sign in with a password: the server is the gate.
@@ -602,7 +601,7 @@ describe('AuthPage', () => {
       })
       await renderAuth()
 
-      expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load all sign-in options.")
+      expect(await screen.findByText("Couldn't load all sign-in options.")).toBeInTheDocument()
       expect(calls).toBe(1)
     })
   })
@@ -618,7 +617,7 @@ describe('AuthPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show password' }))
     expect(password).toHaveAttribute('type', 'text')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     expect(screen.getByLabelText('Name')).toHaveAttribute('placeholder', 'Your name')
   })
 
@@ -663,18 +662,20 @@ describe('AuthPage', () => {
     it('asks for the organization and derives its slug from the name until edited', async () => {
       mockHosted()
       await renderAuth()
-      fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
       const orgName = await screen.findByLabelText('Organization name')
-      const orgSlug = screen.getByLabelText('Organization URL slug')
+      // The address is a preview until Edit is pressed.
+      expect(screen.queryByLabelText('Organization URL slug')).toBeNull()
       fireEvent.change(orgName, { target: { value: 'Acme Labs' } })
-      expect(orgSlug).toHaveValue('acme-labs')
       expect(screen.getByText('/o/acme-labs')).toBeInTheDocument()
 
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      const orgSlug = screen.getByLabelText('Organization URL slug')
+      expect(orgSlug).toHaveValue('acme-labs')
       fireEvent.change(orgSlug, { target: { value: 'acme' } })
       fireEvent.change(orgName, { target: { value: 'Acme Laboratories' } })
       expect(orgSlug).toHaveValue('acme')
-      expect(screen.getByText('/o/acme')).toBeInTheDocument()
       // No first-account note in hosted mode.
       expect(screen.queryByText(/The first account on a new instance/)).toBeNull()
     })
@@ -682,9 +683,10 @@ describe('AuthPage', () => {
     it('refuses a malformed slug inline and sends nothing', async () => {
       const bodies = mockHosted()
       await renderAuth()
-      fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
       fireEvent.change(await screen.findByLabelText('Organization name'), { target: { value: 'Acme' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
       fireEvent.change(screen.getByLabelText('Organization URL slug'), { target: { value: 'Acme Labs' } })
       fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'founder@example.com' } })
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-long-enough-password-1' } })
@@ -697,7 +699,7 @@ describe('AuthPage', () => {
     it('sends the organization with the sign-up', async () => {
       const bodies = mockHosted()
       await renderAuth()
-      fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
 
       fireEvent.change(await screen.findByLabelText('Organization name'), { target: { value: 'Acme Labs' } })
       fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'founder@example.com' } })
@@ -717,7 +719,7 @@ describe('AuthPage', () => {
   it('keeps the self-hosted sign-up form free of organization fields', async () => {
     await renderAuth()
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     expect(screen.queryByLabelText('Organization name')).toBeNull()
     expect(screen.queryByLabelText('Organization URL slug')).toBeNull()
   })
@@ -807,7 +809,7 @@ describe('AuthPage sign-in errors and extension panels', () => {
     it('shows no Google button without a client', async () => {
       mockInstance({ google_sign_in: false })
       await renderAuth()
-      await screen.findByRole('button', { name: 'Create account' })
+      await screen.findByRole('tab', { name: 'Create account' })
       expect(screen.queryByRole('link', { name: 'Continue with Google' })).not.toBeInTheDocument()
     })
 
@@ -815,7 +817,7 @@ describe('AuthPage sign-in errors and extension panels', () => {
       mockInstance({ google_sign_in: true, public_demo: true })
       await renderAuth()
       await screen.findByRole('link', { name: 'Continue with Google' })
-      expect(screen.queryByRole('button', { name: 'Create account' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('tab', { name: 'Create account' })).not.toBeInTheDocument()
     })
 
     it('explains a closed sign-up', async () => {

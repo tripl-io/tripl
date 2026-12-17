@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AuthAlert } from '@/components/auth-alert'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { MailCheck } from 'lucide-react'
 
@@ -7,7 +7,7 @@ import { authApi } from '@/api/auth'
 import { ApiError } from '@/api/client'
 import { AUTH_QUERY_KEY, useAuth } from '@/components/auth-context'
 import { PageHeader } from '@/components/primitives/page-header'
-import { TrifoldMark } from '@/components/states/brand-mark'
+import { AuthCard, AuthShell } from '@/components/auth-shell'
 import { Button } from '@/components/ui/button'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { verifyEmailKey } from '@/lib/queryKeys'
@@ -96,31 +96,15 @@ export default function VerifyEmailPage() {
   }
 
   return (
-    <div
-      className="min-h-dvh text-fg"
-      style={{
-        background:
-          'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
-      }}
-    >
-      <div className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
-        <div className="flex items-center gap-2">
-          <TrifoldMark size={24} />
-          <span
-            className="font-bold leading-none tracking-[-0.045em]"
-            style={{ color: 'var(--fg)', fontSize: 18 }}
-          >
-            tripl
-          </span>
-        </div>
-        <div className="space-y-4 rounded-card border border-border bg-bg-elevated p-6 shadow-lg">
+    <AuthShell>
+      <AuthCard>
           <PageHeader title={title} />
 
           {confirmQuery.isSuccess && (
             <div className="space-y-4">
               <p role="status" className="flex items-start gap-2 text-body text-fg-muted">
                 <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                Thanks for confirming your address. Your account is ready to use.
+                Your account is ready to use.
               </p>
               <Button asChild size="lg" className="w-full justify-center">
                 <Link to={signedIn ? '/' : '/auth'}>{signedIn ? 'Continue to tripl' : 'Sign in'}</Link>
@@ -131,8 +115,8 @@ export default function VerifyEmailPage() {
           {needsSignIn && (
             <div className="space-y-4">
               <p role="alert" className="text-body text-fg-muted">
-                Sign in to confirm your email address. Sign in as the account this
-                link was sent to; you come straight back here afterwards.
+                Sign in as the account this link was sent to. You come straight back here
+                afterwards.
               </p>
               <Button asChild size="lg" className="w-full justify-center">
                 <Link to="/auth" state={signInState}>
@@ -145,13 +129,13 @@ export default function VerifyEmailPage() {
           {(linkIsDead || checkFailed) && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <AuthAlert>
+                <InlineAlert>
                   {token === ''
                     ? 'This link is missing its verification code.'
                     : linkIsDead
                       ? DEAD_LINK_MESSAGE
                       : getErrorMessage(confirmQuery.error)}
-                </AuthAlert>
+                </InlineAlert>
                 <p className="text-body-sm text-fg-tertiary">
                   {checkFailed
                     ? 'Your link may still be fine. Try again in a moment.'
@@ -169,9 +153,9 @@ export default function VerifyEmailPage() {
                 </p>
               )}
               {resendMut.isError && (
-                <AuthAlert>
+                <InlineAlert>
                   {getErrorMessage(resendMut.error)}
-                </AuthAlert>
+                </InlineAlert>
               )}
 
               {checkFailed && (
@@ -207,8 +191,7 @@ export default function VerifyEmailPage() {
               Checking your link…
             </p>
           )}
-        </div>
-      </div>
-    </div>
+      </AuthCard>
+    </AuthShell>
   )
 }

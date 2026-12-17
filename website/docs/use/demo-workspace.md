@@ -417,18 +417,12 @@ nothing new, so its charts empty out over the month after it froze.
 
 The demo offers two guides, and they do different jobs.
 
-- **The product tour** (the **Quick overview** stepper in the *Tour &amp;
-  chapters* dialog — opened from the demo bar or the welcome panel) walks the surfaces:
-  Events, Data, Home, Metrics and fact tables, Alert rules, Anomalies,
-  Coverage, Reconciliation, Branches and the alert preview, and ends by opening
-  *Search by meaning* (the command palette) for you. Opening a step's surface
-  advances the tour and it remembers where you were, so it can be followed across
-  navigations instead of restarting every time. **Open &lt;surface&gt;** leaves
-  the tour docked as a small card on that page — *Tour · step N of 11*, the
-  page's name, **Next: &lt;next page&gt;**, **All steps** to reopen the dialog,
-  and **Close the tour**, which keeps your place. The card hides while a
-  chapter is running. **All surfaces** at the bottom
-  of the tour expands a direct index of every surface and metric building block.
+- **The tour index** (the *Tour &amp; chapters* dialog — opened from the demo
+  bar or the welcome panel) lists every surface and metric building block as a
+  link: Events, Data, Home, Metrics and fact tables, Alert rules, Anomalies,
+  Coverage, Reconciliation and Branches. Use it to look around without being
+  coached. There is one dialog; the welcome panel and the demo bar open the same
+  one.
 - **The coached chapters** (**Start: &lt;chapter&gt;** on the welcome panel, or
   **Hands-on chapters** at the top of the *Tour &amp; chapters* dialog) each make
   one thing happen end to end. The first, **Find what broke**, is the job
@@ -469,9 +463,12 @@ The demo offers two guides, and they do different jobs.
   A strip joined to the bottom of the demo banner — one bar, not two cards —
   tracks which chapter and step you are on and links to where the next action
   lives. The link hides when you are already on that page, or when the control
-  is already on it. When the bar is narrow (the activity panel open beside the
-  page), its buttons drop to icons, then the progress dashes, the instruction and
-  the chapter name go, so the step title stays readable.
+  is already on it. The strip keeps to the chapter, the progress and the step title; the
+  instruction itself is the guide's to say. While a chapter runs, the banner's
+  **What’s simulated** and **Tour &amp; chapters** move into one **More** menu, and
+  when the bar is narrow the progress dashes and the chapter name go, so the
+  step title stays readable. **End chapter** pauses the chapter, with an **Undo**
+  for a few seconds; it stays under **Tour &amp; chapters** to resume.
 
   On the page, the step's control — the exact button or input that performs it —
   wears a pulsing ring and a small tag pointing at it, such as **Click here**,
@@ -520,8 +517,8 @@ The demo offers two guides, and they do different jobs.
   Screen readers hear the step's instruction as the control's description.
   **Hide hints** — on the guide, or in the strip — quiets the ring, the tag and
   the guide for the rest of the browser session on that project. The guide's
-  face stays in its corner: click it, or **Show hints** in the strip, to bring
-  them back. All of it is demo-only and never appears in a real project.
+  face stays in its corner, marked with an eye-off badge: click it, or **Show
+  hints** in the strip, to bring them back. All of it is demo-only and never appears in a real project.
 
   When a chapter is complete, the guide says so and offers the next one —
   **Start the chapter** takes you to its first page with its first step live.
@@ -545,13 +542,13 @@ The demo offers two guides, and they do different jobs.
   On your first visit to Home the welcome panel stands in for the strip;
   the strip appears there once you start a chapter or put the panel away.
 
-  Dismiss it at any point — including after finishing. The welcome panel is a
+  End a chapter at any point with **End chapter** (a toast offers **Undo**, and the chapter resumes from **Tour & chapters**); a finished chapter's strip has **Close**. The welcome panel is a
   single row, so Home leads with the product rather than with
   onboarding: a line saying how many short chapters there are and that the
   guide points at every click, **Start: &lt;chapter&gt;** (or **Continue: &lt;chapter&gt;** once you
   have begun), **Tour &amp; chapters**, which opens the same *Tour &amp; chapters*
   dialog as the demo bar’s button — **Hands-on chapters** first, then the
-  **Quick overview** stepper — and **Create a real project**, which opens the New
+  surface index — and **Create a real project**, which opens the New
   project dialog (on a public demo, where there is none to create, **Run tripl
   yourself** opens the Quick Start instead). Dismissing the panel outright (the **✕**) hides it
   for that project and offers **Undo** for a few seconds. After that, the demo
@@ -597,7 +594,7 @@ The demo offers two guides, and they do different jobs.
   distinguishable in the projects list. A new demo takes the lowest name you
   are not already using, so after deleting `Demo Project` the next one is named
   `Demo Project` again rather than repeating a name you still have.
-- **Reset** — chosen from the banner's **Manage demo** menu; re‑seeds the demo in place under the same URL, preserving ownership
+- **Reset demo project** — chosen from the banner's **Manage demo** menu; re‑seeds the demo in place under the same URL, preserving ownership
   and its name. Reset re‑runs the current recipe, so it is also how you refresh a
   demo built from an older one. It re‑seeds everything in one transaction and
   takes about as long as a create; a progress dialog lists the same stages. If the
@@ -607,7 +604,7 @@ The demo offers two guides, and they do different jobs.
   minutes: when the re‑seeded demo appears it finishes the reset as usual
   (fresh chapter progress, welcome panel back). Reset and Delete stay off in the
   **Manage demo** menu while it checks.
-- **Delete** — chosen from the banner's **Manage demo** menu; removes the demo, its
+- **Delete demo project** — chosen from the banner's **Manage demo** menu; removes the demo, its
   plan, history and data source, and leaves every real data source untouched. The
   shared demo warehouse stays for the other demos. The creator or an owner can delete it. A demo
   is visible only to its creator (and the organization's owners and admins) unless they add members in

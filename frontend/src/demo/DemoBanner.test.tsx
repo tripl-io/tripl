@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
+import { setTourOpen } from './tourOpen'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { BranchProvider } from '@/components/branch-context'
@@ -121,6 +122,7 @@ function renderBanner(options: {
 }
 
 afterEach(() => {
+  act(() => setTourOpen('demo-1', false))
   vi.restoreAllMocks()
   window.localStorage.clear()
 })
@@ -219,7 +221,7 @@ describe('DemoBanner', () => {
 
     const menu = await openManageMenu()
     const items = within(menu).getAllByRole('menuitem')
-    expect(items.map((item) => item.textContent)).toEqual(['Reset…', 'Delete…'])
+    expect(items.map((item) => item.textContent)).toEqual(['Reset demo project…', 'Delete demo project…'])
     for (const item of items) expect(item).not.toHaveAttribute('aria-disabled')
   })
 
@@ -246,7 +248,7 @@ describe('DemoBanner', () => {
     const resetSpy = vi.spyOn(projectsApi, 'resetDemo').mockResolvedValue(makeProject())
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
 
     // A confirmation dialog gates the destructive action.
     const confirm = await screen.findByRole('button', { name: /reset demo/i })
@@ -264,7 +266,7 @@ describe('DemoBanner', () => {
     const resetSpy = vi.spyOn(projectsApi, 'resetDemo').mockResolvedValue(makeProject())
 
     renderBanner({ initialPath: '/p/demo-1/metrics/metric-99' })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     await waitFor(() => expect(resetSpy).toHaveBeenCalledWith('demo-1', expect.any(AbortSignal), expect.any(Function)))
@@ -278,7 +280,7 @@ describe('DemoBanner', () => {
     const deleteSpy = vi.spyOn(projectsApi, 'deleteDemo').mockResolvedValue(undefined as never)
 
     renderBanner()
-    await chooseAction(/^delete…$/i)
+    await chooseAction(/^delete demo project…$/i)
 
     const confirm = await screen.findByRole('button', { name: /delete demo/i })
     fireEvent.click(confirm)
@@ -309,8 +311,8 @@ describe('DemoBanner', () => {
     renderBanner({ auth: authValue({ id: 'owner-9', role: 'owner' }) })
 
     const menu = await openManageMenu()
-    expect(within(menu).getByRole('menuitem', { name: /^reset…$/i })).toBeInTheDocument()
-    expect(within(menu).getByRole('menuitem', { name: /^delete…$/i })).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: /^reset demo project…$/i })).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: /^delete demo project…$/i })).toBeInTheDocument()
   })
 })
 
@@ -326,7 +328,7 @@ describe('DemoBanner — a demo built by an older recipe', () => {
     renderBanner({ project: makeProject({ demo_recipe_version: 'v4' }) })
 
     expect(outdatedNotice()).toHaveTextContent(/built by an older version of tripl/i)
-    fireEvent.click(within(outdatedNotice()).getByRole('button', { name: /rebuild this demo/i }))
+    fireEvent.click(within(outdatedNotice()).getByRole('button', { name: /reset demo project/i }))
 
     // The same confirmation as Reset… in the menu: nothing is replaced unasked.
     const confirm = await screen.findByRole('button', { name: /reset demo/i })
@@ -370,10 +372,10 @@ describe('DemoBanner — a rebuild the server narrates', () => {
     )
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
-    const dialog = await screen.findByRole('dialog', { name: /rebuilding demo project/i })
+    const dialog = await screen.findByRole('dialog', { name: /resetting demo project/i })
     expect(await within(dialog).findByText('Collecting history · 40%')).toBeInTheDocument()
     expect(within(dialog).queryByText(/steps are approximate/i)).not.toBeInTheDocument()
   })
@@ -389,7 +391,7 @@ describe('DemoBanner — the way back into the guided onboarding', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Tour & chapters/i }))
 
-    expect(await screen.findByRole('dialog', { name: /Product tour/i })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: /Tour & chapters/i })).toBeInTheDocument()
     expect(window.localStorage.getItem(WELCOME_DISMISS_KEY)).toBe('1')
 
     fireEvent.click(screen.getByRole('button', { name: /show the welcome panel/i }))
@@ -413,7 +415,7 @@ describe('DemoBanner — the way back into the guided onboarding', () => {
     const resetSpy = vi.spyOn(projectsApi, 'resetDemo').mockResolvedValue(makeProject())
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     await waitFor(() => expect(resetSpy).toHaveBeenCalledWith('demo-1', expect.any(AbortSignal), expect.any(Function)))
@@ -432,16 +434,16 @@ describe('DemoBanner — reset and delete failures', () => {
       .mockRejectedValue(new ApiError('Demo reset failed', 500))
 
     renderBanner({ initialPath: '/p/demo-1/metrics/metric-99' })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Demo reset failed')
     expect(resetSpy).toHaveBeenCalledTimes(1)
     // The progress dialog is gone and the controls are usable again.
-    expect(screen.queryByRole('dialog', { name: /rebuilding demo project/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /resetting demo project/i })).not.toBeInTheDocument()
     const menu = await openManageMenu()
-    expect(within(menu).getByRole('menuitem', { name: /^reset…$/i })).not.toHaveAttribute('aria-disabled')
-    expect(within(menu).getByRole('menuitem', { name: /^delete…$/i })).not.toHaveAttribute('aria-disabled')
+    expect(within(menu).getByRole('menuitem', { name: /^reset demo project…$/i })).not.toHaveAttribute('aria-disabled')
+    expect(within(menu).getByRole('menuitem', { name: /^delete demo project…$/i })).not.toHaveAttribute('aria-disabled')
     // Nothing was replaced, so the page the user was on still exists.
     expect(screen.getByTestId('path')).toHaveTextContent('/p/demo-1/metrics/metric-99')
   })
@@ -450,11 +452,11 @@ describe('DemoBanner — reset and delete failures', () => {
     vi.spyOn(projectsApi, 'resetDemo').mockReturnValue(new Promise<never>(() => {}))
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     expect(
-      await screen.findByRole('dialog', { name: /rebuilding demo project/i }),
+      await screen.findByRole('dialog', { name: /resetting demo project/i }),
     ).toBeInTheDocument()
     expect(manageTrigger()).toHaveAccessibleName('Manage demo (Resetting…)')
   })
@@ -463,9 +465,9 @@ describe('DemoBanner — reset and delete failures', () => {
     vi.spyOn(projectsApi, 'resetDemo').mockReturnValue(new Promise<never>(() => {}))
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
-    await screen.findByRole('dialog', { name: /rebuilding demo project/i })
+    await screen.findByRole('dialog', { name: /resetting demo project/i })
 
     // Neither is gated on the reset, and clearing an error must not detach it.
     fireEvent.click(screen.getByRole('button', { name: /what’s simulated/i, hidden: true }))
@@ -478,7 +480,7 @@ describe('DemoBanner — reset and delete failures', () => {
     vi.spyOn(projectsApi, 'resetDemo').mockRejectedValue(new ApiError('Demo reset failed', 500))
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Demo reset failed')
 
@@ -492,11 +494,11 @@ describe('DemoBanner — reset and delete failures', () => {
     vi.spyOn(projectsApi, 'deleteDemo').mockRejectedValue(new ApiError('Demo delete refused', 409))
 
     renderBanner()
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Demo reset failed')
 
-    await chooseAction(/^delete…$/i)
+    await chooseAction(/^delete demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /delete demo/i }))
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Demo delete refused'))
@@ -525,15 +527,15 @@ describe('DemoBanner — a reset that never answers', () => {
     vi.spyOn(projectsApi, 'get').mockResolvedValue(makeProject())
 
     renderBanner({ resetTimeoutMs: 20, reseedPollMs: 60_000 })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     // The request is actually aborted, and the progress modal gives way to an
     // honest one that can be closed.
-    const stalled = await screen.findByRole('dialog', { name: /reset is still running/i })
+    const stalled = await screen.findByRole('dialog', { name: /demo project reset is still running/i })
     expect(signal()?.aborted).toBe(true)
     expect(stalled).toHaveTextContent(/may still be rebuilding/i)
-    expect(screen.queryByRole('dialog', { name: /rebuilding demo project/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /resetting demo project/i })).not.toBeInTheDocument()
     // Told once, by the dialog — not again under the banner.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
@@ -541,14 +543,14 @@ describe('DemoBanner — a reset that never answers', () => {
     fireEvent.click(at(within(stalled).getAllByRole('button', { name: /^close$/i }), 0))
 
     await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: /reset is still running/i })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('dialog', { name: /demo project reset is still running/i })).not.toBeInTheDocument(),
     )
     // The server may still be re-seeding, so a second reset (or a delete)
     // would race it.
     expect(manageTrigger()).toHaveAccessibleName('Manage demo (Resetting…)')
     const menu = await openManageMenu()
     expect(within(menu).getByRole('menuitem', { name: /^resetting…$/i })).toHaveAttribute('aria-disabled', 'true')
-    expect(within(menu).getByRole('menuitem', { name: /^delete…$/i })).toHaveAttribute('aria-disabled', 'true')
+    expect(within(menu).getByRole('menuitem', { name: /^delete demo project…$/i })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('drops everything tied to the old ids at once, without waiting to know', async () => {
@@ -569,9 +571,9 @@ describe('DemoBanner — a reset that never answers', () => {
       resetTimeoutMs: 20,
       reseedPollMs: 60_000,
     })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
-    await screen.findByRole('dialog', { name: /reset is still running/i })
+    await screen.findByRole('dialog', { name: /demo project reset is still running/i })
 
     // Harmless if the server rolled back, and "Refresh now" or "Close" would
     // otherwise keep a stored branch id and cached rows for deleted entities.
@@ -594,7 +596,7 @@ describe('DemoBanner — a reset that never answers', () => {
     writeScenarioState('demo-1', liveLoopState('live-loop/see-chart', { status: 'completed' }))
 
     renderBanner({ resetTimeoutMs: 20, reseedPollMs: 10 })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2))
@@ -605,12 +607,12 @@ describe('DemoBanner — a reset that never answers', () => {
     })
     // Nothing left to say, and nothing left to race.
     await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: /reset is still running/i })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('dialog', { name: /demo project reset is still running/i })).not.toBeInTheDocument(),
     )
     await waitFor(() => expect(manageTrigger()).toHaveAccessibleName('Manage demo'))
     const menu = await openManageMenu()
-    expect(within(menu).getByRole('menuitem', { name: /^reset…$/i })).not.toHaveAttribute('aria-disabled')
-    expect(within(menu).getByRole('menuitem', { name: /^delete…$/i })).not.toHaveAttribute('aria-disabled')
+    expect(within(menu).getByRole('menuitem', { name: /^reset demo project…$/i })).not.toHaveAttribute('aria-disabled')
+    expect(within(menu).getByRole('menuitem', { name: /^delete demo project…$/i })).not.toHaveAttribute('aria-disabled')
   })
 
   it('offers Reset again once the watch runs out without a re-seed', async () => {
@@ -619,9 +621,9 @@ describe('DemoBanner — a reset that never answers', () => {
     window.localStorage.setItem(WELCOME_DISMISS_KEY, '1')
 
     renderBanner({ resetTimeoutMs: 20, reseedPollMs: 10, reseedWatchMs: 30 })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
-    const stalled = await screen.findByRole('dialog', { name: /reset is still running/i })
+    const stalled = await screen.findByRole('dialog', { name: /demo project reset is still running/i })
     fireEvent.click(at(within(stalled).getAllByRole('button', { name: /^close$/i }), 0))
 
     await waitFor(() => expect(manageTrigger()).toHaveAccessibleName('Manage demo'))
@@ -640,7 +642,7 @@ describe('DemoBanner — deleting leaves nothing behind in storage', () => {
     writeScenarioState('demo-1', liveLoopState('live-loop/see-chart', { status: 'completed' }))
 
     renderBanner()
-    await chooseAction(/^delete…$/i)
+    await chooseAction(/^delete demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /delete demo/i }))
 
     await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/workspace'))
@@ -668,7 +670,7 @@ describe('DemoBanner — what a reset drops from the cache', () => {
     queryClient.setQueryData(eventTypesKey('demo-1', null), [{ id: 'old-seeded-row' }])
 
     renderBanner({ queryClient })
-    await chooseAction(/^reset…$/i)
+    await chooseAction(/^reset demo project…$/i)
     fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
 
     await waitFor(() =>

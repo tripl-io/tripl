@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { authApi } from '@/api/auth'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -95,9 +96,7 @@ export function SessionExpiredDialog({
             />
           </div>
           {loginMutation.isError && (
-            <p role="alert" className="text-body text-destructive">
-              {getErrorMessage(loginMutation.error)}
-            </p>
+            <InlineAlert>{getErrorMessage(loginMutation.error)}</InlineAlert>
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onSignOut}>

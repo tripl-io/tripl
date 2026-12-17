@@ -75,7 +75,7 @@ describe('InvitePage', () => {
       await screen.findByRole('heading', { level: 1, name: 'Join Acme on tripl' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Ann Lee')).toBeInTheDocument()
-    expect(screen.getByText(/invited you to/).textContent).toBe('Ann Lee invited you to Acme.')
+    expect(screen.getByText(/invited you to/).textContent).toBe('Ann Lee invited you to Acme as Member.')
     expect(
       screen.getByText(`${WHAT_TRIPL_IS} There is nothing for you to set up.`),
     ).toBeInTheDocument()
@@ -134,7 +134,7 @@ describe('InvitePage', () => {
     expect(
       await screen.findByText(
         (_content, element) =>
-          element?.tagName === 'P' && element.textContent === 'You were invited to Acme.',
+          element?.tagName === 'P' && element.textContent === 'You were invited to Acme as Member.',
       ),
     ).toBeInTheDocument()
   })
@@ -463,6 +463,20 @@ describe('InvitePage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Accept with this account' }))
 
       expect(await screen.findByText('Joined organization home')).toBeInTheDocument()
+    })
+
+    it('shows both the invited and the signed-in address', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) return Promise.resolve(jsonResponse(PREVIEW))
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      renderInvitePage(undefined, signedInAs('other@example.com'))
+
+      await screen.findByRole('button', { name: 'Accept with this account' })
+      const note = screen.getByText(/This invite is for/)
+      expect(note).toHaveTextContent('member@example.com')
+      expect(note).toHaveTextContent('other@example.com')
     })
 
     it('offers to sign out and redeem the link into another account', async () => {

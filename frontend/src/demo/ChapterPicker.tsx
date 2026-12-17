@@ -50,8 +50,7 @@ export function ChapterPicker({ chapters, onPick, compact = false }: ChapterPick
             // user read what a chapter teaches before that commit, at zero
             // added height on the surface being shortened.
             title={compact ? chapter.blurb : undefined}
-            className="flex w-full min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
-            style={{ background: 'var(--surface)', borderColor: 'var(--border-subtle)' }}
+            className="flex w-full min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover"
           >
             <span
               className="tnum w-4 shrink-0 text-center text-micro text-fg-tertiary"

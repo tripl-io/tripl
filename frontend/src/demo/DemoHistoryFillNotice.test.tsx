@@ -69,11 +69,11 @@ describe('DemoHistoryFillNotice', () => {
     expect(notice()).toBeNull()
   })
 
-  it('says how far the fill is and that the charts will move', () => {
+  it('says the history is still loading and that the charts will move (the percentage is the banner\'s)', () => {
     renderNotice(demoProject())
     const status = screen.getByRole('status')
     expect(status).toHaveAttribute('data-slot', 'demo-history-fill-notice')
-    expect(status).toHaveTextContent('History is still loading — 40%.')
+    expect(status).toHaveTextContent('History is still loading.')
     expect(status).toHaveTextContent(
       'This demo opened with its last 2 days. Older days fill in from the newest back, and the charts update as they land.',
     )
@@ -81,7 +81,7 @@ describe('DemoHistoryFillNotice', () => {
 
   it('says it is loading without a figure the server has not given', () => {
     renderNotice(demoProject({ demo_history_progress: null }))
-    expect(screen.getByRole('status')).toHaveTextContent('History is still loading…')
+    expect(screen.getByRole('status')).toHaveTextContent('History is still loading.')
     expect(screen.getByRole('status')).not.toHaveTextContent('%')
   })
 
@@ -96,7 +96,7 @@ describe('DemoHistoryFillNotice', () => {
 
   it('keeps the same copy in the compact variant', () => {
     renderNotice(demoProject(), { compact: true })
-    expect(screen.getByRole('status')).toHaveTextContent('History is still loading — 40%.')
+    expect(screen.getByRole('status')).toHaveTextContent('History is still loading.')
   })
 
   it('follows the live project row the banner polls, without fetching it itself', async () => {
@@ -105,7 +105,7 @@ describe('DemoHistoryFillNotice', () => {
     // The shell's row (the project list) still says 40%; the poll has seen 70%.
     client.setQueryData(projectKey('demo'), demoProject({ demo_history_progress: 70 }))
     renderNotice(demoProject(), { client })
-    expect(screen.getByRole('status')).toHaveTextContent('History is still loading — 70%.')
+    expect(screen.getByRole('status')).toHaveTextContent('History is still loading.')
     act(() => {
       client.setQueryData(projectKey('demo'), demoProject({ demo_history_status: 'complete', demo_history_progress: null }))
     })

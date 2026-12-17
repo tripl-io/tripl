@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -120,9 +120,10 @@ describe('DemoScenarioStrip — the active chapter', () => {
 
     expect(screen.getByText(CHAPTER_TITLES['live-loop'])).toBeInTheDocument()
     expect(screen.getByText('Run a scan')).toBeInTheDocument()
+    // The instruction is the guide card's to say, not the strip's.
     expect(
-      screen.getByText('Run a scan to pull fresh volume from the demo warehouse.'),
-    ).toBeInTheDocument()
+      screen.queryByText('Run a scan to pull fresh volume from the demo warehouse.'),
+    ).toBeNull()
     expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
     expect(cta(/Open Data/)).toHaveAttribute('href', `/p/${SLUG}/scans`)
   })
@@ -132,11 +133,8 @@ describe('DemoScenarioStrip — the active chapter', () => {
 
     // The banner gives up its own labels only while this slot is filled.
     expect(screen.getByRole('region', { name: 'Demo scenario' })).toHaveAttribute('data-demo-scenario')
-    // Icon-only where the row is shared, but a name is a name at every width.
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveAttribute('title', 'Dismiss')
-    expect(
-      screen.getByText('Run a scan to pull fresh volume from the demo warehouse.'),
-    ).toHaveAttribute('title', 'Run a scan to pull fresh volume from the demo warehouse.')
+    // Labelled at every width: no icon-only controls to decode.
+    expect(screen.getByRole('button', { name: 'End chapter' })).toBeInTheDocument()
   })
 
   it('sizes the progress to the chapter, not to a global step count', () => {
@@ -195,10 +193,10 @@ describe('DemoScenarioStrip — the active chapter', () => {
 })
 
 describe('DemoScenarioStrip — dismissal and completion', () => {
-  it('dismiss hides the strip and persists the per-chapter dismissal', () => {
+  it('End chapter hides the strip and persists the per-chapter dismissal', () => {
     renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
 
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'End chapter' }))
 
     expect(strip()).toBeNull()
     expect(readScenarioState(SLUG).chapters['live-loop']?.status).toBe('dismissed')
@@ -207,7 +205,7 @@ describe('DemoScenarioStrip — dismissal and completion', () => {
 
   it('stays hidden on the next mount once dismissed', () => {
     const first = renderStrip(liveLoopState('live-loop/run-scan', { engaged: true }))
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'End chapter' }))
     first.unmount()
 
     // No seed: a fresh mount reads the dismissal back out of storage.
@@ -243,7 +241,7 @@ describe('DemoScenarioStrip — dismissal and completion', () => {
   it('lets the victory lap be put away, so it is not permanent chrome', () => {
     renderStrip(liveLoopState('live-loop/see-chart', { status: 'completed' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 
     expect(strip()).toBeNull()
     // Only the strip goes away — the chapter stays completed, so the picker
@@ -254,7 +252,7 @@ describe('DemoScenarioStrip — dismissal and completion', () => {
 
   it('ends the last chapter by pointing out of the demo, not at a dead stop', () => {
     // The demo is the accented default CTA on an empty workspace, so this is the
-    // moment of highest intent — and it offered only Restart and Dismiss, with
+    // moment of highest intent — and it offered only Restart and Close, with
     // nothing anywhere in the demo naming the real product.
     renderStrip(everyChapterCompleted())
 
@@ -351,9 +349,9 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
 
   it('offers "Hide hints" in the strip, in the normal tab order', () => {
     renderRoutedStrip(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/scans`, runScanMark)
-    expect(screen.getByRole('button', { name: 'Hide hints' })).toBeInTheDocument()
+    expect(within(strip()!).getByRole('button', { name: 'Hide hints' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide hints on the page' }))
+    fireEvent.click(within(strip()!).getByRole('button', { name: 'Hide hints' }))
 
     // The guide's own copy is gone with the mark, and the strip offers the way back.
     expect(screen.queryByRole('button', { name: 'Hide hints' })).toBeNull()
@@ -366,12 +364,12 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
     // short of a reload.
     renderRoutedStrip(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/scans`, runScanMark)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide hints' }))
+    fireEvent.click(within(strip()!).getByRole('button', { name: 'Hide hints' }))
     expect(screen.queryByRole('button', { name: 'Hide hints' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Show hints' }))
 
-    expect(screen.getByRole('button', { name: 'Hide hints' })).toBeInTheDocument()
+    expect(within(strip()!).getByRole('button', { name: 'Hide hints' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Show hints' })).toBeNull()
     // Un-muting is not a restart: the chapter is still exactly where it was.
     expect(readScenarioState(SLUG).chapters['live-loop']?.step).toBe('live-loop/run-scan')
@@ -380,7 +378,7 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
   it('offers "Hide hints" on a step with no mark of its own: the guide speaks on every step', () => {
     renderRoutedStrip(chapterState('variables', 'variables/open-variables'), `/p/${SLUG}/scans`)
 
-    expect(screen.getByRole('button', { name: 'Hide hints on the page' })).toBeInTheDocument()
+    expect(within(strip()!).getByRole('button', { name: 'Hide hints' })).toBeInTheDocument()
   })
 
   it("drops the step's link while its mark is on screen", () => {
