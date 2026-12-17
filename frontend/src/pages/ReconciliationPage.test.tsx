@@ -404,7 +404,8 @@ describe('ReconciliationPage', () => {
     // "never" reads as a calm amber, never as an alarming danger-red wall.
     const neverRows = screen.getAllByText('never')
     expect(neverRows.length).toBeGreaterThan(0)
-    expect(neverRows[0]).toHaveStyle({ color: 'var(--warning)' })
+    expect(neverRows[0]).toHaveClass('text-warning')
+    expect(neverRows[0]).not.toHaveClass('text-destructive')
     expect(neverRows[0]).not.toHaveStyle({ color: 'var(--danger)' })
   })
 

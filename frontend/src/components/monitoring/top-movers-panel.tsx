@@ -113,6 +113,7 @@ export function TopMoversPanel({
         </CardHeader>
         <CardContent>
           <EmptyState
+            headingLevel={3}
             size="sm"
             title="No breakdown movers for this signal"
             description="No breakdown value moved enough to rank, or this scope has no breakdown column configured."
