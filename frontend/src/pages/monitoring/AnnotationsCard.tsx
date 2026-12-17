@@ -187,7 +187,16 @@ export function AnnotationsCard({
               >
                 Add
               </Button>
-              <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  // A cancelled draft must not come back on the next open.
+                  setLabel('')
+                  setBucket(toLocalDateTimeValue(new Date()))
+                  setFormOpen(false)
+                }}
+              >
                 Cancel
               </Button>
             </form>

@@ -2300,8 +2300,8 @@ An **expected window** (a planned event in the API) names a window in which you
 expect a series to move — a campaign, a sale, a holiday, a maintenance window —
 so the move is not reported as news. The **Expected windows** card under a
 monitoring chart (the Volume tab, or Value for a metric) creates one for the
-chart in view: a label, a start and an end in your local time, and what
-it expects (**a rise**, **a drop**, or **either**). **Starts** and **Ends** each
+chart in view: **New expected window** opens the form (a label, a start and an end in your local time, and what
+it expects (**a rise**, **a drop**, or **either**)). **Starts** and **Ends** each
 open one picker, a calendar with the time under it (**Now** fills in the
 current minute). The card lists the windows from the start of the chart's range
 on, upcoming ones included, so next month's sale stays in view after you add it;

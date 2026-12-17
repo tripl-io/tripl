@@ -28,6 +28,8 @@ demoTest('an expected window takes its span from the date and time pickers', asy
   const card = page.locator('#planned-events')
   // A route's first visit compiles it on the dev server: give it time.
   await expect(card.getByRole('heading', { name: 'Expected windows' })).toBeVisible({ timeout: 60_000 })
+  // The form sits behind a button until asked for.
+  await card.getByRole('button', { name: 'New expected window' }).click()
   // Captions say which picker is which.
   await expect(card.getByText('Starts', { exact: true })).toBeVisible()
   await expect(card.getByText('Ends', { exact: true })).toBeVisible()

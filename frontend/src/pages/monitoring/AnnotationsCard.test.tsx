@@ -75,6 +75,15 @@ describe('AnnotationsCard form', () => {
     expect(screen.queryByPlaceholderText('Label (e.g. v1.4 deploy)')).not.toBeInTheDocument()
   })
 
+  it('drops a half-typed label on Cancel', () => {
+    renderCard([], true)
+    fireEvent.click(screen.getByRole('button', { name: 'New annotation' }))
+    fireEvent.change(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)'), { target: { value: 'draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New annotation' }))
+    expect(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)')).toHaveValue('')
+  })
+
   it('opens the form when a flagged bucket is handed over', () => {
     renderCard([], true, '2026-04-01T10:00:00Z')
     expect(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)')).toBeInTheDocument()
