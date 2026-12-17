@@ -258,7 +258,7 @@ export function EventTypesTab({ slug }: { slug: string }) {
           </div>
         ) : sorted.length === 0 ? (
           // The first thing a new project creates, so the empty state teaches
-          // what a type is for and offers the step.
+          // what a type is for; the header's "New type" button is the step.
           <div className="px-4 py-8">
             <EmptyState
               icon={Shapes}

@@ -143,8 +143,9 @@ export function EventSpecCard({
             identity above, so the row must carry exactly these values.
           </p>
         )}
-        {/* The description, tags and tracker links live in the page's side
-            column next to this card; repeating them here said everything twice.
+        {/* The description and tags live in EventDetailHero and the tracker
+            links (meta values) in EventSideColumn; repeating them here said
+            everything twice.
             The Markdown copy still carries the description. */}
       </div>
 
