@@ -103,7 +103,7 @@ export default function NotificationsPanel({
           </TabsTrigger>
           <TabsTrigger value="signals">
             Signals
-            {openIncidentCount > 0 && <CountBadge count={openIncidentCount} max={9} urgent className="ml-1.5" />}
+            {openIncidentCount > 0 && <CountBadge count={openIncidentCount} max={99} urgent className="ml-1.5" />}
           </TabsTrigger>
         </TabsList>
       </div>

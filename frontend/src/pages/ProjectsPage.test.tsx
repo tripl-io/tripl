@@ -192,6 +192,9 @@ describe('ProjectsPage', () => {
     // /projects is the first screen after login.
     expect(screen.getByText('Failed runs')).toBeInTheDocument()
     expect(screen.queryByText('Failed jobs')).not.toBeInTheDocument()
+    // Nothing failed reads as a plain 0, not the word "None".
+    expect(screen.getByText('Failed runs').closest('dl')).toHaveTextContent('0')
+    expect(screen.queryByText('None')).not.toBeInTheDocument()
     expect(screen.getByText('Signals')).toBeInTheDocument()
   })
 
@@ -277,9 +280,10 @@ describe('ProjectsPage', () => {
 
     expect(await screen.findByText('Beta')).toBeInTheDocument()
     expect(screen.queryByText('Alerts')).not.toBeInTheDocument()
-    const tile = screen.getByText('Open incidents').closest('dl')
-    // Beta has one destination and no open incident.
-    expect(tile).toHaveTextContent('0')
+    // Beta has one destination and no open incident: the card's facts row says
+    // so once, and Details does not repeat it.
+    expect(screen.getByText('No open incidents')).toBeInTheDocument()
+    expect(screen.queryByText('Open incidents')).not.toBeInTheDocument()
   })
 
   it('gives an empty project one setup line instead of a row of zeros', async () => {
@@ -1035,10 +1039,10 @@ describe('ProjectsPage', () => {
     // The tile still totals the workspace...
     const reviewTile = screen.getByText('In review', { selector: 'dt' }).closest('dl')
     expect(reviewTile).not.toBeNull()
-    expect(reviewTile).toHaveTextContent('1496')
+    expect(reviewTile).toHaveTextContent('1,496')
     // ...and now says where those events actually are, biggest queue first,
     // instead of the bare "across 2 projects" that opened only one of them.
-    expect(screen.getByText('1441 in Acme Web · 55 in Acme Android')).toBeInTheDocument()
+    expect(screen.getByText('1,441 in Acme Web · 55 in Acme Android')).toBeInTheDocument()
     expect(screen.queryByText('across 2 projects')).not.toBeInTheDocument()
 
     // Each card links to ITS OWN queue. The old tile link followed the most

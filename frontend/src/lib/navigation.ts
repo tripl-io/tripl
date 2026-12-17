@@ -53,6 +53,12 @@ export type NavItem = {
   href: string
   match: (path: string) => boolean
   count?: string
+  /**
+   * What `count` counts, for the places the item's label is not on screen (the
+   * folded More row's hint): "52 open signals" instead of "Anomalies 52", a
+   * page name the reader may not connect to a number.
+   */
+  countNoun?: string
   tone?: NavTone
   /**
    * The count is an unacknowledged alert backlog: the sidebar paints it solid
@@ -329,6 +335,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // the incident on Alerting, which keeps danger (#240). Omitted
           // when nothing is open.
           count: openSignals > 0 ? formatCompactNumber(openSignals) : undefined,
+          countNoun: 'open signals',
           tone: openSignals > 0 ? 'warning' : undefined,
         },
         {

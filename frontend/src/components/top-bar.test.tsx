@@ -335,6 +335,16 @@ describe('TopBar notifications', () => {
     expect(screen.queryByText(/z=-20/)).toBeNull()
   })
 
+  it('caps the bell badge at 99+ while its label keeps the full count', async () => {
+    // "9+" beside a label reading 142 open incidents hid the real number.
+    mockNotificationsFetch([], [], { openIncidentCount: 142, incidents: [mockIncident()] })
+
+    renderTopBar()
+
+    const bell = await screen.findByRole('button', { name: 'Alerts — 142 open incidents' })
+    expect(within(bell).getByText('99+')).toBeInTheDocument()
+  })
+
   it('badges open incidents, the count the sidebar Alerting item shows', async () => {
     // Three signals and one open incident: the bell used to read 3 beside a
     // sidebar reading "Alerting 1" for the same project.

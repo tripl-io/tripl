@@ -193,7 +193,7 @@ export function ProjectCard({
             </p>
           )}
           <p className="mt-0.5 text-caption text-fg-tertiary">
-            <span className="mono">{project.slug}</span> · Updated {formatDate(project.updated_at)}
+            <span className="mono">{project.slug}</span> · Plan edited {formatDate(project.updated_at)}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -312,7 +312,9 @@ function ProjectFacts({
   const job = summary.latest_scan_job
   return (
     <div
-      className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary"
+      // A grid, not wrapping flex: the same five facts sit in the same columns
+      // on every card, so a stack of cards reads down as well as across.
+      className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]"
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="font-medium text-fg">
@@ -338,7 +340,7 @@ function ProjectFacts({
           />
         </div>
         <span className="tnum">
-          {summary.implemented_event_count}/{summary.active_event_count || 0}
+          {formatNumber(summary.implemented_event_count)}/{formatNumber(summary.active_event_count)}
         </span>
       </div>
 
@@ -356,7 +358,7 @@ function ProjectFacts({
           className="rounded-full no-underline"
         >
           <Chip tone={attention === 'review' ? 'warning' : 'neutral'} size="xs">
-            {summary.review_pending_event_count} in review
+            {formatNumber(summary.review_pending_event_count)} in review
           </Chip>
         </Link>
       ) : (
@@ -396,7 +398,7 @@ function ProjectFacts({
           {pluralize(
             summary.monitoring_signal_count,
             '1 open signal',
-            `${summary.monitoring_signal_count} open signals`,
+            `${formatNumber(summary.monitoring_signal_count)} open signals`,
           )}
         </Chip>
       ) : (
@@ -404,14 +406,16 @@ function ProjectFacts({
       )}
 
       {/* The same number the sidebar's Alerts badge shows. */}
-      {summary.open_incident_count > 0 && (
+      {summary.open_incident_count > 0 ? (
         <Chip tone="danger" size="xs">
           {pluralize(
             summary.open_incident_count,
             '1 open incident',
-            `${summary.open_incident_count} open incidents`,
+            `${formatNumber(summary.open_incident_count)} open incidents`,
           )}
         </Chip>
+      ) : (
+        <span>No open incidents</span>
       )}
     </div>
   )
@@ -433,17 +437,10 @@ function ProjectDetails({ project, isOwner }: { project: Project; isOwner: boole
             the scan and monitoring panels beside them. */}
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)]">
           <div className="grid grid-cols-2 gap-2">
-            <Metric label="Event types" value={String(summary.event_type_count)} />
-            <Metric label="Active events" value={String(summary.active_event_count)} />
-            <Metric label="Properties" value={String(summary.variable_count)} />
-            {/* Incidents awaiting triage, as the sidebar's Alerts badge
-                counts them. "Alerts" used to show the destination count, so
-                the sidebar could say 1 while this said 2. */}
-            <Metric
-              label="Open incidents"
-              value={String(summary.open_incident_count)}
-              danger={summary.open_incident_count > 0}
-            />
+            {/* Active events and open incidents are in the card's facts row
+                above the fold; repeating them here made one number two. */}
+            <Metric label="Event types" value={formatNumber(summary.event_type_count)} />
+            <Metric label="Properties" value={formatNumber(summary.variable_count)} />
           </div>
           <Panel icon={PlayCircle} title="Latest scan">
             <LatestScanJobSummary job={summary.latest_scan_job} isOwner={isOwner} />

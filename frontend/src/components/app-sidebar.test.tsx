@@ -523,7 +523,7 @@ describe('AppSidebar More', () => {
     renderSidebar('/p/demo/events')
     await screen.findByText('10')
     // Anomalies' 9 open signals are folded away, not lost.
-    expect(moreButton()).toHaveAccessibleName('More Anomalies 9')
+    expect(moreButton()).toHaveAccessibleName('More 9 open signals')
   })
 
   it('unfolds on a click, and remembers it', async () => {

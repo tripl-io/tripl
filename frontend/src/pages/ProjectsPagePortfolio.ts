@@ -1,4 +1,5 @@
 import type { Project } from '@/types'
+import { formatNumber } from '@/lib/format'
 
 /**
  * Pure roll-ups behind the workspace page. They lived inline in the
@@ -116,7 +117,7 @@ export function reviewQueueHint(projects: readonly Project[]): string {
   if (pending.length === 0) return 'No pending event reviews'
   const named = pending
     .slice(0, REVIEW_HINT_PROJECT_LIMIT)
-    .map((project) => `${project.summary.review_pending_event_count} in ${project.name}`)
+    .map((project) => `${formatNumber(project.summary.review_pending_event_count)} in ${project.name}`)
     .join(' · ')
   const remaining = pending.length - REVIEW_HINT_PROJECT_LIMIT
   return remaining > 0 ? `${named} · +${remaining} more` : named
