@@ -7,6 +7,7 @@ import { PALETTE_ITEM_CLASS } from '@/components/palette-item'
 import { SETTINGS_CONTENT_ID } from './landmarks'
 import { visibleGroupsAll } from './nav'
 import { projectHomePath } from '@/lib/navigation'
+import { isPaletteToggle } from '@/lib/paletteShortcut'
 import type { Project } from '@/types'
 import { stripOrgPrefix, workspacePath } from '@/lib/activeOrg'
 
@@ -131,8 +132,7 @@ export function SettingsCommandPalette({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const isToggle =
-        (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)
+      const isToggle = isPaletteToggle(event)
       if (!isToggle) return
       const target = event.target
       // Same rule as the app palette: while typing in a field, Ctrl+K belongs

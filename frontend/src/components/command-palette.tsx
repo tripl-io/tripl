@@ -17,6 +17,7 @@ import {
 } from '@/components/command-palette-context'
 import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import { lazyWithReload } from '@/lib/lazyWithReload'
+import { isPaletteToggle } from '@/lib/paletteShortcut'
 
 const CommandPalette = lazyWithReload(loadCommandPalette)
 
@@ -107,12 +108,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // `code` is the physical key: on a non-Latin layout (Russian, Greek…)
-      // `key` is 'л' or 'κ', so matching it alone let the browser's own
-      // Ctrl+K search open instead.
-      const isToggle =
-        (event.code === 'KeyK' || event.key === 'k' || event.key === 'K') &&
-        (event.metaKey || event.ctrlKey)
+      const isToggle = isPaletteToggle(event)
       if (!isToggle) return
       const target = event.target
       if (
