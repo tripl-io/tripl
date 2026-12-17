@@ -641,7 +641,7 @@ describe('AnomaliesPage — scan facet', () => {
     expect(await screen.findByText(rowLabel('Spike on Event · Live tap'))).toBeInTheDocument()
     expect(screen.queryByText(rowLabel('Spike on Event · Legacy tap'))).not.toBeInTheDocument()
     // The subtitle attributes the omission to the scan filter, not the level.
-    expect(screen.getByText(/1 of 7 open · 6 in other scans/)).toBeInTheDocument()
+    expect(screen.getByText(/Not shown: 6 in other scans/)).toBeInTheDocument()
   })
 
   it('omits the facet when every signal comes from the same scan', async () => {

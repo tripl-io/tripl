@@ -566,10 +566,12 @@ export default function AnomaliesPage() {
         ) : (
           <Panel
             title="Active signals"
+            // The "N of M open" count is the stat strip's; saying it again here
+            // made one number appear three times. Only what the filters hide.
             subtitle={
               signalsQuery.data
                 ? hiddenCount > 0
-                  ? `${visibleCount} of ${total} open · ${[
+                  ? `Not shown: ${[
                       otherVerdictCount > 0
                         ? verdictFilter === 'needs'
                           ? `${otherVerdictCount} with a verdict`
@@ -582,7 +584,7 @@ export default function AnomaliesPage() {
                     ]
                       .filter(Boolean)
                       .join(' · ')}`
-                  : `${visibleCount} open`
+                  : undefined
                 : undefined
             }
             right={

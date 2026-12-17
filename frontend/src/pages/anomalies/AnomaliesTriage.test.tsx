@@ -332,7 +332,8 @@ describe('AnomaliesPage — hidden signals', () => {
     expect(within(table).queryByText(/Checkout/)).not.toBeInTheDocument()
     // Acknowledged stays listed, and says so.
     expect(within(rowOf('Search')).getByText(/Acknowledged/)).toBeInTheDocument()
-    expect(screen.getByText('2 open')).toBeInTheDocument()
+    // The count lives in the stat strip only; the panel header does not repeat it.
+    expect(screen.queryByText('2 open')).not.toBeInTheDocument()
   })
 
   it('brings hidden signals back, flagged, behind "Show hidden (n)"', async () => {
@@ -402,7 +403,7 @@ describe('AnomaliesPage — verdict filter (#254)', () => {
 
     const table = await screen.findByRole('table', { name: 'Anomaly signals' })
     expect(within(table).getAllByRole('row')).toHaveLength(2) // header + Signup
-    expect(screen.getByText('1 of 3 open · 2 with a verdict')).toBeInTheDocument()
+    expect(screen.getByText('Not shown: 2 with a verdict')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Verdict filter: Needs verdict' })).toBeInTheDocument()
   })
 
