@@ -2,7 +2,7 @@ import { deleteDemo, expect, generateDemo, test, waitForDemoHistory } from './fi
 
 /**
  * Suggested recurring windows (#271): the demo's weekly promo was marked
- * expected three weeks running, so the Annotations page suggests planning its
+ * expected three weeks running, so the Expected windows page suggests planning its
  * next sends; planning them creates the windows and retires the suggestion.
  */
 test('a suggested recurring window is planned from the annotations page', async ({

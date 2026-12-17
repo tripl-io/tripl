@@ -457,7 +457,7 @@ describe('Layout detail crumbs from the entity', () => {
 
     const banner = screen.getByRole('banner')
     expect(within(banner).getByText('Event types')).toBeInTheDocument()
-    // The same group the nav files Event types under, not Checks.
+    // The same group the nav files Event types under, not Quality.
     expect(within(banner).getAllByText('Plan').length).toBeGreaterThan(0)
     expect(within(banner).queryByText('Quality')).toBeNull()
     expect(within(banner).queryByText('Anomalies')).toBeNull()

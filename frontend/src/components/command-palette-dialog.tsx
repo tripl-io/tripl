@@ -789,7 +789,7 @@ export default function CommandPalette({
   const menuGroups = visibleStaticGroups(query, [
     // The current project first, then the workspace (#238): the list
     // used to open on Data sources, Members, Profile and Runtime.
-    // The main pages, then More's Plan / Checks / Admin, in the sidebar's
+    // The main pages, then More's Plan / Quality / Admin, in the sidebar's
     // order and under the sidebar's headings, so the palette reads as the same
     // map of the product. Never folded: a search has to find every page.
     ...projectNavGroups,

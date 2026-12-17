@@ -845,7 +845,7 @@ describe('MonitorDetailPage inert scopes', () => {
 
 // the monitor detail used the kit's page head, a second title scale.
 describe('MonitorDetailPage — the shared page header', () => {
-  it('renders the same title element as the other Checks pages', async () => {
+  it('renders the same title element as the other Quality pages', async () => {
     mockApi()
     renderDetail()
     const heading = await screen.findByRole('heading', { level: 1, name: 'payment_failed spike' })

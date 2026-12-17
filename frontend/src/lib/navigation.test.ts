@@ -51,7 +51,7 @@ describe('buildNavGroups', () => {
       ['admin', 'Admin', true],
     ])
     expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data', 'Reconciliation'])
-    // Reconciliation left Checks for the main menu; Anomalies stayed.
+    // Reconciliation left Quality for the main menu; Anomalies stayed.
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).not.toContain('reconciliation')
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).toContain('anomalies')
   })
