@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, not_, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -749,6 +749,8 @@ async def list_events(
     order_by: str = "catalog",
     property_ref: str | None = None,
     owner_id: uuid.UUID | None = None,
+    unowned: bool = False,
+    active_since_days: int | None = None,
     watched_by: uuid.UUID | None = None,
     watched: bool | None = None,
 ) -> tuple[list[Event], int]:
@@ -778,7 +780,9 @@ async def list_events(
     # ``Event.id`` is an InstrumentedAttribute, the subquery below a plain
     # ColumnElement; both belong in this slot, so the annotation is the wider one.
     metric_event_id: ColumnElement[uuid.UUID] = Event.id.expression
-    if branch_id != main_branch_id and (silent_since_days is not None or order_by == "volume"):
+    if branch_id != main_branch_id and (
+        silent_since_days is not None or active_since_days is not None or order_by == "volume"
+    ):
         twin_last_seen, metric_event_id = _twin_reads_for_branch_rows(
             project_id=project_id, main_branch_id=main_branch_id
         )
@@ -868,6 +872,11 @@ async def list_events(
         # own" for a caller who asked for ``owner=me``.
         query = query.where(Event.owner_id == owner_id)
         count_query = count_query.where(Event.owner_id == owner_id)
+    if unowned:
+        # "Nobody owns it yet": the review queue's ready filter, next to the
+        # traffic filter, for events that are live in the product but unassigned.
+        query = query.where(Event.owner_id.is_(None))
+        count_query = count_query.where(Event.owner_id.is_(None))
     if watched is not None and watched_by is not None:
         # Events this person watches and has not muted. A subscription is
         # kept under the event's main row, so a branch copy matches through
@@ -917,8 +926,10 @@ async def list_events(
         )
         query = query.where(questions_clause)
         count_query = count_query.where(questions_clause)
-    if silent_since_days is not None and silent_since_days >= 0:
-        cutoff = datetime.now(UTC) - timedelta(days=silent_since_days)
+    for days, want_silent in ((silent_since_days, True), (active_since_days, False)):
+        if days is None or days < 0:
+            continue
+        cutoff = datetime.now(UTC) - timedelta(days=days)
         silent_clause = or_(Event.last_seen_at.is_(None), Event.last_seen_at < cutoff)
         if twin_last_seen is not None:
             # Silent on the row AND on its twin — which is "max(own, twin) is
@@ -929,8 +940,11 @@ async def list_events(
             silent_clause = and_(
                 silent_clause, or_(twin_last_seen.is_(None), twin_last_seen < cutoff)
             )
-        query = query.where(silent_clause)
-        count_query = count_query.where(silent_clause)
+        # "Has traffic" is the exact complement of "silent": the clause is
+        # never NULL (the IS NULL arm answers for a missing stamp), so NOT is safe.
+        clause = silent_clause if want_silent else not_(silent_clause)
+        query = query.where(clause)
+        count_query = count_query.where(clause)
 
     total = (await session.execute(count_query)).scalar() or 0
     if order_by == "volume":
