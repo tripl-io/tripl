@@ -9,7 +9,7 @@ import { notifyOwnersResultSummary, ownerSourceOf, ownersLabel } from './ownerNo
 
 /**
  * "Event type owners: @anna, @oleg" (or a metric's "Owner: @anna") and, for an
- * editor, a "Notify owners" button that emails them once, now (F07, #260).
+ * editor, an "Email owners now" button that emails them once, now (F07, #260).
  * Shared by the incident card and the drilldown's Signal card. The line names
  * whose owners they are because an event's page also shows the event's own
  * owner, who is not one of them.
@@ -52,11 +52,11 @@ export function OwnersNotify({
             size="sm"
             variant="outline"
             disabled={mutation.isPending}
-            aria-label={`Notify owners of ${target} by email`}
+            aria-label={`Email owners of ${target} now`}
             onClick={() => mutation.mutate()}
           >
             <Mail aria-hidden="true" />
-            {mutation.isPending ? 'Notifying…' : 'Notify owners'}
+            {mutation.isPending ? 'Emailing…' : 'Email owners now'}
           </Button>
         )}
       </div>

@@ -1925,6 +1925,14 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
     expect(await screen.findByText('Showing 51–51 of 120 deliveries.')).toBeInTheDocument()
   })
 
+  it('opens the delivery log for the name the tab shows, ?section=deliveries', async () => {
+    const deliveryUrls = mockDeliveryLog()
+    renderLog('/p/demo/alerting?section=deliveries')
+
+    await waitFor(() => expect(deliveryUrls.some(url => url.includes('limit=50'))).toBe(true))
+    expect(screen.getByRole('tab', { name: /Delivery log/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('drops a status the log does not know rather than sending it', async () => {
     const deliveryUrls = mockDeliveryLog()
     renderLog('/p/demo/alerting?section=audit&delivery_status=bogus')

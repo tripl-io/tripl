@@ -856,7 +856,7 @@ describe('AlertingInbox — the header says how much of the queue is on screen',
     // kind — 37 incidents reachable by no means at all.
     expect(screen.getByText('Showing 2 of 57 · last 30 days + still silenced')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Load more (55 left)' })).toBeInTheDocument()
-    expect(screen.getByText(/Of the 2 incidents loaded: 2 open · 0 handled/)).toBeInTheDocument()
+    expect(screen.queryByText(/Of the 2 incidents loaded/)).toBeNull()
   })
 
   it('stops claiming 30 days when the server could not reach back that far', () => {
@@ -1400,7 +1400,7 @@ describe('AlertingInbox — the card leads with what broke and by how much', () 
     renderInbox({ hasRules: false, onGoToMonitors })
 
     expect(screen.getByRole('heading', { name: 'No alert rules yet' })).toBeInTheDocument()
-    expect(screen.getByText('0 incidents')).toBeInTheDocument()
+    expect(screen.queryByText("0 incidents")).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Create a rule' }))
     expect(onGoToMonitors).toHaveBeenCalledTimes(1)
   })
@@ -1420,12 +1420,12 @@ describe('AlertingInbox — owners (F07, #260)', () => {
     { user_id: 'u-2', name: 'oleg' },
   ]
 
-  it('names the owners and offers an editor "Notify owners"', () => {
+  it('names the owners and offers an editor "Email owners now"', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ owners })] }) })
 
     expect(screen.getByText('Event type owners: @anna, @oleg')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: `Notify owners of ${TARGET} by email` }),
+      screen.getByRole('button', { name: `Email owners of ${TARGET} now` }),
     ).toBeInTheDocument()
   })
 
@@ -1433,7 +1433,7 @@ describe('AlertingInbox — owners (F07, #260)', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ owners })] }) }, 'viewer')
 
     expect(screen.getByText('Event type owners: @anna, @oleg')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
   })
 
   it('says nothing about owners on an unowned incident', () => {

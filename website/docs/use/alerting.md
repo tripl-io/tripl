@@ -1436,7 +1436,7 @@ answer on the delivery itself:
 **Notifying owners by hand.** An incident card and a scope's drilldown
 **Signal** card show who owns the affected scope (**Event type owners: @anna,
 @oleg**, or **Owner: @anna** for a catalog metric) and,
-for editors, a **Notify owners** button. On an incident it sends a one-off email
+for editors, a **Email owners now** button. On an incident it sends a one-off email
 about that incident to its current owners, whether or not the rule has the
 option on. On a signal that no rule routed — the card reads **Not routed** — it
 is the only way to reach them; on a routed signal the button is on its incident
@@ -1873,7 +1873,7 @@ positive.
 
 A card whose scope has owners also shows them (**Event type owners: @anna,
 @oleg**) with a
-**Notify owners** button (editors) that emails them about the incident — see
+**Email owners now** button (editors) that emails them about the incident — see
 [Notifying owners by hand](#owner-notifications).
 
 A card is titled with the scope of the incident's newest firing, the one its

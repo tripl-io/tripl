@@ -54,7 +54,7 @@ import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
  */
 export function DeliveryTable({ children }: { children: ReactNode }) {
   return (
-    <Table className="table-fixed max-md:block md:min-w-[1000px]">
+    <Table className="table-fixed max-md:block md:min-w-[860px]">
       <TableHeader className="max-md:sr-only">
         <TableRow>
           <TableHead className="w-[96px]">Time</TableHead>

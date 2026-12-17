@@ -17,7 +17,6 @@ import {
   incidentMagnitudeLabel,
   incidentMagnitudeTitle,
   incidentReasonLabel,
-  isHandledInboxStatus,
   priorDecisionLabel,
 } from '@/lib/alertStatus'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
@@ -301,8 +300,6 @@ export function AlertingInbox({
     return out
   }, [inbox, pinnedGroup])
 
-  const openCount = items.filter(group => !isHandledInboxStatus(group.status)).length
-  const handledCount = items.length - openCount
 
   // Every card on screen, in render order: the pinned deep-linked one first (it
   // sits above the list), then the loaded pages. This is both what "select all
@@ -443,7 +440,7 @@ export function AlertingInbox({
           mid-sentence; viewers get the sentence without it, since a rule is
           an editor write. */}
       {!hasRules && (
-        <Panel title="Inbox" subtitle="0 incidents">
+        <Panel>
           <EmptyState
             size="sm"
             headingLevel={3}
@@ -461,8 +458,10 @@ export function AlertingInbox({
         </Panel>
       )}
       {hasRules && (
+      // The heading stays for heading navigation but is not drawn: the tab
+      // above it is already called Inbox.
       <Panel
-        title="Inbox"
+        title={<span className="sr-only">Inbox</span>}
         subtitle={subtitle}
         // The Panel's `right` slot was going unused while the list it heads had
         // no control of any kind: 37 of 57 production incidents were reachable
@@ -521,7 +520,7 @@ export function AlertingInbox({
               role="status"
               className="rounded-md border border-dashed p-3 text-body-sm text-fg-tertiary"
             >
-              This project sent more alerts in the last 30 days than the Inbox reads at
+              This project sent more alerts in the {LOOKBACK_LABEL} than the Inbox reads at
               once, so the list starts at {formatDateTime(windowTruncatedAt)}. An incident
               whose last delivery was before then is not here unless it is still silenced —
               it has not been resolved, and its own link still opens it.
@@ -575,16 +574,10 @@ export function AlertingInbox({
             </div>
           ) : (
             <>
-              {/* Counted over the rows actually loaded, and labelled as such:
-                  the server returns a total but no per-status breakdown, and a
-                  number that looks project-wide while describing one page is
-                  how "52 open" turns into a decision nobody can retrace. */}
-              {!statusFilter && items.length > 0 && (
-                <p className="text-body-sm text-fg-tertiary">
-                  Of the {countOf(items.length, 'incident', 'incidents')} loaded: {openCount} open ·{' '}
-                  {handledCount} handled
-                </p>
-              )}
+              {/* No second "Of the N loaded: x open" line: the header says how
+                  many are shown, and the Status filter carries the per-status
+                  counts, so a third count over a third population only
+                  disagreed with them. */}
               {pinnedGroup && (
                 <div className="space-y-1">
                   <p className="text-body-sm text-fg-tertiary">
@@ -1148,7 +1141,7 @@ const IncidentCard = memo(function IncidentCard({
           <ActionSlot caption={INBOX_ACTION_CAPTIONS.acknowledge} captionId={`${captionId}-ack`}>
             <Button
               size="sm"
-              variant="outline"
+              variant="default"
               className="max-sm:h-9 max-sm:px-3"
               aria-label={`Acknowledge ${target}`}
               aria-describedby={`${captionId}-ack`}
@@ -1199,7 +1192,7 @@ const IncidentCard = memo(function IncidentCard({
             disabled={isPending}
             onClick={() => setMuteOpen(current => !current)}
           >
-            {isMuted ? 'Change mute' : 'Mute'}
+            {isMuted ? 'Change mute' : 'Mute incident'}
           </Button>
           </ActionSlot>
           {/* The undo for a mute is named Unmute. The backend's `reopen` clears
@@ -1288,7 +1281,7 @@ const IncidentCard = memo(function IncidentCard({
               announced by comes from that module too, not just the list, so
               this surface cannot drift from the other two by rewording one
               `aria-label` in place. */}
-          <span>{isMuted ? 'Change mute to' : 'Mute for'}</span>
+          <span>{isMuted ? 'Change mute on this incident to' : 'Mute this incident for'}</span>
           {INBOX_MUTE_CHOICES.map(choice => (
             <Button
               key={choice.label}
@@ -1363,9 +1356,13 @@ function ActionSlot({
   children: ReactNode
 }) {
   return (
-    <div className={cn('flex w-[8.5rem] flex-col items-start gap-0.5', hidden && 'invisible')}>
+    <div className={cn('flex flex-col items-start', hidden && 'invisible')}>
       {children}
-      <span id={captionId} className="px-1 text-caption leading-snug text-fg-tertiary">
+      {/* sr-only, not drawn: a hint under every button of every card was a wall
+          of grey text, and the buttons' own words now say the difference
+          ("Mute incident", "Resolve"). The caption stays the button's
+          accessible description. */}
+      <span id={captionId} className="sr-only">
         {caption}
       </span>
     </div>
