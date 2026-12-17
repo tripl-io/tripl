@@ -130,7 +130,7 @@ const CHANNEL_FIELDS: Record<DestinationFormState['type'], readonly (keyof Desti
  */
 function ChannelHelp({ summary = 'How to get this', children }: { summary?: string; children: ReactNode }) {
   return (
-    <details className="group text-body-sm text-fg-tertiary">
+    <details className="text-body-sm text-fg-tertiary">
       <summary className="w-fit cursor-pointer select-none text-fg-secondary hover:text-fg">{summary}</summary>
       <div className="mt-1 grid gap-1">{children}</div>
     </details>
