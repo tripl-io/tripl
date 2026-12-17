@@ -1,5 +1,5 @@
 import { PageHeader } from '@/components/primitives/page-header'
-import { AuthAlert } from '@/components/auth-alert'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -11,7 +11,7 @@ import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from '@/components/f
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { TrifoldMark } from '@/components/states/brand-mark'
+import { AuthCard, AuthShell } from '@/components/auth-shell'
 import { ROLE_OPTIONS, type AuthUser, type Role } from '@/types'
 import { getErrorMessage } from '@/lib/utils'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -176,35 +176,17 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
   return (
     // The sign-in page's shell — accent wash, the product mark, one card — so
     // the first screen a teammate ever sees is recognisably tripl.
-    <div
-      className="min-h-dvh text-fg"
-      style={{
-        background:
-          'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
-      }}
-    >
-      <div className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
-        <div className="flex items-center gap-2">
-          <TrifoldMark size={24} />
-          {/* A logo, not UI text: drawn at the sidebar wordmark's fixed 18px. */}
-          <span
-            className="font-bold leading-none tracking-[-0.045em]"
-            style={{ color: 'var(--fg)', fontSize: 18 }}
-          >
-            tripl
-          </span>
-        </div>
-        <div
-          className="space-y-4 rounded-card border p-6 shadow-lg border-border bg-bg-elevated"
-        >
+    <AuthShell>
+      <AuthCard>
           <PageHeader title={title} />
 
           {/* Who sent this and what tripl is, before any form: the invitee
               did not choose the tool, and a link from an unnamed sender to an
               unknown product is the shape of phishing. The public demo's
               invitee only looks around, so the "channel" sentence is not theirs. */}
-          {preview && !publicDemo && (
-            <div className="space-y-1">
+          {preview && (
+            <div className="space-y-1" data-testid="invite-summary">
+              {!publicDemo && (
               <p className="text-body">
                 {preview.inviter_name ? (
                   <>
@@ -215,20 +197,29 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                 )}
                 {preview.organization_name ? (
                   <>
-                    {' '}to <strong>{preview.organization_name}</strong>.
+                    {' '}to <strong>{preview.organization_name}</strong>
+                  </>
+                ) : null}
+                {roleLabel ? (
+                  <>
+                    {' '}as <strong>{roleLabel}</strong>.
                   </>
                 ) : (
                   '.'
                 )}
               </p>
-              {preview.project_name && (
+              )}
+              {roleBlurb && (
+                <p className="text-body-sm text-fg-tertiary">{`${roleLabel} ${roleBlurb}`}</p>
+              )}
+              {!publicDemo && preview.project_name && (
                 <p className="text-body">
                   You will start in the project <strong>{preview.project_name}</strong>.
                 </p>
               )}
               {/* The inviter's own words, as plain text: React escapes it, and
                   it is labelled so it cannot pass for tripl's text. */}
-              {preview.note && (
+              {!publicDemo && preview.note && (
                 <figure className="rounded-card border border-border-subtle px-3 py-2">
                   <figcaption className="text-caption text-fg-tertiary">
                     {preview.inviter_name ? `Note from ${preview.inviter_name}` : 'Note from the inviter'}
@@ -238,14 +229,16 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                   </blockquote>
                 </figure>
               )}
+              {!publicDemo && (
               <p className="text-body-sm text-fg-tertiary">
                 {invitedToUse(preview.role)
                   ? `${WHAT_TRIPL_IS} ${NOTHING_TO_SET_UP}`
                   : WHAT_TRIPL_IS}
               </p>
+              )}
               {/* An admin or an owner is invited to run tripl: the member's
                   facts ("nothing to set up") are not theirs. */}
-              {invitedToUse(preview.role) && (
+              {!publicDemo && invitedToUse(preview.role) && (
                 <dl className="space-y-1 pt-1 text-body-sm">
                   {INVITED_FACTS.map((fact) => (
                     <div key={fact.title}>
@@ -267,9 +260,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           {linkIsDead && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <AuthAlert>
+                <InlineAlert>
                   {getErrorMessage(previewQuery.error)}
-                </AuthAlert>
+                </InlineAlert>
                 <p className="text-body-sm text-fg-tertiary">
                   Ask whoever invited you to send a new link.
                 </p>
@@ -289,9 +282,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           {checkFailed && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <AuthAlert>
+                <InlineAlert>
                   {getErrorMessage(previewQuery.error)}
-                </AuthAlert>
+                </InlineAlert>
                 <p className="text-body-sm text-fg-tertiary">
                   Your link may still be fine. Try again in a moment.
                 </p>
@@ -312,21 +305,14 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
             <div className="space-y-4">
               <div className="space-y-1">
                 <p className="text-body text-fg-tertiary">
-                  You were invited as <strong>{preview.email}</strong>, joining as{' '}
-                  <strong>{roleLabel}</strong>. You are signed in as{' '}
-                  <strong>{signedIn.email}</strong>.
+                  You are signed in as <strong>{signedIn.email}</strong>.
                 </p>
-                {roleBlurb && (
-                  <p className="text-body-sm text-fg-tertiary">
-                    {`${roleLabel} ${roleBlurb}`}
-                  </p>
-                )}
               </div>
 
               {joinMut.isError && (
-                <AuthAlert>
+                <InlineAlert>
                   {getErrorMessage(joinMut.error)}
-                </AuthAlert>
+                </InlineAlert>
               )}
 
               <Button
@@ -358,8 +344,7 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           {preview && !signedIn && !authStatusQuery.isPending && publicDemo && (
             <div className="space-y-4">
               <p className="text-body text-fg-tertiary">
-                You were invited as <strong>{preview.email}</strong>. Continue with Google using
-                this email address to accept the invitation and receive viewer access to the demo projects of this organization, including ones generated later.
+                Continue with Google using <strong>{preview.email}</strong> to accept the invitation.
               </p>
               <Button
                 type="button"
@@ -378,16 +363,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
             <>
               <div className="space-y-1">
                 <p className="text-body text-fg-tertiary">
-                  You were invited as <strong>{preview.email}</strong>, joining as{' '}
-                  <strong>{roleLabel}</strong>. Set a password to finish.
+                  Creating the account for <strong>{preview.email}</strong>. Set a password to
+                  finish.
                 </p>
-                {/* What the role means, since "Editor" alone does not say
-                    (website/docs/use/concepts.md, Roles). */}
-                {roleBlurb && (
-                  <p className="text-body-sm text-fg-tertiary">
-                    {`${roleLabel} ${roleBlurb}`}
-                  </p>
-                )}
               </div>
               <form
                 className="space-y-3"
@@ -446,9 +424,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                 </div>
 
                 {acceptServer.message && (
-                  <AuthAlert>
+                  <InlineAlert>
                     {acceptServer.message}
-                  </AuthAlert>
+                  </InlineAlert>
                 )}
 
                 <Button type="submit" size="lg" className="w-full justify-center" disabled={acceptMut.isPending}>
@@ -457,8 +435,7 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
               </form>
             </>
           )}
-        </div>
-      </div>
-    </div>
+      </AuthCard>
+    </AuthShell>
   )
 }

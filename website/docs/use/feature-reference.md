@@ -3483,7 +3483,7 @@ Each entry keeps the request payload, which is why it is owner-gated: see
 
 ### Sign-in and password reset
 
-The sign-in screen toggles between **Existing account** and **Create account**,
+The sign-in screen toggles between **Sign in** and **Create account**,
 and exposes a **Forgot your password?** flow. On a hosted instance **Create
 account** also asks for an organization name and URL slug, and the new account
 must open the verification link emailed to it before the app opens (a **Check

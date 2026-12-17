@@ -75,7 +75,7 @@ describe('InvitePage', () => {
       await screen.findByRole('heading', { level: 1, name: 'Join Acme on tripl' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Ann Lee')).toBeInTheDocument()
-    expect(screen.getByText(/invited you to/).textContent).toBe('Ann Lee invited you to Acme.')
+    expect(screen.getByText(/invited you to/).textContent).toBe('Ann Lee invited you to Acme as Member.')
     expect(
       screen.getByText(`${WHAT_TRIPL_IS} There is nothing for you to set up.`),
     ).toBeInTheDocument()
@@ -134,7 +134,7 @@ describe('InvitePage', () => {
     expect(
       await screen.findByText(
         (_content, element) =>
-          element?.tagName === 'P' && element.textContent === 'You were invited to Acme.',
+          element?.tagName === 'P' && element.textContent === 'You were invited to Acme as Member.',
       ),
     ).toBeInTheDocument()
   })
