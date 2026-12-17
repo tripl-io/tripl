@@ -212,12 +212,28 @@ describe('ScanBadges — compact', () => {
       />,
     )
 
-    expect(screen.getByText('Hourly')).toBeInTheDocument()
     expect(screen.getByText('Scan cap 1,000')).toBeInTheDocument()
+    // The causal note and the Mode row already say monitoring and the cadence.
+    expect(screen.queryByText('Hourly')).toBeNull()
+    expect(screen.queryByText('Monitoring')).toBeNull()
     expect(screen.queryByText(/Next run/)).toBeNull()
     expect(screen.queryByText(/JSON value/)).toBeNull()
     expect(screen.queryByText(/App version column/)).toBeNull()
     expect(screen.queryByText(/Breakdowns/)).toBeNull()
+  })
+})
+
+describe('ScanBadges — compact, misconfigured', () => {
+  it('keeps the mode fault and the cadence, which no other line on the page names', () => {
+    render(
+      <ScanBadges
+        sc={badgeConfig({ time_column: null })}
+        intervalLabel={{ '1h': 'Hourly' }}
+        compact
+      />,
+    )
+    expect(screen.getByText('Needs a time column')).toBeInTheDocument()
+    expect(screen.getByText('Hourly')).toBeInTheDocument()
   })
 })
 

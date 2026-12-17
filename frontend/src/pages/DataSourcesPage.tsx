@@ -618,7 +618,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
         </MiniStatStrip>
         {canAddConnection && (
           // Marked for the `c` shortcut, which otherwise looks for "New …".
-          <Button onClick={() => setShowForm(true)} size="sm" data-create-action="">
+          <Button onClick={() => setShowForm(true)} size="sm" className="max-sm:h-10" data-create-action="">
             <Plus className="h-3.5 w-3.5" />
             Add connection
           </Button>

@@ -3,6 +3,7 @@ import type { DataSource, ScanConfig } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Link } from 'react-router-dom'
 import { Chip } from '@/components/primitives/chip'
+import { freshnessChipContent } from '@/lib/sourceFreshness'
 import { FreshnessChip } from '@/components/source-freshness/freshness-chip'
 import { Ban, CheckCircle2, Clock, Loader2, MinusCircle, Play, XCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -98,7 +99,13 @@ export function ScanBadges({
   const items: ConfigBadge[] = []
   // A lucide clock, not the ⏱ character: with no emoji font that drew a
   // missing-glyph box, and with one a colour emoji among monochrome icons.
-  if (sc.interval) {
+  // Compact is the scan's own page: for a monitoring scan the causal note
+  // already says "Runs every hour" and the Mode row says Monitoring, so both
+  // chips would be a third and fourth statement of the same two facts.
+  // Misconfigured keeps both: that note names no cadence.
+  const mode = scanModeOf(sc)
+  const repeatsPage = compact && mode !== 'misconfigured'
+  if (sc.interval && !(repeatsPage && monitoring)) {
     items.push({ key: 'interval', label: intervalLabel[sc.interval] ?? sc.interval, icon: Clock })
   }
   // Only a scan the scheduler collects has a next run; the server sends null
@@ -147,9 +154,12 @@ export function ScanBadges({
     })
   }
 
+  const showFreshness = freshnessChipContent(sc.freshness) !== null
+  if (repeatsPage && items.length === 0 && !showFreshness) return null
+
   return (
     <div className="flex flex-wrap gap-1.5">
-      <ScanModeBadge sc={sc} />
+      {!repeatsPage && <ScanModeBadge sc={sc} />}
       {/* Late / overdue source (F16, #269); nothing when fresh or unknown. */}
       <FreshnessChip freshness={sc.freshness} />
       {items.map(({ key, label, icon: Icon }) => (
