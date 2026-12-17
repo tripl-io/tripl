@@ -342,7 +342,8 @@ export function RuleEditorDialog({
   const countScoped = ruleHasCountScope(ruleForm)
   const thresholdProblem = (['min_percent_delta', 'min_absolute_delta', 'min_expected_count'] as const)
     .some(field => problems.numeric[field] !== undefined)
-  const showDirection = countScoped || problems.direction !== null
+  // Source freshness raises only on a drop, so its rule keeps the switches.
+  const showDirection = countScoped || ruleForm.include_source_freshness || problems.direction !== null
   const showThresholds = countScoped || thresholdProblem
 
   // The obvious "tell me when X drops" rule at 100% only fires at zero volume.
@@ -838,22 +839,7 @@ export function RuleEditorDialog({
                 under the destination picker it has nothing to do with. */}
             {isEditing && (onReplaySaved || (onReplayDraft && dirty)) && (
               <div className="flex flex-wrap gap-2 sm:mr-auto">
-                {onReplayDraft && dirty ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={onReplayDraft}
-                    // The draft is checked as Save checks it; a form with
-                    // problems of its own would only come back refused.
-                    disabled={hasRuleFormProblems(problems)}
-                    title={hasRuleFormProblems(problems)
-                      ? 'Fix the highlighted fields to replay these edits.'
-                      : 'Try these edits against past signals. Nothing is saved.'}
-                  >
-                    <History aria-hidden="true" />
-                    Replay with these edits
-                  </Button>
-                ) : onReplaySaved && (
+                {onReplaySaved && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -863,6 +849,25 @@ export function RuleEditorDialog({
                     <History aria-hidden="true" />
                     Replay saved rule
                   </Button>
+                )}
+                {onReplayDraft && dirty && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={onReplayDraft}
+                    // The draft is checked as Save checks it; a form with
+                    // problems of its own would only come back refused.
+                    disabled={hasRuleFormProblems(problems)}
+                    aria-describedby={hasRuleFormProblems(problems) ? 'rule-replay-draft-hint' : undefined}
+                  >
+                    <History aria-hidden="true" />
+                    Replay with these edits
+                  </Button>
+                )}
+                {onReplayDraft && dirty && hasRuleFormProblems(problems) && (
+                  <span id="rule-replay-draft-hint" className="self-center text-caption text-fg-subtle">
+                    Fix the highlighted fields to replay these edits.
+                  </span>
                 )}
               </div>
             )}

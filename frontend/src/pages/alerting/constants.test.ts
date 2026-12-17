@@ -321,7 +321,7 @@ describe('ruleConditionSummary', () => {
       min_percent_delta: 70,
       cooldown_minutes: 1440,
     }), { schedule: 'Daily at 10:00' })
-    expect(summary.condition).toBe('Drops ≥ 70% · Daily at 10:00 digest')
+    expect(summary.condition).toBe('Drops ≥ 70% · Digest: Daily at 10:00')
   })
 })
 
@@ -343,8 +343,25 @@ describe('ruleDraftSummary', () => {
       include_lifecycle: true,
     }
     expect(ruleDraftSummary(form, { name: 'All', schedule: 'Daily at 10:00' })).toBe(
-      'Sends to All on every schema drift or lifecycle finding, collected into its daily at 10:00 digest.',
+      'Sends to All on every schema drift or lifecycle finding, collected into a digest (Daily at 10:00).',
     )
+  })
+
+  it('agrees the verb with one subject', () => {
+    const form: RuleFormState = { ...defaultRuleForm(), include_events: false, include_event_types: false, notify_on_spike: false }
+    expect(ruleDraftSummary(form, { name: 'TG' })).toMatch(/^Sends to TG when project total drops by at least 30%/)
+  })
+
+  it('leaves out source freshness while Drops is off, since it only raises on a drop', () => {
+    const form: RuleFormState = {
+      ...defaultRuleForm(),
+      include_project_total: false,
+      include_event_types: false,
+      include_events: false,
+      include_source_freshness: true,
+      notify_on_drop: false,
+    }
+    expect(ruleDraftSummary(form, { name: 'TG' })).toBeNull()
   })
 
   it('says nothing before a destination is picked', () => {

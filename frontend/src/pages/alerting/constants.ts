@@ -927,7 +927,7 @@ export function ruleConditionSummary(
     condition: [
       threshold,
       countScoped && rule.confirm_hourly_anomalies ? 'Confirm noisy hourly counts' : null,
-      schedule ? `${schedule} digest` : `${formatCooldown(rule.cooldown_minutes)} cooldown`,
+      schedule ? `Digest: ${schedule}` : `${formatCooldown(rule.cooldown_minutes)} cooldown`,
     ].filter(Boolean).join(' · '),
     watches,
   }
@@ -960,13 +960,20 @@ export function ruleDraftSummary(
   if (!destination) return null
   const labels = ruleSignalLabels(ruleForm)
   const volume = labels.volume.map(label => label.toLowerCase())
-  const drift = labels.drift.map(label => label.toLowerCase())
+  // Source freshness only raises on a drop, so without Drops it never fires.
+  const drift = labels.drift
+    .filter(label => label !== 'Source freshness' || ruleForm.notify_on_drop)
+    .map(label => label.toLowerCase())
+  const subject = ruleForm.filters.length > 0 ? 'a matching scope' : joinOr(volume)
+  // "project total spikes", "event types or events spike": the verb agrees
+  // with one subject or several.
+  const singular = ruleForm.filters.length > 0 || volume.length === 1
+  const [spike, drop] = singular ? ['spikes', 'drops'] : ['spike', 'drop']
   const verb = ruleForm.notify_on_spike && ruleForm.notify_on_drop
-    ? 'spike or drop'
-    : ruleForm.notify_on_spike ? 'spike' : ruleForm.notify_on_drop ? 'drop' : null
+    ? `${spike} or ${drop}`
+    : ruleForm.notify_on_spike ? spike : ruleForm.notify_on_drop ? drop : null
   const parts: string[] = []
   if (volume.length > 0 && verb) {
-    const subject = ruleForm.filters.length > 0 ? 'a matching scope' : joinOr(volume)
     const percent = Number(ruleForm.min_percent_delta.trim())
     const threshold = ruleForm.min_percent_delta.trim() !== '' && Number.isFinite(percent) && percent > 0
       ? ` by at least ${percent}%`
@@ -977,7 +984,7 @@ export function ruleDraftSummary(
   if (parts.length === 0) return null
   const cooldown = Number(ruleForm.cooldown_minutes.trim())
   const cadence = destination.schedule
-    ? `, collected into its ${destination.schedule.charAt(0).toLowerCase()}${destination.schedule.slice(1)} digest`
+    ? `, collected into a digest (${destination.schedule})`
     : Number.isInteger(cooldown) && cooldown >= 1
       ? `, then waits ${formatCooldownLong(cooldown)} before alerting on the same scope again`
       : ''

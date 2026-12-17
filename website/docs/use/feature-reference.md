@@ -1793,7 +1793,7 @@ A new rule alerts when the change is at least **30%**. The cooldown is entered
 as an amount and a unit (minutes, hours, days) and saved in minutes. When the
 rule's destination sends on a schedule, the editor shows the digest cadence in
 place of the cooldown, which a scheduled destination never applies, and the rule
-list reads, for example, **Drops ≥ 70% · Daily at 10:00 digest**. A rule with only
+list reads, for example, **Drops ≥ 70% · Digest: Daily at 10:00**. A rule with only
 drift-style scopes reads **Every finding** there, since direction and thresholds do
 not apply to it. The guided
 setup that creates a first rule includes a step for choosing the scan.
