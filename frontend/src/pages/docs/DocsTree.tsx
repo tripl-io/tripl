@@ -315,7 +315,8 @@ function ScopeRoot({
         <h2 id={headingId} title={hint} className="micro-label m-0 min-w-0 flex-1 truncate text-fg-tertiary">
           {label}
         </h2>
-        <span className="tnum text-caption text-fg-faint">{docs.length}</span>
+        {/* "0" beside "No notes yet." said it twice. */}
+        {docs.length > 0 && <span className="tnum text-caption text-fg-faint">{docs.length}</span>}
         {actions?.canEditScope(scope) && (
           <IconButton
             label={scope === 'project' ? 'New project note' : 'New organization note'}

@@ -266,12 +266,12 @@ export default function DocsPage() {
       <PageHeader
         eyebrow="Plan"
         title="Docs"
+        // A note open below has its own header; the intro would sit above it
+        // as a second, unrelated block. The link syntax is on the landing view.
         description={
-          <>
-            Notes for people and agents, for this project and for every project in {data.organization.name}. Link
-            plan entities with <span className="mono">[[event:name]]</span>,{' '}
-            <span className="mono">[[event-type:name]]</span> or <span className="mono">[[field:type/name]]</span>.
-          </>
+          path
+            ? undefined
+            : `Notes for people and agents, for this project and for every project in ${data.organization.name}.`
         }
         actions={
           <>
@@ -485,6 +485,10 @@ function DocsIndex({
   const recent = [...all].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12)
   return (
     <section aria-labelledby="docs-recent" className="flex flex-col gap-2">
+      <p className="m-0 text-caption text-fg-tertiary">
+        Link plan entities from a note with <span className="mono">[[event:name]]</span>,{' '}
+        <span className="mono">[[event-type:name]]</span> or <span className="mono">[[field:type/name]]</span>.
+      </p>
       <h2 id="docs-recent" className="micro-label m-0 text-fg-tertiary">
         Recently updated
       </h2>
@@ -494,9 +498,11 @@ function DocsIndex({
             <Link to={docRoute(slug, doc.scope, doc.path)} className="font-medium text-fg hover:text-[var(--accent)] hover:underline">
               {doc.title}
             </Link>
-            <div className="mono mt-0.5 truncate text-caption text-fg-tertiary">
+            {/* No file path: the title links to it, and the path is on the
+                note. The author wraps rather than being cut to "Vladislav D…". */}
+            <div className="mt-0.5 text-caption text-fg-tertiary" title={doc.path}>
               {doc.scope === 'organization' ? `${tree.organization.name} · ` : ''}
-              {doc.path} · {formatRelativeTime(doc.updated_at)}
+              {formatRelativeTime(doc.updated_at)}
               {doc.updated_by_name ? ` · ${doc.updated_by_name}` : ''}
             </div>
             {doc.description && <p className="m-0 mt-0.5 line-clamp-2 text-body-sm text-fg-secondary">{doc.description}</p>}
