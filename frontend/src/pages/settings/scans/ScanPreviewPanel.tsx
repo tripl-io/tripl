@@ -102,14 +102,14 @@ export function ScanPreviewPanel({
         <p className="text-body-sm text-fg-tertiary">Working out what this scan would create…</p>
       )}
       {!eventTargetMissing && !dryRunPending && Boolean(dryRunError) && (
-        <div className="space-y-2">
-          <ErrorState compact title="Could not work out what this scan would create" error={dryRunError} />
-          {/* The rows are already loaded, so the retry is this one job rather
-              than the whole preview — and without it the panel is a dead end. */}
-          <Button type="button" variant="outline" size="sm" onClick={onRecheck}>
-            Try again
-          </Button>
-        </div>
+        <ErrorState
+          compact
+          title="Could not work out what this scan would create"
+          error={dryRunError}
+          // The rows are already loaded, so the retry is this one job rather
+          // than the whole preview: without it the panel is a dead end.
+          onRetry={onRecheck}
+        />
       )}
       {showAnswer && dryRun && (
         <div className="space-y-2">

@@ -49,7 +49,7 @@ test('a Databricks connection shows its own fields and requires the HTTP path', 
 
   await page.goto('/settings/data-sources')
   // A route's first visit compiles it on the dev server: give it time.
-  await page.getByRole('button', { name: 'Add connection' }).first().click({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'New data source' }).first().click({ timeout: 60_000 })
   const dialog = page.getByRole('dialog', { name: /New data source/ })
   await dialog.getByLabel('Type', { exact: true }).selectOption('databricks')
 

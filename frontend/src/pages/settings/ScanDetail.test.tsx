@@ -322,7 +322,7 @@ describe('ScanDetail', () => {
       'href',
       '/?tab=configuration#scan-limits',
     )
-    expect(screen.getByRole('link', { name: 'Open the connection' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open the data source' })).toHaveAttribute(
       'href',
       '/settings/data-sources/ds-1',
     )

@@ -262,7 +262,7 @@ describe('JobDetails — the raw error behind "Scan failed."', () => {
       'href',
       '/?tab=configuration#scan-limits',
     )
-    expect(screen.getByRole('link', { name: 'Open the connection' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open the data source' })).toHaveAttribute(
       'href',
       '/settings/data-sources/ds-1',
     )
@@ -274,6 +274,6 @@ describe('JobDetails — the raw error behind "Scan failed."', () => {
     renderFailed('member')
 
     expect(screen.getByRole('link', { name: 'Open Limits' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Open the connection' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open the data source' })).not.toBeInTheDocument()
   })
 })

@@ -138,7 +138,7 @@ export function PresetColumnFields({
       <Field
         label="Properties column"
         htmlFor="scan-properties-column"
-        hint="The JSON column holding each event's properties, or a text column ticked under Parse as JSON. Every key becomes a property of the event, typed from its values and with how often the event carries it."
+        hint="The JSON column holding each event's properties, or a text column ticked under Parse as JSON. Every key becomes a property, typed from its values."
       >
         <NativeSelect
           id="scan-properties-column"

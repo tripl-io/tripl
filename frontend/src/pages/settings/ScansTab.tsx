@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TableScroll } from '@/components/ui/table'
 import { Chip } from "@/components/primitives/chip"
 import { Search } from "lucide-react"
 import { RunStatusPill, ScanListRow } from "./scans/ScanConfigRow"
@@ -399,8 +400,8 @@ export function ScansTab({ slug }: { slug: string }) {
               title="No data sources"
               description={
                 isOwner
-                  ? 'Add a data source connection first to create a scan.'
-                  : 'An owner has to add a data source connection before scans can be created.'
+                  ? 'Add a data source first to create a scan.'
+                  : 'An owner has to add a data source before scans can be created.'
               }
               action={
                 // The empty state used to name the page that fixes it and leave the
@@ -411,7 +412,7 @@ export function ScansTab({ slug }: { slug: string }) {
                   <Button asChild size="sm">
                     <Link to={settingsPath('/settings/data-sources')}>
                       <Plus className="size-3.5" />
-                      Add connection
+                      New data source
                     </Link>
                   </Button>
                 ) : undefined
@@ -446,6 +447,7 @@ export function ScansTab({ slug }: { slug: string }) {
                 />
               </div>
             ) : (
+              <TableScroll>
               <table className="w-full border-collapse">
                 {/* Phones get the rows as stacked cards (ScanListRow), so the
                     column headings have nothing to head there. */}
@@ -490,6 +492,7 @@ export function ScansTab({ slug }: { slug: string }) {
                   })}
                 </tbody>
               </table>
+              </TableScroll>
             )}
           </Panel>
 

@@ -31,7 +31,7 @@ export function scanErrorNextStep(
   // "Open", not "Test": the route opens the connection's settings, where the
   // test lives — it does not run one on arrival.
   const testConnection = dataSourceId && canOpenDataSource
-    ? [{ label: 'Open the connection', to: `/settings/data-sources/${dataSourceId}` }]
+    ? [{ label: 'Open the data source', to: `/settings/data-sources/${dataSourceId}` }]
     : []
   if (message.includes('did not respond in time')) {
     return {
