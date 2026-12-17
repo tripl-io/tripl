@@ -445,13 +445,12 @@ export default function AnomaliesPage() {
         description={
           slug ? (
             <>
-              Signals are what detection found. Incidents, in{' '}
+              Signals are the spikes and drops detection found. Give each a verdict from its row’s
+              menu; the ones an alert rule routed to your team are incidents in{' '}
               <Link to={getAlertingPath(slug)} className="text-accent">
                 Alerts
               </Link>
-              , are the ones an alert rule routed to your team. Give each signal a verdict —
-              expected, tracking bug, false positive or real issue — from its row’s menu; on a
-              routed signal it updates the incident. Acknowledge or mute the rest there too.
+              .
             </>
           ) : undefined
         }
@@ -631,7 +630,7 @@ export default function AnomaliesPage() {
                 {/* Each level names its bar in the % the rows show, so why a
                     row is or is not "Major" reads off the control. */}
                 <FilterSelect
-                  label="Magnitude"
+                  label="Show changes"
                   value={level}
                   onValueChange={(next) => setLevel(toMagnitudeLevel(next))}
                   anyValue="all"
@@ -800,13 +799,15 @@ function AnomalyRow({
   // leaves that space at the line start, where it collapses away.
   const text = (
     <>
-      <span className="sr-only sm:not-sr-only">{isDrop ? 'Drop' : 'Spike'} on</span>{' '}
+      <span className="sr-only">{isDrop ? 'Drop' : 'Spike'} on</span>{' '}
       {label ?? <UnnamedScope signal={signal} />}
     </>
   )
-  // Two lines on a phone rather than "Event · Home Sc…": the kind prefix is
-  // what tells the event Home Screen View from the event type Screen View.
-  const textClass = 'line-clamp-2 break-words text-body-sm font-medium sm:line-clamp-1'
+  // Two lines at every width rather than "Event · Home Sc…": the kind prefix is
+  // what tells the event Home Screen View from the event type Screen View. The
+  // direction is the arrow and colour beside it, so the name has the whole line;
+  // the badges sit on a line of their own and cannot push it out.
+  const textClass = 'line-clamp-2 break-words text-body-sm font-medium'
 
   return (
     <div
@@ -822,6 +823,7 @@ function AnomalyRow({
             shimmered and motion stopped meaning "new". */}
         <Dot tone={signalDirectionTone(signal.direction)} size={7} />
         <DirIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: severityColor }} />
+        <span className="flex min-w-0 flex-1 flex-col">
         {href ? (
           <ScenarioCoachMark step={coachStep} when={coached}>
             <Link
@@ -837,11 +839,13 @@ function AnomalyRow({
             {text}
           </span>
         )}
+        {(signal.incident_child || triageStatus || (slug && incidentId)) && (
+          <span className="flex flex-wrap items-center gap-x-1.5">
         {signal.incident_child && (
           <span
             // Dropped on phones, where it left the scope name a few letters.
             // `relative` lifts it over the row link so its tooltip still shows.
-            className="relative hidden shrink-0 whitespace-nowrap text-micro sm:inline text-fg-tertiary"
+            className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
             title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
           >
             {/* Says what it means; "part of total" read as a data annotation.
@@ -880,6 +884,9 @@ function AnomalyRow({
             )}
           </Link>
         )}
+          </span>
+        )}
+        </span>
       </span>
       {/* The shape of the move, flagged bucket marked: a one-off spike, a
           sustained rise and a slow drift read differently at a glance.

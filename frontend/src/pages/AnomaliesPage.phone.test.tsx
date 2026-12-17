@@ -83,11 +83,12 @@ beforeEach(() => {
 // two times with no zone: the column headers are sm+ only, and the zone lived
 // in a tooltip a phone cannot show.
 describe('AnomaliesPage — a row on a phone', () => {
-  it('wraps the scope name to two lines instead of cutting it to a few letters', async () => {
+  it('wraps the scope name to two lines at every width instead of cutting it to a few letters', async () => {
     const row = await renderAndFindRow()
     const label = row.querySelector('[data-anomaly-label]') as HTMLElement
 
-    expect(label).toHaveClass('line-clamp-2', 'sm:line-clamp-1')
+    expect(label).toHaveClass('line-clamp-2')
+    expect(label).not.toHaveClass('sm:line-clamp-1')
     expect(label).not.toHaveClass('truncate')
   })
 

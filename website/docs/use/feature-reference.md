@@ -2329,7 +2329,7 @@ whole project. The [demo project](./demo-workspace.md) seeds one, *Spring promo
 
 **Preview impact.** Detection settings › **Preview impact** (editors and owners)
 scores the last 1, 2 or 4 weeks once, as of now, under the saved detector settings and
-again under a draft you type in the panel, and lists the signals that appear or
+again under the unsaved values on the Detection card above it, and lists the signals that appear or
 disappear. It saves nothing, writes nothing to the detection tables and sends no alerts,
 and it is not a count of alerts that were sent. One preview runs at a time per instance
 (others queue), within a 15-minute budget; a run that ends early is marked partial with

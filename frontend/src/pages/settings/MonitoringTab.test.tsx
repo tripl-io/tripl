@@ -123,11 +123,13 @@ describe('MonitoringTab — catalog metric detection', () => {
     expect(screen.getByLabelText('Events')).toBeChecked()
   })
 
-  it('patches detect_metrics when toggled off', async () => {
+  it('patches detect_metrics once Save changes is pressed', async () => {
     const { patches } = mockSettingsFetch()
     renderTab()
 
     fireEvent.click(await screen.findByLabelText('Metrics'))
+    expect(patches).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await waitFor(() => expect(patches).toHaveLength(1))
     expect(patches[0]).toEqual({ detect_metrics: false })
@@ -276,14 +278,13 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
     // Inside the bounds the page knows, so it is the server that refuses it.
     const settling = await screen.findByLabelText('Ingestion settling (minutes)')
     fireEvent.change(settling, { target: { value: '600' } })
-    fireEvent.blur(settling)
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     expect(
       await screen.findByText(/must stay below the open signal window/i),
     ).toBeInTheDocument()
-    // And the refused number does not stay on screen as if it had been kept:
-    // the saved value comes back.
-    await waitFor(() => expect(settling).toHaveValue(120))
+    // The typed number stays, so it can be fixed rather than retyped.
+    expect(settling).toHaveValue(600)
   })
 
   it('refuses a value outside the bounds before sending it, and keeps it in view', async () => {
@@ -292,13 +293,13 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
 
     const settling = await screen.findByLabelText('Ingestion settling (minutes)')
     fireEvent.change(settling, { target: { value: '5000' } })
-    fireEvent.blur(settling)
 
     expect(await screen.findByText('5000 is out of range: use 0 to 1439. Not saved.')).toBeInTheDocument()
     // The refused number stays in the box beside the message, rather than a
     // valid-looking saved value sitting under a red "must be".
     expect(settling).toHaveValue(5000)
     expect(settling).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
     expect(patches).toEqual([])
 
     // Typing a valid value clears the error at once.
@@ -313,7 +314,6 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
 
     const sigma = await screen.findByLabelText('Sigma threshold')
     fireEvent.change(sigma, { target: { value: '0' } })
-    fireEvent.blur(sigma)
 
     expect(await screen.findByText('0 is below the minimum (0.1). Not saved.')).toBeInTheDocument()
     expect(sigma).toHaveValue(0)
@@ -325,10 +325,50 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
 
     const sigma = await screen.findByLabelText('Sigma threshold')
     fireEvent.change(sigma, { target: { value: '4' } })
-    fireEvent.blur(sigma)
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await waitFor(() => expect(patches).toEqual([{ sigma_threshold: 4 }]))
     expect(await screen.findByText('Saved')).toBeInTheDocument()
+  })
+
+  it('saves several edited fields in one request and drops a discarded edit', async () => {
+    const { patches } = mockSettingsFetch()
+    renderTab()
+
+    fireEvent.change(await screen.findByLabelText('Sigma threshold'), { target: { value: '4' } })
+    fireEvent.change(screen.getByLabelText('Min history (buckets)'), { target: { value: '48' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByLabelText('Sigma threshold')).toHaveValue(3)
+
+    fireEvent.change(screen.getByLabelText('Sigma threshold'), { target: { value: '4' } })
+    fireEvent.change(screen.getByLabelText('Min history (buckets)'), { target: { value: '48' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(patches).toEqual([{ sigma_threshold: 4, min_history_buckets: 48 }]))
+  })
+
+  it('lets a window and a settling change be drafted together', async () => {
+    // Each bound follows the other field as drafted, so a pair that is valid
+    // together is not refused one field at a time: 300 minutes is over the
+    // stored 2h window's ceiling but under the drafted 12h window's.
+    const { patches } = mockSettingsFetch({
+      recent_signal_window_hours: 2,
+      anomaly_ingestion_settling_minutes: 0,
+    })
+    renderTab()
+
+    const settling = await screen.findByLabelText('Ingestion settling (minutes)')
+    fireEvent.change(settling, { target: { value: '300' } })
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Open signal window (hours)'), { target: { value: '12' } })
+    expect(settling).toHaveAttribute('max', '719')
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(patches).toEqual([
+        { recent_signal_window_hours: 12, anomaly_ingestion_settling_minutes: 300 },
+      ]),
+    )
   })
 })
 
@@ -458,7 +498,7 @@ describe('MonitoringTab — a failed settings load', () => {
   })
 })
 
-describe('MonitoringTab — a failed refresh after an autosave', () => {
+describe('MonitoringTab — a failed refresh after a save', () => {
   it('keeps the settings on screen and says the refresh failed', async () => {
     let getCount = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -483,7 +523,7 @@ describe('MonitoringTab — a failed refresh after an autosave', () => {
 
     const sigma = await screen.findByLabelText('Sigma threshold')
     fireEvent.change(sigma, { target: { value: '4' } })
-    fireEvent.blur(sigma)
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     expect(await screen.findByText(/Couldn't refresh detection settings/)).toBeInTheDocument()
     expect(screen.getByLabelText('Sigma threshold')).toBeInTheDocument()
