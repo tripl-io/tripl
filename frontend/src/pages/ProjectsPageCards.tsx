@@ -117,6 +117,7 @@ export function ProjectCard({
   isDeleting,
   deleteLocked = false,
   onDelete,
+  defaultOpen = false,
 }: {
   project: Project
   canDelete: boolean
@@ -137,6 +138,8 @@ export function ProjectCard({
    */
   deleteLocked?: boolean
   onDelete: () => void
+  /** Open the card's Details section on first render. */
+  defaultOpen?: boolean
 }) {
   const { summary } = project
   const status = getProjectStatus(summary)
@@ -238,7 +241,7 @@ export function ProjectCard({
       ) : (
         <>
           <ProjectFacts project={project} attention={attention} />
-          <ProjectDetails project={project} isOwner={isOwner} />
+          <ProjectDetails project={project} isOwner={isOwner} defaultOpen={defaultOpen} />
         </>
       )}
     </Card>
@@ -424,10 +427,18 @@ function ProjectFacts({
 }
 
 /** Today's full card detail, one click away. */
-function ProjectDetails({ project, isOwner }: { project: Project; isOwner: boolean }) {
+function ProjectDetails({
+  project,
+  isOwner,
+  defaultOpen,
+}: {
+  project: Project
+  isOwner: boolean
+  defaultOpen: boolean
+}) {
   const { summary } = project
   return (
-    <details className="group border-t border-border-subtle">
+    <details className="group border-t border-border-subtle" open={defaultOpen || undefined}>
       <summary
         className="flex cursor-pointer list-none items-center gap-1 px-4 py-2 text-caption font-medium select-none hover:bg-[var(--surface-hover)] [&::-webkit-details-marker]:hidden text-fg-tertiary"
       >

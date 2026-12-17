@@ -293,8 +293,8 @@ describe('Layout breadcrumbs', () => {
     // The placeholder the crumb resolver used to emit when no project was in
     // scope. It read as an untranslated template leaking into production.
     expect(screen.queryByText('project')).toBeNull()
-    // Named as the sidebar and the page's own heading name it.
-    expect(screen.getByRole('banner')).toHaveTextContent('All projects')
+    // The page's own h1 names it; the bar does not repeat it.
+    expect(screen.getByRole('banner')).not.toHaveTextContent('All projects')
   })
 
   it('names the Concepts surface instead of claiming to be Overview', async () => {

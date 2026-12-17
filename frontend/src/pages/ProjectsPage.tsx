@@ -443,9 +443,12 @@ export default function MainPage() {
             </div>
 
             <div className="grid gap-3">
-              {projects.map((project) => (
+              {projects.map((project, index) => (
                 <ProjectCard
                   key={project.id}
+                  // The first card opens its detail so a three-project page is not
+                  // half empty; the rest stay one line each.
+                  defaultOpen={index === 0}
                   project={project}
                   canDelete={canDeleteProject}
                   isOwner={isOwner}

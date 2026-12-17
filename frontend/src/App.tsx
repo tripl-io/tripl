@@ -24,7 +24,7 @@ import { useDocumentTitle } from './hooks/useDocumentTitle'
 import { DocumentEntityTitleContext } from './components/shell-chrome-context'
 import { postLoginDestination } from './lib/authRedirect'
 import { lazyWithReload } from './lib/lazyWithReload'
-import { currentOrgSlug, projectHomePath, projectPath, settingsPath } from './lib/navigation'
+import { currentOrgSlug, projectHomePath, projectPath, settingsPath, workspacePath } from './lib/navigation'
 import { projectsQueryOptions } from './lib/queryKeys'
 import { useIsOwner } from './lib/permissions'
 import { NotFoundState } from './components/not-found-state'
@@ -673,7 +673,9 @@ export default function App() {
                 {/* Stable escape: single-project users land in their project from
                     "/", but the portfolio view stays reachable here (never bounced). */}
                 <Route path="/workspace" element={withSuspense('workspace', <MainPage />)} />
-                <Route path="/projects" element={<Navigate to="/workspace" replace />} />
+                {/* One canonical address for the portfolio: the org's own page, not
+                    a second URL with the same content. */}
+                <Route path="/projects" element={<Navigate to={workspacePath()} replace />} />
                 <Route path="/data-sources" element={<Navigate to="/settings/data-sources" replace />} />
                 <Route path="/data-sources/:dsId" element={<DataSourceRedirect />} />
                 <Route path="/users" element={<Navigate to="/settings/members" replace />} />

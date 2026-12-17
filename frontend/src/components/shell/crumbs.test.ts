@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { editPageTitle } from '@/components/shell-chrome-context'
 import { resolveProjectEditorPage } from '@/lib/navigation'
-import { resolveCrumbs, topBarHeading } from './crumbs'
+import { isWorkspaceRoute, resolveCrumbs, topBarHeading } from './crumbs'
 
 const PROJECT = { label: 'Demo', to: '/p/demo/overview' }
 
@@ -92,6 +92,13 @@ describe('resolveCrumbs: no page here', () => {
     // The old top-level addresses still name the frame before their redirect.
     expect(resolveCrumbs('/data-sources/ds-1')).toEqual({ crumbs: [], title: 'Settings' })
     expect(resolveCrumbs('/users')).toEqual({ crumbs: [], title: 'Settings' })
+  })
+})
+
+describe('isWorkspaceRoute', () => {
+  it('is true for the portfolio at every address and false inside a project', () => {
+    for (const path of ['/', '/workspace', '/projects', '/o/acme']) expect(isWorkspaceRoute(path)).toBe(true)
+    expect(isWorkspaceRoute('/p/demo/overview')).toBe(false)
   })
 })
 

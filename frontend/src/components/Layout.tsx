@@ -32,7 +32,7 @@ import { extensionShellBanners, extensionShellGates } from '@/extensions'
 import { orgIsSuspended } from '@/lib/orgStatus'
 import { DocumentEntityTitleContext, ShellChromeContext } from '@/components/shell-chrome-context'
 import { ProjectEventStreamProvider } from '@/realtime/ProjectEventStreamProvider'
-import { resolveCrumbs, topBarHeading } from '@/components/shell/crumbs'
+import { isWorkspaceRoute, resolveCrumbs, topBarHeading } from '@/components/shell/crumbs'
 import { useShellShortcuts } from '@/components/shell/shell-shortcuts'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -438,7 +438,7 @@ export default function Layout() {
             ))}
             <PublicDemoBanner />
             <TopBar
-              title={headerTitle}
+              title={isWorkspaceRoute(location.pathname) ? '' : headerTitle}
               crumbs={headerCrumbs}
               projectSlug={slug}
               projectName={project?.name}

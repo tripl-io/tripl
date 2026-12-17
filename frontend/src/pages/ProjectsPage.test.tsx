@@ -257,7 +257,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByRole('link', { name: /Open project/ })).toHaveAttribute('href', '/p/beta/overview')
   })
 
-  it('keeps the card to one row of facts, with the rest under Details', async () => {
+  it('keeps the card to one row of facts, with the rest under an open Details', async () => {
     mockSingleProject()
 
     renderProjectsPage('owner')
@@ -265,7 +265,8 @@ describe('ProjectsPage', () => {
     expect(await screen.findByText('Beta')).toBeInTheDocument()
     const details = screen.getByText('Details').closest('details')
     expect(details).not.toBeNull()
-    expect(details).not.toHaveAttribute('open')
+    // The first card opens its detail so the page is not half empty.
+    expect(details).toHaveAttribute('open')
     // The tiles and the scan/monitoring panels live in the fold.
     expect(within(details as HTMLElement).getByText('Latest scan')).toBeInTheDocument()
     expect(within(details as HTMLElement).getByText('Event types')).toBeInTheDocument()

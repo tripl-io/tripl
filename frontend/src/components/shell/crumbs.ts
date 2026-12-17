@@ -43,6 +43,14 @@ export type RouteCrumbs = {
   entityAction?: string
 }
 
+/**
+ * The portfolio's route: its own h1 already names the page, so the top bar
+ * leaves its title out rather than say "All projects" twice.
+ */
+export function isWorkspaceRoute(fullPathname: string): boolean {
+  return WORKSPACE_PATHS.includes(stripOrgPrefix(fullPathname))
+}
+
 /** A detail route's own crumb before its entity has loaded. */
 const DETAIL_PENDING_TITLE = ''
 
