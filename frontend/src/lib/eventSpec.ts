@@ -81,7 +81,7 @@ function fillTemplate(node: unknown, documented: (name: string) => string | unde
   if (typeof node === 'string') {
     const whole = WHOLE_TOKEN.exec(node)
     if (whole) {
-      const text = documented(whole[1])
+      const text = documented(whole[1] ?? '')
       if (text === undefined) return node
       const parsed = parseJsonValue(text)
       return typeof parsed === 'object' && parsed !== null ? parsed : text
