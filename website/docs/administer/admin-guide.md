@@ -639,7 +639,7 @@ groups at sign-in; see [Access control](../enterprise/rbac.md).
 Open **Settings › Organization › Groups**. Every member of the organization can
 see the groups and who is in each. Owners and admins can also:
 
-- **create** a group with a name and an optional description. Names are unique
+- **create** a group with **New group**, giving a name and an optional description. Names are unique
   within the organization, ignoring case;
 - **rename** it or change its description (**Manage**, then **Save**);
 - **add** members, picked from the organization's members, and **remove**

@@ -165,7 +165,10 @@ export default function SettingsArea({ section }: { section: string }) {
 
   // Persist the last visited section so re-entering /settings lands where the
   // user left off (the /settings index redirect reads this key).
+  // The New organization form is reached by a deliberate click from the
+  // switcher, so it is never the page /settings resumes on.
   useEffect(() => {
+    if (section === 'organization/new') return
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, section)
     } catch {

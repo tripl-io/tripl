@@ -181,7 +181,7 @@ describe('ProjectGeneralSection', () => {
     expect(reindex).toHaveBeenCalledWith('demo')
   })
 
-  it('prefixes the slug with this instance host and the organization, not a stand-in domain', async () => {
+  it('prefixes the slug with the organization path (no host)', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/projects/demo')) return jsonResponse(PROJECT)

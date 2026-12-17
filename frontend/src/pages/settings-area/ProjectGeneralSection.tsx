@@ -585,7 +585,6 @@ function ProjectGeneralBody({
               title="Maintenance"
               icon={<Wrench className="size-4" />}
             >
-              {canReindex && (
                 <div
                   className={DANGER_ROW_CONTAINER_CLASS}
                   style={{ borderBottom: 'none' }}
@@ -620,7 +619,6 @@ function ProjectGeneralBody({
                     </Button>
                   </div>
                 </div>
-              )}
             </SCard>
           )}
 
