@@ -868,12 +868,15 @@ export function AutomaticAnnotationLabel({
   y,
   anchor,
   annotation,
+  iconOnly = false,
 }: {
   x?: number
   y?: number
   /** `start` draws the label right of the line, `end` left of it. */
   anchor: 'start' | 'end'
   annotation: SnappedAnnotation
+  /** Icon without the text, for a plot too narrow to hold two labels apart. */
+  iconOnly?: boolean
 }) {
   if (typeof x !== 'number' || typeof y !== 'number') return null
   const Icon = annotation.source === 'release' ? Tag : Rocket
@@ -899,16 +902,18 @@ export function AutomaticAnnotationLabel({
         aria-hidden="true"
         data-testid={`annotation-icon-${annotation.source}`}
       />
-      <text
-        x={textX}
-        y={y}
-        textAnchor={anchor}
-        dominantBaseline="hanging"
-        fill={annotation.color}
-        fontSize="var(--text-micro)"
-      >
-        {truncateAnnotationLabel(annotation.label)}
-      </text>
+      {!iconOnly && (
+        <text
+          x={textX}
+          y={y}
+          textAnchor={anchor}
+          dominantBaseline="hanging"
+          fill={annotation.color}
+          fontSize="var(--text-micro)"
+        >
+          {truncateAnnotationLabel(annotation.label)}
+        </text>
+      )}
     </>
   )
   if (!annotation.url) {
@@ -997,6 +1002,9 @@ export function MetricsChart({
     [plannedEvents, chartData],
   )
   const [showReleases, setShowReleases] = useShowReleases()
+  // Two release labels in a phone-wide plot ran into each other; the icon and
+  // its tooltip stay, the text goes.
+  const narrowPlot = useMediaQuery('(max-width: 639px)')
   const allSnappedAnnotations = useMemo(
     () => snapAnnotationsToBuckets(annotations, chartData, to),
     [annotations, chartData, to],
@@ -1038,7 +1046,12 @@ export function MetricsChart({
   const sigmaLabel = Number.isFinite(sigmaThreshold) && sigmaThreshold > 0
     ? sigmaThreshold
     : DEFAULT_SIGMA_THRESHOLD
-  const hasFooter = legend || hasAutomaticAnnotations
+  // "Actual" alone names the one line the plot already shows, so the legend
+  // appears only once there is a second mark to explain.
+  const showLegend = legend && (
+    hasExpected || hasBand || anomalyCount > 0 || hasPartial || forecastBuckets.length > 0
+  )
+  const hasFooter = showLegend || hasAutomaticAnnotations
 
   const chart = (
     <div
@@ -1324,6 +1337,7 @@ export function MetricsChart({
                             y={typeof props.y === 'number' ? props.y : undefined}
                             anchor={rightHalf ? 'end' : 'start'}
                             annotation={annotation}
+                            iconOnly={narrowPlot}
                           />
                         ),
                       }
@@ -1348,7 +1362,7 @@ export function MetricsChart({
   return (
     <div className={cn('w-full', className)}>
       {chart}
-      {legend && (
+      {showLegend && (
         <ChartLegend
           color={chartColor}
           expected={hasExpected}

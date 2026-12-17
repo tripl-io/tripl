@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import { at } from '@/test/at'
@@ -21,7 +21,7 @@ const BASE: ChartAnnotation = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
-function renderCard(annotations: ChartAnnotation[]) {
+function renderCard(annotations: ChartAnnotation[], canWrite = false, prefillBucket?: string) {
   const query = {
     data: annotations,
     isError: false,
@@ -30,7 +30,7 @@ function renderCard(annotations: ChartAnnotation[]) {
   } as unknown as ReturnType<typeof useChartAnnotations>
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <AnnotationsCard slug="demo" scope="event" scopeId="e-1" canWrite={false} query={query} />
+      <AnnotationsCard slug="demo" scope="event" scopeId="e-1" canWrite={canWrite} query={query} prefillBucket={prefillBucket} />
     </QueryClientProvider>,
   )
 }
@@ -62,5 +62,21 @@ describe('AnnotationsCard sources (#256)', () => {
   it('never links a URL that is not http or https', () => {
     renderCard([{ ...BASE, id: 'x', label: 'Deploy', source: 'api', url: 'javascript:alert(1)' }])
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+})
+
+describe('AnnotationsCard form', () => {
+  it('keeps the add form behind a button until asked for', () => {
+    renderCard([], true)
+    expect(screen.queryByPlaceholderText('Label (e.g. v1.4 deploy)')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New annotation' }))
+    expect(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByPlaceholderText('Label (e.g. v1.4 deploy)')).not.toBeInTheDocument()
+  })
+
+  it('opens the form when a flagged bucket is handed over', () => {
+    renderCard([], true, '2026-04-01T10:00:00Z')
+    expect(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)')).toBeInTheDocument()
   })
 })

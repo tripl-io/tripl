@@ -22,7 +22,7 @@ export function TemplateGallery({ onPick, onSkip }: TemplateGalleryProps) {
         <div
           role="group"
           aria-label="Metric templates"
-          className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid grid-cols-2 gap-2 lg:grid-cols-3"
         >
           {METRIC_TEMPLATES.map(template => {
             const Icon = template.icon
@@ -30,12 +30,15 @@ export function TemplateGallery({ onPick, onSkip }: TemplateGalleryProps) {
               <button
                 key={template.id}
                 type="button"
+                // The one-line description is a tooltip on a phone: six
+                // three-line cards stacked pushed the form ~1500px down.
+                title={template.description}
                 onClick={() => onPick(template)}
-                className="flex items-start gap-2.5 rounded-card px-[13px] py-[11px] text-left transition-colors hover:bg-[var(--surface-hover)] border border-border"
+                className="flex items-start gap-2 rounded-card px-[10px] py-[9px] sm:gap-2.5 sm:px-[13px] sm:py-[11px] text-left transition-colors hover:bg-[var(--surface-hover)] border border-border"
                 style={{ background: 'var(--bg)' }}
               >
                 <span
-                  className="mt-px flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-lg bg-bg-sunken border border-border-subtle text-fg-secondary"
+                  className="mt-px flex h-[28px] w-[28px] shrink-0 max-sm:hidden items-center justify-center rounded-lg bg-bg-sunken border border-border-subtle text-fg-secondary"
                 >
                   <Icon size={16} />
                 </span>
@@ -46,7 +49,7 @@ export function TemplateGallery({ onPick, onSkip }: TemplateGalleryProps) {
                     {template.label}
                   </span>
                   <span
-                    className="mt-0.5 block text-caption leading-[1.4] text-fg-tertiary"
+                    className="mt-0.5 block text-caption leading-[1.4] text-fg-tertiary max-sm:hidden"
                   >
                     {template.description}
                   </span>

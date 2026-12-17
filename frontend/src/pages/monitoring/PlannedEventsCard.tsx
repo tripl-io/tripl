@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CalendarRange } from 'lucide-react'
+import { CalendarRange, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { plannedEventsApi } from '@/api/plannedEvents'
 import { ErrorState } from '@/components/error-state'
@@ -68,6 +68,9 @@ export function PlannedEventsCard({
   const [endsAt, setEndsAt] = useState(() => toLocalDateTimeValue(new Date(Date.now() + DAY_MS)))
   const [label, setLabel] = useState('')
   const [direction, setDirection] = useState<DirectionChoice>('spike')
+  // Closed until asked for: two pickers prefilled with "now" and an empty
+  // label are an always-open form for something most metrics never need.
+  const [formOpen, setFormOpen] = useState(false)
   const windowValid = isValidPlannedWindow(startsAt, endsAt)
 
   const createMut = useMutation({
@@ -83,6 +86,7 @@ export function PlannedEventsCard({
       }),
     onSuccess: () => {
       setLabel('')
+      setFormOpen(false)
       invalidatePlannedEventEffects(queryClient, slug)
       toast.success('Expected window added', {
         description: 'Anomalies inside it are drawn muted and never become a signal or an alert.',
@@ -119,7 +123,13 @@ export function PlannedEventsCard({
       </CardHeader>
       {hasBody && (
         <CardContent className="space-y-3">
-          {canWrite && (
+          {canWrite && !formOpen && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setFormOpen(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New expected window
+            </Button>
+          )}
+          {canWrite && formOpen && (
             <div className="space-y-1">
               <form
                 className="flex flex-wrap items-end gap-2"
@@ -175,6 +185,9 @@ export function PlannedEventsCard({
                 </Select>
                 <Button type="submit" variant="outline" disabled={!canSubmit} aria-label="Add expected window">
                   Add
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
+                  Cancel
                 </Button>
               </form>
               {/* Under the row, not under one field, so the fields stay aligned. */}
