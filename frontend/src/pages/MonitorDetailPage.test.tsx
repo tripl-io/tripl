@@ -89,6 +89,7 @@ const HISTORY = {
 type MockOptions = {
   monitor?: Record<string, unknown>
   muteResponse?: Record<string, unknown>
+  history?: { items: Array<Record<string, unknown>>; total: number }
 }
 
 /** One scope the failed delivery matched, as its detail route returns it. */
@@ -122,7 +123,7 @@ function mockApi(options: MockOptions = {}) {
     if (/\/alert-deliveries\/del-1(\?|$)/.test(url) && method === 'GET') {
       return jsonResponse({ ...HISTORY.items[0], items: [DELIVERY_ITEM] })
     }
-    if (url.includes('/alert-deliveries')) return jsonResponse(HISTORY)
+    if (url.includes('/alert-deliveries')) return jsonResponse(options.history ?? HISTORY)
     if (url.includes('/monitors/rule-1/mute')) {
       return jsonResponse(options.muteResponse ?? { ...monitor, muted: true, muted_until: '2099-01-01T00:00:00Z' })
     }
@@ -251,10 +252,8 @@ describe('MonitorDetailPage', () => {
 
     renderDetail()
 
-    expect(await screen.findByRole('link', { name: /Edit rule/ })).toHaveAttribute(
-      'href',
-      '/p/demo/alerting?section=monitors',
-    )
+    const link = await screen.findByRole('link', { name: /Edit rule/ })
+    expect(link.getAttribute('href')).toMatch(/^\/p\/demo\/alerting\?section=monitors&edit=[^&]+$/)
   })
 
   // The Condition panel described everything that narrows a rule except the
@@ -496,6 +495,40 @@ describe('MonitorDetailPage', () => {
     expect(screen.getByText('Firing scopes')).toBeInTheDocument()
     expect(screen.getByText('1 of 2')).toBeInTheDocument()
     expect(screen.queryByText('1 firing')).toBeNull()
+  })
+
+  it('names the denominator of the firing-scope count as scopes, not "watched"', async () => {
+    mockApi()
+    renderDetail()
+
+    await screen.findByRole('heading', { name: 'payment_failed spike' })
+    expect(screen.getByText('scopes')).toBeInTheDocument()
+    expect(screen.queryByText('watched')).toBeNull()
+  })
+
+  it('draws ten fired-history rows, then more on request, and points at the log for the rest', async () => {
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      ...HISTORY.items[0]!,
+      id: `del-h${index}`,
+      status: 'sent',
+      error_message: null,
+      scan_name: `scan ${index}`,
+    }))
+    mockApi({ history: { items, total: 714 } })
+    renderDetail()
+
+    await screen.findByText('scan 0')
+    expect(screen.getByText('scan 9')).toBeInTheDocument()
+    expect(screen.queryByText('scan 10')).toBeNull()
+    expect(screen.getByText('Latest 10 of 714')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(screen.getByText('scan 11')).toBeInTheDocument()
+    expect(screen.getByText('Latest 12 of 714')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Delivery log' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/alerting?section=audit'),
+    )
   })
 
   it('lists which scopes are firing now, each linking to its drilldown', async () => {

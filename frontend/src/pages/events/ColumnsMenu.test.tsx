@@ -47,3 +47,56 @@ describe('ColumnsMenu hidden-count badge', () => {
     expect(screen.getByText('8 off-screen')).toBeInTheDocument()
   })
 })
+
+describe('ColumnsMenu rows', () => {
+  it('lists the built-in columns in the table order, pinned ones included', () => {
+    render(
+      <ColumnsMenu
+        open
+        onOpenChange={() => {}}
+        tagsHidden={false}
+        lastSeenHidden={false}
+        fieldColumns={[]}
+        metaFields={[]}
+        hiddenColumns={new Set()}
+        healthAvailable
+        onToggle={() => {}}
+      />,
+    )
+
+    const labels = screen.getAllByRole('checkbox').map((el) => el.textContent?.replace('pinned', ''))
+    expect(labels).toEqual([
+      'Event',
+      'Signal',
+      'Health',
+      '48h',
+      'Δ · 24h',
+      'Last seen',
+      'Status',
+      'Type',
+      'Verified',
+      'Tags',
+      'Owner',
+    ])
+    expect(screen.getByRole('checkbox', { name: /Event/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Signal/ })).toBeEnabled()
+  })
+
+  it('omits the Type row while an event type filters the table', () => {
+    render(
+      <ColumnsMenu
+        open
+        onOpenChange={() => {}}
+        tagsHidden={false}
+        lastSeenHidden={false}
+        fieldColumns={[]}
+        metaFields={[]}
+        hiddenColumns={new Set()}
+        typeHidden
+        onToggle={() => {}}
+      />,
+    )
+
+    expect(screen.queryByRole('checkbox', { name: /^Type/ })).toBeNull()
+  })
+})

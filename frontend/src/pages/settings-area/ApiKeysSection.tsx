@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { INPUT_BASE, INPUT_CLASS } from '@/components/settings/input-style'
 import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from '@/components/forms/validation'
 import { useConfirm } from '@/hooks/useConfirm'
-import { formatIsoDate } from '@/lib/datetime'
+import { formatDate } from '@/lib/datetime'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { getErrorMessage } from '@/lib/utils'
 import { Field, SCard, SHeader, NativeSelect, TextInput } from '@/components/settings/kit'
@@ -349,9 +349,9 @@ export default function ApiKeysSection() {
         </SCard>
       )}
 
-      {/* About keys that exist: above an empty list it warned about nothing.
-          The create form shows it too, where the key is born. */}
-      {(showForm || keys.length > 0) && (
+      {/* Where the key is born only: on the list it repeated the one-time
+          dialog's warning on every visit. */}
+      {showForm && (
       <div
         className="mb-5 flex gap-2.5 rounded-card px-3.5 py-3"
         style={{
@@ -438,21 +438,16 @@ export default function ApiKeysSection() {
                   // A grid when narrow — icon, name and Revoke on the first line,
                   // scope, project and status below — and one flex line from a
                   // 560px row up. The fixed-width single line measures ~560px.
-                  className="grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-[13px] @min-[560px]:flex"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-[13px] @min-[560px]:flex"
                   style={{
                     borderBottom:
                       i === shownKeys.length - 1 && revokedCount === 0 ? 'none' : '1px solid var(--border-subtle)',
                     opacity: revoked || expired ? 0.6 : 1,
                   }}
                 >
-                  <div
-                    className="col-start-1 row-start-1 flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-lg bg-bg-sunken border border-border-subtle text-fg-secondary"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                  </div>
                   {/* The name takes the free width: a fixed 180px cut "created …"
                       even at 1440 beside an empty middle column. */}
-                  <div className="col-start-2 row-start-1 min-w-0 @min-[560px]:flex-1">
+                  <div className="col-start-1 row-start-1 min-w-0 @min-[560px]:flex-1">
                     <div className="truncate text-body font-medium" title={k.name}>
                       {k.name}
                     </div>
@@ -460,11 +455,11 @@ export default function ApiKeysSection() {
                       {k.key_prefix}…
                     </div>
                   </div>
-                  <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @min-[560px]:contents">
+                  <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @min-[560px]:contents">
                     <Chip
                       tone={k.scope === 'write' ? 'warning' : k.scope === 'check_upload' ? 'info' : 'success'}
                       size="sm"
-                      className="justify-center @min-[560px]:w-[72px] @min-[560px]:shrink-0"
+                      className="justify-center whitespace-nowrap @min-[560px]:w-[92px] @min-[560px]:shrink-0"
                     >
                       {k.scope === 'check_upload' ? 'check upload' : k.scope}
                     </Chip>
@@ -476,21 +471,23 @@ export default function ApiKeysSection() {
                         : 'All projects'}
                     </div>
                     <div
-                      className="text-caption @min-[560px]:w-[130px] @min-[560px]:shrink-0 @min-[560px]:text-right text-fg-tertiary"
+                      // One wrapping line under the chips when narrow (a stacked block
+                      // came out ragged), the right-aligned column from 560px up.
+                      className="flex basis-full flex-wrap gap-x-3 text-caption @min-[560px]:block @min-[560px]:w-[150px] @min-[560px]:shrink-0 @min-[560px]:basis-auto @min-[560px]:text-right text-fg-tertiary"
                     >
-                      <div>created {formatIsoDate(k.created_at)}</div>
+                      <div>created {formatDate(k.created_at)}</div>
                       <div>
                         {revoked
-                          ? `revoked ${formatIsoDate(k.revoked_at!)}`
+                          ? `revoked ${formatDate(k.revoked_at!)}`
                           : expired
                             ? 'expired'
                             : k.last_used_at
-                              ? `used ${formatIsoDate(k.last_used_at)}`
+                              ? `used ${formatDate(k.last_used_at)}`
                               : 'never used'}
                       </div>
                       {!revoked && !expired && (
                         <div>
-                          {k.expires_at ? `expires ${formatIsoDate(k.expires_at)}` : 'no expiry'}
+                          {k.expires_at ? `expires ${formatDate(k.expires_at)}` : 'no expiry'}
                         </div>
                       )}
                     </div>
@@ -500,7 +497,7 @@ export default function ApiKeysSection() {
                     <Button
                       variant="danger"
                       size="sm"
-                      className="col-start-3 row-start-1"
+                      className="col-start-2 row-start-1"
                       onClick={() => {
                         void handleRevoke(k)
                       }}

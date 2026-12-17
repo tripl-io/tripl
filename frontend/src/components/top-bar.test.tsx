@@ -335,6 +335,16 @@ describe('TopBar notifications', () => {
     expect(screen.queryByText(/z=-20/)).toBeNull()
   })
 
+  it('caps the bell badge at 99+ while its label keeps the full count', async () => {
+    // "9+" beside a label reading 142 open incidents hid the real number.
+    mockNotificationsFetch([], [], { openIncidentCount: 142, incidents: [mockIncident()] })
+
+    renderTopBar()
+
+    const bell = await screen.findByRole('button', { name: 'Alerts — 142 open incidents' })
+    expect(within(bell).getByText('99+')).toBeInTheDocument()
+  })
+
   it('badges open incidents, the count the sidebar Alerting item shows', async () => {
     // Three signals and one open incident: the bell used to read 3 beside a
     // sidebar reading "Alerting 1" for the same project.
@@ -750,6 +760,17 @@ describe('TopBar bell notifications tab (#259)', () => {
       ...overrides,
     }
   }
+
+  it('caps the unread badge at 99+ while its label keeps the full count', async () => {
+    mockNotificationsFetch([], [], {
+      notifications: Array.from({ length: 120 }, (_, i) => mockNotification({ id: `n-${i}` })),
+    })
+
+    renderTopBar()
+
+    await screen.findByRole('button', { name: 'Alerts — 120 unread notifications' })
+    expect(screen.getByTestId('notifications-unread-badge')).toHaveTextContent('99+')
+  })
 
   it('badges unread notifications and opens on them when there are some', async () => {
     const calls = mockNotificationsFetch([], [], {

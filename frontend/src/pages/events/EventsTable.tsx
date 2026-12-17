@@ -60,6 +60,8 @@ import { useFillViewportHeight } from './useFillViewportHeight'
 import type { EventsSortOrder } from './useEventsQuery'
 import { EMPTY_WINDOW_POINTS, ROW_METRICS_LABEL } from './utils'
 import { EVENT_ATTRIBUTE_LABEL } from '@/lib/eventAttributes'
+import { InfoTip } from '@/components/info-tip'
+import { eventColumn } from './eventColumns'
 import { variablesKey } from '@/lib/queryKeys'
 import { useCanWriteProject } from '@/lib/permissions'
 import { formatNumber } from '@/lib/format'
@@ -68,18 +70,22 @@ import { pluralize } from '@/lib/plural'
 /** Cap the cluster list so the summary header stays compact; the rest fold into a count. */
 const MAX_VISIBLE_CLUSTERS = 6
 
-// The "*" a Δ cell prints needs a legend somewhere. It is the only mark a reader
-// sees when collection lags and a 24h window is short of its hours (the
-// demo's series ends ~2h before now, so the recent window covers 22 of 24),
-// and the per-cell tooltip is only reachable once you already suspect something.
-const DELTA_HEAD_HELP =
-  'Δ · 24h — change in volume versus the previous 24-hour window. A dotted underline marks a window the collected series does not fully cover; hover the value for what it does cover.'
-
 // A sortable header's toggle restates the header's uppercase: the browser's
 // own stylesheet resets text-transform on a <button>, so "Health" and "48h"
 // stood in mixed case among the uppercase headers.
 const SORT_HEAD_BUTTON_CLASS =
   'inline-flex items-center gap-1 rounded-sm uppercase hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
+
+/** A focusable, touch-reachable column definition (a `title` is neither). */
+function HeadHelp({ col }: { col: string }) {
+  const help = eventColumn(col).help
+  if (!help) return null
+  return (
+    <span className="ml-1 inline-flex align-middle normal-case">
+      <InfoTip help={help} />
+    </span>
+  )
+}
 
 /** Under the scroller: its 30px footer, the card border and the page gutter. */
 const TABLE_SCROLLER_RESERVE_PX = 64
@@ -514,11 +520,9 @@ export function EventsTable({
                       events on a project whose Monitors page correctly said
                       "No monitors yet". */}
                   {!hideMonitor && (
-                    <TableHead
-                      className="w-24"
-                      title="Open signal on this event — a spike or drop tripl detected in its volume"
-                    >
-                      Signal
+                    <TableHead className="w-24">
+                      {eventColumn('monitor').label}
+                      <HeadHelp col="monitor" />
                     </TableHead>
                   )}
                   {/* The least-healthy-first toggle lives on the column it
@@ -527,7 +531,6 @@ export function EventsTable({
                     <TableHead
                       className="w-16"
                       aria-sort={sortable ? (leastHealthyFirst ? 'ascending' : 'none') : undefined}
-                      title="Health score, 0–100, of the event on the main plan. Open a badge for its breakdown."
                     >
                       {sortable ? (
                         <button
@@ -542,6 +545,7 @@ export function EventsTable({
                       ) : (
                         'Health'
                       )}
+                      <HeadHelp col="health" />
                     </TableHead>
                   )}
                   {/* The busiest-first toggle lives on the column it sorts by:
@@ -551,7 +555,6 @@ export function EventsTable({
                   <TableHead
                     className="w-32 text-right"
                     aria-sort={sortable ? (busiestFirst ? 'descending' : 'none') : undefined}
-                    title={`Event volume over the last ${ROW_METRICS_LABEL} (rolling 48 hours), with sparkline`}
                   >
                     {sortable ? (
                       <button
@@ -566,19 +569,18 @@ export function EventsTable({
                     ) : (
                       <span className="normal-case">{ROW_METRICS_LABEL}</span>
                     )}
+                    <HeadHelp col="volume" />
                   </TableHead>
                   {!hideDelta && (
-                    <TableHead
-                      className="w-20 text-right text-caption"
-                      title={DELTA_HEAD_HELP}
-                    >
+                    <TableHead className="w-20 text-right text-caption">
                       Δ · <span className="normal-case">24h</span>
+                      <HeadHelp col="delta" />
                     </TableHead>
                   )}
                   {!hideLastSeen && (
-                    <TableHead className="w-24 text-caption">Last seen</TableHead>
+                    <TableHead className="w-24 text-caption">{eventColumn('last_seen').label}</TableHead>
                   )}
-                  {!hideStatus && <TableHead>Status</TableHead>}
+                  {!hideStatus && <TableHead>{eventColumn('status').label}</TableHead>}
                   {!activeEt && <TableHead>Type</TableHead>}
                   {!hideReviewed && (
                     <TableHead className="w-20 text-center text-caption">

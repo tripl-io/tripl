@@ -162,21 +162,25 @@ describe('RuleEditorDialog — cooldown in human units', () => {
     expect(screen.getByRole('combobox', { name: 'Cooldown unit' })).toHaveTextContent('minutes')
   })
 
-  it('says the cooldown does not apply to a destination that sends a digest', () => {
+  it('replaces the cooldown with the digest schedule for a destination that sends a digest', () => {
     renderDialog({
       onSubmit: vi.fn(),
       destinations: [makeDestination({ name: 'Morning digest', delivery_schedule_cron: '0 9 * * *' })],
     })
 
     expect(
-      screen.getByText(/Not applied to Morning digest: it sends on a schedule/),
+      screen.getByText(/Morning digest sends a digest \(Daily at 09:00\), so each incident is/),
     ).toBeInTheDocument()
+    // No input for a wait that never happens.
+    expect(screen.queryByLabelText(COOLDOWN_LABEL)).toBeNull()
+    expect(screen.getByText(/Delivered as a digest: Daily at 09:00\./)).toBeInTheDocument()
   })
 
-  it('says nothing extra for a destination that sends immediately', () => {
+  it('keeps the cooldown for a destination that sends immediately', () => {
     renderDialog({ onSubmit: vi.fn() })
 
-    expect(screen.queryByText(/Not applied to/)).toBeNull()
+    expect(screen.getByLabelText(COOLDOWN_LABEL)).toBeInTheDocument()
+    expect(screen.queryByText(/sends a digest/)).toBeNull()
   })
 })
 
@@ -256,7 +260,7 @@ describe('RuleEditorDialog — what / when / where', () => {
   it('says in one sentence what Create will set up', () => {
     renderDialog({ onSubmit: vi.fn() })
 
-    expect(screen.getByText(/^Sends to TG when .* spikes or drops by at least 30%, then waits 1 day/))
+    expect(screen.getByText(/^Sends to TG when .* spike or drop by at least 30%, then waits 1 day/))
       .toBeInTheDocument()
   })
 
@@ -494,7 +498,7 @@ describe('RuleEditorDialog — notify owners (F07, #260)', () => {
     renderDialog({ onSubmit })
 
     const toggle = screen.getByRole('checkbox', {
-      name: 'Also notify owners of the affected event type (by email)',
+      name: 'Email the owners of affected events and metrics',
     })
     expect(toggle).not.toBeChecked()
     expect(toggle).toHaveAccessibleDescription(/one email per delivery/)

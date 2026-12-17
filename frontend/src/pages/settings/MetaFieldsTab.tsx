@@ -165,6 +165,10 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
     meta: SILENT_ERROR_META,
   })
   const metaFields = metaFieldsQuery.data ?? []
+  // A column no row uses is a column of dashes: it appears once any field sets it.
+  const showSensitivity = metaFields.some((m: MetaFieldDefinition) => m.sensitivity && m.sensitivity !== 'none')
+  const showRequired = metaFields.some((m: MetaFieldDefinition) => m.is_required)
+  const showDefault = metaFields.some((m: MetaFieldDefinition) => m.default_value)
   // The PROJECT prefix, not this branch's key. The branch review reads meta
   // fields under the shorter ['metaFields', slug] for its ticket link, and an
   // invalidation of the three-element key never matches it, so a fixed link
@@ -366,7 +370,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                   <div className="flex gap-2">
                     <Input id={createEnumOptionsId} value={enumInput} onChange={e => setEnumInput(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMetaEnumOption(enumInput, 'create') } }}
-                      placeholder="Type option and press Enter" className="flex-1" />
+                      placeholder="Type an option, press Enter" className="flex-1" />
                     <Button type="button" variant="outline" size="sm" onClick={() => addMetaEnumOption(enumInput, 'create')}>Add</Button>
                   </div>
                   {enumOptions.length > 0 && (
@@ -440,7 +444,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="grid gap-2"><Label htmlFor={editDefaultValueId} optional>Default value</Label><Input id={editDefaultValueId} value={editDefaultValue} onChange={e => setEditDefaultValue(e.target.value)} placeholder="Optional" /></div>
+                <div className="grid gap-2"><Label htmlFor={editDefaultValueId} optional>Default value</Label><Input id={editDefaultValueId} value={editDefaultValue} onChange={e => setEditDefaultValue(e.target.value)} /></div>
                 <div className="grid gap-2">
                   <Label htmlFor={editSensitivityId}>Sensitivity</Label>
                   <NativeSelect id={editSensitivityId} value={editSensitivity} onChange={value => setEditSensitivity(value as Sensitivity)} options={SENSITIVITY_OPTIONS} />
@@ -470,7 +474,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                   <div className="flex gap-2">
                     <Input id={editEnumOptionsId} value={editEnumInput} onChange={e => setEditEnumInput(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMetaEnumOption(editEnumInput, 'edit') } }}
-                      placeholder="Type option and press Enter" className="flex-1" />
+                      placeholder="Type an option, press Enter" className="flex-1" />
                     <Button type="button" variant="outline" size="sm" onClick={() => addMetaEnumOption(editEnumInput, 'edit')}>Add</Button>
                   </div>
                   {editEnumOptions.length > 0 && (
@@ -554,9 +558,9 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                   <TableHead>Name</TableHead>
                   <TableHead>Display</TableHead>
                 <TableHead className="w-20">Type</TableHead>
-                <TableHead className="w-24">Sensitivity</TableHead>
-                <TableHead className="w-20">Required</TableHead>
-                <TableHead>Default</TableHead>
+                {showSensitivity && <TableHead className="w-24">Sensitivity</TableHead>}
+                {showRequired && <TableHead className="w-20">Required</TableHead>}
+                {showDefault && <TableHead>Default</TableHead>}
                 {/* Pinned right, so the row actions stay on screen on a
                     phone. */}
                 <TableHead className={cn(STICKY_ACTIONS_CLASS, 'w-24')}><span className="sr-only">Actions</span></TableHead>
@@ -565,8 +569,8 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
             <TableBody>
               {metaFields.map((mf: MetaFieldDefinition) => (
                 <TableRow key={mf.id}>
-                  <TableCell className="font-mono text-body-sm">{mf.name}</TableCell>
-                  <TableCell className="text-body-sm">
+                  <TableCell className="font-mono text-body-sm align-top">{mf.name}</TableCell>
+                  <TableCell className="text-body-sm align-top">
                     <div className="space-y-1">
                       <div className="text-fg-tertiary">{mf.display_name}</div>
                       {mf.link_template && (
@@ -578,17 +582,23 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="align-top">
                     <Chip variant="outline" size="xs">{mf.field_type}</Chip>
                     {mf.field_type === 'enum' && mf.enum_options && <span className="text-fg-tertiary text-micro ml-1">({mf.enum_options.length})</span>}
                     {mf.allow_multiple && <span className="text-fg-tertiary text-micro ml-1" title="Holds several values on one event">multi</span>}
                   </TableCell>
-                  <TableCell>
-                    <SensitivityChip value={mf.sensitivity} />
-                  </TableCell>
-                  <TableCell>{mf.is_required ? <span className="text-success font-medium text-body-sm">✓</span> : <span className="text-fg-tertiary">—</span>}</TableCell>
-                  <TableCell className="text-body-sm text-fg-tertiary">{mf.default_value ?? '—'}</TableCell>
-                  <TableCell className={STICKY_ACTIONS_CLASS}>
+                  {showSensitivity && (
+                    <TableCell className="align-top">
+                      <SensitivityChip value={mf.sensitivity} />
+                    </TableCell>
+                  )}
+                  {showRequired && (
+                    <TableCell className="align-top">{mf.is_required ? <span className="text-success font-medium text-body-sm">✓</span> : <span className="text-fg-tertiary">—</span>}</TableCell>
+                  )}
+                  {showDefault && (
+                    <TableCell className="text-body-sm text-fg-tertiary align-top">{mf.default_value ?? '—'}</TableCell>
+                  )}
+                  <TableCell className={cn(STICKY_ACTIONS_CLASS, 'align-top')}>
                     {canWrite && (
                       <div className="flex gap-1 justify-end">
                         <IconButton variant="ghost" className="h-7 w-7" label={`Edit ${mf.display_name}`} onClick={() => startEdit(mf)}><Pencil className="h-3 w-3" aria-hidden="true" /></IconButton>
@@ -612,11 +622,6 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
               icon={List}
               title="No meta fields yet"
               description="Meta fields are attributes every event carries, like an owner team or a Jira ticket."
-              action={canWrite ? (
-                <Button type="button" size="sm" onClick={openCreate}>
-                  <Plus className="size-3.5" />Create your first meta field
-                </Button>
-              ) : undefined}
             />
           </div>
         )}

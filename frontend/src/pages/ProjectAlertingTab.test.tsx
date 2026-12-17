@@ -323,6 +323,17 @@ afterEach(() => {
   toastError.mockClear()
 })
 
+/** Radix opens a dropdown on pointerdown (or a key), not on click. */
+async function openAddDestinationMenu() {
+  const trigger = await screen.findByRole('button', { name: /Add destination/ })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+}
+
+/** The manual channel picker sits behind one link on a project with a scan. */
+async function openManualSetup() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Set it up manually' }))
+}
+
 describe('ProjectAlertingTab — guided setup', () => {
   it('renders a single guided setup instead of three empty boxes when nothing is configured', async () => {
     mockAlertingFetch()
@@ -331,9 +342,12 @@ describe('ProjectAlertingTab — guided setup', () => {
     // The one guided card replaces the routing-rules / destinations / inbox
     // trio that used to render side by side before any setup.
     expect(await screen.findByText('Set up alerting')).toBeInTheDocument()
-    expect(screen.getByText('Pick a channel')).toBeInTheDocument()
-    expect(screen.getByText('Create a destination')).toBeInTheDocument()
-    expect(screen.getByText('Add your first rule')).toBeInTheDocument()
+    // One primary path: the quick card. The inert "create a destination / add
+    // your first rule" steps are gone, and the manual picker waits behind a link.
+    expect(screen.getByRole('heading', { name: 'Where should alerts go?' })).toBeInTheDocument()
+    expect(screen.queryByText('Create a destination')).toBeNull()
+    expect(screen.queryByText('Add your first rule')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Jira' })).toBeNull()
 
     // The three separate empty boxes are gone.
     expect(screen.queryByText('Routing rules')).toBeNull()
@@ -345,6 +359,7 @@ describe('ProjectAlertingTab — guided setup', () => {
     expect(screen.queryByText('No deliveries yet.')).toBeNull()
 
     // ...but every channel type is still addable from the guided flow.
+    await openManualSetup()
     for (const label of ['Slack', 'Telegram', 'Webhook', 'Email', 'Jira', 'Linear', 'PagerDuty', 'Microsoft Teams']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
     }
@@ -1548,7 +1563,7 @@ describe('ProjectAlertingTab — demo projects are zero-egress', () => {
     for (const label of ['Slack', 'Telegram', 'Webhook', 'Email', 'Jira', 'Linear', 'PagerDuty', 'Microsoft Teams']) {
       expect(screen.queryByRole('button', { name: label })).toBeNull()
     }
-    expect(screen.queryByText('Add another channel')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Add destination/ })).toBeNull()
   })
 
   it('renders the local sink card, badged as sending nothing', async () => {
@@ -1582,10 +1597,12 @@ describe('ProjectAlertingTab — demo projects are zero-egress', () => {
     mockAlertingFetch([makeDestination({ rules: [makeRule()] })], { isDemo: false })
     renderTab('destinations')
 
-    expect(await screen.findByText('Add another channel')).toBeInTheDocument()
+    await openAddDestinationMenu()
     for (const label of ['Slack', 'Telegram', 'Webhook', 'Email', 'Jira', 'Linear', 'PagerDuty', 'Microsoft Teams']) {
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: label })).toBeInTheDocument()
     }
+    // One entry point: no second row of channel buttons under the list.
+    expect(screen.queryByText('Add another channel')).toBeNull()
     expect(screen.queryByText(/never sent to Slack/i)).toBeNull()
   })
 })
@@ -1744,6 +1761,7 @@ describe('ProjectAlertingTab — Add Email destination', () => {
     mockAlertingFetch()
     renderTab()
 
+    await openManualSetup()
     fireEvent.click(await screen.findByRole('button', { name: 'Email' }))
 
     const subjectInput = await screen.findByPlaceholderText('e.g. [${project_name}] ${rule_name}')
@@ -1923,6 +1941,14 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
       expect(listUrls.at(-1)).toContain('offset=50')
     })
     expect(await screen.findByText('Showing 51–51 of 120 deliveries.')).toBeInTheDocument()
+  })
+
+  it('opens the delivery log for the name the tab shows, ?section=deliveries', async () => {
+    const deliveryUrls = mockDeliveryLog()
+    renderLog('/p/demo/alerting?section=deliveries')
+
+    await waitFor(() => expect(deliveryUrls.some(url => url.includes('limit=50'))).toBe(true))
+    expect(screen.getByRole('tab', { name: /Delivery log/ })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('drops a status the log does not know rather than sending it', async () => {
@@ -2105,9 +2131,10 @@ describe('ProjectAlertingTab — viewer role', () => {
     renderTab(undefined, 'viewer')
 
     expect(await screen.findByText('Set up alerting')).toBeInTheDocument()
-    // The three steps stay: they answer "what is this page" for someone who
-    // cannot yet be shown any alerting at all.
-    expect(screen.getByText('Pick a channel')).toBeInTheDocument()
+    // The quick card stays as an explanation, with owner instructions, for
+    // someone who cannot yet be shown any alerting at all.
+    expect(screen.getByRole('heading', { name: 'Where should alerts go?' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Set it up manually' })).toBeNull()
     expect(screen.getByText(/the first destination is created by an editor or owner/))
       .toBeInTheDocument()
     for (const label of ['Slack', 'Telegram', 'Webhook', 'Email', 'Jira', 'Linear', 'PagerDuty', 'Microsoft Teams']) {
@@ -2315,6 +2342,7 @@ describe('ProjectAlertingTab — guided setup lands step 2 on step 3', () => {
 
   /** Steps 1 and 2 of the checklist: pick Slack, fill it in, Create. */
   async function finishStepTwo() {
+    await openManualSetup()
     fireEvent.click(await screen.findByRole('button', { name: 'Slack' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ops Slack' } })
     fireEvent.change(screen.getByLabelText('Webhook URL'), {
@@ -2566,9 +2594,10 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
 
   const configured = () => [makeDestination({ rules: [makeRule()] })]
 
-  /** Open "Add another channel" → `label`, name it, fill `fields` by label, and Create. */
+  /** Open "Add destination" → `label`, name it, fill `fields` by label, and Create. */
   async function createFromDestinations(label: string, fields: Record<string, string>) {
-    fireEvent.click(await screen.findByRole('button', { name: label }))
+    await openAddDestinationMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: label }))
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: `My ${label}` } })
     for (const [field, value] of Object.entries(fields)) {
@@ -2661,7 +2690,8 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: /Discard/ }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Telegram' }))
+    await openAddDestinationMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Telegram' }))
     expect(await screen.findByText('New Telegram destination')).toBeInTheDocument()
     expect(screen.queryByText('Destination refused')).toBeNull()
   })
@@ -2687,7 +2717,8 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     mockDestinationWrites(configured())
     renderTab('destinations')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Webhook' }))
+    await openAddDestinationMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Webhook' }))
     const dialog = await screen.findByRole('dialog')
 
     const target = within(dialog).getByLabelText('Target URL')
@@ -2718,7 +2749,8 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     const writes = mockDestinationWrites(configured())
     renderTab('destinations')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Telegram' }))
+    await openAddDestinationMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Telegram' }))
     const dialog = await screen.findByRole('dialog', { name: 'New Telegram destination' })
     expect(dialog.querySelector('form')).toHaveAttribute('novalidate')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))

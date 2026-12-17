@@ -34,6 +34,9 @@ const CheckRunsSection = lazyWithReload(() => import('./CheckRunsSection'))
 const ProjectMembersSection = lazyWithReload(() => import('./ProjectMembersSection'))
 const MembersSection = lazyWithReload(() => import('./MembersSection'))
 const OrganizationGeneralSection = lazyWithReload(() => import('./OrganizationGeneralSection'))
+const NewOrganizationSection = lazyWithReload(() =>
+  import('./OrganizationGeneralSection').then(module => ({ default: module.NewOrganizationSection })),
+)
 const InvitationsSection = lazyWithReload(() => import('./InvitationsSection'))
 const DataSourcesSection = lazyWithReload(() => import('./DataSourcesSection'))
 const ApiKeysSection = lazyWithReload(() => import('./ApiKeysSection'))
@@ -162,7 +165,10 @@ export default function SettingsArea({ section }: { section: string }) {
 
   // Persist the last visited section so re-entering /settings lands where the
   // user left off (the /settings index redirect reads this key).
+  // The New organization form is reached by a deliberate click from the
+  // switcher, so it is never the page /settings resumes on.
   useEffect(() => {
+    if (section === 'organization/new') return
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, section)
     } catch {
@@ -177,7 +183,9 @@ export default function SettingsArea({ section }: { section: string }) {
 
   return (
     <SettingsLayout
-      activePath={railPathFor(section)}
+      // New organization has no rail item: Details, its neighbour, stays lit.
+      activePath={section === 'organization/new' ? 'organization/general' : railPathFor(section)}
+      titlePath={section}
       backHref={backHref}
       projectName={projectName}
       projectSlug={slug}
@@ -237,6 +245,7 @@ function isProjectScopedSection(section: string): boolean {
 
 const ACCOUNT_SECTIONS: ReadonlySet<string> = new Set([
   'organization/general',
+  'organization/new',
   'organization/groups',
   'members',
   'invitations',
@@ -286,6 +295,7 @@ function renderSection({
     if (publicDemo) return <NotOnPublicDemo section={railPathFor(section)} />
   }
   if (section === 'organization/general') return <OrganizationGeneralSection />
+  if (section === 'organization/new') return <NewOrganizationSection />
   if (section === 'organization/groups') return <OrgGroupsSection />
   if (section === 'members') return <MembersSection />
   if (section === 'invitations') return <InvitationsSection />

@@ -117,6 +117,7 @@ export function ProjectCard({
   isDeleting,
   deleteLocked = false,
   onDelete,
+  defaultOpen = false,
 }: {
   project: Project
   canDelete: boolean
@@ -137,6 +138,8 @@ export function ProjectCard({
    */
   deleteLocked?: boolean
   onDelete: () => void
+  /** Open the card's Details section on first render. */
+  defaultOpen?: boolean
 }) {
   const { summary } = project
   const status = getProjectStatus(summary)
@@ -238,7 +241,7 @@ export function ProjectCard({
       ) : (
         <>
           <ProjectFacts project={project} attention={attention} />
-          <ProjectDetails project={project} isOwner={isOwner} />
+          <ProjectDetails project={project} isOwner={isOwner} defaultOpen={defaultOpen} />
         </>
       )}
     </Card>
@@ -312,9 +315,13 @@ function ProjectFacts({
   const job = summary.latest_scan_job
   return (
     <div
-      className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary"
+      // A grid, not wrapping flex: the same five facts sit in the same columns
+      // on every card, so a stack of cards reads down as well as across. Keep
+      // exactly five direct children (the lg template depends on it); every
+      // branch below renders one cell, with a fallback span when empty.
+      className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium text-fg">
           {summary.active_event_count > 0 ? `${coverageDisplay} implemented` : 'No active events'}
         </span>
@@ -327,7 +334,7 @@ function ProjectFacts({
           aria-valuenow={Math.round(coverageRatio * 100)}
           aria-valuetext={
             summary.active_event_count > 0
-              ? `${summary.implemented_event_count} of ${summary.active_event_count} active events implemented`
+              ? `${formatNumber(summary.implemented_event_count)} of ${formatNumber(summary.active_event_count)} active events implemented`
               : 'No active events'
           }
           className="h-1.5 w-20 overflow-hidden rounded-full bg-bg-sunken"
@@ -338,7 +345,7 @@ function ProjectFacts({
           />
         </div>
         <span className="tnum">
-          {summary.implemented_event_count}/{summary.active_event_count || 0}
+          {formatNumber(summary.implemented_event_count)}/{formatNumber(summary.active_event_count)}
         </span>
       </div>
 
@@ -351,19 +358,19 @@ function ProjectFacts({
           aria-label={`In review in ${project.name}: ${pluralize(
             summary.review_pending_event_count,
             '1 event',
-            `${summary.review_pending_event_count} events`,
+            `${formatNumber(summary.review_pending_event_count)} events`,
           )}`}
           className="rounded-full no-underline"
         >
           <Chip tone={attention === 'review' ? 'warning' : 'neutral'} size="xs">
-            {summary.review_pending_event_count} in review
+            {formatNumber(summary.review_pending_event_count)} in review
           </Chip>
         </Link>
       ) : (
         <span>None in review</span>
       )}
 
-      <span className="flex items-center gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         {job ? (
           <>
             <span>Last scan</span>
@@ -373,7 +380,7 @@ function ProjectFacts({
             <span className="tnum">{formatRelativeTime(job.completed_at ?? job.started_at ?? job.created_at)}</span>
           </>
         ) : summary.scan_count > 0 ? (
-          pluralize(summary.scan_count, '1 scan configured', `${summary.scan_count} scans configured`)
+          pluralize(summary.scan_count, '1 scan configured', `${formatNumber(summary.scan_count)} scans configured`)
         ) : (
           'No scan coverage'
         )}
@@ -385,7 +392,7 @@ function ProjectFacts({
             {pluralize(
               summary.failing_scan_config_count,
               '1 scan failing',
-              `${summary.failing_scan_config_count} scans failing`,
+              `${formatNumber(summary.failing_scan_config_count)} scans failing`,
             )}
           </Chip>
         )}
@@ -396,7 +403,7 @@ function ProjectFacts({
           {pluralize(
             summary.monitoring_signal_count,
             '1 open signal',
-            `${summary.monitoring_signal_count} open signals`,
+            `${formatNumber(summary.monitoring_signal_count)} open signals`,
           )}
         </Chip>
       ) : (
@@ -404,24 +411,34 @@ function ProjectFacts({
       )}
 
       {/* The same number the sidebar's Alerts badge shows. */}
-      {summary.open_incident_count > 0 && (
+      {summary.open_incident_count > 0 ? (
         <Chip tone="danger" size="xs">
           {pluralize(
             summary.open_incident_count,
             '1 open incident',
-            `${summary.open_incident_count} open incidents`,
+            `${formatNumber(summary.open_incident_count)} open incidents`,
           )}
         </Chip>
+      ) : (
+        <span>No open incidents</span>
       )}
     </div>
   )
 }
 
 /** Today's full card detail, one click away. */
-function ProjectDetails({ project, isOwner }: { project: Project; isOwner: boolean }) {
+function ProjectDetails({
+  project,
+  isOwner,
+  defaultOpen,
+}: {
+  project: Project
+  isOwner: boolean
+  defaultOpen: boolean
+}) {
   const { summary } = project
   return (
-    <details className="group border-t border-border-subtle">
+    <details className="group border-t border-border-subtle" open={defaultOpen || undefined}>
       <summary
         className="flex cursor-pointer list-none items-center gap-1 px-4 py-2 text-caption font-medium select-none hover:bg-[var(--surface-hover)] [&::-webkit-details-marker]:hidden text-fg-tertiary"
       >
@@ -433,17 +450,10 @@ function ProjectDetails({ project, isOwner }: { project: Project; isOwner: boole
             the scan and monitoring panels beside them. */}
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)]">
           <div className="grid grid-cols-2 gap-2">
-            <Metric label="Event types" value={String(summary.event_type_count)} />
-            <Metric label="Active events" value={String(summary.active_event_count)} />
-            <Metric label="Properties" value={String(summary.variable_count)} />
-            {/* Incidents awaiting triage, as the sidebar's Alerts badge
-                counts them. "Alerts" used to show the destination count, so
-                the sidebar could say 1 while this said 2. */}
-            <Metric
-              label="Open incidents"
-              value={String(summary.open_incident_count)}
-              danger={summary.open_incident_count > 0}
-            />
+            {/* Active events and open incidents are in the card's facts row
+                above the fold; repeating them here made one number two. */}
+            <Metric label="Event types" value={formatNumber(summary.event_type_count)} />
+            <Metric label="Properties" value={formatNumber(summary.variable_count)} />
           </div>
           <Panel icon={PlayCircle} title="Latest scan">
             <LatestScanJobSummary job={summary.latest_scan_job} isOwner={isOwner} />

@@ -907,7 +907,7 @@ property drift, release regressions and lifecycle findings **bypass** thresholds
 those scopes, they fire regardless of the count thresholds.
 :::
 
-**Owners.** **Also notify owners of the affected event type (by email)** —
+**Owners.** **Email the owners of affected events and metrics** —
 off by default — emails the owners of what a delivery matched, in addition to
 the rule's destination. See
 [Notifying owners of the affected event type](#owner-notifications).
@@ -1364,8 +1364,8 @@ directly on main, reverts and transfers are not announced.
 ## Notifying owners of the affected event type {#owner-notifications}
 
 A rule sends to one destination, usually a shared channel, so the person who
-owns the event type that moved may not see it. Switch on **Also notify owners of
-the affected event type (by email)** in the rule editor (`notify_owners` in the
+owns the event type that moved may not see it. Switch on **Email the owners of
+affected events and metrics** in the rule editor (`notify_owners` in the
 API; off by default, and off for every rule saved before the option existed) and
 each delivery the rule sends also emails the owners of what it matched. The
 rule's own destination is unaffected: owners are notified **in addition to** it,
@@ -1436,7 +1436,7 @@ answer on the delivery itself:
 **Notifying owners by hand.** An incident card and a scope's drilldown
 **Signal** card show who owns the affected scope (**Event type owners: @anna,
 @oleg**, or **Owner: @anna** for a catalog metric) and,
-for editors, a **Notify owners** button. On an incident it sends a one-off email
+for editors, an **Email owners now** button. On an incident it sends a one-off email
 about that incident to its current owners, whether or not the rule has the
 option on. On a signal that no rule routed — the card reads **Not routed** — it
 is the only way to reach them; on a routed signal the button is on its incident
@@ -1646,7 +1646,9 @@ rule's fired history.
 The third tab is named **Delivery log** rather than *Audit*, because **More › Admin →
 Audit log** already means something else entirely — who changed what — while this
 one is the messages behind the Inbox's incidents. Its `?section=` key is still
-`audit`, so every alert link written so far keeps working.
+`audit`, so every alert link written so far keeps working. `?section=rules`,
+`?section=deliveries` and `?section=delivery-log` open the Rules and Delivery log
+tabs too.
 
 The sidebar badge beside **Alerts** counts **open incidents**, not
 destinations: `open_incident_count` in the `summary` of
@@ -1873,7 +1875,7 @@ positive.
 
 A card whose scope has owners also shows them (**Event type owners: @anna,
 @oleg**) with a
-**Notify owners** button (editors) that emails them about the incident — see
+**Email owners now** button (editors) that emails them about the incident — see
 [Notifying owners by hand](#owner-notifications).
 
 A card is titled with the scope of the incident's newest firing, the one its
@@ -1920,7 +1922,7 @@ incident" and dies with it, while *muted until Thursday* means "do not tell me
 before Thursday". Releasing mutes on the first quiet collection once killed a
 seven-day mute and paged its owner again hours later.
 
-**Mute durations.** The Inbox offers **1h**, **24h**, **7d** and
+**Mute durations.** On an incident, **Mute incident** (**Change mute** once muted) offers **1h**, **24h**, **7d** and
 **indefinitely**, with the duration written on the button, so no mute is silent
 about how long it is — an unlabelled Mute button that quietly meant a week, and
 quietly extended by another week when clicked again, is what made the labels
@@ -2181,7 +2183,7 @@ and the decision about them is one decision. Each incident carries a
 **checkbox**, and ticking any of them raises a bar at the bottom of the list
 reading **N selected** — the same bar the events catalog puts there, in the same
 place, so it is not a second thing to learn. The bar offers
-**Acknowledge**, **Resolve**, **Reopen** and **Note**, plus **Mute** with the
+**Acknowledge**, **Resolve**, **Reopen** and **Note**, plus **Mute** (**Mute incidents for** …) with the
 same **1h / 24h / 7d / indefinitely** durations a single incident offers.
 Applying one needs the **editor** role, like every other action in the Inbox.
 

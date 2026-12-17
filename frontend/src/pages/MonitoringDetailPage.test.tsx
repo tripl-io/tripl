@@ -2150,6 +2150,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     renderMetricDetail()
 
     await screen.findByTestId('metrics-chart')
+    fireEvent.click(screen.getByRole('button', { name: 'New annotation' }))
     fireEvent.click(screen.getByRole('button', { name: /^Date and time: / }))
     fireEvent.change(await screen.findByLabelText('Date and time, time'), {
       target: { value: '10:00' },
@@ -2582,6 +2583,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     renderMetricDetail()
 
     await screen.findByTestId('metrics-chart')
+    fireEvent.click(screen.getByRole('button', { name: 'New annotation' }))
     // The design-system picker, not a native datetime-local input,
     // prefilled with now, so "we just deployed" is one field away.
     expect(screen.getByRole('button', { name: /^Date and time: / })).toHaveTextContent(

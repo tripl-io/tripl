@@ -36,6 +36,7 @@ import {
   withDefaultHidden,
 } from './events/useColumnVisibility'
 import { useEventsBulkDelete } from './events/useEventsBulkDelete'
+import { EVENT_ATTRIBUTE_LABEL } from '@/lib/eventAttributes'
 import { ConfirmImpactMessage } from '@/components/dependencies/ImpactNotice'
 import { useEventsDndSensors } from './events/useEventsDndSensors'
 import {
@@ -120,7 +121,7 @@ function bulkUpdateSummary(
 ): string {
   const events = countOf(count, 'event', 'events')
   if (patch.status) return `Set ${events} to ${EVENT_STATUS_LABELS[patch.status]}`
-  if (patch.reviewed) return `Marked ${events} reviewed`
+  if (patch.reviewed) return `Marked ${events} ${EVENT_ATTRIBUTE_LABEL.reviewed.toLowerCase()}`
   if (patch.owner_id === null) return `Unassigned ${events}`
   if (patch.owner_id) return `Assigned ${events} to ${ownerName(patch.owner_id)}`
   return `Updated ${events}`
@@ -800,6 +801,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
               sortOrder={sort}
               onSortOrderChange={setSort}
               healthAvailable={healthAvailable && activeTab !== 'archived'}
+              typeHidden={!!activeEt}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={clearAllFilters}
               savedViews={savedViews}

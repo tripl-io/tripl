@@ -12,7 +12,7 @@ import { useActiveOrg } from '@/components/active-org-context'
 import { orgHomePath, settingsPath } from '@/lib/activeOrg'
 import { useCanCreateOrg } from '@/lib/deploymentMode'
 import { cn } from '@/lib/utils'
-import { ORG_SETTINGS_PATH, shouldShowOrgSwitcher } from './org-switcher-model'
+import { NEW_ORG_PATH, ORG_SETTINGS_PATH, shouldShowOrgSwitcher } from './org-switcher-model'
 import { ICON_BUTTON_CLASS } from './sidebar-style'
 
 /**
@@ -104,7 +104,7 @@ function CreateOrgMenuItem() {
   return (
     <DropdownMenuItem asChild>
       <Link
-        to={settingsPath(`${ORG_SETTINGS_PATH}?create=1`)}
+        to={settingsPath(NEW_ORG_PATH)}
         className="flex items-center gap-2 text-body-sm no-underline text-fg"
       >
         <Plus className="size-3.5 shrink-0 text-fg-tertiary" aria-hidden="true" />

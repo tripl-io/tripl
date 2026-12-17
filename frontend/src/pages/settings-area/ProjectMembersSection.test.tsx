@@ -302,13 +302,15 @@ describe('Project · Access', () => {
       renderSection('owner', 'boss-1')
 
       expect(
-        await screen.findByText(/No one to add yet: organization owners and admins already see every project/),
+        await screen.findByText(/No one to add yet\. Invite people from/),
       ).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Organization › Invitations' })).toHaveAttribute(
         'href',
         expect.stringMatching(/^\/settings\/invitations/),
       )
       expect(screen.queryByRole('button', { name: 'Add member' })).toBeNull()
+      // One line, not an empty card frame above the list.
+      expect(screen.queryByText('Add a member')).toBeNull()
       expect(screen.queryByText(/workspace/i)).toBeNull()
     })
 
@@ -317,7 +319,7 @@ describe('Project · Access', () => {
       renderSection('member', CREATOR_ID)
 
       expect(
-        await screen.findByText(/No one to add yet\. Ask an organization owner or admin to invite more people/),
+        await screen.findByText(/No one to add yet\. Ask an organization owner or admin to invite people/),
       ).toBeInTheDocument()
       // Invitations is owner/admin-only, so no link to it.
       expect(screen.queryByRole('link', { name: /Invitations/ })).toBeNull()

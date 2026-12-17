@@ -68,6 +68,7 @@ export function EventsToolbar({
   sortOrder,
   onSortOrderChange,
   healthAvailable = false,
+  typeHidden = false,
   hasActiveFilters,
   onClearFilters,
   savedViews,
@@ -122,6 +123,7 @@ export function EventsToolbar({
   /** Health scores exist on the main plan only (F15, #268): the "Least
    *  healthy first" sort and the Health column toggle are offered there. */
   healthAvailable?: boolean
+  typeHidden?: boolean
   hasActiveFilters: boolean
   onClearFilters: () => void
   savedViews: EventsSavedView[]
@@ -254,6 +256,7 @@ export function EventsToolbar({
           offscreenColumnCount={offscreenColumnCount}
           reviewedPinned={reviewedPinned}
           healthAvailable={healthAvailable}
+          typeHidden={typeHidden}
           onToggle={onToggleColumn}
         />
 

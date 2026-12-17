@@ -142,6 +142,35 @@ describe('UsersPage', () => {
     expect(revoked).toEqual([])
   })
 
+  it('shows the address once when a member has no name beyond it', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = urlOf(input)
+      if (isRoster(url)) {
+        return Promise.resolve(
+          jsonResponse([
+            { ...OWNER.user, created_at: '2026-01-02T12:00:00Z' },
+            {
+              id: 'u3',
+              email: 'bare@example.com',
+              name: 'bare@example.com',
+              role: 'member',
+              created_at: '2026-01-02T12:00:00Z',
+              updated_at: '2026-01-02T12:00:00Z',
+            },
+          ]),
+        )
+      }
+      if (url.endsWith('/api/v1/users/invitations')) return Promise.resolve(jsonResponse([]))
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderUsersPage()
+
+    expect(await screen.findAllByText('bare@example.com')).toHaveLength(1)
+    // A named member keeps both lines.
+    expect(screen.getByText('owner@example.com')).toBeInTheDocument()
+  })
+
   it('splits the page into titled settings cards with counts', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       const url = urlOf(input)

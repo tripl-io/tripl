@@ -181,12 +181,16 @@ function CodeLinkCard({ slug, canEdit }: { slug: string; canEdit: boolean }) {
               last
               hint={
                 <>
-                  An http(s) address with <code>{'{path}'}</code>, and any of{' '}
-                  <code>{'{line}'}</code>, <code>{'{commit}'}</code>, <code>{'{ref}'}</code>,{' '}
-                  <code>{'{repository}'}</code> (as the CI names it, <code>org/app</code>) and{' '}
-                  <code>{'{repository_url}'}</code> (the address the CI sent, at the start only and
-                  followed by <code>/</code>).
-                  For GitLab, <code>{'{repository_url}/-/blob/{commit}/{path}#L{line}'}</code>.
+                  An http(s) address with <code>{'{path}'}</code>.{' '}
+                  {/* The optional placeholders are reference material: folded, the hint is one line. */}
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-accent">More placeholders</summary>
+                    <span className="mt-1 block">
+                      <code>{'{line}'}</code>, <code>{'{commit}'}</code>, <code>{'{ref}'}</code>,{' '}
+                      <code>{'{repository}'}</code> and <code>{'{repository_url}'}</code> (the CI's address,
+                      at the start only).
+                    </span>
+                  </details>
                   {example && (
                     <>
                       {' '}
@@ -263,7 +267,10 @@ function HistoryCard({ slug }: { slug: string }) {
       title="History"
       description={
         listQuery.isSuccess
-          ? `${countOf(total, 'run', 'runs')}${filtered ? ' match the filters' : ''}, newest first.`
+          ? // The empty state below already says there are none.
+            total === 0 && !filtered
+            ? undefined
+            : `${countOf(total, 'run', 'runs')}${filtered ? ' match the filters' : ''}, newest first.`
           : 'Every uploaded run, newest first.'
       }
     >

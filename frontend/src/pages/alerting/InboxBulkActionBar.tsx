@@ -448,7 +448,7 @@ export function InboxBulkActionBar({
       </DropdownMenu>
       {muteOpen && (
         <div className="flex flex-wrap items-center gap-1 text-body-sm text-fg-secondary">
-          <span>Mute for</span>
+          <span>Mute incidents for</span>
           {/* INBOX_MUTE_CHOICES, not MUTE_PRESETS, and not re-typed literals.
               The shared module documents the scope rule: the open-ended choice
               belongs to INCIDENTS, because a NULL `muted_until` on an incident

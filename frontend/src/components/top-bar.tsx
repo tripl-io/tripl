@@ -330,14 +330,14 @@ function NotificationsMenu({ projectSlug }: { projectSlug?: string }) {
           {openIncidentCount > 0 ? (
             <CountBadge
               count={openIncidentCount}
-              max={9}
+              max={99}
               urgent
               className="absolute -right-0.5 -top-0.5"
             />
           ) : unreadCount > 0 ? (
             <CountBadge
               count={unreadCount}
-              max={9}
+              max={99}
               className="absolute -right-0.5 -top-0.5 text-fg"
               data-testid="notifications-unread-badge"
             />

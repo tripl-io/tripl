@@ -168,7 +168,7 @@ describe('VariablesTab', () => {
 
     // Exactly one body row (the single variable), not one per event.
     const varCode = await screen.findByText('${spot_id}')
-    expect(screen.getByRole('columnheader', { name: 'Observed in' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /^Observed in/  })).toBeInTheDocument()
     const bodyRow = varCode.closest('tr') as HTMLElement
     expect(within(bodyRow).getByText('Profile View')).toBeInTheDocument()
     expect(within(bodyRow).getByText('Checkout Started')).toBeInTheDocument()
@@ -223,10 +223,12 @@ describe('VariablesTab', () => {
     expect(await screen.findByText('No properties yet')).toBeInTheDocument()
     expect(screen.queryByLabelText('Loading properties')).not.toBeInTheDocument()
     // Nothing to filter yet: no search or usage scope over zero rows, and the
-    // empty state carries the next step.
+    // header carries the next step.
     expect(screen.queryByLabelText('Filter properties')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Unused' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Create your first property' })).toBeInTheDocument()
+    // One create button: the header's, not a second one in the empty state.
+    expect(screen.queryByRole('button', { name: 'Create your first property' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /New property/ })).toBeInTheDocument()
   })
 
   it('renders one page of rows for a large project instead of all of them', async () => {

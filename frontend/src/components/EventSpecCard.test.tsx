@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
-import type { Event, EventType, MetaFieldDefinition } from '@/types'
+import type { Event, EventType } from '@/types'
 import { buildExamplePayload, buildSpecMarkdown } from '@/lib/eventSpec'
 import { EventSpecCard } from './EventSpecCard'
 import { at } from '@/test/at'
@@ -72,23 +72,10 @@ const EVENT = {
   updated_at: '2026-09-01T00:00:00Z',
 } as unknown as Event
 
-const META_FIELDS = new Map<string, MetaFieldDefinition>([
-  [
-    'mf-jira',
-    {
-      id: 'mf-jira',
-      name: 'jira',
-      display_name: 'Jira',
-      field_type: 'string',
-      link_template: 'https://tracker.example.com/browse/${value}',
-    } as unknown as MetaFieldDefinition,
-  ],
-])
-
 function renderCard() {
   return render(
     <MemoryRouter>
-      <EventSpecCard slug="demo" event={EVENT} eventType={EVENT_TYPE} metaFieldMap={META_FIELDS} />
+      <EventSpecCard slug="demo" event={EVENT} eventType={EVENT_TYPE} />
     </MemoryRouter>,
   )
 }
@@ -103,10 +90,9 @@ describe('EventSpecCard', () => {
     // The documented values sit beside the template value, linked to the variable.
     expect(screen.getByRole('link', { name: '${property.how}' })).toHaveAttribute('href', '/p/demo/variables/var-how')
     expect(screen.getByText(/= tap, swipe/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'PROJ-4563' })).toHaveAttribute(
-      'href',
-      'https://tracker.example.com/browse/PROJ-4563',
-    )
+    // The description and tracker link are the side column's, not repeated here.
+    expect(screen.queryByText('Sent once per screen.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'PROJ-4563' })).not.toBeInTheDocument()
   })
 
   it('renders an example payload with documented values filled in and copies it as JSON', async () => {
@@ -211,7 +197,7 @@ describe('EventSpecCard spec fields table', () => {
     } as unknown as Event
     render(
       <MemoryRouter>
-        <EventSpecCard slug="demo" event={event} eventType={eventType} metaFieldMap={META_FIELDS} />
+        <EventSpecCard slug="demo" event={event} eventType={eventType} />
       </MemoryRouter>,
     )
 

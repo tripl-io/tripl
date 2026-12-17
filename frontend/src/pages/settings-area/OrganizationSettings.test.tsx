@@ -8,7 +8,7 @@ import { authAs } from '@/test/auth'
 import type { DefaultProjectRole, OrgMembership, Role } from '@/types'
 import UsersPage from '@/pages/UsersPage'
 import InvitationsSection from './InvitationsSection'
-import OrganizationGeneralSection from './OrganizationGeneralSection'
+import OrganizationGeneralSection, { NewOrganizationSection } from './OrganizationGeneralSection'
 
 /**
  * Organization settings (F20 PR7): Details (rename, read-only slug, delete with
@@ -120,6 +120,7 @@ function renderSection(
     org = 'acme',
     role = 'owner' as Role,
     platformAdmin = false,
+    search = '',
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
   } = {},
 ) {
@@ -135,7 +136,7 @@ function renderSection(
   return render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={value}>
-        <MemoryRouter initialEntries={[`/o/${org}/settings`]}>
+        <MemoryRouter initialEntries={[`/o/${org}/settings${search}`]}>
           <ActiveOrgProvider>
             <Routes>
               <Route path="/o/:org/settings" element={section} />
@@ -158,9 +159,10 @@ describe('Organization › Details', () => {
     renderSection(<OrganizationGeneralSection />)
 
     const name = await screen.findByLabelText('Name')
-    // Text, not a read-only input that looks like the editable Name above it.
-    expect(screen.queryByLabelText('Slug')).toBeNull()
-    expect(screen.getByText('acme')).toBeInTheDocument()
+    // A disabled input in the Name row's layout, not loose text.
+    const slugInput = screen.getByLabelText('Slug')
+    expect(slugInput).toBeDisabled()
+    expect(slugInput).toHaveValue('acme')
     expect(screen.getByText(/\/o\/acme\/…\), so it cannot be changed/)).toBeInTheDocument()
 
     fireEvent.change(name, { target: { value: 'Acme Labs' } })
@@ -318,7 +320,7 @@ describe('Organization › Details', () => {
   it('lets a platform admin create an organization and opens it', async () => {
     const calls = mockApi()
     answerStatus({ multi_org: true })
-    renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
+    renderSection(<NewOrganizationSection />, { platformAdmin: true })
 
     const card = (await screen.findByRole('heading', { name: 'Create organization' })).closest('section') ?? document.body
     fireEvent.change(within(card as HTMLElement).getByLabelText('Name'), { target: { value: 'Beta' } })
@@ -334,17 +336,28 @@ describe('Organization › Details', () => {
   it('tells a platform admin that more organizations are Enterprise, where the edition runs one', async () => {
     mockApi()
     answerStatus({ multi_org: false })
-    renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
+    renderSection(<NewOrganizationSection />, { platformAdmin: true })
     expect(
       await screen.findByRole('heading', { name: 'Creating more organizations: part of tripl Enterprise' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
   })
 
-  it('hides "Create organization" from everyone but a platform admin', async () => {
+  it('sends an old ?create=1 link on to the New organization page', async () => {
     mockApi()
-    renderSection(<OrganizationGeneralSection />)
+    renderSection(<OrganizationGeneralSection />, { search: '?create=1' })
+    expect(await screen.findByTestId('where')).toHaveTextContent('/settings/organization/new')
+  })
+
+  it('keeps "Create organization" off Details, and from everyone but a platform admin on its own page', async () => {
+    mockApi()
+    const details = renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
     expect(await screen.findByLabelText('Name')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
+    details.unmount()
+    answerStatus({ multi_org: true })
+    renderSection(<NewOrganizationSection />)
+    expect(await screen.findByText('You cannot create organizations on this instance.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
   })
 
@@ -367,7 +380,7 @@ describe('Organization › Details', () => {
       }
       return answer(input, init)
     })
-    renderSection(<OrganizationGeneralSection />)
+    renderSection(<NewOrganizationSection />)
     expect(await screen.findByRole('heading', { name: 'Create organization' })).toBeInTheDocument()
   })
 })

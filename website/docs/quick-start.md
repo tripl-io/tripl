@@ -391,7 +391,7 @@ time bucket and is monitored exactly like an event. Pick a kind:
 ![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.light.webp#gh-light-mode-only)
 ![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.dark.webp#gh-dark-mode-only)
 
-The create form ends in **Create and start collecting**, or **Save as draft**
+The create form ends in **Create metric**, or **Save as draft**
 when the definition is not ready: a draft is not collected until you press
 **Activate** on its page. On an active metric, press **Collect now** (or
 **Recompute**, as it reads on a fact-table metric) to get a first
@@ -405,7 +405,7 @@ A signal only helps if someone hears about it. Open **Alerts**:
 
 On a project with a scan and no alerts yet, the page opens on **Where should
 alerts go?**. Pick Slack, Telegram or email, fill in the channel, and press
-**Create alerts**: tripl creates the destination and an alert rule on it in one
+**Create daily digest**: tripl creates the destination and an alert rule on it in one
 step. The rule sends volume changes and release regressions only, as a digest
 every morning at 09:00 in the project's time zone. Everything else stays off
 until you turn it on in the rule. Creating a destination needs the editor or

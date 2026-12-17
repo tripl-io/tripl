@@ -275,7 +275,7 @@ export function FactDefinitionFields({
 
   return (
     <>
-      <SCard title="Fact" description="Aggregate a reusable fact table into one value per bucket.">
+      <SCard title="Calculation" description="Aggregate a reusable fact table into one value per bucket.">
         {/* "Calculate", not "Composition": the kind already says where the
             value comes from, this says how. */}
         <Field

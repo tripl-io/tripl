@@ -33,7 +33,8 @@ import type { Project } from '@/types'
 import {
   Activity,
   AlertTriangle,
-  BellRing,
+  CheckCircle2,
+  ClipboardList,
   Plus,
   Sparkles,
 } from 'lucide-react'
@@ -314,7 +315,7 @@ export default function MainPage() {
             className="flex flex-col gap-3 rounded-card border p-3 bg-surface border-border"
           >
             <MiniStatStrip phoneGrid className="px-1">
-              <MiniStat label="Projects" value={String(portfolio.projectCount)} />
+              <MiniStat label="Projects" value={formatNumber(portfolio.projectCount)} />
               <MiniStat
                 label="Coverage"
                 value={coverageDisplay}
@@ -322,7 +323,7 @@ export default function MainPage() {
                 // left the reader guessing what was being counted.
                 delta={
                   portfolio.activeEventCount > 0
-                    ? `${portfolio.implementedEventCount}/${portfolio.activeEventCount} events`
+                    ? `${formatNumber(portfolio.implementedEventCount)}/${formatNumber(portfolio.activeEventCount)} events`
                     : undefined
                 }
                 // The fraction is a plain "implemented of active" readout, not a
@@ -348,7 +349,7 @@ export default function MainPage() {
                   alert rules — it is scans alone. */}
               <MiniStat
                 label="Scans"
-                value={String(portfolio.scanCount)}
+                value={formatNumber(portfolio.scanCount)}
                 delta={
                   portfolio.scanCount > 0
                     ? `in ${projectsWithScans} of ${pluralize(
@@ -374,18 +375,20 @@ export default function MainPage() {
                   events are instead, and each project card's own in-review chip
                   is the link into that project's queue. */}
               <AttentionStat
-                icon={BellRing}
+                icon={ClipboardList}
                 label="In review"
-                value={String(portfolio.reviewPendingEventCount)}
+                value={formatNumber(portfolio.reviewPendingEventCount)}
                 unit={pluralize(portfolio.reviewPendingEventCount, 'event', 'events')}
                 hint={reviewQueueHint(projects)}
-                tone={portfolio.reviewPendingEventCount > 0 ? 'warning' : 'success'}
+                // A queue to work through, not an alert: neutral, so only the
+                // failing and signal tiles can read as trouble.
+                tone="neutral"
               />
               <AttentionStat
-                icon={AlertTriangle}
+                icon={projectsWithFailedScan > 0 ? AlertTriangle : CheckCircle2}
                 label="Failed runs"
-                // "0 projects" under "Failed runs" read backwards.
-                value={projectsWithFailedScan > 0 ? String(projectsWithFailedScan) : 'None'}
+                // A plain 0 with a check: "None" read as a missing value.
+                value={formatNumber(projectsWithFailedScan)}
                 unit={
                   projectsWithFailedScan > 0
                     ? pluralize(projectsWithFailedScan, 'project', 'projects')
@@ -396,17 +399,17 @@ export default function MainPage() {
                     ? `${pluralize(
                         failingScanConfigCount,
                         '1 scan failing',
-                        `${failingScanConfigCount} scans failing`,
+                        `${formatNumber(failingScanConfigCount)} scans failing`,
                       )} across ${pluralize(
                         projectsWithFailedScan,
                         '1 project',
-                        `${projectsWithFailedScan} projects`,
+                        `${formatNumber(projectsWithFailedScan)} projects`,
                       )}`
                     : projectsWithRunningScan > 0
                       ? pluralize(
                           projectsWithRunningScan,
                           '1 project is currently running a scan',
-                          `${projectsWithRunningScan} projects are currently running scans`,
+                          `${formatNumber(projectsWithRunningScan)} projects are currently running scans`,
                         )
                       : projectsWithLatestScanJob > 0
                         ? 'Latest scan runs are healthy'
@@ -417,11 +420,11 @@ export default function MainPage() {
               <AttentionStat
                 icon={Activity}
                 label="Signals"
-                value={String(portfolio.monitoringSignalCount)}
+                value={formatNumber(portfolio.monitoringSignalCount)}
                 unit={pluralize(portfolio.monitoringSignalCount, 'signal', 'signals')}
                 hint={
                   portfolio.monitoringSignalCount > 0
-                    ? `${pluralize(projectsWithSignals, '1 project currently has', `${projectsWithSignals} projects currently have`)} open signals`
+                    ? `${pluralize(projectsWithSignals, '1 project currently has', `${formatNumber(projectsWithSignals)} projects currently have`)} open signals`
                     : 'Monitoring is quiet across the workspace'
                 }
                 tone={portfolio.monitoringSignalCount > 0 ? 'danger' : 'success'}
@@ -440,9 +443,12 @@ export default function MainPage() {
             </div>
 
             <div className="grid gap-3">
-              {projects.map((project) => (
+              {projects.map((project, index) => (
                 <ProjectCard
                   key={project.id}
+                  // The first card opens its detail so a three-project page is not
+                  // half empty; the rest stay one line each.
+                  defaultOpen={index === 0}
                   project={project}
                   canDelete={canDeleteProject}
                   isOwner={isOwner}

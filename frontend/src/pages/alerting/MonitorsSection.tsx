@@ -22,7 +22,6 @@ import { ReadOnlyNotice, StatValueSkeleton } from '@/components/states'
 import { EmptyState } from '@/components/empty-state'
 import { Panel } from '@/components/settings/kit'
 import { Chip } from '@/components/primitives/chip'
-import { Dot } from '@/components/primitives/dot'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
@@ -65,6 +64,7 @@ import {
   type RuleFormState,
 } from './constants'
 import { describeDeletionImpact } from './deletionImpact'
+import { describeCron } from './deliverySchedule'
 import { RuleEditorDialog } from './RuleEditorDialog'
 import { RuleReplayDialog } from './RuleReplayDialog'
 import { ruleDeliveryHealthLabel } from './ruleDeliveryLabel'
@@ -445,6 +445,30 @@ export function MonitorsSection({
     setRuleDialogOpen(true)
   }
 
+  // `?edit=<rule id>` opens that rule's editor on arrival — the rule detail
+  // page's "Edit rule" links here. Latched once the rule is in the list, then
+  // the param is dropped so Back or a refresh does not reopen it.
+  const editRuleRequested = searchParams.get('edit')
+  const [editRuleConsumed, setEditRuleConsumed] = useState<string | null>(null)
+  if (editRuleRequested && canWrite && editRuleConsumed !== editRuleRequested) {
+    const requested = rules.find(rule => rule.id === editRuleRequested)
+    if (requested) {
+      setEditRuleConsumed(editRuleRequested)
+      openEditRule(requested)
+    }
+  }
+  useEffect(() => {
+    if (!editRuleRequested || editRuleConsumed !== editRuleRequested) return
+    setSearchParams(
+      current => {
+        const params = new URLSearchParams(current)
+        params.delete('edit')
+        return params
+      },
+      { replace: true },
+    )
+  }, [editRuleRequested, editRuleConsumed, setSearchParams])
+
   const handleDeleteRule = async (rule: RuleWithDestination) => {
     const ok = await confirm({
       title: 'Delete alert rule',
@@ -750,7 +774,9 @@ function RuleRow({
   // flight. Sans and in words, with what it watches underneath, so a
   // metrics-only rule no longer reads like every other rule. The
   // shared cooldown formatter keeps one rule one duration on every screen.
-  const { condition, watches } = ruleConditionSummary(rule)
+  const { condition, watches } = ruleConditionSummary(rule, {
+    schedule: destination?.delivery_schedule_cron ? describeCron(destination.delivery_schedule_cron) : null,
+  })
   const destinationType = destination?.type ?? state?.destination_type
   const channel = destinationType ? channelLabel(destinationType) : null
 
@@ -794,9 +820,8 @@ function RuleRow({
               ? <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
               : <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />}
           </button>
-          {/* Static in a list: the Firing count above pulses once;
-              every row pulsing with it made the table shimmer. */}
-          <Dot tone={tone} size={7} className="shrink-0" />
+          {/* No status dot: the State cell's pill already says Firing, Warning
+              or Healthy, and a dot beside the name said it a second time. */}
           {/* The detail page is the rule's fired history — the one thing
               neither this row nor its expansion can carry. */}
           <Link
@@ -838,7 +863,10 @@ function RuleRow({
       </span>
       <span role="cell" className="flex min-w-0 basis-full flex-col gap-0.5 pl-6 md:basis-auto md:pl-0">
         <span className="tnum break-words text-body-sm text-fg">{condition}</span>
-        <span className="break-words text-caption text-fg-tertiary">{watches}</span>
+        {/* Clamped: a rule watching every drift kind wrapped to five lines and
+            made its row three times as tall as its neighbours. The full list
+            is the tooltip and the expanded settings. */}
+        <span className="line-clamp-2 break-words text-caption text-fg-tertiary" title={watches}>{watches}</span>
       </span>
       <span role="cell" className="hidden min-w-0 items-center gap-1.5 lg:flex">
         {/* The channel's icon rather than a raw `demo_sink` chip, and the

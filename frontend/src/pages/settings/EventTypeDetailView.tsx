@@ -28,7 +28,7 @@ import { PageContainer } from '@/components/primitives/page-container'
 import { PageBackLink, PageHeader } from '@/components/primitives/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { EVENT_STATUSES } from '@/lib/eventStatus'
-import { getErrorMessage } from '@/lib/utils'
+import { cn, getErrorMessage } from '@/lib/utils'
 import { describeEventTypeDeletionImpact } from './eventTypeDeletionImpact'
 import EventsPage from '@/pages/EventsPage'
 import {
@@ -305,7 +305,7 @@ function SummaryTab({ et }: { et: EventType }) {
         ))}
       </MiniStatStrip>
 
-      <div className="grid items-start gap-3 md:grid-cols-2">
+      <div className={cn('grid items-start gap-3', sensitiveFields.length > 0 && 'md:grid-cols-2')}>
         <Panel title="About">
           <div className="flex flex-col gap-2.5 px-4 py-3">
             <KeyValue label="Name" value={<span className="mono">{et.name}</span>} />
@@ -330,13 +330,10 @@ function SummaryTab({ et }: { et: EventType }) {
           </div>
         </Panel>
 
+        {/* An empty card said nothing the 0 in the strip does not. */}
+        {sensitiveFields.length > 0 && (
         <Panel title="Sensitive fields" subtitle="Fields carrying a sensitivity label">
-          {sensitiveFields.length === 0 ? (
-            <p className="px-4 py-6 text-center text-body-sm text-fg-tertiary">
-              No sensitive fields.
-            </p>
-          ) : (
-            <div className="py-1">
+          <div className="py-1">
               {sensitiveFields.map((f) => (
                 <div
                   key={f.id}
@@ -349,8 +346,8 @@ function SummaryTab({ et }: { et: EventType }) {
                 </div>
               ))}
             </div>
-          )}
         </Panel>
+        )}
       </div>
     </div>
   )

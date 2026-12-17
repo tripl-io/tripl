@@ -65,8 +65,11 @@ export function FactTableReadView({
         factTable.columns.length > 0 ? (
           <span className="flex flex-wrap gap-1">
             {factTable.columns.map(column => (
-              <CodeToken key={column.name} title={column.type}>
+              // The type is shown, not tucked into a tooltip a keyboard or
+              // phone reader never sees.
+              <CodeToken key={column.name}>
                 {column.name}
+                {column.type && <span className="ml-1.5 text-fg-tertiary">{column.type}</span>}
               </CodeToken>
             ))}
           </span>

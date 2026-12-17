@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 
 import { orgsApi, type OrgUpdate } from '@/api/orgs'
 import { AUTH_QUERY_KEY } from '@/components/auth-context'
@@ -19,9 +19,11 @@ import { useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/hooks/useConfirm'
+import { NEW_ORG_PATH } from '@/components/shell/org-switcher-model'
+import { settingsPath } from '@/lib/navigation'
 import { orgHomePath } from '@/lib/activeOrg'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import { useCanCreateOrg, useOrgCreationIsEnterprise } from '@/lib/deploymentMode'
+import { authStatusQueryOptions, useCanCreateOrg, useOrgCreationIsEnterprise } from '@/lib/deploymentMode'
 import { EnterpriseFeature } from '@/components/settings/EnterpriseFeature'
 import { ORG_CREATION_TEASER } from '@/extensions/teasers'
 import { useIsOrgOwner, useIsOwner } from '@/lib/permissions'
@@ -50,15 +52,14 @@ const DEFAULT_ACCESS_HINTS: Readonly<Record<DefaultProjectRole, string>> = {
  * links already sent must keep working), its default access to projects (F20
  * PR15: what a member gets on a project with no row of theirs; an owner or
  * admin sets it) — name and default access saved together by the page's save
- * bar — "Create organization" (where the edition creates more than
- * one: a platform admin's, or anyone's in hosted mode; Community shows a
- * platform admin that it is Enterprise's), and the danger zone, where an owner deletes it. The default
+ * bar — and the danger zone, where an owner deletes it. The default
  * organization cannot be deleted, so its danger zone is not drawn.
  */
 export default function OrganizationGeneralSection() {
   const { slug } = useActiveOrg()
-  const canCreateOrg = useCanCreateOrg()
-  const orgCreationIsEnterprise = useOrgCreationIsEnterprise()
+  const [searchParams] = useSearchParams()
+  // Links from before the form had its own page.
+  if (searchParams.get('create') === '1') return <Navigate to={settingsPath(NEW_ORG_PATH)} replace />
 
   return (
     <div>
@@ -69,11 +70,30 @@ export default function OrganizationGeneralSection() {
       {slug ? <OrganizationCards org={slug} /> : (
         <ReadOnlyNotice className="mb-5">You are not a member of any organization.</ReadOnlyNotice>
       )}
+    </div>
+  )
+}
+
+/**
+ * Organization › New organization (`/settings/organization/new`, reached from
+ * the switcher): not a rail item, and not on Details, whose cards all belong
+ * to the organization you are in.
+ */
+export function NewOrganizationSection() {
+  const canCreateOrg = useCanCreateOrg()
+  const orgCreationIsEnterprise = useOrgCreationIsEnterprise()
+  // Both hooks are false until /status answers: the refusal waits for it.
+  const statusLoaded = useQuery(authStatusQueryOptions()).data !== undefined
+  return (
+    <div>
+      <SHeader
+        title="New organization"
+        description="A separate organization on this instance, with its own members, projects and settings."
+      />
       {canCreateOrg && <CreateOrganizationCard />}
-      {orgCreationIsEnterprise && (
-        <div className="mt-5">
-          <EnterpriseFeature teaser={ORG_CREATION_TEASER} />
-        </div>
+      {orgCreationIsEnterprise && <EnterpriseFeature teaser={ORG_CREATION_TEASER} />}
+      {statusLoaded && !canCreateOrg && !orgCreationIsEnterprise && (
+        <ReadOnlyNotice className="mb-5">You cannot create organizations on this instance.</ReadOnlyNotice>
       )}
     </div>
   )
@@ -230,12 +250,16 @@ function OrganizationCards({ org }: { org: string }) {
           ) : (
             <InfoRow label="Name" value={current.name} mono={false} />
           )}
-          {/* Text, not a read-only input: a bordered box under an editable
-              Name looked editable too, beside a hint saying it is not. */}
-          <InfoRow label="Slug" value={current.slug} last />
-          <p className="m-0 px-4 pb-3 text-caption text-fg-tertiary">
-            Part of every address in this organization (/o/{current.slug}/…), so it cannot be changed.
-          </p>
+          {/* A disabled input, so the row lines up with the Name input above;
+              its dashed edge and the hint say it cannot be edited. */}
+          <Field
+            label="Slug"
+            htmlFor="org-slug"
+            hint={`Part of every address in this organization (/o/${current.slug}/…), so it cannot be changed.`}
+            last
+          >
+            <TextInput id="org-slug" value={current.slug} mono disabled />
+          </Field>
         </form>
       </SCard>
 
@@ -317,8 +341,7 @@ function ProjectAccessCard({
 /**
  * "Create organization": a platform admin's, and in hosted mode every
  * signed-in account's (`POST /orgs` allows both). The creator becomes its owner and
- * lands in its (empty) workspace. `?create=1` — the switcher's menu item —
- * brings the form into view.
+ * lands in its (empty) workspace.
  */
 function CreateOrganizationCard() {
   const qc = useQueryClient()
@@ -326,18 +349,6 @@ function CreateOrganizationCard() {
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [slugError, setSlugError] = useState<string | null>(null)
-  const [searchParams, setSearchParams] = useSearchParams()
-  const wantsCreate = searchParams.get('create') === '1'
-
-  useEffect(() => {
-    if (!wantsCreate) return
-    const input = document.getElementById('new-org-name')
-    input?.scrollIntoView?.({ block: 'center' })
-    input?.focus({ preventScroll: true })
-    const next = new URLSearchParams(searchParams)
-    next.delete('create')
-    setSearchParams(next, { replace: true })
-  }, [wantsCreate, searchParams, setSearchParams])
 
   const createMut = useMutation({
     meta: SILENT_ERROR_META,

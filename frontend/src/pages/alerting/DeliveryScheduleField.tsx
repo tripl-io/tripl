@@ -194,7 +194,7 @@ export function DeliveryScheduleField({
         <p className="text-body-sm text-fg-tertiary">
           {draft.mode === "immediate"
             ? "Alerts are sent as soon as a collection finds something."
-            : `${describeCron(value)} (${projectTimezone}). Everything found in between is collected into one message.`}
+            : `${describeCron(value)} (${projectTimezone}). Everything found in between is collected into one batched message.`}
           {nextDigestAt && draft.mode !== "immediate"
             ? ` Next: ${formatInProjectZone(nextDigestAt, projectTimezone)}.`
             : ""}

@@ -155,6 +155,11 @@ function SectionSuspense({ section, children }: { section: AlertingSection; chil
 // could not show. Reading a rule and editing it lived under different nav
 // items, which is how the two drifted about mute. Merged later.
 const ALERTING_SECTIONS = ['inbox', 'monitors', 'destinations', 'audit'] as const
+const SECTION_ALIASES: Record<string, AlertingSection> = {
+  rules: 'monitors',
+  deliveries: 'audit',
+  'delivery-log': 'audit',
+}
 type AlertingSection = (typeof ALERTING_SECTIONS)[number]
 
 const SECTION_LABELS: Record<AlertingSection, string> = {
@@ -245,7 +250,11 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   // Declared above the queries because several of them are gated on it: a
   // section that is not on screen should not cost a request.
   const [searchParams, setSearchParams] = useSearchParams()
-  const requestedSection = searchParams.get('section')
+  // The names the tabs show are accepted too: a link written from the UI's own
+  // words (`?section=rules`, `?section=deliveries`) otherwise fell to the
+  // default tab. The keys stay `monitors` and `audit` because stored links use them.
+  const rawSection = searchParams.get('section') ?? ''
+  const requestedSection = Object.hasOwn(SECTION_ALIASES, rawSection) ? SECTION_ALIASES[rawSection] : rawSection
   const section: AlertingSection = (ALERTING_SECTIONS as readonly string[]).includes(
     requestedSection ?? '',
   )
@@ -1195,7 +1204,9 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
         // arrow keys, Home/End and the tab/tabpanel ids the hand-rolled strip
         // reimplemented. Selection follows focus and still
         // pushes `?section=`, so Back returns to the previous section.
-        <TabsList aria-label="Alerting sections">
+        // Tighter on a phone: at 390px the default padding pushed the last
+        // tab's count badge past the edge ("4 fa").
+        <TabsList aria-label="Alerting sections" className="max-sm:gap-0">
           {ALERTING_SECTIONS.map(value => {
             // Zero says nothing a bare label does not, so it is left off:
             // only open incidents and failed deliveries earn the red count.
@@ -1213,6 +1224,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
                 onFocus={() => void SECTION_PREFETCH[value]().catch(() => {})}
                 count={countWord ? undefined : count}
                 countUrgent
+                className="max-sm:px-2"
               >
                 {SECTION_LABELS[value]}
                 {/* The trigger's own count is a bare number, so a worded one is

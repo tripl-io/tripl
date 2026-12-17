@@ -39,7 +39,7 @@ describe('OwnersNotify (F07, #260)', () => {
     ])
     wrap(<OwnersNotify owners={OWNERS} scopeType="event_type" canNotify notify={notify} target="checkout" />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of checkout by email' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email owners of checkout now' }))
 
     expect(await screen.findByText('Emailed anna. Not sent to oleg (no email).')).toBeInTheDocument()
     expect(notify).toHaveBeenCalledTimes(1)
@@ -49,7 +49,7 @@ describe('OwnersNotify (F07, #260)', () => {
     const notify = vi.fn().mockRejectedValue(new Error('Forbidden'))
     wrap(<OwnersNotify owners={OWNERS} scopeType="event_type" canNotify notify={notify} target="checkout" />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Notify owners of checkout by email' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email owners of checkout now' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not notify owners: Forbidden')
   })

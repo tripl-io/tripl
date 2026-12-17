@@ -12,8 +12,9 @@ import {
   SMTP_CARD_TITLE,
   SMTP_SECURITY_HINTS,
   SMTP_SECURITY_OPTIONS,
+  smtpSecurityMismatch,
 } from '@/pages/settings-service/fieldCopy'
-import { StatusBadge } from '@/pages/settings-service/ServiceSettingsPrimitives'
+import { SecurityMismatch, StatusBadge } from '@/pages/settings-service/ServiceSettingsPrimitives'
 import {
   SMTP_GROUP,
   clearGroup,
@@ -108,7 +109,14 @@ export function OrgEmailFields({
           // Stacked with what the mode does, as on Platform › Mail relay: a
           // mode that disagrees with the port gives no error, the send hangs.
           stacked
-          hint={SMTP_SECURITY_HINTS[security]}
+          hint={
+            <>
+              {SMTP_SECURITY_HINTS[security]}
+              <SecurityMismatch
+                warning={smtpSecurityMismatch(displayValue(settings, draft, section, 'smtp_port'), security)}
+              />
+            </>
+          }
         >
           <NativeSelect
             id="org-smtp-security"

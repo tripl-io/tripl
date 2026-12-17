@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CalendarPlus } from 'lucide-react'
+import { CalendarPlus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { chartAnnotationsApi } from '@/api/chartAnnotations'
 import { ErrorState } from '@/components/error-state'
@@ -59,12 +59,17 @@ export function AnnotationsCard({
   const [bucket, setBucket] = useState(() =>
     toLocalDateTimeValue(prefillBucket ? new Date(prefillBucket) : new Date()))
   const [label, setLabel] = useState('')
+  // The form is one click away rather than always open: a date picker
+  // prefilled with "now" and an empty label read as a form half filled in. A
+  // flagged bucket (the signal banner's "Annotate") opens it already.
+  const [formOpen, setFormOpen] = useState(Boolean(prefillBucket))
   // Adopt a new prefill during render, not in an effect, so the form never
   // paints the old time first.
   const [appliedPrefill, setAppliedPrefill] = useState(prefillBucket)
   if (prefillBucket && prefillBucket !== appliedPrefill) {
     setAppliedPrefill(prefillBucket)
     setBucket(toLocalDateTimeValue(new Date(prefillBucket)))
+    setFormOpen(true)
   }
   const createMut = useMutation({
     meta: SILENT_ERROR_META,
@@ -80,6 +85,7 @@ export function AnnotationsCard({
     onSuccess: created => {
       setBucket(toLocalDateTimeValue(new Date()))
       setLabel('')
+      setFormOpen(false)
       invalidateAnnotationLists(queryClient, slug)
       // The list grows below the fold and the marker may sit at the chart's
       // right edge, so say it worked. The default "now" is usually past
@@ -132,7 +138,13 @@ export function AnnotationsCard({
       </CardHeader>
       {hasBody && (
         <CardContent className="space-y-3">
-          {canWrite && (
+          {canWrite && !formOpen && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setFormOpen(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New annotation
+            </Button>
+          )}
+          {canWrite && formOpen && (
             <form
               className="flex flex-wrap items-start gap-2"
               onSubmit={event => {
@@ -174,6 +186,18 @@ export function AnnotationsCard({
                 disabled={!bucket || !label.trim() || createMut.isPending}
               >
                 Add
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  // A cancelled draft must not come back on the next open.
+                  setLabel('')
+                  setBucket(toLocalDateTimeValue(new Date()))
+                  setFormOpen(false)
+                }}
+              >
+                Cancel
               </Button>
             </form>
           )}

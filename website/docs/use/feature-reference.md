@@ -1521,9 +1521,12 @@ project's menu on the workspace page — asks you to type the project's slug
 before **Delete project** arms, and a refused delete is reported inside the
 dialog.
 
-The workspace page lists projects as compact rows, each with a **Details** fold;
-**Open incidents** counts its open incidents, and a project with
-nothing set up yet offers **Continue setup**. A project's latest-run line says
+The workspace page lists projects as compact rows, each with a **Details** fold
+(the first project's fold starts open);
+the attention tiles show **Failed runs** as `0` with a check when all is well, and
+**In review** is neutral, with a hint naming the project holding most of the queue;
+the facts row on each card says **No open incidents** or counts them
+(Details does not repeat it), and a project with nothing set up yet offers **Continue setup**. A project's latest-run line says
 **N warehouse rows read** for a metrics run and **N combos grouped in the
 warehouse** for a catalog run. When you create a project, its URL
 slug is derived from the name and sits under **Customize URL**. If the server
@@ -1747,7 +1750,9 @@ the organization's owners and admins to ask, with **Try a demo project** and
 
 ### Top-bar bell {#top-bar-alerts-bell}
 
-The bell in the top bar opens a popover with two tabs.
+The bell in the top bar opens a popover with two tabs. Its badge counts open
+incidents (or unread notifications) and caps at **99+**; the button's label keeps
+the full count.
 
 **Notifications** lists your own notifications across every project you are a
 member of, newest first, with the unread count on the tab and a **Mark all
@@ -1785,11 +1790,19 @@ reads **Alerts › Rules › &lt;rule&gt;** and the browser tab
 **&lt;rule&gt; · Alert rule · &lt;project&gt;**.
 
 The rule editor is four numbered steps — **What to watch**, **When**, **Where**,
-and a collapsed **Customize message** — with an **Advanced** section after them.
+and a collapsed **Customize message** — with an **Add to each alert** section after them
+(AI explanation and owner emails). A rule is switched on and off from the switch on its
+row, not inside the editor; **Replay saved rule** (and **Replay with these edits** once
+the form changes) sits in the editor's footer.
 A new rule alerts when the change is at least **30%**. The cooldown is entered
-as an amount and a unit (minutes, hours, days) and saved in minutes. The guided
+as an amount and a unit (minutes, hours, days) and saved in minutes. When the
+rule's destination sends on a schedule, the editor shows the digest cadence in
+place of the cooldown, which a scheduled destination never applies, and the rule
+list reads, for example, **Drops ≥ 70% · Digest: Daily at 10:00**. A rule with only
+drift-style scopes reads **Every finding** there, since direction and thresholds do
+not apply to it. The guided
 setup that creates a first rule includes a step for choosing the scan.
-The editor's **Also notify owners of the affected event type (by email)** switch
+The editor's **Email the owners of affected events and metrics** switch
 (`notify_owners`, off by default) makes each delivery also email the owners of the
 event types (and catalog metrics) it matched — project members with an email
 only, one plain-text email per owner per rule delivery, using the default item
@@ -1912,8 +1925,9 @@ picks a **kind** and then reveals kind-specific config; a new metric starts on
 **From tracked events**, and a kind card says when the project has no events or
 no fact tables to build from, and is faded (still selectable) until it has. A
 project that tracks no events starts a new metric on **From a fact table**
-instead, or on **Custom SQL** when it has no fact tables either. **Description**,
-**color** and the **internal name** sit under **More options**. Creating a new metric opens a template gallery
+instead, or on **Custom SQL** when it has no fact tables either. The **internal name** is
+filled in from the display name and sits in **Details**; **Description** and
+**color** sit under **More options**. Creating a new metric opens a template gallery
 first: **Start from scratch** skips it, and a **Browse templates** link on the
 form brings it back. The top bar names the edited metric: **Metrics › Active
 Sessions › Edit** (a fact table's editor reads **Metrics › Fact tables ›
@@ -1966,7 +1980,7 @@ condition operator it does not know — where the warning shows before anything
 was edited. Edits to the name, description, unit, color, status or dimension
 columns keep the history.
 
-A new metric is saved with **Create and start collecting**, or **Save as
+A new metric is saved with **Create metric**, or **Save as
 draft** when it is not ready; a draft is not collected. A new **Custom SQL**
 metric whose current query has not previewed cleanly — never previewed, edited
 since, or the preview failed — asks before it is created, since collection
@@ -2013,7 +2027,8 @@ columns and filters as labelled values) rather than the editor.
 The list shows each table's data source, timestamp column, and **Used by** —
 how many metrics read it. That count includes every metric that reads the table,
 so a ratio metric that uses it only as the denominator counts too. The stat
-strip's **Tables in use** counts the tables at least one metric reads, and
+strip's **Tables in use** counts the tables at least one metric reads,
+**Unused** counts the tables no metric reads, and
 **Used by** links to the metrics catalog narrowed to the metrics that read that
 table (`?fact_table=<id>`; API clients pass `fact_table_id` on
 `GET /projects/{slug}/metrics`). A row's **⋯** menu has **Edit**, **Duplicate**
@@ -2298,8 +2313,8 @@ An **expected window** (a planned event in the API) names a window in which you
 expect a series to move — a campaign, a sale, a holiday, a maintenance window —
 so the move is not reported as news. The **Expected windows** card under a
 monitoring chart (the Volume tab, or Value for a metric) creates one for the
-chart in view: a label, a start and an end in your local time, and what
-it expects (**a rise**, **a drop**, or **either**). **Starts** and **Ends** each
+chart in view: **New expected window** opens the form (a label, a start and an end in your local time, and what
+it expects (**a rise**, **a drop**, or **either**)). **Starts** and **Ends** each
 open one picker, a calendar with the time under it (**Now** fills in the
 current minute). The card lists the windows from the start of the chart's range
 on, upcoming ones included, so next month's sale stays in view after you add it;
@@ -2423,7 +2438,7 @@ two rules can mean two emails. Each delivery's detail lists its **owner
 notifications** (sent / failed / skipped / pending — pending being a short
 in-progress claim, reclaimed after 15 minutes); a retried delivery re-attempts
 skipped and failed owners. Incident cards and the drilldown **Signal** card show
-**Event type owners: @…** (a catalog metric's: **Owner: @…**) and, for editors, a **Notify owners** button for a one-off email
+**Event type owners: @…** (a catalog metric's: **Owner: @…**) and, for editors, an **Email owners now** button for a one-off email
 (on a routed signal the button is on its incident card), which also reaches the
 owners of a signal no rule routed; it notifies at most 20 owners and skips an
 owner notified by hand in the last 10 minutes. See

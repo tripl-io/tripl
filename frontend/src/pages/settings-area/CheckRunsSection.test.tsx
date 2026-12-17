@@ -276,6 +276,8 @@ describe('Project · Check runs', () => {
     renderSection()
 
     expect(await screen.findByText('No check runs yet')).toBeInTheDocument()
+    // The empty state says it; a "0 runs" subtitle above it repeated it.
+    expect(screen.queryByText(/0 runs/)).toBeNull()
     expect(screen.getByRole('link', { name: /How to upload check runs/ })).toHaveAttribute(
       'href',
       CHECK_UPLOAD_DOCS_URL,

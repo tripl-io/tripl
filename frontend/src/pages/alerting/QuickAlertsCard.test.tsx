@@ -29,7 +29,7 @@ describe('QuickAlertsCard', () => {
     renderCard()
 
     expect(screen.getByRole('heading', { name: 'Where should alerts go?' })).toBeInTheDocument()
-    const submit = screen.getByRole('button', { name: 'Create alerts' })
+    const submit = screen.getByRole('button', { name: 'Create daily digest' })
     expect(submit).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('Slack webhook URL'), {
@@ -69,7 +69,7 @@ describe('QuickAlertsCard', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Telegram' }))
     fireEvent.change(screen.getByLabelText('Bot token'), { target: { value: '123:abc' } })
     fireEvent.change(screen.getByLabelText('Chat ID'), { target: { value: '-100200' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create alerts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create daily digest' }))
 
     await waitFor(() => expect(createDestination).toHaveBeenCalled())
     expect(createDestination.mock.calls[0]?.[1]).toMatchObject({
@@ -90,7 +90,7 @@ describe('QuickAlertsCard', () => {
     renderCard()
 
     fireEvent.change(screen.getByLabelText('Slack webhook URL'), { target: { value: 'https://hooks.slack.com/x' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create alerts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create daily digest' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The destination "Slack digest" was created, but its alert rule was not: Rule refused',
@@ -103,7 +103,7 @@ describe('QuickAlertsCard', () => {
   it('gives a member without write access copyable instructions instead of the form', () => {
     renderCard(false)
 
-    expect(screen.queryByRole('button', { name: 'Create alerts' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create daily digest' })).not.toBeInTheDocument()
     // The guided setup's viewer notice explains the role; the card does not repeat it.
     expect(screen.queryByText(/needs the editor or owner role/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Send instructions to the owner' }))

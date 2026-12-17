@@ -776,7 +776,7 @@ shape. That detection is automatic and needs no setup.
   or no fact tables yet. The form opens on a template gallery — **Start from
   scratch** skips it, and **Browse templates** brings it back. A metric can
   have an **Owner**, shown as an avatar on its catalog row. Create one with
-  **Create and start collecting**, or **Save as draft** — a draft is not
+  **Create metric**, or **Save as draft** — a draft is not
   collected until **Activate** on its page. Creating a Custom SQL metric whose
   query has not previewed cleanly asks first. The top bar reads
   **Metrics › <metric> › Edit** while you edit one. Fact tables keep a reusable read-only query, introspected columns,
@@ -896,9 +896,10 @@ mute, edit and delete sit behind each row's **…** menu), **Destinations** (the
 out). A project with nothing configured yet skips the tabs and shows a guided setup
 instead, which also asks which scan the first rule should watch. Once the project
 has a scan, that setup opens on **Where should alerts go?**: pick Slack, Telegram
-or email, fill in the channel, and **Create alerts** creates the destination and
+or email, fill in the channel, and **Create daily digest** creates the destination and
 an alert rule in one step — volume changes and release regressions only, sent as
-a daily digest at 09:00 project time. A member without the editor or owner role
+a daily digest at 09:00 project time. Another channel, or a rule of your own,
+is behind **Set it up manually**. A member without the editor or owner role
 gets **Send instructions to the owner** there instead: the steps as copyable text.
 
 ![Alerting → Rules: each rule with its condition, destination and live state](/img/screenshots/alert-rules.light.webp#gh-light-mode-only)
@@ -938,8 +939,8 @@ to a destination. The editor walks four steps: **What to watch** (the scopes),
 **When** (spikes, drops or both, how big a change has to be — a new rule starts
 at 30% — and a **cooldown**, entered as an amount and a unit, so the same
 problem doesn't notify you repeatedly), **Where** (the destination), and
-**Customize message**, collapsed until you want to change the template. Less
-common settings are under **Advanced**. Saving confirms with a toast. Schema drift, distribution drift,
+**Customize message**, collapsed until you want to change the template. AI explanation and owner emails are under
+**Add to each alert**; the rule's on/off switch is on its row in the list. Saving confirms with a toast. Schema drift, distribution drift,
 property value drift, and release regressions are separate opt-in toggles; they
 stay off until the rule explicitly subscribes to them.
 

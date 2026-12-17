@@ -620,7 +620,7 @@ const COUNT_SCOPE_KEYS = [
   'include_metrics',
 ] as const satisfies readonly (keyof RuleFormState)[]
 
-export function ruleHasCountScope(ruleForm: RuleFormState): boolean {
+export function ruleHasCountScope(ruleForm: Pick<RuleFormState, typeof COUNT_SCOPE_KEYS[number]>): boolean {
   return COUNT_SCOPE_KEYS.some(key => ruleForm[key])
 }
 
@@ -899,12 +899,24 @@ export function directionPhrase(rule: Pick<RuleFormState, 'notify_on_spike' | 'n
  * The rule list's condition as a sentence: "Spikes & drops
  * ≥ 30% · 1d cooldown", and on a second line what it watches — so a rule that
  * only watches metrics no longer reads exactly like every other rule.
+ *
+ * Only what the rule actually applies is listed. A rule with no volume scope
+ * ignores direction and thresholds (the editor hides them), so it reads
+ * "Every finding"; a rule whose destination sends on a schedule never applies
+ * its cooldown, so the schedule replaces it. Listing the stored-but-ignored
+ * values made a drift rule read "Spikes & drops ≥ 30% · 1d cooldown".
  */
-export function ruleConditionSummary(rule: AlertRule): { condition: string; watches: string } {
-  const condition = [
-    directionPhrase(rule),
-    rule.min_percent_delta > 0 ? `≥ ${rule.min_percent_delta}%` : null,
-  ].filter(Boolean).join(' ')
+export function ruleConditionSummary(
+  rule: AlertRule,
+  { schedule }: { schedule?: string | null } = {},
+): { condition: string; watches: string } {
+  const countScoped = ruleHasCountScope(rule)
+  const threshold = countScoped
+    ? [
+        directionPhrase(rule) ?? 'No direction',
+        rule.min_percent_delta > 0 ? `≥ ${rule.min_percent_delta}%` : null,
+      ].filter(Boolean).join(' ')
+    : 'Every finding'
   const labels = ruleSignalLabels(rule)
   const scopes = [...labels.volume, ...labels.drift]
   const watches = [
@@ -913,9 +925,9 @@ export function ruleConditionSummary(rule: AlertRule): { condition: string; watc
   ].filter(Boolean).join(' · ')
   return {
     condition: [
-      condition || 'No direction',
-      rule.confirm_hourly_anomalies ? 'Confirm noisy hourly counts' : null,
-      `${formatCooldown(rule.cooldown_minutes)} cooldown`,
+      threshold,
+      countScoped && rule.confirm_hourly_anomalies ? 'Confirm noisy hourly counts' : null,
+      schedule ? `Digest: ${schedule}` : `${formatCooldown(rule.cooldown_minutes)} cooldown`,
     ].filter(Boolean).join(' · '),
     watches,
   }
@@ -925,33 +937,58 @@ function countFilters(count: number): string {
   return count === 1 ? '1 filter' : `${count} filters`
 }
 
+/** "a", "a or b", "a, b or c". */
+function joinOr(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`
+}
+
 /**
  * One line above the rule editor's footer saying what Create will set up:
- * "Sends to Alerts when any of project total, event types, events
- * spikes or drops by at least 30%, then waits 1 day before alerting on the
- * same scope again."
+ * "Sends to Alerts when project total, event types or events spike or drop
+ * by at least 30%, then waits 1 day before alerting on the same scope again."
+ *
+ * Volume scopes and drift-style scopes are said separately: the first are
+ * gated by direction and threshold, the second alert on every finding. Run
+ * together, a drift rule read "…lifecycle spikes or drops by at least 30%".
+ * A destination on a schedule never applies the cooldown, so its digest
+ * cadence is named instead of a wait that does not happen.
  */
-export function ruleDraftSummary(ruleForm: RuleFormState, destinationName: string | null): string | null {
-  if (!destinationName) return null
-  const direction = ruleForm.notify_on_spike && ruleForm.notify_on_drop
-    ? 'spikes or drops'
-    : ruleForm.notify_on_spike ? 'spikes' : ruleForm.notify_on_drop ? 'drops' : null
-  if (!direction) return null
+export function ruleDraftSummary(
+  ruleForm: RuleFormState,
+  destination: { name: string; schedule?: string | null } | null,
+): string | null {
+  if (!destination) return null
   const labels = ruleSignalLabels(ruleForm)
-  const scopes = [...labels.volume, ...labels.drift].map(label => label.toLowerCase())
-  if (scopes.length === 0) return null
-  const subject = ruleForm.filters.length > 0
-    ? `a matching ${scopes.length === 1 ? scopes[0] : 'signal'}`
-    : scopes.length === 1 ? `one of your ${scopes[0]}` : `any of ${scopes.join(', ')}`
-  const percent = Number(ruleForm.min_percent_delta.trim())
-  const threshold = ruleForm.min_percent_delta.trim() !== '' && Number.isFinite(percent) && percent > 0
-    ? ` by at least ${percent}%`
-    : ''
+  const volume = labels.volume.map(label => label.toLowerCase())
+  // Source freshness only raises on a drop, so without Drops it never fires.
+  const drift = labels.drift
+    .filter(label => label !== 'Source freshness' || ruleForm.notify_on_drop)
+    .map(label => label.toLowerCase())
+  const subject = ruleForm.filters.length > 0 ? 'a matching scope' : joinOr(volume)
+  // "project total spikes", "event types or events spike": the verb agrees
+  // with one subject or several.
+  const singular = ruleForm.filters.length > 0 || volume.length === 1
+  const [spike, drop] = singular ? ['spikes', 'drops'] : ['spike', 'drop']
+  const verb = ruleForm.notify_on_spike && ruleForm.notify_on_drop
+    ? `${spike} or ${drop}`
+    : ruleForm.notify_on_spike ? spike : ruleForm.notify_on_drop ? drop : null
+  const parts: string[] = []
+  if (volume.length > 0 && verb) {
+    const percent = Number(ruleForm.min_percent_delta.trim())
+    const threshold = ruleForm.min_percent_delta.trim() !== '' && Number.isFinite(percent) && percent > 0
+      ? ` by at least ${percent}%`
+      : ''
+    parts.push(`when ${subject} ${verb}${threshold}`)
+  }
+  if (drift.length > 0) parts.push(`on every ${joinOr(drift)} finding`)
+  if (parts.length === 0) return null
   const cooldown = Number(ruleForm.cooldown_minutes.trim())
-  const cadence = Number.isInteger(cooldown) && cooldown >= 1
-    ? `, then waits ${formatCooldownLong(cooldown)} before alerting on the same scope again`
-    : ''
-  return `Sends to ${destinationName} when ${subject} ${direction}${threshold}${cadence}.`
+  const cadence = destination.schedule
+    ? `, collected into a digest (${destination.schedule})`
+    : Number.isInteger(cooldown) && cooldown >= 1
+      ? `, then waits ${formatCooldownLong(cooldown)} before alerting on the same scope again`
+      : ''
+  return `Sends to ${destination.name} ${parts.join(', and ')}${cadence}.`
 }
 
 export function scopeSummary(rule: AlertRule) {

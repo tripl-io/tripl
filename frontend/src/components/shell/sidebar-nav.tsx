@@ -94,10 +94,15 @@ export function NavGroupSection({
  * (open signals on Anomalies) and the attention sentences (open property
  * drift). Said on the More row, so folding the rest away hides no news.
  */
+function foldedPhrase(item: NavItem): string {
+  if (!item.countNoun) return `${item.label} ${item.count}`
+  return `${item.count} ${item.countNoun}${item.count === '1' ? '' : 's'}`
+}
+
 function foldedNews(groups: NavGroup[]): string | null {
   const news = groups.flatMap((group) =>
     group.items.flatMap((item) => [
-      ...(item.tone && hasNavCount(item) ? [`${item.label} ${item.count}`] : []),
+      ...(item.tone && hasNavCount(item) ? [foldedPhrase(item)] : []),
       ...(item.attention ? [item.attention] : []),
     ]),
   )

@@ -120,6 +120,15 @@ describe('FactTablesList', () => {
     expect(header.textContent).toBe('Fact tables12 total')
   })
 
+  it('repeats the metric count under the name for a phone, where the Used by column is hidden', async () => {
+    mockList({ items: [makeItem({ id: 'ft-1', display_name: 'Orders', metric_count: 3 })], total: 1 })
+
+    renderList()
+
+    const row = (await screen.findByRole('link', { name: 'Orders' })).closest('[role="row"]') as HTMLElement
+    expect(row.querySelector('.md\\:hidden')).toHaveTextContent('3 metrics')
+  })
+
   it('links each row to its edit route under Metrics', async () => {
     mockList({ items: [makeItem({ id: 'abc-123', display_name: 'Sessions' })], total: 1 })
 
@@ -145,7 +154,7 @@ describe('FactTablesList', () => {
     renderList()
 
     expect(await screen.findByText('No fact tables yet')).toBeInTheDocument()
-    expect(screen.queryByText('Sources in use')).toBeNull()
+    expect(screen.queryByText('Unused')).toBeNull()
     expect(screen.queryByText('Tables in use')).toBeNull()
   })
 })
@@ -228,6 +237,9 @@ describe('FactTablesList rows', () => {
     // Tables, not a sum of metric_count: a cross-table ratio counts in both
     // tables' metric_count, so summing them double-counted it.
     expect(screen.getByText('Tables in use').parentElement?.textContent).toBe('Tables in use1')
+    expect(screen.getByText('Unused').parentElement?.textContent).toBe('Unused1')
+    // The strip no longer repeats the total the panel caption carries.
+    expect(screen.queryByText('Sources in use')).toBeNull()
   })
 
   it('deletes a table from its row menu after a confirm, without opening it', async () => {

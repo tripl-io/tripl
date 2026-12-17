@@ -53,6 +53,7 @@ export function SqlEditor({
   onChange,
   placeholder,
   minHeight,
+  maxHeight,
   dialect,
   tables,
   ariaLabel = 'SQL editor',
@@ -68,6 +69,8 @@ export function SqlEditor({
   onChange: (v: string) => void
   placeholder?: string
   minHeight?: string
+  /** Caps the editor; a longer query scrolls inside it instead of stretching the page. */
+  maxHeight?: string
   dialect?: DbType
   /** Introspected tables; drives both autocomplete and the table picker. */
   tables?: TableSchema[]
@@ -235,6 +238,7 @@ export function SqlEditor({
           extensions={extensions}
           basicSetup={{ lineNumbers: !compact, foldGutter: false, highlightActiveLine: false }}
           minHeight={minHeight ?? (compact ? '32px' : undefined)}
+          maxHeight={maxHeight}
           onCreateEditor={view => {
             viewRef.current = view
             applyContentAria(view)

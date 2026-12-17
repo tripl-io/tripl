@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from '@/components/primitives/chip'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -78,6 +79,9 @@ function sharedRelation(edges: readonly DependencyEdge[]): string | null {
   return edges.every((e) => e.certainty === 'direct' && e.relation === first) ? first : null
 }
 
+/** A long group (an event type used by hundreds of events) folds to this many rows. */
+const FOLDED_ROWS = 10
+
 /**
  * Dependents grouped by kind, each with the sentence that says why it depends
  * ("metric uses event in its composition") and a "possible" badge on a SQL
@@ -106,11 +110,14 @@ export function UsedByList({
   linkBranchId?: string | null
 }) {
   const groups = groupEdgesByKind(edges)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const Heading = headingLevel === 4 ? 'h4' : 'h3'
   return (
     <div className="flex flex-col gap-3" data-testid="used-by-list">
       {groups.map(({ kind, edges: list }) => {
         const shared = compact ? null : sharedRelation(list)
+        const folded = !compact && list.length > FOLDED_ROWS + 1 && !expanded.has(kind)
+        const rows = folded ? list.slice(0, FOLDED_ROWS) : list
         return (
           <div key={kind}>
             <Heading className="m-0 mb-1 text-caption font-semibold uppercase tracking-wide text-fg-tertiary">
@@ -126,7 +133,7 @@ export function UsedByList({
               className="m-0 flex list-none flex-col gap-1 p-0"
               aria-label={DEPENDENCY_KIND_LABELS[kind].many}
             >
-              {list.map((edge) => (
+              {rows.map((edge) => (
                 <li
                   key={`${edge.kind}:${edge.id}`}
                   className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-body-sm"
@@ -139,6 +146,25 @@ export function UsedByList({
                 </li>
               ))}
             </ul>
+            {(folded || (!compact && expanded.has(kind))) && (
+              <button
+                type="button"
+                className="mt-1 text-caption text-accent underline-offset-2 hover:underline"
+                aria-expanded={!folded}
+                onClick={() =>
+                  setExpanded((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(kind)) next.delete(kind)
+                    else next.add(kind)
+                    return next
+                  })
+                }
+              >
+                {folded
+                  ? `Show all ${list.length} ${DEPENDENCY_KIND_LABELS[kind].many}`
+                  : `Show first ${FOLDED_ROWS}`}
+              </button>
+            )}
           </div>
         )
       })}

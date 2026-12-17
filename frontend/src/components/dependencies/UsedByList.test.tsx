@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import type { DependencyEdge } from '@/types'
@@ -65,5 +65,24 @@ describe('UsedByList relation sentences', () => {
     renderList([edge({}), edge({ id: 'e-2', name: 'Buy Button Click' })], true)
     expect(screen.queryByTestId('used-by-shared-relation')).toBeNull()
     expect(screen.queryByText('event belongs to event type')).toBeNull()
+  })
+})
+
+describe('UsedByList long groups', () => {
+  const many = Array.from({ length: 25 }, (_, i) => edge({ id: `e-${i}`, name: `Event ${i}` }))
+
+  it('folds a long group and expands it on request', () => {
+    renderList(many)
+    const list = () => screen.getByRole('list', { name: 'events' })
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(10)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 25 events' }))
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(25)
+    fireEvent.click(screen.getByRole('button', { name: 'Show first 10' }))
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(10)
+  })
+
+  it('does not fold in a compact list', () => {
+    renderList(many, true)
+    expect(within(screen.getByRole('list', { name: 'events' })).getAllByRole('listitem')).toHaveLength(25)
   })
 })

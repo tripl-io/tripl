@@ -446,11 +446,12 @@ The organization's own settings are in **Settings → Organization**:
   read-only because it cannot change; **Default access to projects** (No
   access, Viewer or Editor: what a member gets on a project they were not
   added to, set by an owner or admin, read-only for everyone else, see
-  [Default access to projects](#default-access-to-projects)); **Create organization** (for a platform
-  admin on a self-hosted instance, for anyone on a hosted one); and the **Danger zone**, where an owner deletes the organization after
+  [Default access to projects](#default-access-to-projects)); and the **Danger zone**, where an owner deletes the organization after
   typing its slug. The default organization has no danger zone: it cannot be
   deleted. The name and the default access are saved together with **Save
-  changes** in the bar at the top of the page.
+  changes** in the bar at the top of the page. **Create organization** (for a
+  platform admin on a self-hosted instance, for anyone on a hosted one) is its own
+  page, `/settings/organization/new`, opened from the organization switcher.
 - **Members** — everyone in the organization, with a role select, **Create
   reset link**, **Remove** (after a confirmation) and, for an owner, **Transfer
   ownership**.
@@ -638,7 +639,7 @@ groups at sign-in; see [Access control](../enterprise/rbac.md).
 Open **Settings › Organization › Groups**. Every member of the organization can
 see the groups and who is in each. Owners and admins can also:
 
-- **create** a group with a name and an optional description. Names are unique
+- **create** a group with **New group**, giving a name and an optional description. Names are unique
   within the organization, ignoring case;
 - **rename** it or change its description (**Manage**, then **Save**);
 - **add** members, picked from the organization's members, and **remove**

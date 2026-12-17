@@ -285,10 +285,9 @@ export function MetricForm({
 
   const [kindChosen, setKindChosen] = useState(!isNew)
 
-  // Description, colour and — on create — the internal name sit behind "More
-  // options": the display name derives the internal name, which stays
-  // visible as a line under it. An edit whose metric has a description opens
-  // with it shown.
+  // Description and colour sit behind "More options"; the internal name is a
+  // required field, so it stays in the Details card as on a fact table. An
+  // edit whose metric has a description opens with it shown.
   const [moreOpen, setMoreOpen] = useState(!!metric?.description)
   // The top bar names the edited metric after "Metrics", as the heading
   // does.
@@ -347,19 +346,10 @@ export function MetricForm({
     () => (submitAttempted ? validateDraft(draft, isNew) : {}),
     [submitAttempted, draft, isNew],
   )
-  // A problem inside the fold opens it: a hidden field can be neither read
-  // nor focused.
-  const moreShown = moreOpen || (isNew && !!fieldErrors['metric-name'])
+  const moreShown = moreOpen
   // Every "go to this field" — the submit, the error list, the Save bar —
-  // goes through here, so a folded field is revealed before focus moves.
-  const goToField = (key: string) => {
-    if (key === 'metric-name' && !moreShown) {
-      setMoreOpen(true)
-      window.setTimeout(() => focusField(key), 0)
-      return
-    }
-    focusField(key)
-  }
+  // goes through here. Nothing required sits in the fold, so it only focuses.
+  const goToField = (key: string) => focusField(key)
 
   // The definition this form would send, against the one stored: the backend
   // deletes the metric's history when they differ. Compared with the
@@ -640,7 +630,9 @@ export function MetricForm({
         <PageHeader
           className="mb-[18px]"
           back={<PageBackLink label="Metrics" onClick={onBack ?? onClose} />}
-          eyebrow="Checks · Metric"
+          // A new metric has no name to tell apart; the back link already says
+          // where it lives, so the eyebrow would say "Metric" a third time.
+          eyebrow={metric ? 'Checks · Metric' : undefined}
           // The edited metric is named, so two open editors are told apart.
           title={metric ? `${canWrite ? 'Edit' : 'Metric'} · ${metric.display_name}` : 'New metric'}
         />
@@ -771,7 +763,7 @@ export function MetricForm({
             />
           )}
 
-          <SCard title="Name and display">
+          <SCard title="Details">
             <Field
               label="Display name"
               htmlFor="metric-display-name"
@@ -787,20 +779,30 @@ export function MetricForm({
                 aria-required
                 {...errorAria(fieldErrors, 'metric-display-name')}
               />
-              {/* The derived internal name stays in sight while its input
-                  sits in the fold. */}
-              {isNew && (
-                <p className="mt-[6px] flex flex-wrap items-center gap-x-1.5 text-caption text-fg-tertiary">
-                  <span>Internal name</span>
-                  <span className="mono" style={{ color: draft.name ? 'var(--fg-muted)' : 'var(--fg-faint)' }}>
-                    {draft.name || 'derived from the display name'}
-                  </span>
-                  <Button type="button" variant="ghost" size="xs" onClick={() => goToField('metric-name')}>
-                    Change
-                  </Button>
-                </p>
-              )}
             </Field>
+            {isNew && (
+              <Field
+                label="Internal name"
+                htmlFor="metric-name"
+                required
+                hint="Stable identifier used in queries. Filled in from the display name."
+                error={fieldErrors['metric-name']}
+                announceError={false}
+              >
+                <TextInput
+                  id="metric-name"
+                  value={draft.name}
+                  onChange={value => {
+                    setNameEdited(true)
+                    patch({ name: value })
+                  }}
+                  mono
+                  placeholder={examplePlaceholder('checkout_conversion')}
+                  aria-required
+                  {...errorAria(fieldErrors, 'metric-name')}
+                />
+              </Field>
+            )}
             {!isNew && (
               // After creation this row holds the name as text, not a
               // control: `false` names it as a group.
@@ -894,7 +896,7 @@ export function MetricForm({
                 More options
               </span>
               <span className="ml-auto text-caption text-fg-tertiary">
-                {isNew ? 'Internal name, description, color' : 'Description, color'}
+                Description, color
               </span>
             </button>
             <div
@@ -902,29 +904,6 @@ export function MetricForm({
               hidden={!moreShown}
               className="border-t border-border-subtle"
             >
-              {isNew && (
-                <Field
-                  label="Internal name"
-                  htmlFor="metric-name"
-                  required
-                  hint="Stable identifier used in queries."
-                  error={fieldErrors['metric-name']}
-                  announceError={false}
-                >
-                  <TextInput
-                    id="metric-name"
-                    value={draft.name}
-                    onChange={value => {
-                      setNameEdited(true)
-                      patch({ name: value })
-                    }}
-                    mono
-                    placeholder={examplePlaceholder('checkout_conversion')}
-                    aria-required
-                    {...errorAria(fieldErrors, 'metric-name')}
-                  />
-                </Field>
-              )}
               <Field label="Description" htmlFor="metric-description">
                 <TextArea
                   id="metric-description"
@@ -996,7 +975,7 @@ export function MetricForm({
           statusTone={errorEntries.length > 0 ? 'danger' : 'muted'}
           onStatusClick={errorEntries[0] ? () => goToField(errorEntries[0]![0]) : undefined}
         >
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant={canWrite ? 'ghost' : 'outline'} onClick={onClose}>
             {canWrite ? 'Cancel' : 'Close'}
           </Button>
           {canWrite && isNew && (
@@ -1018,7 +997,7 @@ export function MetricForm({
               ) : (
                 <Save aria-hidden="true" />
               )}
-              {isNew ? 'Create and start collecting' : 'Save metric'}
+              {isNew ? 'Create metric' : 'Save metric'}
             </Button>
           )}
         </SaveBar>

@@ -218,13 +218,34 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
         </ReadOnlyNotice>
       )}
 
-      {manager && (
+      {/* With no candidate left a card would be an empty form frame above the
+          list, so it collapses to one line. */}
+      {manager && nobodyToAdd && (
+        <p className="m-0 mb-5 text-body-sm text-fg-tertiary">
+          {viewerIsOrgAdmin ? (
+            <>
+              No one to add yet. Invite people from{' '}
+              <Link
+                to={settingsPath('/settings/invitations')}
+                className="font-medium text-accent underline underline-offset-2"
+              >
+                Organization › Invitations
+              </Link>
+              .
+            </>
+          ) : (
+            'No one to add yet. Ask an organization owner or admin to invite people.'
+          )}
+        </p>
+      )}
+
+      {manager && !nobodyToAdd && (
         <SCard
           title="Add a member"
           description="Sets someone's access to this project, overriding the organization's default: Editor, Viewer, or No access to keep them out of it."
           // The button submits the form below, so it goes wherever the form does.
           footer={
-            usersQuery.isError || nobodyToAdd ? undefined : (
+            usersQuery.isError ? undefined : (
               <div className="flex w-full flex-wrap items-center justify-end gap-2">
                 {addMut.isError && (
                   <p role="alert" className="m-0 mr-auto text-body-sm text-destructive">
@@ -254,28 +275,6 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
                 }}
               />
             </div>
-          ) : nobodyToAdd ? (
-            // Owners and admins are never candidates, so a lone owner lands
-            // here on a project nobody has a row on: say why, not that
-            // everyone already has a role. Invitations is theirs to open; a
-            // project creator who is a plain member is pointed at them instead.
-            <p className="m-0 px-4 py-[14px] text-body-sm text-fg-tertiary">
-              {viewerIsOrgAdmin ? (
-                <>
-                  No one to add yet: organization owners and admins already see every project, and
-                  every other member has a role here. Invite people from{' '}
-                  <Link
-                    to={settingsPath('/settings/invitations')}
-                    className="font-medium text-accent underline underline-offset-2"
-                  >
-                    Organization › Invitations
-                  </Link>
-                  , then add them here.
-                </>
-              ) : (
-                'No one to add yet. Ask an organization owner or admin to invite more people, then add them here.'
-              )}
-            </p>
           ) : (
             <form
               id={ADD_FORM_ID}
@@ -415,14 +414,19 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
                 className="flex flex-wrap items-center gap-3 border-b px-4 py-2.5 last:border-0 border-border-subtle"
               >
                 <UserAvatar name={who} size={28} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-body-sm font-medium leading-tight">{who}</div>
-                  <div className="truncate text-caption leading-tight text-fg-tertiary">
-                    {member.email}
-                  </div>
+                {/* On a phone the identity takes the row's full width (minus the avatar) so the
+                    controls drop below it instead of squeezing the address into a sliver. */}
+                <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-2.5rem)]">
+                  {/* Wrap rather than cut: on a phone the address is the part that tells people apart. */}
+                  <div className="text-body-sm font-medium leading-tight [overflow-wrap:anywhere]">{who}</div>
+                  {member.email !== who && (
+                    <div className="text-caption leading-tight text-fg-tertiary [overflow-wrap:anywhere]">
+                      {member.email}
+                    </div>
+                  )}
                 </div>
-                <span className="hidden w-36 shrink-0 text-right text-caption sm:block text-fg-tertiary">
-                  Added {formatDate(member.added_at)}
+                <span className="hidden w-44 shrink-0 text-right text-caption sm:block text-fg-tertiary">
+                  Access added {formatDate(member.added_at)}
                 </span>
                 {manager && orgAdmin ? (
                   <span className="shrink-0 text-right text-caption text-fg-tertiary">

@@ -893,7 +893,7 @@ export default function MonitoringDetailPage() {
       )}
 
       {isEventScope && event && slug && (
-        <EventSpecCard slug={slug} event={event} eventType={eventType} metaFieldMap={metaFieldMap} />
+        <EventSpecCard slug={slug} event={event} eventType={eventType} />
       )}
 
       {/* The event's health score and its breakdown (F15, #268). Main-plan

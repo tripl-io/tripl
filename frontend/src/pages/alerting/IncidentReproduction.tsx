@@ -98,9 +98,16 @@ export function IncidentReproduction({ initialEvent, append }: {
   }
   return (
     <div className="mt-2 text-body-sm">
-      <Button type="button" variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {/* A quiet link like Summary / Add note beside it: a bordered button here
+          made a fourth heavy control per card, next to the real actions. */}
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="inline-flex min-h-9 items-center text-body-sm underline underline-offset-2 text-fg-tertiary hover:text-foreground sm:min-h-0"
+      >
         Reproduce tracking regression
-      </Button>
+      </button>
       {open && <div className="mt-2 grid gap-2">
         <label>Tracked event<Input value={event} maxLength={200} onChange={e => setEvent(e.target.value)} /></label>
         <p>Run the same synthetic journey on both builds. Save the captures as healthy.json and suspect.json, then compare locally.</p>

@@ -1042,8 +1042,9 @@ export function EventForm({
               notes={
                 <>
                   {generatedName && generatedName.missing.length > 0 && (
-                    // Red, not amber: it blocks Save.
-                    <p className="mt-1 text-body-sm text-(--danger)">
+                    // Muted until a Save attempt: on a fresh form red read as an
+                    // error nobody had made yet. It blocks Save, so then red.
+                    <p className={`mt-1 text-body-sm ${submitted ? 'text-(--danger)' : 'text-fg-tertiary'}`}>
                       Fill field values for: {missingFieldLabels.join(', ')}
                     </p>
                   )}
@@ -1137,7 +1138,10 @@ export function EventForm({
               <EvInput
                 id="form-name"
                 className="read-only:opacity-70"
-                value={generatedName ? generatedName.name : name}
+                // While a field the rule reads is empty the preview would be the
+                // raw `{category}:{action}:{label}` template, which reads as a
+                // value someone typed; show it as the placeholder instead.
+                value={generatedName ? (generatedName.missing.length > 0 ? '' : generatedName.name) : name}
                 onChange={e => setName(e.target.value)}
                 // No example to offer once the rule writes this box.
                 // Not a fixed sample either: "e.g. checkout:completed" suggested
@@ -1146,7 +1150,7 @@ export function EventForm({
                 // on a style; otherwise the one rule that holds everywhere.
                 placeholder={
                   generatedName
-                    ? undefined
+                    ? generatedName.missing.length > 0 ? generatedName.name : undefined
                     : nameConvention
                       ? `e.g. ${nameConvention.example}`
                       : 'The exact name the app sends'
