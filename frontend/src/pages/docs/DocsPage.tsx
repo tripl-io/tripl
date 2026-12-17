@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { ArrowDownUp, FilePlus2, Languages, NotebookText, Search } from 'lucide-react'
 import { ErrorState } from '@/components/error-state'
 import { EmptyState } from '@/components/empty-state'
+import { InfoTip } from '@/components/info-tip'
 import { Kbd } from '@/components/primitives/kbd'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
@@ -485,12 +486,11 @@ function DocsIndex({
   const recent = [...all].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12)
   return (
     <section aria-labelledby="docs-recent" className="flex flex-col gap-2">
-      <p className="m-0 text-caption text-fg-tertiary">
-        Link plan entities from a note with <span className="mono">[[event:name]]</span>,{' '}
-        <span className="mono">[[event-type:name]]</span> or <span className="mono">[[field:type/name]]</span>.
-      </p>
-      <h2 id="docs-recent" className="micro-label m-0 text-fg-tertiary">
+      {/* The link syntax is a tip on the heading, not a line of its own above
+          the list. */}
+      <h2 id="docs-recent" className="micro-label m-0 inline-flex items-center gap-1 text-fg-tertiary">
         Recently updated
+        <InfoTip help="Link plan entities from a note with [[event:name]], [[event-type:name]] or [[field:type/name]]." />
       </h2>
       <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle rounded-card border border-border p-0">
         {recent.map(doc => (

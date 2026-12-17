@@ -65,6 +65,14 @@ const projectRoot = () => screen.getByRole('region', { name: 'Project notes' })
 const folder = (name: RegExp) => within(projectRoot()).getByRole('button', { name })
 
 describe('DocsTree', () => {
+  it('lists a note at the root before the folders', () => {
+    renderTree()
+    const root = projectRoot()
+    const note = within(root).getByRole('link', { name: 'Checkout skill' })
+    const refs = within(root).getByRole('button', { name: /^references/ })
+    expect(note.compareDocumentPosition(refs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('builds folders from the flat paths and falls back to the file name without a title', () => {
     renderTree()
     expect(folder(/^references/)).toHaveAttribute('aria-expanded', 'true')
