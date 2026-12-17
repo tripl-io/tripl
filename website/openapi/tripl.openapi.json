@@ -10388,6 +10388,24 @@
             }
           },
           {
+            "name": "active_since_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 3650,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Active Since Days"
+            }
+          },
+          {
             "name": "reviewed",
             "in": "query",
             "required": false,
@@ -10482,10 +10500,10 @@
                   "type": "null"
                 }
               ],
-              "description": "`me` or a user id: only events with this owner.",
+              "description": "`me` or a user id: only events with this owner. `none`: only events nobody owns.",
               "title": "Owner"
             },
-            "description": "`me` or a user id: only events with this owner."
+            "description": "`me` or a user id: only events with this owner. `none`: only events nobody owns."
           },
           {
             "name": "watched",
