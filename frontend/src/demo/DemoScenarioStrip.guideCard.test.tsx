@@ -10,8 +10,7 @@ import { buildChapterSteps, initialScenarioState, writeScenarioState } from './s
 import { liveLoopState } from './scenarioTestState'
 
 const SLUG = 'acme'
-const RUN_SCAN_INSTRUCTION = buildChapterSteps(SLUG, 'live-loop', initialScenarioState())[0]
-  .instruction
+const RUN_SCAN_STEP = buildChapterSteps(SLUG, 'live-loop', initialScenarioState())[0]!
 
 function demoProject(): Project {
   return {
@@ -44,19 +43,19 @@ afterEach(() => {
 })
 
 describe('DemoScenarioStrip — beside an open guide card', () => {
-  it("keeps the step's instruction for screen readers only while the card says it in full", () => {
+  // The guide card is the one place the step's instruction is written; the
+  // strip keeps to chapter, progress and step title, card open or not.
+  it("names the step but leaves the instruction to the guide card", () => {
     renderStrip()
-    const instruction = screen.getByText(RUN_SCAN_INSTRUCTION)
-    expect(instruction).not.toHaveClass('sr-only')
+    expect(screen.getByText(RUN_SCAN_STEP.title)).toBeInTheDocument()
+    expect(screen.queryByText(RUN_SCAN_STEP.instruction)).not.toBeInTheDocument()
 
     let release = () => {}
     act(() => {
       release = holdGuideCardOpen()
     })
-    // Still in the live region, so a screen reader hears the step change.
-    expect(screen.getByText(RUN_SCAN_INSTRUCTION)).toHaveClass('sr-only')
-
+    expect(screen.getByText(RUN_SCAN_STEP.title)).toBeInTheDocument()
+    expect(screen.queryByText(RUN_SCAN_STEP.instruction)).not.toBeInTheDocument()
     act(() => release())
-    expect(screen.getByText(RUN_SCAN_INSTRUCTION)).not.toHaveClass('sr-only')
   })
 })
