@@ -1667,7 +1667,9 @@ waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
 show, with a count of the rest. Only reviews asked of you by name appear; being
 able to approve a branch as an editor does not put it there.
 
-The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Open signals**
+Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken alert channel, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. The first time a person opens Home, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A single data source that needs attention is named in Start here and gets no separate banner; several keep the banner, which names each. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
+
+The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Significant signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
 agree with its Events list); the last three are links to the review queue, the Anomalies
 page and Coverage. Below the 90% bar **Plan coverage** is amber, as on the
@@ -2193,7 +2195,7 @@ lands here — with **Show all scans** one click away. Only an id this project d
 not have — a deleted scan, a stale bookmark, a hand-edited URL — degrades to
 **All scans** and shows the full list. Neither case ever swaps a different
 scan's anomalies in for the one you asked for. The
-sidebar and top-bar badge, Home **Open signals** stat, and this page all
+sidebar and top-bar badge, Home **Significant signals** stat, and this page all
 report the **same** number — open signals without a verdict across every scope
 that clear the Significant threshold — so the badge agrees with the list rather
 than reading lower. Sensitivity is tuned in **Detection settings** (see

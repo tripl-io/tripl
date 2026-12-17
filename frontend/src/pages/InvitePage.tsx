@@ -1,4 +1,5 @@
 import { PageHeader } from '@/components/primitives/page-header'
+import { AuthAlert } from '@/components/auth-alert'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -176,13 +177,13 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
     // The sign-in page's shell — accent wash, the product mark, one card — so
     // the first screen a teammate ever sees is recognisably tripl.
     <div
-      className="min-h-screen text-fg"
+      className="min-h-dvh text-fg"
       style={{
         background:
           'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
       }}
     >
-      <div className="mx-auto flex min-h-screen max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
+      <div className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
         <div className="flex items-center gap-2">
           <TrifoldMark size={24} />
           {/* A logo, not UI text: drawn at the sidebar wordmark's fixed 18px. */}
@@ -266,9 +267,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           {linkIsDead && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <p role="alert" className="text-body text-destructive">
+                <AuthAlert>
                   {getErrorMessage(previewQuery.error)}
-                </p>
+                </AuthAlert>
                 <p className="text-body-sm text-fg-tertiary">
                   Ask whoever invited you to send a new link.
                 </p>
@@ -288,9 +289,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           {checkFailed && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <p role="alert" className="text-body text-destructive">
+                <AuthAlert>
                   {getErrorMessage(previewQuery.error)}
-                </p>
+                </AuthAlert>
                 <p className="text-body-sm text-fg-tertiary">
                   Your link may still be fine. Try again in a moment.
                 </p>
@@ -323,9 +324,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
               </div>
 
               {joinMut.isError && (
-                <p role="alert" className="text-body-sm text-destructive">
+                <AuthAlert>
                   {getErrorMessage(joinMut.error)}
-                </p>
+                </AuthAlert>
               )}
 
               <Button
@@ -357,7 +358,7 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
           {preview && !signedIn && !authStatusQuery.isPending && publicDemo && (
             <div className="space-y-4">
               <p className="text-body text-fg-tertiary">
-                You were invited as <strong>{preview.email}</strong>. Sign in with Google using
+                You were invited as <strong>{preview.email}</strong>. Continue with Google using
                 this email address to accept the invitation and receive viewer access to the demo projects of this organization, including ones generated later.
               </p>
               <Button
@@ -368,7 +369,7 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                   state: { from: { pathname: `/invite/${token}` } },
                 })}
               >
-                Sign in with Google
+                Continue with Google
               </Button>
             </div>
           )}
@@ -445,9 +446,9 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
                 </div>
 
                 {acceptServer.message && (
-                  <p role="alert" className="text-body-sm text-destructive">
+                  <AuthAlert>
                     {acceptServer.message}
-                  </p>
+                  </AuthAlert>
                 )}
 
                 <Button type="submit" size="lg" className="w-full justify-center" disabled={acceptMut.isPending}>

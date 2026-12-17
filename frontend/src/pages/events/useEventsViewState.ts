@@ -42,6 +42,7 @@ export function useEventsViewState({
   filterOpenQuestions,
   filterProperty = '',
   filterOwnedByMe = false,
+  filterNeedsOwner = false,
   filterTag,
   hiddenColumns,
   metaFields,
@@ -62,6 +63,8 @@ export function useEventsViewState({
   filterProperty?: string
   /** `?owner=me`: cleared with the rest. */
   filterOwnedByMe?: boolean
+  /** `?ready=needs-owner`: cleared with the rest. */
+  filterNeedsOwner?: boolean
   filterTag: string
   hiddenColumns: Set<string>
   metaFields: MetaFieldDefinition[]
@@ -145,6 +148,7 @@ export function useEventsViewState({
     filterReviewed !== undefined ||
     filterOpenQuestions !== undefined ||
     filterOwnedByMe ||
+    filterNeedsOwner ||
     filterProperty !== '' ||
     Object.values(fieldFilters).some(v => v !== '') ||
     Object.values(metaFilters).some(v => v !== '')
@@ -163,6 +167,7 @@ export function useEventsViewState({
       next.delete('reviewed')
       next.delete('questions')
       next.delete('owner')
+      next.delete('ready')
       next.delete('property')
       Array.from(next.keys()).filter(k => k.startsWith('f.') || k.startsWith('m.')).forEach(k => next.delete(k))
       return next

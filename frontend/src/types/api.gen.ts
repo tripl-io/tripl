@@ -32568,13 +32568,14 @@ export interface operations {
                 status?: components["schemas"]["EventStatus"][] | null;
                 tag?: string | null;
                 silent_since_days?: number | null;
+                active_since_days?: number | null;
                 reviewed?: boolean | null;
                 has_open_questions?: boolean | null;
                 field_value?: string | null;
                 meta_value?: string | null;
                 /** @description Property id or name: only events whose property list carries it. */
                 property?: string | null;
-                /** @description `me` or a user id: only events with this owner. */
+                /** @description `me` or a user id: only events with this owner. `none`: only events nobody owns. */
                 owner?: string | null;
                 /** @description True: only events you watch. False: only those you do not. */
                 watched?: boolean | null;

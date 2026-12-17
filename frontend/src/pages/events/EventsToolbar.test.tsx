@@ -168,6 +168,18 @@ describe('EventsToolbar More menu', () => {
     expect(onFilterOwnedByMeChange).toHaveBeenCalledWith(true)
   })
 
+  it('offers "Ready: Has traffic, no owner" as one chip', async () => {
+    const onFilterNeedsOwnerChange = vi.fn()
+    renderToolbar({ onFilterNeedsOwnerChange })
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /^Ready filter/ }), {
+      key: 'Enter',
+    })
+    fireEvent.click(await screen.findByRole('option', { name: 'Has traffic, no owner' }))
+
+    expect(onFilterNeedsOwnerChange).toHaveBeenCalledWith(true)
+  })
+
   it('withholds the export until the loaded view matches the current filters', async () => {
     // The export sweeps from the loaded page's `total`, so offering it against a
     // not-yet-loaded (or stale placeholder) page downloads a header-only file.
