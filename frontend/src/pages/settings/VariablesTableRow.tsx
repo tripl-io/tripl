@@ -188,7 +188,7 @@ function VariablesTableRowImpl({
           </div>
         )}
       </TableCell>
-      <TableCell className="hidden text-body-sm align-top md:table-cell">
+      <TableCell className="hidden text-body-sm align-top wrap-anywhere md:table-cell">
         {eventCount === 0 ? (
           <span className="text-fg-tertiary">—</span>
         ) : eventNames.length <= MAX_INLINE_EVENTS ? (
@@ -219,7 +219,7 @@ function VariablesTableRowImpl({
       </TableCell>
       <TableCell className="hidden align-top md:table-cell">
         {documentedValues.length > 0 ? (
-          <div className="flex max-w-sm flex-wrap gap-1">
+          <div className="flex max-w-56 flex-wrap gap-1">
             {documentedValues.slice(0, MAX_CHIPS).map(value => (
               <CodeToken key={value} className="max-w-28" title={value}>{value}</CodeToken>
             ))}
@@ -239,7 +239,7 @@ function VariablesTableRowImpl({
             cell names which one it is. `context_count` already rides along on
             the list row, so saying it costs no request. */}
         {observedValues.length > 0 ? (
-          <div className="flex max-w-sm flex-wrap gap-1">
+          <div className="flex max-w-56 flex-wrap gap-1">
             {observedValues.slice(0, MAX_CHIPS).map(value => (
               <CodeToken key={value} className="max-w-28" title={value}>{value}</CodeToken>
             ))}

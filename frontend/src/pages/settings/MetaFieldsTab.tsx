@@ -569,8 +569,8 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
             <TableBody>
               {metaFields.map((mf: MetaFieldDefinition) => (
                 <TableRow key={mf.id}>
-                  <TableCell className="font-mono text-body-sm">{mf.name}</TableCell>
-                  <TableCell className="text-body-sm">
+                  <TableCell className="font-mono text-body-sm align-top">{mf.name}</TableCell>
+                  <TableCell className="text-body-sm align-top">
                     <div className="space-y-1">
                       <div className="text-fg-tertiary">{mf.display_name}</div>
                       {mf.link_template && (
@@ -582,23 +582,23 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="align-top">
                     <Chip variant="outline" size="xs">{mf.field_type}</Chip>
                     {mf.field_type === 'enum' && mf.enum_options && <span className="text-fg-tertiary text-micro ml-1">({mf.enum_options.length})</span>}
                     {mf.allow_multiple && <span className="text-fg-tertiary text-micro ml-1" title="Holds several values on one event">multi</span>}
                   </TableCell>
                   {showSensitivity && (
-                    <TableCell>
+                    <TableCell className="align-top">
                       <SensitivityChip value={mf.sensitivity} />
                     </TableCell>
                   )}
                   {showRequired && (
-                    <TableCell>{mf.is_required ? <span className="text-success font-medium text-body-sm">✓</span> : <span className="text-fg-tertiary">—</span>}</TableCell>
+                    <TableCell className="align-top">{mf.is_required ? <span className="text-success font-medium text-body-sm">✓</span> : <span className="text-fg-tertiary">—</span>}</TableCell>
                   )}
                   {showDefault && (
-                    <TableCell className="text-body-sm text-fg-tertiary">{mf.default_value ?? '—'}</TableCell>
+                    <TableCell className="text-body-sm text-fg-tertiary align-top">{mf.default_value ?? '—'}</TableCell>
                   )}
-                  <TableCell className={STICKY_ACTIONS_CLASS}>
+                  <TableCell className={cn(STICKY_ACTIONS_CLASS, 'align-top')}>
                     {canWrite && (
                       <div className="flex gap-1 justify-end">
                         <IconButton variant="ghost" className="h-7 w-7" label={`Edit ${mf.display_name}`} onClick={() => startEdit(mf)}><Pencil className="h-3 w-3" aria-hidden="true" /></IconButton>

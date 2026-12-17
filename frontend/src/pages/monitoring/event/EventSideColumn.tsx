@@ -190,7 +190,8 @@ export function EventSideColumn({
               First seen is set once, by the scan that first saw volume (#258). */}
           <PropertyRow label="Created" value={formatTimestamp(event.created_at)} />
           <PropertyRow label="First seen in data" value={event.first_seen_at ? formatTimestamp(event.first_seen_at) : '—'} />
-          <PropertyRow label="Updated" value={formatRelativeTime(event.updated_at)} />
+          {/* "updated …" is in the page header already; a second copy here
+              only repeated it. */}
           <PropertyRow label="Last seen" value={event.last_seen_at ? formatTimestamp(event.last_seen_at) : '—'} />
           {event.sunset_at && (
             <PropertyRow label={EVENT_ATTRIBUTE_LABEL.sunset_at} value={formatTimestamp(event.sunset_at)} />
@@ -231,17 +232,19 @@ export function EventSideColumn({
 
       <EventTicketsCard slug={slug} event={event} />
 
-      <div className={SURFACE_CARD} style={SURFACE_STYLE}>
-        <h2 className="m-0 border-b px-4 py-3 text-body-sm font-semibold border-border-subtle">
-          {EVENT_ATTRIBUTE_LABEL.metric_breakdown_columns}
-        </h2>
-        <div className="flex flex-wrap gap-[6px] px-4 py-[12px]">
-          {breakdowns.length > 0
-            // Column names are identifiers: code tokens, not pills.
-            ? breakdowns.map(column => <CodeToken key={column}>{column}</CodeToken>)
-            : <span className="text-body-sm text-fg-tertiary">No event-level breakdowns</span>}
+      {/* Only when the event has some: an empty card spent a row on
+          "No event-level breakdowns", and they are set on the edit page. */}
+      {breakdowns.length > 0 && (
+        <div className={SURFACE_CARD} style={SURFACE_STYLE}>
+          <h2 className="m-0 border-b px-4 py-3 text-body-sm font-semibold border-border-subtle">
+            {EVENT_ATTRIBUTE_LABEL.metric_breakdown_columns}
+          </h2>
+          <div className="flex flex-wrap gap-[6px] px-4 py-[12px]">
+            {/* Column names are identifiers: code tokens, not pills. */}
+            {breakdowns.map(column => <CodeToken key={column}>{column}</CodeToken>)}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className={SURFACE_CARD} style={SURFACE_STYLE}>
         <h2 className="m-0 border-b px-4 py-3 text-body-sm font-semibold border-border-subtle">
@@ -258,7 +261,7 @@ export function EventSideColumn({
               />
             </div>
           ) : history.length === 0 ? (
-            <div className="px-4 py-5 text-center text-fg-tertiary">
+            <div className="px-4 py-3 text-center text-fg-tertiary">
               <p className="text-caption font-medium text-fg-secondary">
                 No recent changes
               </p>

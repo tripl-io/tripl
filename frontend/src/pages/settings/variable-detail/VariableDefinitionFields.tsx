@@ -89,10 +89,12 @@ export function VariableDefinitionFields({
     queryFn: () => variableOverridesApi.list(slug, variable.id, branchId),
   })
 
-  const observedAt = observedSourceColumns.length > 0 && (
+  // A column that is already a binding chip is the same fact twice.
+  const unboundObserved = observedSourceColumns.filter(column => !variable.bindings.includes(column))
+  const observedAt = unboundObserved.length > 0 && (
     <div className="flex flex-wrap items-center gap-1 text-caption text-fg-tertiary">
       <span>Observed at:</span>
-      {observedSourceColumns.map((column) => (
+      {unboundObserved.map((column) => (
         <code key={column} className="rounded-sm bg-muted px-1 font-mono">{column}</code>
       ))}
     </div>
@@ -224,7 +226,7 @@ export function VariableDefinitionFields({
             creation and misleading here: emptying a binding a scan filled in
             makes the row read as hand-owned to `_human_claim`, and it is then
             exempt from the retirement sweep for good. */}
-        <p className="text-caption text-fg-tertiary">Needed only where the warehouse column or JSON path is spelled differently from the name; otherwise scans match on the name. A binding a scan filled in is how it keeps finding this property — removing it marks the property as yours, and retirement stops considering it.</p>
+        <p className="text-caption text-fg-tertiary">Needed only where the warehouse column or JSON path differs from the name. Removing a binding a scan filled in marks the property as yours and exempts it from retirement.</p>
         <BindingVersusTokenNote example={example} />
       </div>
       {draft.updateMut.isError && !schemaError && (
