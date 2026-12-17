@@ -64,7 +64,7 @@ describe('ColumnsMenu rows', () => {
       />,
     )
 
-    const labels = screen.getAllByRole('menuitemcheckbox').map((el) => el.textContent?.replace('pinned', ''))
+    const labels = screen.getAllByRole('checkbox').map((el) => el.textContent?.replace('pinned', ''))
     expect(labels).toEqual([
       'Event',
       'Signal',
@@ -78,7 +78,25 @@ describe('ColumnsMenu rows', () => {
       'Tags',
       'Owner',
     ])
-    expect(screen.getByRole('menuitemcheckbox', { name: /Event/ })).toBeDisabled()
-    expect(screen.getByRole('menuitemcheckbox', { name: /Signal/ })).toBeEnabled()
+    expect(screen.getByRole('checkbox', { name: /Event/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Signal/ })).toBeEnabled()
+  })
+
+  it('omits the Type row while an event type filters the table', () => {
+    render(
+      <ColumnsMenu
+        open
+        onOpenChange={() => {}}
+        tagsHidden={false}
+        lastSeenHidden={false}
+        fieldColumns={[]}
+        metaFields={[]}
+        hiddenColumns={new Set()}
+        typeHidden
+        onToggle={() => {}}
+      />,
+    )
+
+    expect(screen.queryByRole('checkbox', { name: /^Type/ })).toBeNull()
   })
 })

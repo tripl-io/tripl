@@ -801,6 +801,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
               sortOrder={sort}
               onSortOrderChange={setSort}
               healthAvailable={healthAvailable && activeTab !== 'archived'}
+              typeHidden={!!activeEt}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={clearAllFilters}
               savedViews={savedViews}

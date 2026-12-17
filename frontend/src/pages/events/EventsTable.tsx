@@ -521,10 +521,8 @@ export function EventsTable({
                       "No monitors yet". */}
                   {!hideMonitor && (
                     <TableHead className="w-24">
-                      <>
-                        {eventColumn('monitor').label}
-                        <HeadHelp col="monitor" />
-                      </>
+                      {eventColumn('monitor').label}
+                      <HeadHelp col="monitor" />
                     </TableHead>
                   )}
                   {/* The least-healthy-first toggle lives on the column it

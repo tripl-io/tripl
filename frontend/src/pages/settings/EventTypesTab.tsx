@@ -1187,7 +1187,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
             />
           </SField>
         )}
-        <SField label="Display name">
+        <SField label="Display name" optional>
           <SInput
             value={draft.display_name}
             onChange={(v) => set('display_name', v)}
@@ -1219,7 +1219,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
             </span>
           </div>
         </SField>
-        <SField label="Description" last={draft.field_type !== 'enum'}>
+        <SField label="Description" optional last={draft.field_type !== 'enum'}>
           <SInput
             value={draft.description}
             onChange={(v) => set('description', v)}
@@ -1557,6 +1557,7 @@ export function SField({
   last,
   htmlFor,
   required,
+  optional,
   children,
 }: {
   label: string
@@ -1565,6 +1566,8 @@ export function SField({
   htmlFor?: string | false
   /** The kit's required mark beside the label; the control sets its own `aria-required`. */
   required?: boolean
+  /** A muted "(optional)" beside the caption, in place of an "Optional" placeholder. */
+  optional?: boolean
   children: ReactNode
 }) {
   const hintId = useId()
@@ -1579,6 +1582,7 @@ export function SField({
       last={last}
       htmlFor={htmlFor}
       required={required}
+      labelRight={optional ? <span className="text-fg-tertiary">(optional)</span> : undefined}
       labelWidth={180}
     >
       <SFieldHintContext.Provider value={hint ? hintId : undefined}>{children}</SFieldHintContext.Provider>

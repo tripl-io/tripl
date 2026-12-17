@@ -215,7 +215,7 @@ function VariablesTableRowImpl({
       </TableCell>
       <TableCell className="hidden text-body-sm text-fg-tertiary align-top md:table-cell">
         {/* Two lines at most: the full text is on the property page. */}
-        <span className="line-clamp-2" title={variable.description}>{variable.description}</span>
+        <span className="line-clamp-2">{variable.description}</span>
       </TableCell>
       <TableCell className="hidden align-top md:table-cell">
         {documentedValues.length > 0 ? (

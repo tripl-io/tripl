@@ -18,6 +18,7 @@ export function ColumnsMenu({
   offscreenColumnCount = 0,
   reviewedPinned = false,
   healthAvailable = false,
+  typeHidden = false,
   onToggle,
 }: {
   open: boolean
@@ -33,6 +34,8 @@ export function ColumnsMenu({
   offscreenColumnCount?: number
   /** The Health column exists on the main plan only (F15, #268). */
   healthAvailable?: boolean
+  /** The Type column is dropped while an event type is the active filter. */
+  typeHidden?: boolean
   onToggle: (key: string) => void
 }) {
   // The tags and last-seen columns arrive as their own props; every other
@@ -46,7 +49,9 @@ export function ColumnsMenu({
     if (key === HEALTH_COL_KEY) return healthAvailable && hiddenColumns.has(key)
     return hiddenColumns.has(key)
   }
-  const builtIns = EVENT_COLUMNS.filter((c) => !c.mainPlanOnly || healthAvailable)
+  const builtIns = EVENT_COLUMNS.filter(
+    (c) => (!c.mainPlanOnly || healthAvailable) && !(c.key === 'type' && typeHidden),
+  )
   const totalHidden =
     builtIns.filter((c) => !c.pinned && isHidden(c.key)).length +
     fieldColumns.filter((f) => hiddenColumns.has(`f:${f.id}`)).length +
@@ -82,52 +87,52 @@ export function ColumnsMenu({
         <div className="px-2 pb-1 pt-1.5 micro-label text-fg-tertiary">Toggle columns</div>
         {/* Capped: a project with many fields and meta fields would otherwise
             run the list past the viewport. */}
-        <div className="max-h-[60vh] overflow-y-auto">
-        {builtIns.map((c) => (
-          <ColumnToggle
-            key={c.key}
-            label={c.label}
-            pinned={c.pinned || (c.key === 'reviewed' && reviewedPinned)}
-            checked={c.pinned ? true : !isHidden(c.key)}
-            onChange={() => onToggle(c.key)}
-          />
-        ))}
-        {fieldColumns.length > 0 && (
-          <>
-            <div
-              className="px-2 pb-1 pt-2 micro-label text-fg-tertiary"
-            >
-              Fields
-            </div>
-            {fieldColumns.map((f) => (
-              <ColumnToggle
-                key={f.id}
-                label={f.display_name}
-                pinned={false}
-                checked={!hiddenColumns.has(`f:${f.id}`)}
-                onChange={() => onToggle(`f:${f.id}`)}
-              />
-            ))}
-          </>
-        )}
-        {metaFields.length > 0 && (
-          <>
-            <div
-              className="px-2 pb-1 pt-2 micro-label text-fg-tertiary"
-            >
-              Meta
-            </div>
-            {metaFields.map((mf) => (
-              <ColumnToggle
-                key={mf.id}
-                label={mf.display_name}
-                pinned={false}
-                checked={!hiddenColumns.has(`m:${mf.id}`)}
-                onChange={() => onToggle(`m:${mf.id}`)}
-              />
-            ))}
-          </>
-        )}
+        <div role="group" aria-label="Toggle columns" className="max-h-[60vh] overflow-y-auto">
+          {builtIns.map((c) => (
+            <ColumnToggle
+              key={c.key}
+              label={c.label}
+              pinned={c.pinned || (c.key === 'reviewed' && reviewedPinned)}
+              checked={c.pinned ? true : !isHidden(c.key)}
+              onChange={() => onToggle(c.key)}
+            />
+          ))}
+          {fieldColumns.length > 0 && (
+            <>
+              <div
+                className="px-2 pb-1 pt-2 micro-label text-fg-tertiary"
+              >
+                Fields
+              </div>
+              {fieldColumns.map((f) => (
+                <ColumnToggle
+                  key={f.id}
+                  label={f.display_name}
+                  pinned={false}
+                  checked={!hiddenColumns.has(`f:${f.id}`)}
+                  onChange={() => onToggle(`f:${f.id}`)}
+                />
+              ))}
+            </>
+          )}
+          {metaFields.length > 0 && (
+            <>
+              <div
+                className="px-2 pb-1 pt-2 micro-label text-fg-tertiary"
+              >
+                Meta
+              </div>
+              {metaFields.map((mf) => (
+                <ColumnToggle
+                  key={mf.id}
+                  label={mf.display_name}
+                  pinned={false}
+                  checked={!hiddenColumns.has(`m:${mf.id}`)}
+                  onChange={() => onToggle(`m:${mf.id}`)}
+                />
+              ))}
+            </>
+          )}
         </div>
       </PopoverContent>
     </Popover>
@@ -148,7 +153,7 @@ function ColumnToggle({
   return (
     <button
       type="button"
-      role="menuitemcheckbox"
+      role="checkbox"
       aria-checked={checked}
       disabled={pinned}
       onClick={onChange}
