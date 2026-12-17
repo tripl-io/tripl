@@ -230,23 +230,21 @@ function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolea
 }
 
 /**
- * One setting: its label, the input, ONE line of help, and the full
- * explanation behind "Learn more". Each field used to carry three to
- * five lines of 12px text, so the page read as a wall of grey and paired
+ * One setting: its label, the input and ONE line of help; the longer
+ * explanations sit in one "How detection works" disclosure. Each field used to
+ * carry three to five lines of 12px text, so the page read as a wall of grey and paired
  * fields' help blocks misaligned their rows.
  */
 function SettingField({
   id,
   label,
   hint,
-  more,
   note,
   children,
 }: {
   id: string
   label: string
   hint: ReactNode
-  more?: ReactNode
   /** A fact about this field that lives elsewhere, e.g. scopes that override it. */
   note?: ReactNode
   children: ReactNode
@@ -257,14 +255,6 @@ function SettingField({
       {children}
       <p id={`${id}-hint`} className="m-0 text-caption text-fg-tertiary">{hint}</p>
       {note && <p className="m-0 text-caption text-fg-secondary">{note}</p>}
-      {more && (
-        <details className="text-caption text-fg-tertiary">
-          <summary className="w-fit cursor-pointer select-none underline-offset-2 hover:underline">
-            Learn more
-          </summary>
-          <p className="mt-1 mb-0">{more}</p>
-        </details>
-      )}
     </div>
   )
 }
@@ -547,7 +537,6 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 label="Sigma threshold"
                 hint="Higher is quieter; lower catches smaller moves."
                 note={overrideNote}
-                more="How far a bucket has to sit from its baseline before it is flagged, counted in standard deviations of that baseline. Raise it for a quieter detector; lower it to catch smaller moves, at the cost of more signals."
               >
                 {numberField('sigma_threshold', sigmaThresholdId)}
               </SettingField>
@@ -556,13 +545,6 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 label="Min expected count"
                 hint="Skip scopes too quiet to judge. 0 scores every bucket."
                 note={overrideNote}
-                more={
-                  <>
-                    A floor on the baseline, not on the bucket: any bucket whose baseline expects
-                    fewer than {settings.min_expected_count} is skipped, so a quiet series cannot
-                    raise a spike off a handful of events. 0 scores every bucket.
-                  </>
-                }
               >
                 {numberField('min_expected_count', minExpectedCountId)}
               </SettingField>
@@ -579,7 +561,6 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 id={baselineWindowId}
                 label="Baseline window (buckets)"
                 hint="How many past buckets make the baseline."
-                more={bucketNote}
               >
                 {numberField('baseline_window_buckets', baselineWindowId)}
               </SettingField>
@@ -594,15 +575,6 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 id={recentSignalWindowId}
                 label="Open signal window (hours)"
                 hint={`How long a signal stays open. ${windowFloorHours}–720 hours.`}
-                more={
-                  <>
-                    How long an anomaly keeps counting as an open signal on the Anomalies page
-                    and in the sidebar badge. Alert delivery is unaffected. The floor is the
-                    settling allowance beside it ({draft.anomaly_ingestion_settling_minutes} min):
-                    a window that does not outlast the allowance would close every signal before
-                    it could be scored.
-                  </>
-                }
               >
                 {numberField('recent_signal_window_hours', recentSignalWindowId)}
               </SettingField>
@@ -610,8 +582,56 @@ export function MonitoringTab({ slug }: { slug: string }) {
                 id={settlingMinutesId}
                 label="Ingestion settling (minutes)"
                 hint={`Wait for late rows before scoring. 0–${settlingCeilingMinutes} minutes.`}
-                more={
-                  <>
+              >
+                {numberField('anomaly_ingestion_settling_minutes', settlingMinutesId)}
+              </SettingField>
+            </SettingGroup>
+
+            {/* One disclosure for the page, not one per field: five "Learn
+                more" toggles under five one-line hints read as a hint wall. */}
+            <details className="text-caption text-fg-tertiary">
+              <summary className="w-fit cursor-pointer select-none underline-offset-2 hover:underline">
+                How detection works
+              </summary>
+              <dl className="mt-2 grid gap-2">
+                <div>
+                  <dt className="font-medium text-fg-secondary">Sigma threshold</dt>
+                  <dd className="m-0">
+                    How far a bucket has to sit from its baseline before it is flagged, counted in standard deviations of that baseline. Raise it for a quieter detector; lower it to catch smaller moves, at the cost of more signals.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Min expected count</dt>
+                  <dd className="m-0">
+                    <>
+                    A floor on the baseline, not on the bucket: any bucket whose baseline expects
+                    fewer than {settings.min_expected_count} is skipped, so a quiet series cannot
+                    raise a spike off a handful of events. 0 scores every bucket.
+                  </>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Baseline window and min history (buckets)</dt>
+                  <dd className="m-0">
+                    {bucketNote}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Open signal window (hours)</dt>
+                  <dd className="m-0">
+                    <>
+                    How long an anomaly keeps counting as an open signal on the Anomalies page
+                    and in the sidebar badge. Alert delivery is unaffected. The floor is the
+                    settling allowance beside it ({draft.anomaly_ingestion_settling_minutes} min):
+                    a window that does not outlast the allowance would close every signal before
+                    it could be scored.
+                  </>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg-secondary">Ingestion settling (minutes)</dt>
+                  <dd className="m-0">
+                    <>
                     How long a warehouse keeps delivering rows for a bucket after that bucket
                     closes. Those buckets are still collected and charted but raise no signal
                     until the allowance passes, so a half-delivered bucket is not read as a
@@ -619,11 +639,10 @@ export function MonitoringTab({ slug }: { slug: string }) {
                     ceiling is one minute under the open signal window beside it{' '}
                     ({draft.recent_signal_window_hours}h), and never above 1440 (24 hours).
                   </>
-                }
-              >
-                {numberField('anomaly_ingestion_settling_minutes', settlingMinutesId)}
-              </SettingField>
-            </SettingGroup>
+                  </dd>
+                </div>
+              </dl>
+            </details>
 
             {updateMut.isError && (
               <p role="alert" className="text-body text-destructive">

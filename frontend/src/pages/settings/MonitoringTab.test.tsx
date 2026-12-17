@@ -136,6 +136,17 @@ describe('MonitoringTab — catalog metric detection', () => {
   })
 })
 
+describe('MonitoringTab — help', () => {
+  it('keeps the long explanations in one disclosure, not one per field', async () => {
+    mockSettingsFetch()
+    renderTab()
+
+    await screen.findByLabelText('Metrics')
+    expect(screen.queryByText('Learn more')).not.toBeInTheDocument()
+    expect(screen.getAllByText('How detection works')).toHaveLength(1)
+  })
+})
+
 describe('MonitoringTab — history fields carry their unit', () => {
   // "Baseline Window 14" sat directly above two fields that name their unit and
   // explain themselves, so the page's own pattern read the bare number as days

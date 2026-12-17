@@ -879,7 +879,7 @@ a volume scope or metrics.
   Those alerts say **`no baseline`** where the others carry a percentage —
   in the message, in the delivery's item table, in the simulator, in the AI
   explanation, and in the monitoring surfaces that work a percentage out for
-  themselves (the signal banner on a scope's page, the **Top movers** rows) —
+  themselves (the signal summary on a scope's page, the **Top movers** rows) —
   because there is no ratio to report. The absolute delta beside it is the
   number that means something. Programs get the same fact as JSON `null` rather
   than the words; see

@@ -114,7 +114,7 @@ function renderAnomalies(entry = '/p/demo/anomalies') {
 }
 
 // The filters are FilterSelect chips: "Show changes: Significant",
-// "Scan: All scans 7". A chip names itself "<Label> filter: <value>", so the
+// "Scan: All scans". A chip names itself "<Label> filter: <value>", so the
 // value is announced with it; these match the label part whatever is set.
 const MAGNITUDE = /^Show changes filter: /
 const SCAN = /^Scan filter: /
@@ -629,9 +629,9 @@ describe('AnomaliesPage — scan facet', () => {
 
     // The option label carries the count, so the size difference is legible
     // before clicking: 6 legacy against 1 live.
-    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans 7')
+    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans')
     expect(await filterOptions(SCAN)).toEqual([
-      'All scans 7',
+      'All scans',
       'Old events (iOS) 6',
       'Snowplow Events (iOS) 1',
     ])
@@ -683,7 +683,7 @@ describe('AnomaliesPage — scan facet', () => {
 
     const options = await filterOptions(SCAN)
     expect(options).toContain('Catalog metrics 1')
-    expect(options).toContain('All scans 8')
+    expect(options).toContain('All scans')
 
     // And the option is reachable: selecting it keeps the metric row and drops
     // every scan-bound one, so the signal is not merely un-crashing but findable.
@@ -774,7 +774,7 @@ describe('AnomaliesPage — scan facet', () => {
     // The FULL list, both scans — not an empty state, not one scan.
     expect(await screen.findByText(rowLabel('Spike on Event · Live tap'))).toBeInTheDocument()
     expect(screen.getAllByText(rowLabel('Spike on Event · Legacy tap'))).toHaveLength(6)
-    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans 7')
+    expect(filterChip(SCAN)).toHaveTextContent('Scan:All scans')
     // No phantom option is manufactured for the id that does not exist.
     expect((await filterOptions(SCAN)).some((option) => option.includes('does-not-exist'))).toBe(false)
   })
@@ -824,7 +824,7 @@ describe('AnomaliesPage — scan facet', () => {
       .toBeInTheDocument()
 
     // ...and clearing it removes the parameter rather than leaving `scan=all`.
-    await chooseFilter(SCAN, 'All scans 7')
+    await chooseFilter(SCAN, 'All scans')
     expect(await screen.findByText('anomalies-location:/p/demo/anomalies')).toBeInTheDocument()
   })
 })

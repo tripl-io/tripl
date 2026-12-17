@@ -69,7 +69,7 @@ import { countHiddenSignals, signalIncidentId, triageStatusLabel } from './anoma
 // The last column is the row's action menu. On a phone it spans both
 // lines of the two-line card, so the other cells keep their two columns.
 const ANOMALY_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 px-4 sm:grid-cols-[minmax(0,1.7fr)_80px_88px_minmax(0,1fr)_120px_28px]'
+  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 px-4 sm:grid-cols-[minmax(0,1.7fr)_80px_112px_minmax(0,1fr)_120px_28px]'
 
 // ───────── Magnitude filter ─────────
 //
@@ -622,7 +622,7 @@ export default function AnomaliesPage() {
                     value={activeScanId}
                     onValueChange={setScanId}
                     anyValue={ALL_SCANS}
-                    anyLabel={`All scans ${byMagnitude.length}`}
+                    anyLabel="All scans"
                     options={scanOptions.map((option) => ({ value: option.id, label: option.label }))}
                     className="max-w-[18rem]"
                   />
@@ -808,7 +808,10 @@ function AnomalyRow({
   // "Spike/Drop on" words are screen-reader only; sighted users get the arrow
   // and colour beside it, so the name has the whole line;
   // the badges sit on a line of their own and cannot push it out.
-  const textClass = 'line-clamp-2 break-words text-body-sm font-medium'
+  // `anywhere` rather than `break-words`: a long snake_case name then starts on
+  // the line after "Event ·" instead of being pushed whole onto the second
+  // line, which left "Event ·" alone on the first.
+  const textClass = 'line-clamp-2 [overflow-wrap:anywhere] text-body-sm font-medium'
 
   return (
     <div
@@ -901,7 +904,13 @@ function AnomalyRow({
           />
         ) : seriesPending && signal.scope_type !== 'metric' ? (
           <SparklineSkeleton width={80} height={20} />
-        ) : null}
+        ) : (
+          // A muted dash, not an empty gap: the column reads as intentionally
+          // blank on the rows with no series (a drop to zero, an old signal).
+          <span aria-hidden="true" className="text-caption text-fg-faint" title="No volume series for this signal">
+            —
+          </span>
+        )}
       </span>
       {/* The change first, in the direction colour: "+203%" where the row used
           to print z=40.7. The magnitude word rides underneath and the
@@ -910,7 +919,7 @@ function AnomalyRow({
           the figure over the row link so its tooltip shows. */}
       <span role="cell" className="flex flex-col items-end text-right">
         <span
-          className="tnum relative text-body-sm font-semibold"
+          className="tnum relative whitespace-nowrap text-body-sm font-semibold"
           style={{ color: severityColor }}
           title={effectDetail}
         >
