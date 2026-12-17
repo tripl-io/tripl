@@ -39,7 +39,7 @@ describe('AnnotationsCard sources (#256)', () => {
   it('names release and API annotations and links their URL in a new tab', () => {
     renderCard([
       { ...BASE, id: 'm', label: 'Hotfix deploy' },
-      { ...BASE, id: 'r', label: 'Release 1.4.0', source: 'release' },
+      { ...BASE, id: 'r', label: 'Deploy 1.4.0', source: 'release' },
       { ...BASE, id: 'x', label: 'Deploy #512', source: 'api', url: 'https://ci.example.com/runs/512' },
     ])
 
@@ -57,6 +57,12 @@ describe('AnnotationsCard sources (#256)', () => {
     expect(link).toHaveAttribute('href', 'https://ci.example.com/runs/512')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link.getAttribute('rel')).toContain('noopener')
+  })
+
+  it('skips the source chip when the label already starts with it', () => {
+    renderCard([{ ...BASE, id: 'r', label: 'Release 15.2', source: 'release' }])
+
+    expect(screen.queryByText('Release', { selector: '[data-slot="chip"]' })).not.toBeInTheDocument()
   })
 
   it('never links a URL that is not http or https', () => {
