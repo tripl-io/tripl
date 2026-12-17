@@ -761,6 +761,17 @@ describe('TopBar bell notifications tab (#259)', () => {
     }
   }
 
+  it('caps the unread badge at 99+ while its label keeps the full count', async () => {
+    mockNotificationsFetch([], [], {
+      notifications: Array.from({ length: 120 }, (_, i) => mockNotification({ id: `n-${i}` })),
+    })
+
+    renderTopBar()
+
+    await screen.findByRole('button', { name: 'Alerts — 120 unread notifications' })
+    expect(screen.getByTestId('notifications-unread-badge')).toHaveTextContent('99+')
+  })
+
   it('badges unread notifications and opens on them when there are some', async () => {
     const calls = mockNotificationsFetch([], [], {
       notifications: [

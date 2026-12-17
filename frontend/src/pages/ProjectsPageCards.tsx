@@ -193,7 +193,7 @@ export function ProjectCard({
             </p>
           )}
           <p className="mt-0.5 text-caption text-fg-tertiary">
-            <span className="mono">{project.slug}</span> · Plan edited {formatDate(project.updated_at)}
+            <span className="mono">{project.slug}</span> · Updated {formatDate(project.updated_at)}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -313,7 +313,9 @@ function ProjectFacts({
   return (
     <div
       // A grid, not wrapping flex: the same five facts sit in the same columns
-      // on every card, so a stack of cards reads down as well as across.
+      // on every card, so a stack of cards reads down as well as across. Keep
+      // exactly five direct children (the lg template depends on it); every
+      // branch below renders one cell, with a fallback span when empty.
       className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]"
     >
       <div className="flex min-w-0 items-center gap-2">

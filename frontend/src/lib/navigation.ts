@@ -199,7 +199,10 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // counts. The backend computes open_incident_count over the same
           // 30-day window and mute-expiry rules as list_alert_inbox precisely so
           // the two cannot disagree. Omitted when the inbox is clear.
+          // Sidebar badges use the compact format ("1.2k"); the bell and the
+          // tab badges, which are narrower, cap at 99+ instead.
           count: openIncidents > 0 ? formatCompactNumber(openIncidents) : undefined,
+          countNoun: 'open incidents',
           tone: openIncidents > 0 ? 'danger' : undefined,
           urgent: openIncidents > 0 || undefined,
         },

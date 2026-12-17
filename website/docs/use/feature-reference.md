@@ -1523,8 +1523,7 @@ dialog.
 
 The workspace page lists projects as compact rows, each with a **Details** fold;
 the facts row on each card says **No open incidents** or counts them
-(Details does not repeat it), the bell badge caps at **99+** while its label
-keeps the full count, and a project with nothing set up yet offers **Continue setup**. A project's latest-run line says
+(Details does not repeat it), and a project with nothing set up yet offers **Continue setup**. A project's latest-run line says
 **N warehouse rows read** for a metrics run and **N combos grouped in the
 warehouse** for a catalog run. When you create a project, its URL
 slug is derived from the name and sits under **Customize URL**. If the server
@@ -1748,7 +1747,9 @@ the organization's owners and admins to ask, with **Try a demo project** and
 
 ### Top-bar bell {#top-bar-alerts-bell}
 
-The bell in the top bar opens a popover with two tabs.
+The bell in the top bar opens a popover with two tabs. Its badge counts open
+incidents (or unread notifications) and caps at **99+**; the button's label keeps
+the full count.
 
 **Notifications** lists your own notifications across every project you are a
 member of, newest first, with the unread count on the tab and a **Mark all
