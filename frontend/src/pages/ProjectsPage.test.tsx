@@ -192,6 +192,9 @@ describe('ProjectsPage', () => {
     // /projects is the first screen after login.
     expect(screen.getByText('Failed runs')).toBeInTheDocument()
     expect(screen.queryByText('Failed jobs')).not.toBeInTheDocument()
+    // Nothing failed reads as a plain 0, not the word "None".
+    expect(screen.getByText('Failed runs').closest('dl')).toHaveTextContent('0')
+    expect(screen.queryByText('None')).not.toBeInTheDocument()
     expect(screen.getByText('Signals')).toBeInTheDocument()
   })
 
@@ -254,7 +257,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByRole('link', { name: /Open project/ })).toHaveAttribute('href', '/p/beta/overview')
   })
 
-  it('keeps the card to one row of facts, with the rest under Details', async () => {
+  it('keeps the card to one row of facts, with the rest under an open Details', async () => {
     mockSingleProject()
 
     renderProjectsPage('owner')
@@ -262,7 +265,8 @@ describe('ProjectsPage', () => {
     expect(await screen.findByText('Beta')).toBeInTheDocument()
     const details = screen.getByText('Details').closest('details')
     expect(details).not.toBeNull()
-    expect(details).not.toHaveAttribute('open')
+    // The first card opens its detail so the page is not half empty.
+    expect(details).toHaveAttribute('open')
     // The tiles and the scan/monitoring panels live in the fold.
     expect(within(details as HTMLElement).getByText('Latest scan')).toBeInTheDocument()
     expect(within(details as HTMLElement).getByText('Event types')).toBeInTheDocument()
@@ -277,9 +281,10 @@ describe('ProjectsPage', () => {
 
     expect(await screen.findByText('Beta')).toBeInTheDocument()
     expect(screen.queryByText('Alerts')).not.toBeInTheDocument()
-    const tile = screen.getByText('Open incidents').closest('dl')
-    // Beta has one destination and no open incident.
-    expect(tile).toHaveTextContent('0')
+    // Beta has one destination and no open incident: the card's facts row says
+    // so once, and Details does not repeat it.
+    expect(screen.getByText('No open incidents')).toBeInTheDocument()
+    expect(screen.queryByText('Open incidents')).not.toBeInTheDocument()
   })
 
   it('gives an empty project one setup line instead of a row of zeros', async () => {
@@ -409,7 +414,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('1 scan failing across 1 project')).toBeInTheDocument()
     // the review hint names the project holding the queue instead of
     // counting projects it does not open.
-    expect(screen.getByText('1 in Beta')).toBeInTheDocument()
+    expect(screen.getByText('All in Beta')).toBeInTheDocument()
     expect(screen.queryByText('across 1 project')).not.toBeInTheDocument()
     // The compact row names the last run instead of the configured count.
     expect(screen.getByText('Failed').closest('[data-slot="chip"]')).toHaveAttribute('data-tone', 'danger')
@@ -1035,17 +1040,17 @@ describe('ProjectsPage', () => {
     // The tile still totals the workspace...
     const reviewTile = screen.getByText('In review', { selector: 'dt' }).closest('dl')
     expect(reviewTile).not.toBeNull()
-    expect(reviewTile).toHaveTextContent('1496')
+    expect(reviewTile).toHaveTextContent('1,496')
     // ...and now says where those events actually are, biggest queue first,
     // instead of the bare "across 2 projects" that opened only one of them.
-    expect(screen.getByText('1441 in Acme Web · 55 in Acme Android')).toBeInTheDocument()
+    expect(screen.getByText('Most in Acme Web · across 2 projects')).toBeInTheDocument()
     expect(screen.queryByText('across 2 projects')).not.toBeInTheDocument()
 
     // Each card links to ITS OWN queue. The old tile link followed the most
     // recently updated project (Acme Android, 55) and left the other 1441
     // unreachable from anywhere on the page.
     expect(
-      screen.getByRole('link', { name: 'In review in Acme Web: 1441 events' }),
+      screen.getByRole('link', { name: 'In review in Acme Web: 1,441 events' }),
     ).toHaveAttribute('href', '/p/acme-web/events/review')
     expect(
       screen.getByRole('link', { name: 'In review in Acme Android: 55 events' }),

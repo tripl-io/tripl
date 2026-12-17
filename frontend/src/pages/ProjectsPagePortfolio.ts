@@ -97,14 +97,12 @@ export function summarizePortfolio(input: readonly Project[]): Portfolio {
   }
 }
 
-/** How many projects the Review-queue hint names before it summarises the rest. */
-const REVIEW_HINT_PROJECT_LIMIT = 3
-
 /**
- * Where the workspace review backlog actually sits, biggest queue first.
+ * Where the workspace review backlog sits, without restating each project.
  *
- * "across 3 projects" told the operator nothing about which project holds the
- * 1441 of the 2292 events, and the tile's single link opened a different one.
+ * Every project card already carries its own in-review chip, so listing the
+ * per-project counts here read as the same numbers twice; the tile only names
+ * the biggest queue and how many projects hold the rest.
  */
 export function reviewQueueHint(projects: readonly Project[]): string {
   const pending = projects
@@ -113,11 +111,8 @@ export function reviewQueueHint(projects: readonly Project[]): string {
       (left, right) =>
         right.summary.review_pending_event_count - left.summary.review_pending_event_count,
     )
-  if (pending.length === 0) return 'No pending event reviews'
-  const named = pending
-    .slice(0, REVIEW_HINT_PROJECT_LIMIT)
-    .map((project) => `${project.summary.review_pending_event_count} in ${project.name}`)
-    .join(' · ')
-  const remaining = pending.length - REVIEW_HINT_PROJECT_LIMIT
-  return remaining > 0 ? `${named} · +${remaining} more` : named
+  const [biggest] = pending
+  if (!biggest) return 'No pending event reviews'
+  if (pending.length === 1) return `All in ${biggest.name}`
+  return `Most in ${biggest.name} · across ${pending.length} projects`
 }

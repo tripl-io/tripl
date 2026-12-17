@@ -91,6 +91,8 @@ describe('invalidationKeysFor', () => {
     expect(hasKey(keys, ['anomalies', 'signals', SLUG])).toBe(false)
     expect(hasKey(keys, ['monitors-summary', SLUG])).toBe(true)
     expect(hasKey(keys, ['topbarNotifications', SLUG])).toBe(true)
+    // The sidebar counts read the project summary list, not the signals list.
+    expect(hasKey(keys, ['projects'])).toBe(true)
     // the Overview's signal reads are the shared list above.
     expect(hasKey(keys, ['overview'])).toBe(false)
   })

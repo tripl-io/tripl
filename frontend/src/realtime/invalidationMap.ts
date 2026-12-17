@@ -152,6 +152,10 @@ export function invalidationKeysFor(type: ProjectEventType, slug: string): Query
         projectMonitoringSeriesKey(slug),
         projectAppVersionSeriesKey(slug),
         topbarNotificationsKey(slug),
+        // The sidebar's Anomalies and Alerts counts read the project summary
+        // list, not the signals list above; without this they lagged the page
+        // ("Anomalies 52" in the More tooltip beside 44 on Home).
+        projectsKey(),
         // No Overview root here: the signals Overview reads are the
         // shared active-signals list above, and the root refetched every
         // project's volume, top events and KPI series on each signal change.

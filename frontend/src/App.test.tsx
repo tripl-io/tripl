@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
+import { workspacePath } from './lib/navigation'
 
 // App routes its pages through `lazy(() => import(...))`, so the first render of a
 // route pays to transform and evaluate that page's whole dependency tree — seconds
@@ -392,7 +393,7 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'All projects' })).toBeInTheDocument()
     await waitFor(() => {
-      expect(window.location.pathname).toBe('/workspace')
+      expect(window.location.pathname).toBe(workspacePath())
     })
   })
 

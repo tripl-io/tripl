@@ -82,14 +82,14 @@ describe('summarizePortfolio', () => {
 })
 
 describe('reviewQueueHint', () => {
-  it('names the biggest queues first and summarises the rest', () => {
+  it('names the biggest queue and counts the projects holding review', () => {
     const hint = reviewQueueHint([
       project('a', '2026-01-01T00:00:00Z', { review_pending_event_count: 1 }),
       project('b', '2026-01-01T00:00:00Z', { review_pending_event_count: 9 }),
       project('c', '2026-01-01T00:00:00Z', { review_pending_event_count: 4 }),
       project('d', '2026-01-01T00:00:00Z', { review_pending_event_count: 2 }),
     ])
-    expect(hint).toBe('9 in B · 4 in C · 2 in D · +1 more')
+    expect(hint).toBe('Most in B · across 4 projects')
   })
 
   it('says when nothing is pending', () => {

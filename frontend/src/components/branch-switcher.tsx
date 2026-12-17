@@ -96,8 +96,13 @@ export function BranchSwitcher({ slug, compact = false }: { slug: string; compac
           className="flex h-7 w-full items-center gap-1.5 rounded-control border px-2 text-caption transition-colors hover:bg-sidebar-hover"
           style={{
             background: 'transparent',
-            borderColor: 'var(--border-subtle)',
-            ...(onMain ? null : { borderLeft: '2px solid var(--info)' }),
+            // Longhands only: React warns when a `borderColor` shorthand and
+            // a `borderLeft` shorthand are swapped across renders.
+            borderTopColor: 'var(--border-subtle)',
+            borderRightColor: 'var(--border-subtle)',
+            borderBottomColor: 'var(--border-subtle)',
+            borderLeftColor: onMain ? 'var(--border-subtle)' : 'var(--info)',
+            ...(onMain ? null : { borderLeftWidth: 2 }),
           }}
         >
           <GitBranch

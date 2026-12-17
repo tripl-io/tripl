@@ -53,6 +53,13 @@ export type NavItem = {
   href: string
   match: (path: string) => boolean
   count?: string
+  /**
+   * What `count` counts, for the places the item's label is not on screen (the
+   * folded More row's hint): "52 open signals" instead of "Anomalies 52", a
+   * page name the reader may not connect to a number. Singular: the hint adds
+   * the plural "s" unless the count is exactly 1.
+   */
+  countNoun?: string
   tone?: NavTone
   /**
    * The count is an unacknowledged alert backlog: the sidebar paints it solid
@@ -193,7 +200,10 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // counts. The backend computes open_incident_count over the same
           // 30-day window and mute-expiry rules as list_alert_inbox precisely so
           // the two cannot disagree. Omitted when the inbox is clear.
+          // Sidebar badges use the compact format ("1.2k"); the bell and the
+          // tab badges, which are narrower, cap at 99+ instead.
           count: openIncidents > 0 ? formatCompactNumber(openIncidents) : undefined,
+          countNoun: 'open incident',
           tone: openIncidents > 0 ? 'danger' : undefined,
           urgent: openIncidents > 0 || undefined,
         },
@@ -329,6 +339,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // the incident on Alerting, which keeps danger (#240). Omitted
           // when nothing is open.
           count: openSignals > 0 ? formatCompactNumber(openSignals) : undefined,
+          countNoun: 'open signal',
           tone: openSignals > 0 ? 'warning' : undefined,
         },
         {
