@@ -449,10 +449,11 @@ function ConflictFieldRow({
           <li>{presence.consequence.theirs}</li>
         </ul>
       ) : (
-        // Stacked below `sm`: three monospace columns squeezed to ~100px each
-        // on a phone. In time order, the two sides being chosen between last:
-        // main when the branch opened, main now, this branch.
-        <div className="mono mt-1 grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2">
+        // Three rows, label then value, not three columns: at ~200px each a
+        // JSON value wrapped into a tall ragged block. In time order, the two
+        // sides being chosen between last: main when the branch opened, main
+        // now, this branch.
+        <div className="mono mt-1 grid grid-cols-1 gap-1">
           <ConflictValue label="Was (when the branch opened)" value={field.base} />
           <ConflictValue label="Main now" value={field.ours} />
           <ConflictValue label="This branch" value={field.theirs} />
@@ -491,12 +492,14 @@ function ConflictValue({ label, value }: { label: string; value: unknown }) {
   // than a blank cell, and collection fields (tags, field values, overrides)
   // arrive as structures now that every entity type reports its overlaps.
   //
-  // No `table`: the three cells are peers in one grid row, and a table in one
-  // of them would break the alignment.
+  // No `table`: the rows are peers, and a table in one of them would break
+  // the alignment.
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-2">
       <span className="text-fg-tertiary">{label}: </span>
-      <DiffValue value={value} />
+      <div className="min-w-0 break-words">
+        <DiffValue value={value} />
+      </div>
     </div>
   )
 }

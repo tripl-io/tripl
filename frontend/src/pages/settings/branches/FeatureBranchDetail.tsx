@@ -606,9 +606,14 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
                 {lostAccessApprovals > 0 ? ` · ${lostAccessApprovals} without access` : ''}
               </Chip>
             ) : null}
-            <Chip tone={STATUS_TONE[branch.status]} size="xs">
-              {STATUS_LABEL[branch.status]}
-            </Chip>
+            {/* The lifecycle strip below already names Draft, In review,
+                Approved and Merged; the chip stays for the two states it
+                cannot show. */}
+            {(branch.status === 'changes_requested' || branch.status === 'closed') && (
+              <Chip tone={STATUS_TONE[branch.status]} size="xs">
+                {STATUS_LABEL[branch.status]}
+              </Chip>
+            )}
             {/* Review requests, approvals, the merge and comments (#259). */}
             <WatchButton slug={slug} entityType="branch" entityId={branch.id} size="sm" />
           </>
