@@ -605,7 +605,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
             value={statsPending ? <StatValueSkeleton /> : String(healthyCount)}
             // No "up" delta: it read "Healthy 2 · up", a trend the page never
             // measured.
-            tone={statsPending ? undefined : 'success'}
+            tone={statsPending || healthyCount === 0 ? undefined : 'success'}
             pulse={!statsPending && healthyCount > 0}
           />
           <MiniStat
@@ -1042,18 +1042,18 @@ function DataSourceCard({
         <div
           className="flex items-center gap-1 border-t px-2.5 py-2 border-border-subtle bg-bg-sunken"
         >
-          <Button variant="ghost" size="sm" onClick={onTest} disabled={testing}>
+          <Button variant="ghost" size="sm" className="max-sm:h-10" onClick={onTest} disabled={testing}>
             <Plug className="h-3 w-3" />
             {testing ? 'Testing…' : needsRecovery ? 'Re-test' : 'Test'}
           </Button>
-          <Button variant="ghost" size="sm" onClick={onEdit}>
+          <Button variant="ghost" size="sm" className="max-sm:h-10" onClick={onEdit}>
             <Pencil className="h-3 w-3" />
             Edit
           </Button>
           <div className="flex-1" />
           <IconButton
             variant="ghost"
-            className="text-fg-tertiary hover:text-destructive"
+            className="text-fg-tertiary hover:text-destructive max-sm:size-10"
             onClick={onDelete}
             label={`Delete data source ${ds.name}`}
           >

@@ -308,7 +308,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
         <p className="text-body text-danger">{getErrorMessage(runMut.error)}</p>
       )}
 
-      <ScanBadges sc={sc} intervalLabel={INTERVAL_LABEL} nextRunAt={metricsSchedule?.nextRunAt ?? null} />
+      <ScanBadges sc={sc} intervalLabel={INTERVAL_LABEL} compact />
 
       {/* The shared Radix tabs: arrow-key roving and the
           tab/tabpanel wiring come from the primitive instead of a hand-rolled

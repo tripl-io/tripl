@@ -200,6 +200,27 @@ describe('ScanBadges — metrics bounds belong to the mode that applies them', (
   })
 })
 
+describe('ScanBadges — compact', () => {
+  it('keeps the bounds and drops facts the scan page shows as rows or stats', () => {
+    const inAnHour = new Date(Date.now() + 61 * 60_000).toISOString()
+    render(
+      <ScanBadges
+        sc={badgeConfig({ json_value_paths: ['a.b'], app_version_column: 'ver' })}
+        intervalLabel={{ '1h': 'Hourly' }}
+        nextRunAt={inAnHour}
+        compact
+      />,
+    )
+
+    expect(screen.getByText('Hourly')).toBeInTheDocument()
+    expect(screen.getByText('Scan cap 1,000')).toBeInTheDocument()
+    expect(screen.queryByText(/Next run/)).toBeNull()
+    expect(screen.queryByText(/JSON value/)).toBeNull()
+    expect(screen.queryByText(/App version column/)).toBeNull()
+    expect(screen.queryByText(/Breakdowns/)).toBeNull()
+  })
+})
+
 describe('ScanBadges — next metrics run', () => {
   it('puts the scheduler\'s next run beside the interval of a monitoring scan', () => {
     const inAnHour = new Date(Date.now() + 61 * 60_000).toISOString()

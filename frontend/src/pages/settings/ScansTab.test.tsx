@@ -321,8 +321,9 @@ describe('ScansTab', () => {
     // The tile, and nothing else: the page's h1 is Data now, and a second
     // "Scans" would make the tile assertion above ambiguous again.
     expect(scansSurfaces).toHaveLength(1)
-    // "Monitoring" is both the KPI label and this row's mode badge.
-    expect(screen.getAllByText('Monitoring')).toHaveLength(2)
+    // Every scan monitors, so the KPI repeating the Scans count is dropped;
+    // only this row's mode badge says it.
+    expect(screen.getAllByText('Monitoring')).toHaveLength(1)
     // Warehouse rows only; catalog runs' grouped combinations are a different
     // unit and stay out of the figure (#247).
     expect(screen.getByText('Warehouse rows · 24h')).toBeInTheDocument()
@@ -494,8 +495,12 @@ describe('ScansTab', () => {
     })
     renderTab()
 
-    const label = await screen.findByText('Warehouse rows · 24h')
-    await waitFor(() => expect(label.parentElement?.textContent).toBe('Warehouse rows · 24h1.5k'))
+    // Re-queried: the strip drops its Monitoring stat once the list loads, which
+    // remounts the stats after it.
+    await waitFor(() =>
+      expect(screen.getByText('Warehouse rows · 24h').parentElement?.textContent).toBe('Warehouse rows · 24h1.5k'),
+    )
+    const label = screen.getByText('Warehouse rows · 24h')
     expect(label.parentElement?.textContent).not.toContain('+')
     // The catalog runs' combinations are named beside it, not added in.
     expect(label.closest('[title]')).toHaveAttribute(

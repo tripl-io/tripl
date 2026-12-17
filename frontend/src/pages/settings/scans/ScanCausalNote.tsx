@@ -75,8 +75,8 @@ function configNote(config: Pick<ScanConfig, 'time_column' | 'interval'>): strin
   }
   // `Run now` sits on this same page, so "each run records metric points" is a
   // promise the user can disprove in one click — see the note above FORM_NOTE.
-  return `Runs ${cadencePhrase(config.interval)}. Each run adds events to your tracking plan;`
-    + ' metric points for anomaly detection are collected on that schedule, not by Run now.'
+  return `Runs ${cadencePhrase(config.interval)}. Adds events to your tracking plan; metric points`
+    + ' for anomaly detection are collected on that schedule, not by Run now.'
 }
 
 type ScanCausalNoteProps =

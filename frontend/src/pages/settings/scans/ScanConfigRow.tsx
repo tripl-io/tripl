@@ -70,6 +70,7 @@ export function ScanBadges({
   sc,
   intervalLabel,
   nextRunAt = null,
+  compact = false,
 }: {
   sc: ScanConfig
   intervalLabel: Record<string, string>
@@ -78,6 +79,12 @@ export function ScanBadges({
    * Shown beside the interval; omitted where the server has not said.
    */
   nextRunAt?: string | null
+  /**
+   * Only the bounds, not facts the page already shows: the scan's own page has
+   * the next run in its Metric points stat and the JSON values, app version,
+   * breakdowns, drift fields and group rules as rows right below.
+   */
+  compact?: boolean
 }) {
   // Three of the badges below describe `collect_metrics` and nothing else, and
   // only a monitoring scan is ever dispatched to it — the scheduler selects on
@@ -97,7 +104,7 @@ export function ScanBadges({
   // Only a scan the scheduler collects has a next run; the server sends null
   // for any other, and a stale value must not outlive a mode switch.
   const nextRunMs = monitoring && nextRunAt ? Date.parse(nextRunAt) : Number.NaN
-  if (!Number.isNaN(nextRunMs)) {
+  if (!compact && !Number.isNaN(nextRunMs)) {
     const due = formatDueIn(nextRunMs)
     items.push({ key: 'next-run', label: due === 'due now' ? 'Next run due now' : `Next run ${due}` })
   }
@@ -114,18 +121,18 @@ export function ScanBadges({
   if (monitoring && sc.metrics_row_limit) {
     items.push({ key: 'metrics-cap', label: `Metrics cap ${formatNumber(sc.metrics_row_limit)}` })
   }
-  if (sc.json_value_paths.length) {
+  if (!compact && sc.json_value_paths.length) {
     items.push({ key: 'json', label: countOf(sc.json_value_paths.length, 'JSON value kept', 'JSON values kept') })
   }
-  if (monitoring && sc.metric_breakdown_columns.length) {
+  if (!compact && monitoring && sc.metric_breakdown_columns.length) {
     items.push({ key: 'breakdowns', label: `Breakdowns ${sc.metric_breakdown_columns.length}` })
   }
-  if (monitoring && sc.distribution_drift_fields.length) {
+  if (!compact && monitoring && sc.distribution_drift_fields.length) {
     items.push({ key: 'distribution', label: `Distribution ${sc.distribution_drift_fields.length}` })
   }
   // The column's own name, in mono and named as a column: "Version
   // app_version" read like a version number.
-  if (sc.app_version_column) {
+  if (!compact && sc.app_version_column) {
     items.push({
       key: 'app-version',
       label: <>App version column <span className="mono">{sc.app_version_column}</span></>,
@@ -133,7 +140,7 @@ export function ScanBadges({
   }
   // The Overview and the editor call these event group rules; "Groups 18"
   // said neither what was grouped nor that 18 counts rules.
-  if (sc.event_group_rules.length) {
+  if (!compact && sc.event_group_rules.length) {
     items.push({
       key: 'group-rules',
       label: countOf(sc.event_group_rules.length, 'event group rule', 'event group rules'),

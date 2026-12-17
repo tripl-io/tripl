@@ -344,10 +344,13 @@ export function ScansTab({ slug }: { slug: string }) {
             <MiniStatStrip boxed>
               {/* Not "0" before the list answers (#237). */}
               <MiniStat label="Scans" value={scanConfigsLoading ? <StatValueSkeleton /> : scanConfigs.length} />
-              <MiniStat
-                label="Monitoring"
-                value={scanConfigsLoading ? <StatValueSkeleton /> : monitoringCount}
-              />
+              {/* Dropped when every scan monitors: it repeated the Scans count. */}
+              {(scanConfigsLoading || monitoringCount !== scanConfigs.length) && (
+                <MiniStat
+                  label="Monitoring"
+                  value={scanConfigsLoading ? <StatValueSkeleton /> : monitoringCount}
+                />
+              )}
               <MiniStat
                 label="Failing"
                 value={failingCount == null ? <StatValueSkeleton /> : failingCount}
@@ -523,11 +526,11 @@ export function ScansTab({ slug }: { slug: string }) {
                         <span data-slot="run-status" className="shrink-0 sm:w-24">
                           <RunStatusPill status={runPillStatus(run.status)} title={friendly ?? undefined} />
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-body-sm font-medium sm:w-[150px] sm:flex-none sm:shrink-0">
+                        <span className="min-w-0 flex-1 truncate text-body-sm font-medium sm:w-[200px] sm:flex-none sm:shrink-0">
                           {run.scanName}
                         </span>
-                        <div className="order-last flex min-w-0 basis-full flex-col gap-1 sm:order-none sm:basis-auto sm:flex-1">
-                          <span className="text-caption text-fg-tertiary">
+                        <div className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 sm:order-none sm:basis-auto sm:flex-1">
+                          <span className="shrink-0 text-caption text-fg-tertiary">
                             {run.startedAt ? formatRelativeTime(run.startedAt) : '—'}
                           </span>
                           {friendly && (

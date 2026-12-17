@@ -3235,8 +3235,9 @@ was already there; the **Recent runs** column is **New events** too), and
 **Metric points** — which also say when the last collection
 landed and when the next is due, both read from the scheduler's own record
 (`last_metrics_run_at` / `next_metrics_run_at` on `GET /projects/{slug}/scans/{scan_id}`)
-rather than guessed from the newest run. On a monitoring scan the header's
-chips add **Next run in …** (or **Next run due now**). Changing a scan is for
+rather than guessed from the newest run (the next collection shows there even
+before the first one). The header's chips carry only the schedule and the
+lookback and row caps; the rest are rows below. Changing a scan is for
 owners, so a viewer or editor opening the Configuration tab sees a read-only
 list of its settings rather than a disabled form. The **Danger zone** on a scan's Configuration
 tab holds only **Delete**; replays start from **Replay a period…** in the page

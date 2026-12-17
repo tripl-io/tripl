@@ -577,7 +577,7 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
     })
     renderAt(`/p/${SLUG}/scans/scan-1`)
 
-    expect(await screen.findByText('Next run in 3d')).toBeInTheDocument()
+    expect(await screen.findByText(/next in 3d/)).toBeInTheDocument()
   })
 
   it('switches tabs at once while nothing is edited', async () => {

@@ -280,11 +280,14 @@ export function ScanDetail({
   // `breakdown_event_metrics ?? event_metrics` fallback disagreed with the chip
   // for every scan that had breakdowns.
   const lastMetricPoints = jobMetricPoints(lastMetricsJob)
+  // The header no longer carries a "Next run" badge, so the due time shows
+  // here even before the first collection.
+  const nextPart = freshness.nextAt != null ? `next ${formatDueIn(freshness.nextAt)}` : null
   const metricsDelta = mode !== 'monitoring'
     ? undefined
     : freshness.lastAt
-      ? `${formatRelativeTime(freshness.lastAt)}${freshness.nextAt != null ? ` · next ${formatDueIn(freshness.nextAt)}` : ''}`
-      : 'no collection yet'
+      ? [formatRelativeTime(freshness.lastAt), nextPart].filter(Boolean).join(' · ')
+      : ['no collection yet', nextPart].filter(Boolean).join(' · ')
   // Retry belongs to the failure that is still current: on an old failure that
   // later runs succeeded past it, it read as something left to fix (#247).
   const latestSettledId = jobs.find(j => j.status !== 'pending' && j.status !== 'running')?.id ?? null
