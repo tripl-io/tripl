@@ -18,6 +18,7 @@ import { splitApiFieldErrors } from "@/lib/apiFieldErrors"
 import { fieldErrorId } from "@/lib/fieldErrors"
 
 import { channelLabel } from "./channelMeta"
+import { describeCron } from "./deliverySchedule"
 import { FilterEditor } from "./FilterEditor"
 import { InertScopeNotice } from "./InertScopeNotice"
 import { TemplateEditor } from "./TemplateEditor"
@@ -351,7 +352,16 @@ export function RuleEditorDialog({
     countScoped && ruleForm.notify_on_drop && ruleForm.min_percent_delta.trim() !== '' && percent >= 100
 
 
-  const summary = ruleDraftSummary(ruleForm, destination?.name ?? null)
+  // A destination on a schedule holds every firing for its digest, so the
+  // cooldown never gates it: the editor says the schedule instead of offering
+  // a wait that does not happen.
+  const destinationSchedule = destination?.delivery_schedule_cron
+    ? describeCron(destination.delivery_schedule_cron)
+    : null
+  const summary = ruleDraftSummary(
+    ruleForm,
+    destination ? { name: destination.name, schedule: destinationSchedule } : null,
+  )
 
   // Two 8-row templates, filters and thresholds: Escape, a stray overlay click
   // or Cancel used to drop all of it at once. They ask first now,
@@ -584,45 +594,47 @@ export function RuleEditorDialog({
                   read back as "0" and could not be cleared to retype, and a
                   cleared cooldown saved as 0, which the API refuses.
                   An amount and a unit rather than "1440" minutes. */}
-              <div className="grid gap-1.5">
-                <Label htmlFor="rule-cooldown">Don&apos;t re-alert the same scope for</Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="rule-cooldown"
-                    type="number"
-                    inputMode="decimal"
-                    min={1}
-                    step="any"
-                    className="w-28"
-                    value={cooldownDraft.amount}
-                    onChange={event => setCooldown(event.target.value, cooldownDraft.unit)}
-                    onBlur={() => touch('cooldown_minutes')}
-                    {...invalidAria('rule-cooldown', numericError('cooldown_minutes'))}
-                  />
-                  <Select
-                    value={cooldownDraft.unit}
-                    onValueChange={value => setCooldown(cooldownDraft.amount, value as CooldownUnit)}
-                  >
-                    <SelectTrigger aria-label="Cooldown unit" className="w-32"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {COOLDOWN_UNITS.map(unit => (
-                        <SelectItem key={unit.value} value={unit.value}>{unit.value}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <FieldError inputId="rule-cooldown" message={numericError('cooldown_minutes')} />
-                {/* A scheduled destination holds every firing for its next
-                    digest and sends each incident once per digest, so the
-                    cooldown never gates it. Said here because the field
-                    otherwise promises something the send does not do. */}
-                {destination?.delivery_schedule_cron && (
-                  <p role="note" className="m-0 text-caption text-fg-subtle">
-                    Not applied to {destination.name}: it sends on a schedule, and each digest
-                    lists every incident that fired since the last one.
+              {destinationSchedule && problems.numeric.cooldown_minutes === undefined ? (
+                // The stored cooldown is kept as it is; it applies again if the
+                // destination stops sending on a schedule.
+                <div className="grid gap-1">
+                  <p className="m-0 text-body-sm font-medium text-fg">Repeat alerts</p>
+                  <p role="note" className="m-0 text-body-sm text-fg-muted">
+                    {destination?.name} sends a digest ({destinationSchedule}), so each incident is
+                    listed once per digest and no cooldown applies. Change the schedule on the destination.
                   </p>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="rule-cooldown">Don&apos;t re-alert the same scope for</Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="rule-cooldown"
+                      type="number"
+                      inputMode="decimal"
+                      min={1}
+                      step="any"
+                      className="w-28"
+                      value={cooldownDraft.amount}
+                      onChange={event => setCooldown(event.target.value, cooldownDraft.unit)}
+                      onBlur={() => touch('cooldown_minutes')}
+                      {...invalidAria('rule-cooldown', numericError('cooldown_minutes'))}
+                    />
+                    <Select
+                      value={cooldownDraft.unit}
+                      onValueChange={value => setCooldown(cooldownDraft.amount, value as CooldownUnit)}
+                    >
+                      <SelectTrigger aria-label="Cooldown unit" className="w-32"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {COOLDOWN_UNITS.map(unit => (
+                          <SelectItem key={unit.value} value={unit.value}>{unit.value}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <FieldError inputId="rule-cooldown" message={numericError('cooldown_minutes')} />
+                </div>
+              )}
             </EditorSection>
 
             {/* 3 · Where */}
@@ -665,43 +677,13 @@ export function RuleEditorDialog({
                 </Select>
                 <FieldError inputId="rule-destination" message={destinationError} />
                 <p className="m-0 text-caption text-fg-subtle">
-                  {isEditing
-                    ? 'A rule cannot be re-pointed at another destination — that would drop its delivery history. Create a new rule instead.'
-                    : 'Where matched signals are delivered.'}
+                  {[
+                    destinationSchedule ? `Delivered as a digest: ${destinationSchedule}.` : null,
+                    isEditing
+                      ? 'A rule keeps its destination; to send elsewhere, create a new rule.'
+                      : destinationSchedule ? null : 'Where matched signals are delivered.',
+                  ].filter(Boolean).join(' ')}
                 </p>
-                {isEditing && (onReplaySaved || onReplayDraft) && (
-                  <div>
-                    <div className="flex flex-wrap gap-2">
-                      {onReplaySaved && (
-                        <Button type="button" variant="outline" size="sm" onClick={onReplaySaved}>
-                          <History aria-hidden="true" />
-                          Replay saved rule
-                        </Button>
-                      )}
-                      {onReplayDraft && dirty && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={onReplayDraft}
-                          // The draft is checked as Save checks it; a form with
-                          // problems of its own would only come back refused.
-                          disabled={hasRuleFormProblems(problems)}
-                        >
-                          <History aria-hidden="true" />
-                          Replay with these edits
-                        </Button>
-                      )}
-                    </div>
-                    <p className="mt-1 text-caption text-fg-subtle">
-                      {onReplayDraft && dirty
-                        ? hasRuleFormProblems(problems)
-                          ? 'Fix the highlighted fields to replay these edits.'
-                          : 'Try the edits on this form against past signals before saving them. Nothing is saved.'
-                        : 'Replays the rule as it is saved now.'}
-                    </p>
-                  </div>
-                )}
               </div>
 
               {showScanPicker ? (
@@ -805,18 +787,12 @@ export function RuleEditorDialog({
               </section>
             </Collapsible>
 
-            {/* Advanced: switches most rules never touch, out of the way
-                of the four steps above. */}
+            {/* Extras added to every alert this rule sends. On/off for the
+                rule itself is the switch on its row: one control, applied
+                at once, instead of a second copy here that waited for Save. */}
             <section aria-labelledby="rule-advanced-title" className="grid gap-2 border-t border-border-subtle pt-4">
-              <h3 id="rule-advanced-title" className="m-0 text-body-sm font-semibold text-fg">Advanced</h3>
+              <h3 id="rule-advanced-title" className="m-0 text-body-sm font-semibold text-fg">Add to each alert</h3>
               <div className="flex flex-wrap gap-x-6 gap-y-2">
-                <label className="flex items-center gap-2 text-body">
-                  <Checkbox
-                    checked={ruleForm.enabled}
-                    onCheckedChange={checked => setRuleForm(current => ({ ...current, enabled: !!checked }))}
-                  />
-                  Rule enabled
-                </label>
                 <label className="flex items-center gap-2 text-body">
                   <Checkbox
                     checked={ruleForm.ai_explanation_enabled}
@@ -831,14 +807,14 @@ export function RuleEditorDialog({
                     onCheckedChange={checked => setRuleForm(current => ({ ...current, notify_owners: !!checked }))}
                     aria-describedby="rule-owners-hint"
                   />
-                  Also notify owners of the affected event type (by email)
+                  Email the owners of affected events and metrics
                 </label>
               </div>
               <p id="rule-ai-hint" className="m-0 text-caption text-fg-subtle">
-                AI explanation appends an LLM summary to each alert (needs AI enabled on the server).
+                AI explanation adds a short LLM summary (needs AI enabled on the server).
               </p>
               <p id="rule-owners-hint" className="m-0 text-caption text-fg-subtle">
-                Owners of each affected event type, and of a catalog metric, get one email per delivery with the items they own, in addition to this destination. Owners who cannot see the project (or have no email) are skipped; needs email (SMTP) configured on the server.
+                Owners get one email per delivery with only their items, besides this destination (needs SMTP on the server).
               </p>
             </section>
 
@@ -858,6 +834,38 @@ export function RuleEditorDialog({
             </p>
           )}
           <DialogFooter>
+            {/* Replay sits with the other actions on the rule as a whole, not
+                under the destination picker it has nothing to do with. */}
+            {isEditing && (onReplaySaved || (onReplayDraft && dirty)) && (
+              <div className="flex flex-wrap gap-2 sm:mr-auto">
+                {onReplayDraft && dirty ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={onReplayDraft}
+                    // The draft is checked as Save checks it; a form with
+                    // problems of its own would only come back refused.
+                    disabled={hasRuleFormProblems(problems)}
+                    title={hasRuleFormProblems(problems)
+                      ? 'Fix the highlighted fields to replay these edits.'
+                      : 'Try these edits against past signals. Nothing is saved.'}
+                  >
+                    <History aria-hidden="true" />
+                    Replay with these edits
+                  </Button>
+                ) : onReplaySaved && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={onReplaySaved}
+                    title="Replay the rule as it is saved against past signals."
+                  >
+                    <History aria-hidden="true" />
+                    Replay saved rule
+                  </Button>
+                )}
+              </div>
+            )}
             <DialogClose asChild>
               <Button type="button" variant="outline">Cancel</Button>
             </DialogClose>

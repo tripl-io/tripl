@@ -65,6 +65,7 @@ import {
   type RuleFormState,
 } from './constants'
 import { describeDeletionImpact } from './deletionImpact'
+import { describeCron } from './deliverySchedule'
 import { RuleEditorDialog } from './RuleEditorDialog'
 import { RuleReplayDialog } from './RuleReplayDialog'
 import { ruleDeliveryHealthLabel } from './ruleDeliveryLabel'
@@ -750,7 +751,9 @@ function RuleRow({
   // flight. Sans and in words, with what it watches underneath, so a
   // metrics-only rule no longer reads like every other rule. The
   // shared cooldown formatter keeps one rule one duration on every screen.
-  const { condition, watches } = ruleConditionSummary(rule)
+  const { condition, watches } = ruleConditionSummary(rule, {
+    schedule: destination?.delivery_schedule_cron ? describeCron(destination.delivery_schedule_cron) : null,
+  })
   const destinationType = destination?.type ?? state?.destination_type
   const channel = destinationType ? channelLabel(destinationType) : null
 

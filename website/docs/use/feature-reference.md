@@ -1785,11 +1785,19 @@ reads **Alerts › Rules › &lt;rule&gt;** and the browser tab
 **&lt;rule&gt; · Alert rule · &lt;project&gt;**.
 
 The rule editor is four numbered steps — **What to watch**, **When**, **Where**,
-and a collapsed **Customize message** — with an **Advanced** section after them.
+and a collapsed **Customize message** — with an **Add to each alert** section after them
+(AI explanation and owner emails). A rule is switched on and off from the switch on its
+row, not inside the editor; **Replay saved rule** (and **Replay with these edits** once
+the form changes) sits in the editor's footer.
 A new rule alerts when the change is at least **30%**. The cooldown is entered
-as an amount and a unit (minutes, hours, days) and saved in minutes. The guided
+as an amount and a unit (minutes, hours, days) and saved in minutes. When the
+rule's destination sends on a schedule, the editor shows the digest cadence in
+place of the cooldown, which a scheduled destination never applies, and the rule
+list reads, for example, **Drops ≥ 70% · Daily at 10:00 digest**. A rule with only
+drift-style scopes reads **Every finding** there, since direction and thresholds do
+not apply to it. The guided
 setup that creates a first rule includes a step for choosing the scan.
-The editor's **Also notify owners of the affected event type (by email)** switch
+The editor's **Email the owners of affected events and metrics** switch
 (`notify_owners`, off by default) makes each delivery also email the owners of the
 event types (and catalog metrics) it matched — project members with an email
 only, one plain-text email per owner per rule delivery, using the default item

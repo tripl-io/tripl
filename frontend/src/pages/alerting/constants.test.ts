@@ -298,13 +298,52 @@ describe('ruleConditionSummary', () => {
     }))
     expect(summary.watches).toBe('Metrics')
   })
+
+  it('does not print thresholds a drift-only rule ignores', () => {
+    const summary = ruleConditionSummary(makeRule({
+      include_project_total: false,
+      include_event_types: false,
+      include_events: false,
+      include_metrics: false,
+      include_schema_drifts: true,
+      notify_on_spike: true,
+      notify_on_drop: true,
+      min_percent_delta: 30,
+      cooldown_minutes: 1440,
+    }))
+    expect(summary.condition).toBe('Every finding · 1d cooldown')
+  })
+
+  it('names the digest instead of a cooldown a scheduled destination never applies', () => {
+    const summary = ruleConditionSummary(makeRule({
+      notify_on_spike: false,
+      notify_on_drop: true,
+      min_percent_delta: 70,
+      cooldown_minutes: 1440,
+    }), { schedule: 'Daily at 10:00' })
+    expect(summary.condition).toBe('Drops ≥ 70% · Daily at 10:00 digest')
+  })
 })
 
 describe('ruleDraftSummary', () => {
   it('says what Create will set up', () => {
     const form: RuleFormState = { ...defaultRuleForm(), name: 'x' }
-    expect(ruleDraftSummary(form, '#alerts')).toBe(
-      'Sends to #alerts when any of project total, event types, events spikes or drops by at least 30%, then waits 1 day before alerting on the same scope again.',
+    expect(ruleDraftSummary(form, { name: '#alerts' })).toBe(
+      'Sends to #alerts when project total, event types or events spike or drop by at least 30%, then waits 1 day before alerting on the same scope again.',
+    )
+  })
+
+  it('keeps drift scopes out of the threshold sentence', () => {
+    const form: RuleFormState = {
+      ...defaultRuleForm(),
+      include_project_total: false,
+      include_event_types: false,
+      include_events: false,
+      include_schema_drifts: true,
+      include_lifecycle: true,
+    }
+    expect(ruleDraftSummary(form, { name: 'All', schedule: 'Daily at 10:00' })).toBe(
+      'Sends to All on every schema drift or lifecycle finding, collected into its daily at 10:00 digest.',
     )
   })
 

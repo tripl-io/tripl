@@ -939,8 +939,8 @@ to a destination. The editor walks four steps: **What to watch** (the scopes),
 **When** (spikes, drops or both, how big a change has to be — a new rule starts
 at 30% — and a **cooldown**, entered as an amount and a unit, so the same
 problem doesn't notify you repeatedly), **Where** (the destination), and
-**Customize message**, collapsed until you want to change the template. Less
-common settings are under **Advanced**. Saving confirms with a toast. Schema drift, distribution drift,
+**Customize message**, collapsed until you want to change the template. AI explanation and owner emails are under
+**Add to each alert**; the rule's on/off switch is on its row in the list. Saving confirms with a toast. Schema drift, distribution drift,
 property value drift, and release regressions are separate opt-in toggles; they
 stay off until the rule explicitly subscribes to them.
 

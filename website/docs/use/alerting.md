@@ -907,7 +907,7 @@ property drift, release regressions and lifecycle findings **bypass** thresholds
 those scopes, they fire regardless of the count thresholds.
 :::
 
-**Owners.** **Also notify owners of the affected event type (by email)** —
+**Owners.** **Email the owners of affected events and metrics** —
 off by default — emails the owners of what a delivery matched, in addition to
 the rule's destination. See
 [Notifying owners of the affected event type](#owner-notifications).
@@ -1364,8 +1364,8 @@ directly on main, reverts and transfers are not announced.
 ## Notifying owners of the affected event type {#owner-notifications}
 
 A rule sends to one destination, usually a shared channel, so the person who
-owns the event type that moved may not see it. Switch on **Also notify owners of
-the affected event type (by email)** in the rule editor (`notify_owners` in the
+owns the event type that moved may not see it. Switch on **Email the owners of
+affected events and metrics** in the rule editor (`notify_owners` in the
 API; off by default, and off for every rule saved before the option existed) and
 each delivery the rule sends also emails the owners of what it matched. The
 rule's own destination is unaffected: owners are notified **in addition to** it,
