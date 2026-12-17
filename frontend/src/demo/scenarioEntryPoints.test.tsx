@@ -122,12 +122,12 @@ beforeEach(() => {
 
 /** The store's value, read the way the banner reads it. */
 function readTourOpen(): boolean {
-  let value = false
   function Probe() {
-    value = useTourOpen(SLUG)
-    return null
+    return <output data-testid="tour-open-probe">{String(useTourOpen(SLUG))}</output>
   }
-  render(<Probe />)
+  const { getByTestId, unmount } = render(<Probe />)
+  const value = getByTestId('tour-open-probe').textContent === 'true'
+  unmount()
   return value
 }
 
