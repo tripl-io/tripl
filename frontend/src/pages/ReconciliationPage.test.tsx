@@ -204,7 +204,7 @@ describe('ReconciliationPage', () => {
     expect(screen.queryByText('data-match coverage')).not.toBeInTheDocument()
     expect(
       screen.getByText(
-        '124 of 132 tracked event occurrences matched a planned event · 14d',
+        '124 of 132 tracked event occurrences matched a planned event',
       ),
     ).toBeInTheDocument()
   })
@@ -227,13 +227,13 @@ describe('ReconciliationPage', () => {
 
     expect(
       await screen.findByText(
-        '89,327,935 of 89,327,935 tracked event occurrences matched a planned event · 14d',
+        '89,327,935 of 89,327,935 tracked event occurrences matched a planned event',
       ),
     ).toBeInTheDocument()
     // The raw, separator-free rendering must not appear.
     expect(
       screen.queryByText(
-        '89327935 of 89327935 tracked event occurrences matched a planned event · 14d',
+        '89327935 of 89327935 tracked event occurrences matched a planned event',
       ),
     ).not.toBeInTheDocument()
   })
@@ -353,6 +353,32 @@ describe('ReconciliationPage', () => {
 
     expect(await screen.findByText('variant_color_selected')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /samples/ })).not.toBeInTheDocument()
+  })
+
+  it('shows missing events fifty at a time, with the type chip only when types differ', async () => {
+    const many: DeadEventsResponse = {
+      days: 30,
+      total: 60,
+      items: Array.from({ length: 60 }, (_, i) => ({
+        event_id: `m${i}`,
+        name: `old_event_${i}`,
+        event_type_id: 'et-1',
+        event_type_name: 'Old',
+        last_seen_at: '2026-01-01T00:00:00Z',
+        created_at: '2025-01-01T00:00:00Z',
+      })),
+    }
+    mockFetch()
+    const base = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+      String(input).includes('/reconciliation/dead-events') ? jsonResponse(many) : base(input, init),
+    )
+    renderPage()
+
+    expect(await screen.findByText('old_event_49')).toBeInTheDocument()
+    expect(screen.queryByText('old_event_50')).not.toBeInTheDocument()
+    expect(screen.getByText('Showing 50 of 60')).toBeInTheDocument()
+    expect(screen.queryByText('Old', { selector: '[data-slot="chip"]' })).not.toBeInTheDocument()
   })
 
   it('renders the dead-events explanation and a calm amber (not danger-red) never marker', async () => {
@@ -1121,7 +1147,7 @@ describe('ReconciliationPage design review (#248)', () => {
     renderPage()
 
     expect(
-      await screen.findByText('Stable at 94% in every hour with data over the last 14 days'),
+      await screen.findByText('Stable in every hour with data over the last 14 days'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/on each of the last/)).not.toBeInTheDocument()
   })
