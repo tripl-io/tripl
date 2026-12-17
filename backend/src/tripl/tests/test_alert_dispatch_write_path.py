@@ -1416,6 +1416,9 @@ def _buffer_metric(
     bucket: datetime | None = None,
 ) -> None:
     """Buffer one project-global metric signal, the way dispatch would from ``config``."""
+    # Dispatch buffers only what the rule matches, and the flush re-matches
+    # against the saved rule, so the rule must subscribe to catalog metrics.
+    rule.include_metrics = True
     candidate = DriftAlertCandidate(
         id=uuid.uuid4(),
         # A metric candidate carries no scan config, which is the fact the

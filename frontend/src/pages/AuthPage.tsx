@@ -315,7 +315,7 @@ export default function AuthPage() {
     // so a light-theme user with a violet accent landed on a dark teal splash,
     // outside the contrast checks every other screen passes.
     <div
-      className="min-h-screen text-fg"
+      className="min-h-dvh text-fg"
       style={{
         background:
           'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
@@ -324,7 +324,7 @@ export default function AuthPage() {
       {/* Top-aligned, not centred: centring re-placed the card every time a
           mode changed its height, so the tabs just clicked moved out from
           under the pointer. */}
-      <div className="mx-auto grid min-h-screen max-w-6xl content-start items-start gap-8 px-6 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:pt-[12vh]">
+      <div className="mx-auto grid min-h-dvh max-w-6xl content-start items-start gap-8 px-6 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:pt-[12vh]">
         {/* The product's mark, as the sidebar draws it: above the card on a
             phone, top-left of the page from lg. */}
         <div className="order-first flex items-center gap-2 lg:col-span-2 lg:order-none">
