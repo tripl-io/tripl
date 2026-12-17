@@ -2464,7 +2464,7 @@ delivery log rather than a permanently empty one.
 the share of planned events actually seen in your data over a fixed 14-day window (named by the
 "Last 14 days" label on the panel). The per-day bars sit on a fixed 0–100% scale;
 a day with no data is drawn as an empty dashed outline rather than as 0%, and a
-match that never changes is stated in words ("Stable at 94% in every hour with
+match that never changes is stated in words ("Stable in every hour with
 data over the last 14 days") instead of as a flat line. A project where no scan
 has run yet shows **Nothing to reconcile yet** with a **Go to Scans** button
 instead of empty panels; once a scan has run, the panels (and the undocumented events inbox's
