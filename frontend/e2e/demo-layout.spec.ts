@@ -55,7 +55,7 @@ async function openBannerPanel(page: Page): Promise<void> {
 async function openTour(page: Page): Promise<Locator> {
   await openBannerPanel(page)
   await page.locator('[data-demo-banner]').getByRole('button', { name: 'Tour & chapters' }).click()
-  const tour = page.getByRole('dialog', { name: 'Product tour' })
+  const tour = page.getByRole('dialog', { name: 'Tour & chapters' })
   await expect(tour).toBeVisible()
   return tour
 }
@@ -194,7 +194,7 @@ for (const [name, viewport] of [
     await expect(face).toBeVisible()
     await expect(page.locator('.coach-ring')).toHaveCount(0)
     await expectInsideViewport(page, face, 'the hidden hints’ face')
-    await face.getByRole('button', { name: /^Show demo hints/ }).click()
+    await face.getByRole('button', { name: /^Show hints/ }).click()
     await expect(guide).toContainText(RUN_SCAN_INSTRUCTION)
     await expect(page.locator('.coach-ring')).toBeVisible()
     if (viewport === PHONE) {

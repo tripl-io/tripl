@@ -125,8 +125,8 @@ rest**. The last, **How it works inside**, runs the loop underneath: run a
 scan, watch it land, collect a metric, and see the chart move. That loop —
 *scan the warehouse, collect metrics, watch the charts* — is the same loop
 your real project will run on a schedule.
-(Prefer to read first? **Tour & chapters** → **Quick overview** walks the same
-surfaces without asking you to do anything.)
+(Prefer to look around first? **Tour & chapters** also links to every surface
+and metric building block.)
 
 Then look around in roughly this order:
 

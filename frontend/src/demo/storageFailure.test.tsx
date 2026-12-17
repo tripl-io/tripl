@@ -1,4 +1,4 @@
-import { fireEvent, render, renderHook, screen, act } from '@testing-library/react'
+import { render, renderHook, screen, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { withThrowingStorage } from '@/test/storage'
@@ -10,7 +10,7 @@ import { readWelcomeDismissed, setWelcomeDismissed, useWelcomeDismissed } from '
 // its place in storage, so each reader and writer is wrapped; these tests are
 // what reaches those wrappers.
 describe('demo state when storage throws', () => {
-  it('opens the tour on the first step and still moves through it', () => {
+  it('opens the tour dialog without a stored position', () => {
     withThrowingStorage()
     render(
       <MemoryRouter>
@@ -18,10 +18,7 @@ describe('demo state when storage throws', () => {
       </MemoryRouter>,
     )
 
-    // The visible step line; the live region announces "Step n of N: title" too.
-    expect(screen.getByText(/^Step 1 of \d+ · /)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^next$/i }))
-    expect(screen.getByText(/^Step 2 of \d+ · /)).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Tour & chapters' })).toBeInTheDocument()
   })
 
   it('reads the initial scenario and drops a write without throwing', () => {

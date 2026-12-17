@@ -29,6 +29,7 @@ import {
   writeScenarioState,
 } from './scenarioModel'
 import { chapterState, liveLoopState } from './scenarioTestState'
+import { setTourOpen, useTourOpen } from './tourOpen'
 import { setWelcomeDismissed } from './welcomeDismissal'
 import { toast } from 'sonner'
 
@@ -119,6 +120,17 @@ beforeEach(() => {
   } as MetricDefinitionDetailResponse)
 })
 
+/** The store's value, read the way the banner reads it. */
+function readTourOpen(): boolean {
+  let value = false
+  function Probe() {
+    value = useTourOpen(SLUG)
+    return null
+  }
+  render(<Probe />)
+  return value
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
   window.localStorage.clear()
@@ -151,20 +163,15 @@ describe('DemoWelcomePanel — how much of the Overview it occupies', () => {
     expect(screen.getByRole('heading', { name: /Welcome to your demo project/ })).toBeInTheDocument()
   })
 
-  it('browses the chapters in the tour, at the step stored since the panel mounted', () => {
+  it('asks for the one tour dialog rather than mounting its own', () => {
     renderWithScenario(<DemoWelcomePanel project={demoProject()} />, demoProject())
 
-    // The banner hosts a second ProductTour on this same page. Stepping that one
-    // forward writes the position, and nothing remounts the panel — so a tour
-    // held mounted here would still be on the index it captured at first render
-    // and its first Next would write that back over the stored step.
-    window.localStorage.setItem('tripl-tour:acme', '3')
-
-    // Named as the demo bar's button that opens the same dialog.
+    // The dialog lives in the demo banner; the panel only requests it.
     fireEvent.click(screen.getByRole('button', { name: 'Tour & chapters' }))
 
-    expect(screen.getByText(/^Step 4 of/)).toBeInTheDocument()
-    expect(picker()).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(readTourOpen()).toBe(true)
+    act(() => setTourOpen(SLUG, false))
   })
 
   it('points at the real product, with the New project dialog open', () => {
@@ -280,7 +287,7 @@ describe('DemoWelcomePanel — the one way in (#251)', () => {
 
     expect(screen.queryByRole('button', { name: /^Start:/ })).toBeNull()
     // The tour is still the way in.
-    expect(screen.getByRole('button', { name: /Take the tour/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tour & chapters/ })).toBeInTheDocument()
   })
 })
 
@@ -325,7 +332,7 @@ describe('ProductTour — handing off to a chapter', () => {
     )
 
     expect(screen.queryByRole('list', { name: 'Scenario chapters' })).toBeNull()
-    // The tour itself is unchanged — the stepper still works.
-    expect(screen.getByRole('button', { name: /Next/ })).toBeInTheDocument()
+    // The surfaces are still one click away.
+    expect(screen.getByRole('link', { name: /^Data$/ })).toBeInTheDocument()
   })
 })

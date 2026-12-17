@@ -9,6 +9,7 @@
  * steps approximate.
  */
 
+import { cn } from '@/lib/utils'
 import { useEffect, useState } from 'react'
 import { Check, Loader2, Minus } from 'lucide-react'
 import { DEMO_PROVISION_SLOW_MS, PROVISIONING_PHASES, phaseLabel } from './provisioningPhases'
@@ -72,10 +73,10 @@ export function ProvisioningPhaseList({
             <li key={phase.id} className="flex items-center gap-2.5 text-body-sm">
               <PhaseIcon state={state} />
               <span
-                style={{
-                  color: state === 'pending' ? 'var(--fg-faint)' : 'var(--fg)',
-                  fontWeight: state === 'active' ? 600 : 400,
-                }}
+                className={cn(
+                  state === 'pending' ? 'text-fg-faint' : 'text-fg',
+                  state === 'active' ? 'font-semibold' : 'font-normal',
+                )}
               >
                 {state === 'active' ? phaseLabel(index, percent) : phase.label}
               </span>

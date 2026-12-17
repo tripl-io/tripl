@@ -18,11 +18,13 @@
 
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Eye, EyeOff, RotateCcw, X } from 'lucide-react'
+import { ArrowRight, RotateCcw, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
 import { Dot } from '@/components/primitives/dot'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { HintsToggle } from './HintsToggle'
 import {
   entryPresenceKey,
   followUpPresenceKey,
@@ -40,7 +42,6 @@ import {
   type ScenarioStep,
 } from './scenarioModel'
 import { EndOfDemoLink } from './EndOfDemoLink'
-import { useGuideCardOpen } from './guideCardOpen'
 import { isOnStepPage, useWelcomeStandsIn } from './stepLocation'
 
 const REGION_LABEL = 'Demo scenario'
@@ -72,8 +73,6 @@ function StripShell({ children }: { children: ReactNode }) {
  * title ran into the controls. Below `lg` (the phone panel) it wraps, and all
  * of it shows.
  */
-/** Button labels where the strip has room for them; an icon alone otherwise. */
-const STRIP_LABEL = 'lg:@max-[900px]/strip:sr-only'
 
 function ChapterProgress({ index, total }: { index: number; total: number }) {
   return (
@@ -81,8 +80,10 @@ function ChapterProgress({ index, total }: { index: number; total: number }) {
       {Array.from({ length: total }, (_, position) => (
         <span
           key={position}
-          className="h-1 w-5 rounded-full motion-safe:transition-colors"
-          style={{ background: position <= index ? 'var(--accent)' : 'var(--border-subtle)' }}
+          className={cn(
+            'h-1 w-5 rounded-full motion-safe:transition-colors',
+            position <= index ? 'bg-accent' : 'bg-border-subtle',
+          )}
         />
       ))}
     </div>
@@ -123,7 +124,6 @@ function ActiveStrip({
   onHideHints,
   onDismiss,
 }: ActiveStripProps) {
-  const guideCardOpen = useGuideCardOpen()
   return (
     <StripShell>
       <Chip tone="accent" size="xs" className="shrink-0 lg:@max-[500px]/strip:hidden">
@@ -145,21 +145,6 @@ function ActiveStrip({
         <Chip tone="neutral" size="xs" className="shrink-0">
           Step {index + 1} of {total}
         </Chip>
-        {/* Cut to the row's width on a desktop, whole in the DOM (and so to a
-            screen reader), and whole on hover. A strip too narrow for a
-            useful fragment of it leaves it to the demo guide, and so does
-            any strip while the guide's card is open: the card says it in
-            full, and the strip's cut copy read as the same sentence twice. */}
-        <span
-          // Only what the title and the step count leave: the title goes last.
-          className={cn(
-            'min-w-0 text-caption leading-[1.45] lg:flex-1 lg:basis-0 lg:truncate lg:@max-[620px]/strip:sr-only text-fg-secondary',
-            guideCardOpen && 'sr-only',
-          )}
-          title={step.instruction}
-        >
-          {step.instruction}
-        </span>
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -171,51 +156,19 @@ function ActiveStrip({
             </Link>
           </Button>
         )}
-        {/* "Hide hints" on the demo guide used to be a one-way door: nothing
-            turned the marks back on for the rest of the chapter. */}
-        {hintsMuted && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={onShowHints}
-            style={{ color: 'var(--fg-subtle)' }}
-          >
-            <Eye className="h-3 w-3" aria-hidden="true" />
-            Show hints
-          </Button>
-        )}
-        {/* The same toggle the demo guide offers, here in the normal tab
-            order: the guide is portalled to the end of <body>, so a keyboard
-            user had to Tab through the whole page to reach it. Offered on
-            every step: the guide speaks on every one. */}
-        {!hintsMuted && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={onHideHints}
-            style={{ color: 'var(--fg-subtle)' }}
-            // An aria-label rather than a hidden span: a name is built from
-            // each element's trimmed text, so " on the page" in a span came
-            // out as "Hide hintson the page".
-            aria-label="Hide hints on the page"
-            title="Hide hints on the page"
-          >
-            <EyeOff className="h-3 w-3" aria-hidden="true" />
-            <span className={STRIP_LABEL}>Hide hints</span>
-          </Button>
-        )}
+        {/* The same toggle, label and icon as in the guide card; here in the
+            normal tab order, since the guide is portalled to the end of
+            <body>. Offered on every step: the guide speaks on every one. */}
+        <HintsToggle muted={hintsMuted} onMute={onHideHints} onUnmute={onShowHints} />
         <Button
           type="button"
           variant="ghost"
           size="xs"
           onClick={onDismiss}
-          style={{ color: 'var(--fg-subtle)' }}
-          title="Dismiss"
+          className="text-fg-subtle"
         >
           <X className="h-3 w-3" aria-hidden="true" />
-          <span className={STRIP_LABEL}>Dismiss</span>
+          End chapter
         </Button>
       </div>
 
@@ -275,20 +228,19 @@ function CompletedStrip({
              nothing in the whole demo pointing at the real product. */
           <EndOfDemoLink />
         )}
-        <Button type="button" variant="outline" size="xs" onClick={onRestart} title="Restart chapter">
+        <Button type="button" variant="outline" size="xs" onClick={onRestart}>
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
-          <span className={STRIP_LABEL}>Restart chapter</span>
+          Restart chapter
         </Button>
         <Button
           type="button"
           variant="ghost"
           size="xs"
           onClick={onDismiss}
-          style={{ color: 'var(--fg-subtle)' }}
-          title="Dismiss"
+          className="text-fg-subtle"
         >
           <X className="h-3 w-3" aria-hidden="true" />
-          <span className={STRIP_LABEL}>Dismiss</span>
+          Close
         </Button>
       </div>
     </StripShell>
@@ -339,7 +291,16 @@ export function DemoScenarioStrip() {
         hintsMuted={hintsMuted}
         onShowHints={unmuteHints}
         onHideHints={muteHints}
-        onDismiss={() => dismissChapter(activeChapter)}
+        onDismiss={() => {
+          dismissChapter(activeChapter)
+          // One click ends the coaching, beside controls it is easy to hit by
+          // accident: say what happened, offer Undo, and name the way back.
+          toast('Chapter ended', {
+            id: `demo-chapter-ended:${activeChapter}`,
+            description: `${CHAPTER_TITLES[activeChapter]} is paused. Resume it from "Tour & chapters".`,
+            action: { label: 'Undo', onClick: () => startChapter(activeChapter) },
+          })
+        }}
       />
     )
   }

@@ -28,7 +28,9 @@ export function AuthShell({ children, wide = false }: { children: ReactNode; wid
         <div className={cn('flex items-center gap-2', wide && 'order-first lg:col-span-2 lg:order-none')}>
           <TrifoldMark size={24} />
           {/* A logo, not UI text: drawn at the sidebar wordmark's fixed 18px. */}
-          <span className="text-[18px] font-bold leading-none tracking-[-0.045em] text-fg">tripl</span>
+          <span className="font-bold leading-none tracking-[-0.045em] text-fg" style={{ fontSize: 18 }}>
+            tripl
+          </span>
         </div>
         {children}
       </div>

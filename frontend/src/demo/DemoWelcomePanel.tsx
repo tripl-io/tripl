@@ -14,21 +14,21 @@
  * of every surface and building block.
  */
 
-import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Compass, Sparkles, X } from 'lucide-react'
+import { ArrowRight, Compass, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
+import { DismissButton } from '@/components/primitives/dismiss-button'
+import { GuideCard } from '@/components/primitives/guide-card'
 import { Button } from '@/components/ui/button'
 import type { Project } from '@/types'
 import { useDemoScenario, useDemoScenarioActions } from './demoScenarioContext'
 import { EndOfDemoLink } from './EndOfDemoLink'
 import { gestureCopy } from './gestureCopy'
-import { ProductTour } from './ProductTour'
+import { setTourOpen } from './tourOpen'
 import type { ChapterListEntry } from './scenarioModel'
 import { setWelcomeDismissed, useWelcomeDismissed } from './welcomeDismissal'
 
 export function DemoWelcomePanel({ project }: { project: Project }) {
-  const [tourOpen, setTourOpen] = useState(false)
   const navigate = useNavigate()
   const { available, chapters, state } = useDemoScenario()
   const { startChapter } = useDemoScenarioActions()
@@ -68,10 +68,7 @@ export function DemoWelcomePanel({ project }: { project: Project }) {
   return (
     // --fg-subtle, never --fg-faint, for text on this --accent-soft fill: faint
     // measures about 4.05:1 on it, below AA.
-    <section
-      aria-labelledby="demo-welcome-heading"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-1.5 bg-accent-soft border-accent"
-    >
+    <GuideCard tone="accent" aria-labelledby="demo-welcome-heading" className="px-3 py-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <Sparkles className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
         <h2 id="demo-welcome-heading" className="text-body-sm font-semibold">
@@ -102,34 +99,17 @@ export function DemoWelcomePanel({ project }: { project: Project }) {
         {/* Named as the demo bar's button that opens the same dialog: as
             "Browse chapters" beside the bar's "Tour & chapters", the two read
             as two different things. */}
-        <Button type="button" size="xs" variant="outline" onClick={() => setTourOpen(true)}>
+        <Button type="button" size="xs" variant="outline" onClick={() => setTourOpen(project.slug, true)}>
           <Compass className="h-3 w-3" aria-hidden="true" />
-          {available ? 'Tour & chapters' : 'Take the tour'}
+          Tour &amp; chapters
         </Button>
         {/* The demo never pointed at the real product, so the funnel it is
             the front of ended in a dead stop. This is the way out the last
             chapter ends on: a real project, or the quick start on a public
             demo, where the server refuses a blank project. */}
         <EndOfDemoLink variant="ghost" />
-        {/* A 36px target, pulled into the row's padding so the row
-            stays one line high. */}
-        <button
-          type="button"
-          onClick={dismiss}
-          aria-label="Dismiss demo welcome"
-          className="-my-1 -mr-2 flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-hover)] text-fg-tertiary"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <DismissButton label="Dismiss demo welcome" onClick={dismiss} />
       </div>
-
-      {/* Mounted only while open, for the same reason DemoBanner's copy is: the
-          tour reads its persisted step once, in a useState initializer, and this
-          panel and the banner are both on the Overview. Held mounted, this
-          instance kept the index it captured at first render, so opening it
-          after stepping the banner's copy forward reopened at step 1 and its
-          first Next wrote that back over the saved position. */}
-      {tourOpen && <ProductTour slug={project.slug} open onOpenChange={setTourOpen} />}
-    </section>
+    </GuideCard>
   )
 }
