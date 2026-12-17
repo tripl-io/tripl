@@ -1202,7 +1202,7 @@ function MetricRow({
         {/* The Updated column is gone on a phone; the time of the point
             behind the figure rides beside it, so a 0% left by a bucket
             that never filled reads as dated, not current. */}
-        <span className="ml-1.5 text-micro font-normal text-fg-tertiary md:hidden">
+        <span className="block text-micro font-normal text-fg-tertiary md:hidden">
           {formatRelativeTime(metric.latest_bucket ?? metric.updated_at)}
         </span>
       </span>

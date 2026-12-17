@@ -372,15 +372,18 @@ function FactTableRow({
           {table.name}
         </span>
       </span>
-      <span role="cell" className={`truncate text-body-sm ${PHONE_CELL.source} text-fg-tertiary`}>
-        <DataSourceCell
-          hasSource={!!table.data_source_id}
-          name={dataSourceName}
-          state={dataSourceNamesState}
-        />
-        {/* Used by is a column from md up; a phone gets it here. */}
-        <span className="md:hidden">
-          {' · '}
+      <span role="cell" className={`flex min-w-0 items-center text-body-sm ${PHONE_CELL.source} text-fg-tertiary`}>
+        <span className="min-w-0 truncate">
+          <DataSourceCell
+            hasSource={!!table.data_source_id}
+            name={dataSourceName}
+            state={dataSourceNamesState}
+          />
+        </span>
+        {/* Used by is a column from md up; a phone gets it here. Outside the
+            truncating name, so a long source name clips, not the count. */}
+        <span className="shrink-0 whitespace-nowrap md:hidden">
+          {'\u00a0· '}
           {table.metric_count ? countOf(table.metric_count, 'metric', 'metrics') : 'No metrics'}
         </span>
       </span>

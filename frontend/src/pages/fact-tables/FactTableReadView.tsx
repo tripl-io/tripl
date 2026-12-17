@@ -67,7 +67,7 @@ export function FactTableReadView({
             {factTable.columns.map(column => (
               // The type is shown, not tucked into a tooltip a keyboard or
               // phone reader never sees.
-              <CodeToken key={column.name} title={column.type || undefined}>
+              <CodeToken key={column.name}>
                 {column.name}
                 {column.type && <span className="ml-1.5 text-fg-tertiary">{column.type}</span>}
               </CodeToken>
