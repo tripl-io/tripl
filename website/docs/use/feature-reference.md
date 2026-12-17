@@ -3264,7 +3264,7 @@ list of its settings rather than a disabled form. The **Danger zone** on a scan'
 tab holds only **Delete**; replays start from **Replay a period…** in the page
 header. **Apply to existing events** sits on the Event mapping tab's **Event
 group rules** row. The Configuration tab's save bar appears only once you have
-edits, with **Discard** and **Save changes**. A project with no scans shows a
+edits, with **Discard** and **Save**. A project with no scans shows a
 single empty state in place of the list.
 
 **Warehouse rows · 24h** counts warehouse rows only: those metrics runs read,

@@ -167,7 +167,7 @@ See **[Project templates](./use/project-templates.md)**.
 1. Open **Settings → Data sources** (in the **Organization** group). Data
    sources are shared by every project in the organization, and only **owners**
    and **admins** manage them.
-2. Add a connection and fill in the details for your warehouse:
+2. Press **New data source** and fill in the details for your warehouse:
    - **ClickHouse** — host, port (8123), database, username, password.
    - **PostgreSQL** — host, port (5432), database, username, password.
      **Version 14 or newer is required.** SSL mode left unset resolves to
