@@ -80,6 +80,13 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+// The two per-row actions live in a menu, opened from the row's trigger.
+async function chooseRowAction(eventName: string, item: string) {
+  const trigger = await screen.findByRole('button', { name: `Actions for ${eventName}` })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+}
+
 describe('DuplicatesPage (F12, #265)', () => {
   it('lists a cluster with its score, each member linked to its page', async () => {
     renderPage()
@@ -96,11 +103,7 @@ describe('DuplicatesPage (F12, #265)', () => {
   it('deprecates the other member with the kept one as successor, after a confirm', async () => {
     renderPage()
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Set paywall_view as successor of paywall_screen_view and deprecate it',
-      }),
-    )
+    await chooseRowAction('paywall_screen_view', 'Set successor & deprecate')
     const dialog = await screen.findByRole('alertdialog')
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Set successor & deprecate' }))
@@ -120,11 +123,7 @@ describe('DuplicatesPage (F12, #265)', () => {
     renderPage()
 
     fireEvent.click(await screen.findByRole('radio', { name: 'Keep paywall_screen_view' }))
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Set paywall_screen_view as successor of paywall_view and deprecate it',
-      }),
-    )
+    await chooseRowAction('paywall_view', 'Set successor & deprecate')
     const dialog = await screen.findByRole('alertdialog')
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Set successor & deprecate' }))
@@ -143,9 +142,7 @@ describe('DuplicatesPage (F12, #265)', () => {
   it('dismisses the pair on "Not a duplicate"', async () => {
     renderPage()
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'paywall_screen_view is not a duplicate of paywall_view' }),
-    )
+    await chooseRowAction('paywall_screen_view', 'Not a duplicate')
     await waitFor(() =>
       expect(duplicatesApi.dismiss).toHaveBeenCalledWith(
         'demo',

@@ -88,8 +88,24 @@ export default function CoveragePage() {
   const deadItems = allDeadItems.filter(item => !isPlaceholderName(item.name))
   const hiddenPlaceholders = allDeadItems.length - deadItems.length
   const deadTotal = (deadQuery.data?.total ?? allDeadItems.length) - hiddenPlaceholders
-  // One type on every row ("Old") says nothing; show it only when it tells rows apart.
-  const mixedTypes = new Set(deadItems.map(item => item.event_type_name ?? '')).size > 1
+  // The type that most rows share ("Old") says nothing; a chip appears only on
+  // the rows that differ from it.
+  const commonType = (() => {
+    const counts = new Map<string, number>()
+    for (const item of deadItems) {
+      const t = item.event_type_name ?? ''
+      counts.set(t, (counts.get(t) ?? 0) + 1)
+    }
+    let best = ''
+    let bestCount = 0
+    for (const [t, n] of counts) {
+      if (n > bestCount) {
+        best = t
+        bestCount = n
+      }
+    }
+    return best
+  })()
 
   // Plan (spec) coverage uses the canonical definition shared across the app:
   // the share of active (non-archived) events that are implemented.
@@ -237,7 +253,7 @@ export default function CoveragePage() {
           ) : (
             <div className="divide-y border-border-subtle">
               {deadItems.slice(0, gapLimit).map((item) => (
-                <GapRow key={item.event_id} item={item} slug={slug} showType={mixedTypes} />
+                <GapRow key={item.event_id} item={item} slug={slug} commonType={commonType} />
               ))}
               {deadItems.length > gapLimit ? (
                 <div className="flex items-center justify-between gap-2 px-4 py-2 text-caption text-fg-tertiary">
@@ -313,15 +329,9 @@ function CoverageBar({
   )
   return (
     <div className="rounded-card border px-4 py-3 border-border-subtle">
-      <div className="mb-2 flex items-center justify-between text-caption text-fg-secondary">
-        <span>
-          <span className="font-semibold text-fg">
-            {formatNumber(implemented)}
-          </span>{' '}
-          implemented
-        </span>
-        {/* "Which ones?" answered: the remainder opens the Events list
-            filtered to exactly those statuses. */}
+      {/* The tiles above carry the implemented and active counts; the bar only
+          names the remainder, which no tile shows. */}
+      <div className="mb-2 text-caption text-fg-secondary">
         {slug && notImplemented > 0 ? (
           <Link
             to={notImplementedEventsPath(slug)}
@@ -355,11 +365,11 @@ function CoverageBar({
 function GapRow({
   item,
   slug,
-  showType,
+  commonType,
 }: {
   item: DeadEvent
   slug: string | undefined
-  showType: boolean
+  commonType: string
 }) {
   const label = eventNameLabel(item.name)
   return (
@@ -382,7 +392,7 @@ function GapRow({
           <EventName name={item.name} />
         </span>
       )}
-      {showType && item.event_type_name && (
+      {item.event_type_name && item.event_type_name !== commonType && (
         <Chip variant="outline" size="xs">
           {item.event_type_name}
         </Chip>

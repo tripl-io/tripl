@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Copy, ExternalLink } from 'lucide-react'
+import { ArrowRight, Copy, ExternalLink, MoreVertical } from 'lucide-react'
 import { toast } from 'sonner'
 import { duplicatesApi } from '@/api/duplicates'
 import { eventsApi } from '@/api/events'
@@ -17,6 +17,12 @@ import { PageHeader } from '@/components/primitives/page-header'
 import { Panel } from '@/components/settings/kit'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { DOCS_SITE_URL } from '@/lib/docsSite'
@@ -390,40 +396,46 @@ function ClusterPanel({
                   Keep
                 </label>
               )}
-              <span className="mono min-w-0 flex-1 break-all text-body-sm text-fg">
+              <span className="mono min-w-0 flex-1 break-words text-body-sm text-fg">
                 <EventName name={event.name} />
               </span>
-              <Chip size="xs" tone={EVENT_STATUS_TONE[event.status]}>
-                {EVENT_STATUS_LABELS[event.status]}
-              </Chip>
+              {/* Fixed widths from sm up, the same on the kept row and the
+                  others, so status, volume and actions line up down the list. */}
+              <span className="shrink-0 sm:w-24">
+                <Chip size="xs" tone={EVENT_STATUS_TONE[event.status]}>
+                  {EVENT_STATUS_LABELS[event.status]}
+                </Chip>
+              </span>
               <span className="tnum shrink-0 text-caption text-fg-tertiary sm:w-32 sm:text-right">{volumeLabel(event.volume_7d)}</span>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 items-center justify-end gap-1.5 sm:w-28">
                 <Button asChild size="sm" variant="ghost">
                   <Link to={duplicateEventPath(slug, event.id)} className="no-underline" aria-label={`Open ${label}`}>
                     Open
                   </Link>
                 </Button>
+                {/* Two row actions behind one menu: the same pair of buttons on
+                    every row was the noise of this page. */}
                 {canWrite && kept && !isKept && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => onReplace(event)}
-                      aria-label={`Set ${eventNameLabel(kept.name)} as successor of ${label} and deprecate it`}
-                    >
-                      Set successor &amp; deprecate
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => onDismiss(event)}
-                      aria-label={`${label} is not a duplicate of ${eventNameLabel(kept.name)}`}
-                    >
-                      Not a duplicate
-                    </Button>
-                  </>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        aria-label={`Actions for ${label}`}
+                      >
+                        <MoreVertical aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" sideOffset={6}>
+                      <DropdownMenuItem className="text-body-sm" onSelect={() => onReplace(event)}>
+                        Set successor &amp; deprecate
+                      </DropdownMenuItem>
+                      <DropdownMenuItem className="text-body-sm" onSelect={() => onDismiss(event)}>
+                        Not a duplicate
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
                 {canWrite && isKept && cluster.events.length > 1 && (
                   <span className="text-caption text-fg-tertiary">Kept</span>

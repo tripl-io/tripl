@@ -253,6 +253,29 @@ describe('CoveragePage', () => {
     expect(screen.getAllByTitle('empty segment')).toHaveLength(2)
   })
 
+  it('shows the event type chip only on rows that differ from the common type', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    const row = (id: string, type: string) => ({
+      event_id: id,
+      name: `gap_${id}`,
+      event_type_id: type,
+      event_type_name: type,
+      last_seen_at: '2026-05-10T00:00:00Z',
+      created_at: '2026-01-01T00:00:00Z',
+    })
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue({
+      days: 30,
+      total: 3,
+      items: [row('a', 'Old'), row('b', 'Old'), row('c', 'Pageview')],
+    })
+
+    renderPage()
+
+    await screen.findByText('gap_a')
+    expect(screen.getByText('Pageview')).toBeInTheDocument()
+    expect(screen.queryByText('Old')).not.toBeInTheDocument()
+  })
+
   it('hides the dead Archived tile at zero and shows it when there are archived events', async () => {
     vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
     vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue(dead)

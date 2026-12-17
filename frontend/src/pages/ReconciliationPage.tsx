@@ -35,6 +35,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { DEAD_EVENT_DAYS, dataMatchHelp } from '@/lib/coverage'
@@ -48,6 +49,7 @@ import {
   branchEventsKey,
   deadEventsKey,
   eventTypesKey,
+  planBranchesKey,
   projectDeadEventsKey,
   projectEventTypesKey,
   projectEventsKey,
@@ -167,7 +169,15 @@ export default function ReconciliationPage() {
   // `?branch`), so on a feature branch archiving them would write straight to
   // main from a view that reads as branch-scoped. The panel says so and does
   // not offer the action there.
-  const onFeatureBranch = branchId != null
+  // A `?branch=` naming main's own id is still main: the switcher reads "main"
+  // there, so the hint must not say otherwise.
+  const branchesQuery = useQuery({
+    queryKey: planBranchesKey(slug),
+    queryFn: () => planBranchesApi.list(slug!),
+    enabled: !!slug && !!branchId,
+  })
+  const selectedBranch = branchesQuery.data?.items.find((b) => b.id === branchId)
+  const onFeatureBranch = branchId != null && selectedBranch?.kind !== 'main'
   const canArchive = canWrite && !onFeatureBranch
   const { confirm, dialog } = useConfirm()
 
@@ -1026,16 +1036,15 @@ function CoverageStrip({ items, days }: { items: CoverageBucket[]; days: number 
     // Constant coverage carries no per-bucket signal. A flat line across most
     // of the card said nothing without a scale, so say it in words.
     // The window comes from `days`, never from the bucket count.
-    const steadyPct = bucketLabelPct(head)
     return (
       <div className="flex flex-1 items-center">
         <div
           role="img"
-          aria-label={`Data match steady at ${steadyPct}% across the window`}
+          aria-label="Data match steady across the window"
           className="inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-caption border-border-subtle text-fg-secondary"
         >
-          <Dot tone={coverageTone(steadyPct)} size={6} />
-          Stable in every {unit} with data over the last {countOf(days, 'day', 'days')}
+          <Dot tone={coverageTone(bucketLabelPct(head))} size={6} />
+          Stable in every {unit} with data
         </div>
       </div>
     )

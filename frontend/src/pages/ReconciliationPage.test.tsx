@@ -599,7 +599,7 @@ describe('ReconciliationPage', () => {
     expect(await screen.findByText('100%')).toBeInTheDocument()
     // A steady line replaces the histogram when coverage never varies.
     expect(
-      screen.getByRole('img', { name: /steady at 100% across the window/i }),
+      screen.getByRole('img', { name: /steady across the window/i }),
     ).toBeInTheDocument()
     // No per-bucket histogram bars are rendered in the steady layout.
     expect(screen.queryByTitle(/2026-06-01:/)).not.toBeInTheDocument()
@@ -611,7 +611,7 @@ describe('ReconciliationPage', () => {
 
     // The default fixture varies (95 / 80 / 50), so the histogram bars remain.
     expect(await screen.findByTitle('2026-06-01: 95%')).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: /steady at/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /steady across/i })).not.toBeInTheDocument()
   })
 
   it('select-all toggles every dead row and reflects the count on the archive action', async () => {
@@ -1147,8 +1147,10 @@ describe('ReconciliationPage design review (#248)', () => {
     renderPage()
 
     expect(
-      await screen.findByText('Stable in every hour with data over the last 14 days'),
+      await screen.findByText('Stable in every hour with data'),
     ).toBeInTheDocument()
+    // The window is named once, on the panel's chip, not again in the line.
+    expect(screen.getByText('Last 14 days')).toBeInTheDocument()
     expect(screen.queryByText(/on each of the last/)).not.toBeInTheDocument()
   })
 
