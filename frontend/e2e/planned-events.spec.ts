@@ -34,6 +34,8 @@ demoTest('the demo promo shades its metric chart, and an expected window can be 
   // The chart names the shaded window for screen readers.
   await expect(page.getByTestId('planned-window').first()).toContainText('Spring promo (planned)')
 
+  // The form sits behind a button until asked for.
+  await card.getByRole('button', { name: 'New expected window' }).click()
   // Add one from the card (default window: now to a day from now)...
   await card.getByLabel('Expected window label').fill('E2E launch')
   await card.getByRole('button', { name: 'Add expected window' }).click()

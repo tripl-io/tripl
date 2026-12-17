@@ -273,7 +273,7 @@ function showDimensions() {
 }
 
 function submit() {
-  fireEvent.click(screen.getByRole('button', { name: /Create and start collecting|Save metric/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Create metric|Save metric/ }))
 }
 
 /** Confirm the "hasn't previewed" ask a new SQL metric gets on create. */
@@ -803,7 +803,7 @@ describe('MetricForm validation', () => {
     fireEvent.change(document.getElementById('metric-fact-table')!, { target: { value: 'ft-1' } })
 
     expect(await screen.findByRole('button', { name: /Check filters/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Create and start collecting' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Create metric' })).toBeDisabled()
 
     await act(async () => {
       resolveDetail(
@@ -813,7 +813,7 @@ describe('MetricForm validation', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Check filters/i })).toBeEnabled()
-      expect(screen.getByRole('button', { name: 'Create and start collecting' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Create metric' })).toBeEnabled()
     })
   })
 
@@ -829,7 +829,7 @@ describe('MetricForm validation', () => {
 
     expect(await screen.findByText('Could not load fact table details')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Check filters/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Create and start collecting' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Create metric' })).toBeDisabled()
     expect(metricsCatalogApi.create).not.toHaveBeenCalled()
   })
 
@@ -862,7 +862,7 @@ describe('MetricForm validation', () => {
     fireEvent.change(document.getElementById('metric-fact-den-table')!, { target: { value: 'ft-2' } })
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Create and start collecting' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Create metric' })).toBeEnabled(),
     )
     submit()
 
@@ -1587,7 +1587,7 @@ describe('MetricForm filter validation', () => {
     })
     await pickOption('metric-fact-table', 'ft-1')
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Create and start collecting' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Create metric' })).toBeEnabled(),
     )
 
     fireEvent.click(within(await openAddFilterMenu()).getByRole('menuitem', { name: 'Condition' }))
@@ -2024,7 +2024,7 @@ describe('MetricForm create status', () => {
     expect(document.getElementById('metric-status')).toBeNull()
 
     await fillEventMetric()
-    fireEvent.click(screen.getByRole('button', { name: 'Create and start collecting' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create metric' }))
 
     await waitFor(() => expect(metricsCatalogApi.create).toHaveBeenCalledTimes(1))
     expect(metricsCatalogApi.create).toHaveBeenCalledWith(
@@ -2173,7 +2173,7 @@ describe('MetricForm SQL preview guard', () => {
 })
 
 describe('MetricForm follow-ups', () => {
-  it('folds the internal name, description and colour behind More options', async () => {
+  it('keeps the internal name in Details and folds description and colour behind More options', () => {
     renderForm(null, DATA_SOURCES, { pickSql: false })
     const more = screen.getByRole('button', { name: /More options/ })
     expect(more).toHaveAttribute('aria-expanded', 'false')
@@ -2182,12 +2182,14 @@ describe('MetricForm follow-ups', () => {
     fireEvent.change(screen.getByLabelText('Display name', { exact: false }), {
       target: { value: 'Checkout conversion' },
     })
-    // The derived internal name stays readable while its input is folded.
-    expect(screen.getByText('checkout_conversion')).toBeInTheDocument()
+    // A required field is never behind the fold, and is asked for once.
+    expect(screen.getAllByLabelText('Internal name', { exact: false })).toHaveLength(1)
+    expect(screen.getByLabelText('Internal name', { exact: false })).toHaveValue('checkout_conversion')
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull()
+    expect(more.closest('[hidden]')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    fireEvent.click(more)
     expect(more).toHaveAttribute('aria-expanded', 'true')
-    await waitFor(() => expect(document.getElementById('metric-name')).toHaveFocus())
     expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument()
   })
 

@@ -590,7 +590,8 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
         <PageHeader
           className="mb-[18px]"
           back={<PageBackLink label="Fact tables" onClick={onClose} />}
-          eyebrow="Checks · Fact table"
+          // The back link already names the parent on a new table.
+          eyebrow={factTable ? 'Checks · Fact table' : undefined}
           // The edited table is named, so two open editors are told apart.
           title={
             factTable
@@ -705,6 +706,9 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
                 dialect={selectedDataSource?.db_type}
                 tables={sqlSchemaData?.tables}
                 minHeight="160px"
+                // A long query scrolls inside the editor; uncapped it grew the form
+                // to thousands of pixels.
+                maxHeight="360px"
                 readOnly={!canWrite}
                 ariaRequired
                 ariaInvalid={errorAria(fieldErrors, 'fact-sql')['aria-invalid']}
@@ -994,7 +998,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
               Delete fact table
             </Button>
           )}
-          <Button type="button" variant="outline" onClick={onClose} className="max-sm:order-2 max-sm:w-full">
+          <Button type="button" variant={canWrite ? 'ghost' : 'outline'} onClick={onClose} className="max-sm:order-2 max-sm:w-full">
             {canWrite ? 'Cancel' : 'Close'}
           </Button>
           {canWrite && (

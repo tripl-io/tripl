@@ -37,13 +37,7 @@ export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
       <Button asChild size="sm">
         <Link to={projectPath(currentOrgSlug(), slug, '/metrics/fact-tables/new')} className="no-underline">
           <Plus className="h-3.5 w-3.5" />
-          {/* "New table" on a phone, so the button stays beside the title
-              as "New metric" does instead of wrapping under it. One span:
-              the button is a flex row with a gap, and three loose text
-              items each took that gap ("New  fact  table"). The spaces sit
-              outside the hidden word: the accessible name trims an inner
-              element's text, so "fact " inside it read as "New facttable". */}
-          <span>New <span className="max-sm:hidden">fact</span> table</span>
+          New fact table
         </Link>
       </Button>
     ) : slug ? (
@@ -58,12 +52,9 @@ export default function MetricsPage({ tab = 'catalog' }: { tab?: MetricsTab }) {
   return (
     <PageContainer>
       <div className="space-y-4">
-        {/* Fact tables are a panel, not the page's title, so the hint rides the
-            Metrics header while their tab is open (#238). */}
         <PageHeader
           eyebrow="Checks"
           title="Metrics"
-          titleAddon={slug && tab === 'fact-tables' && <TermHint slug={slug} {...TERM_HINTS.factTables} />}
           actions={action}
         />
         <MetricsTabs slug={slug} tab={tab} />
@@ -87,7 +78,7 @@ function MetricsTabs({ slug, tab }: { slug?: string; tab: MetricsTab }) {
     >
       {TABS.map(t => {
         const active = t.id === tab
-        return (
+        const link = (
           <Link
             key={t.id}
             to={slug ? t.path(slug) : '#'}
@@ -100,6 +91,17 @@ function MetricsTabs({ slug, tab }: { slug?: string; tab: MetricsTab }) {
           >
             {t.label}
           </Link>
+        )
+        // The hint belongs to the tab, not the page title, so it sits in
+        // the same place whichever tab is open.
+        if (t.id !== 'fact-tables' || !slug) return link
+        return (
+          <span key={t.id} className="flex items-center">
+            {link}
+            <span className="-ml-1.5 pb-0.5">
+              <TermHint slug={slug} {...TERM_HINTS.factTables} />
+            </span>
+          </span>
         )
       })}
     </nav>

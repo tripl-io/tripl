@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import { at } from '@/test/at'
@@ -63,7 +63,12 @@ describe('PlannedEventsCard (F18)', () => {
 
   it('lets an editor add once a label is typed', () => {
     renderCard([{ ...BASE, label: 'Promo' }], true)
+    // The form starts closed behind one button.
+    expect(screen.queryByRole('button', { name: 'Add expected window' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New expected window' }))
     expect(screen.getByRole('button', { name: 'Add expected window' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('button', { name: 'Add expected window' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete expected window Promo' })).toBeInTheDocument()
   })
 })

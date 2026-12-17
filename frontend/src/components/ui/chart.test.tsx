@@ -397,6 +397,18 @@ describe('MetricsChart', () => {
       expect(screen.getByTestId('automatic-annotation-label').tagName.toLowerCase()).toBe('g')
     })
 
+    it('keeps the icon and the tooltip but drops the text when icon-only', () => {
+      render(
+        <svg>
+          <AutomaticAnnotationLabel x={10} y={5} anchor="start" annotation={snapped} iconOnly />
+        </svg>,
+      )
+      expect(screen.getByTestId('annotation-icon-release')).toBeInTheDocument()
+      expect(screen.queryByText('Release 1.4.0')).toBeNull()
+      expect(screen.getByTestId('automatic-annotation-label').querySelector('title')?.textContent)
+        .toContain('Release 1.4.0')
+    })
+
     it('links an API marker to its URL in a new tab', () => {
       render(
         <svg>
@@ -1113,7 +1125,10 @@ describe('ChartLegend', () => {
     }
     const { rerender } = render(<MetricsChart granularity="day" data={[point]} />)
     expect(screen.queryByTestId('chart-legend')).toBeNull()
+    // One plain line needs no key: the legend waits for a second mark.
     rerender(<MetricsChart granularity="day" data={[point]} legend />)
+    expect(screen.queryByTestId('chart-legend')).toBeNull()
+    rerender(<MetricsChart granularity="day" data={[{ ...point, is_anomaly: true }]} legend />)
     expect(screen.getByTestId('chart-legend')).toHaveTextContent('Actual')
   })
 })

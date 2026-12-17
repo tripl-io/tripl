@@ -776,7 +776,7 @@ shape. That detection is automatic and needs no setup.
   or no fact tables yet. The form opens on a template gallery — **Start from
   scratch** skips it, and **Browse templates** brings it back. A metric can
   have an **Owner**, shown as an avatar on its catalog row. Create one with
-  **Create and start collecting**, or **Save as draft** — a draft is not
+  **Create metric**, or **Save as draft** — a draft is not
   collected until **Activate** on its page. Creating a Custom SQL metric whose
   query has not previewed cleanly asks first. The top bar reads
   **Metrics › <metric> › Edit** while you edit one. Fact tables keep a reusable read-only query, introspected columns,
