@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CLI_INSTALL_DOCS_URL, JOURNEY_CAPTURE_DOCS_URL, REPRODUCE_DOCS_URL } from '@/lib/docsSite'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -110,7 +111,13 @@ export function IncidentReproduction({ initialEvent, append }: {
       </button>
       {open && <div className="mt-2 grid gap-2">
         <label>Tracked event<Input value={event} maxLength={200} onChange={e => setEvent(e.target.value)} /></label>
-        <p>Run the same synthetic journey on both builds. Save the captures as healthy.json and suspect.json, then compare locally.</p>
+        <p>
+          Run the same synthetic journey on both builds. Save the captures as healthy.json and suspect.json
+          (<a className="underline underline-offset-2" href={JOURNEY_CAPTURE_DOCS_URL} target="_blank" rel="noreferrer">how to write them</a>),
+          then compare locally with the{' '}
+          <a className="underline underline-offset-2" href={CLI_INSTALL_DOCS_URL} target="_blank" rel="noreferrer">tripl CLI</a>
+          {' '}(<a className="underline underline-offset-2" href={REPRODUCE_DOCS_URL} target="_blank" rel="noreferrer">reproduce reference</a>).
+        </p>
         {label(event) && <pre className="overflow-x-auto whitespace-pre-wrap break-all">{command(event, false)}</pre>}
         <p>Link the stable CI artifact pages so another engineer can download the same captures. Use candidate.json when checking a fix.</p>
         {roles.map(role => (

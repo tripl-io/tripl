@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { BellRing } from 'lucide-react'
 
@@ -319,6 +319,10 @@ export function AlertingInbox({
     return pinnedGroup ? [pinnedGroup.correlation_group_id, ...loaded] : loaded
   }, [inbox, pinnedGroup, isLoading, isError])
   const selectedShownCount = selectableIds.filter(id => selectedIncidents.has(id)).length
+  // One string for the visible text and the accessible name (label-in-name).
+  const selectAllLabel = pinnedGroup
+    ? `Select all ${selectableIds.length} shown (${items.length} in the list + 1 opened by link)`
+    : `Select all ${selectableIds.length} shown`
   const allShownSelected =
     selectableIds.length > 0 && selectedShownCount === selectableIds.length
 
@@ -381,7 +385,7 @@ export function AlertingInbox({
     ? 'Loading…'
     : isError
       ? 'Could not load'
-      : `Showing ${items.length} of ${total} · ${coverageLabel(windowTruncatedAt)}`
+      : `Showing ${items.length} of ${total}${pinnedGroup ? ' + 1 opened by link' : ''} · ${coverageLabel(windowTruncatedAt)}`
 
   const errorMessageFor = (group: AlertInboxGroup) => {
     const failure = liveInboxActionError(actionErrors, group)
@@ -407,6 +411,7 @@ export function AlertingInbox({
       errorMessage={errorMessageFor(group)}
       focusDeliveryId={focusDeliveryId}
       focusItemKey={focusItemKey}
+      isLinkTarget={!!focusIncidentId && group.correlation_group_id === focusIncidentId}
     />
     )
     if (!focusIncidentId || group.correlation_group_id !== focusIncidentId) return card
@@ -478,12 +483,11 @@ export function AlertingInbox({
                 <Checkbox
                   checked={allShownSelected ? true : selectedShownCount > 0 ? 'indeterminate' : false}
                   onCheckedChange={checked => setIncidentsSelected(selectableIds, checked === true)}
-                  aria-label={`Select all ${selectableIds.length} shown incidents`}
+                  aria-label={pinnedGroup ? selectAllLabel : `${selectAllLabel} incidents`}
                   title="Shift-click two incident checkboxes to select everything between them."
                 />
-                <span className="whitespace-nowrap text-caption text-fg-tertiary">
-                  Select all {selectableIds.length} shown
-                </span>
+                {/* May wrap: with the link suffix it is ~55 characters, wider than a phone. */}
+                <span className="text-body-sm text-fg-secondary">{selectAllLabel}</span>
               </span>
             )}
           </span>
@@ -580,7 +584,7 @@ export function AlertingInbox({
               {pinnedGroup && (
                 <div className="space-y-1">
                   <p className="text-body-sm text-fg-tertiary">
-                    Linked from an alert. This incident is outside the list below.
+                    Opened by link, outside the list below. Select all and bulk actions include it.
                   </p>
                   {renderCard(pinnedGroup, true)}
                 </div>
@@ -671,6 +675,10 @@ interface IncidentCardProps {
   errorMessage: string | null
   focusDeliveryId?: string
   focusItemKey?: string
+  // The card `?incident=` named: scrolled into view, ringed and focused once on
+  // arrival, so a deep link lands on it and not on whatever the previous page's
+  // scroll position happened to show.
+  isLinkTarget?: boolean
 }
 
 /**
@@ -694,7 +702,19 @@ const IncidentCard = memo(function IncidentCard({
   errorMessage,
   focusDeliveryId,
   focusItemKey,
+  isLinkTarget = false,
 }: IncidentCardProps) {
+  const cardRef = useRef<HTMLDivElement>(null)
+  // Once per mount: a poll that re-renders the card must not drag the reader
+  // back to it after they scrolled away. `scroll-mt` on the card keeps it clear
+  // of the sticky page header; focus is taken without a second scroll.
+  useEffect(() => {
+    if (!isLinkTarget) return
+    const node = cardRef.current
+    if (!node) return
+    node.scrollIntoView({ block: 'start' })
+    node.focus({ preventScroll: true })
+  }, [isLinkTarget])
   const noteDraft = useNoteDraft(noteDraftStore, group.correlation_group_id)
   const [muteOpen, setMuteOpen] = useState(false)
   // Open when there is already a note to amend or a draft to finish, collapsed
@@ -795,8 +815,21 @@ const IncidentCard = memo(function IncidentCard({
   return (
     <div
       id={`incident-${id}`}
-      className="rounded-card border p-3 text-body-sm"
-      style={isPinned ? { borderColor: 'var(--accent)' } : undefined}
+      ref={cardRef}
+      // Focusable only when a link targets it: a tab stop on every card would
+      // be 50 extra stops for one that matters.
+      tabIndex={isLinkTarget ? -1 : undefined}
+      className={cn(
+        'scroll-mt-28 rounded-card border p-3 text-body-sm outline-none',
+        isLinkTarget && 'focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+      )}
+      style={
+        isLinkTarget
+          ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 2px var(--accent)' }
+          : isPinned
+            ? { borderColor: 'var(--accent)' }
+            : undefined
+      }
     >
       <div className="flex items-start gap-2">
       {/* The leading checkbox, and the ONE thing that turns this list into a
@@ -912,7 +945,7 @@ const IncidentCard = memo(function IncidentCard({
             </Chip>
           )}
         </div>
-        <div className="mt-1 text-body-sm text-fg-tertiary" title={magnitudeTitle}>
+        <div className="mt-1 text-body-sm text-fg-secondary" title={magnitudeTitle}>
           {incidentMagnitudeLabel(group, { withPercent: deltaBadge === null })}
           {largestChange && <> · {largestChange}</>}
         </div>
@@ -924,7 +957,7 @@ const IncidentCard = memo(function IncidentCard({
             "·" and never ends on one. A dot of its own was a flex item that
             wrapped alone, leaving "· 8 items … ·" and "33m ago ·" on a phone.
             Below `sm` the facts stack one per line with no dots at all. */}
-        <div className="mt-1 flex flex-col items-start gap-y-0.5 text-body-sm text-fg-tertiary sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1.5 sm:[&>*+*]:before:mr-1.5 sm:[&>*+*]:before:content-['·']">
+        <div className="mt-1 flex flex-col items-start gap-y-0.5 text-body-sm text-fg-secondary sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1.5 sm:[&>*+*]:before:mr-1.5 sm:[&>*+*]:before:content-['·']">
           {/* Allowed to wrap: a multi-kind incident's reason reads "↑ spike ·
               volume + event-type volume + metric + project volume", which as
               one nowrap line ran past the card at 375px. */}
@@ -967,7 +1000,7 @@ const IncidentCard = memo(function IncidentCard({
           </span>
         </div>
         {siblings.length > 0 && (
-          <div className="mt-1 text-body-sm text-fg-tertiary">
+          <div className="mt-1 text-body-sm text-fg-secondary">
             {siblings.map(sibling => (
               <a
                 key={sibling.correlation_group_id}
@@ -981,7 +1014,7 @@ const IncidentCard = memo(function IncidentCard({
           </div>
         )}
         {decision && (
-          <div className="mt-1 text-body-sm text-fg-tertiary">{decision}</div>
+          <div className="mt-1 text-body-sm text-fg-secondary">{decision}</div>
         )}
       </div>
       </div>
@@ -1005,7 +1038,7 @@ const IncidentCard = memo(function IncidentCard({
           and it never lapses, so it sinks out of the 30-day window for good and
           that filter is the only route back to its Unmute. */}
       {group.muted && (
-        <div className="mt-2 text-body-sm text-fg-tertiary">
+        <div className="mt-2 text-body-sm text-fg-secondary">
           {group.muted_until
             ? `muted until ${formatDateTime(group.muted_until)}`
             : 'muted — no end date, until you unmute it'}

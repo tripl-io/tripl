@@ -2191,7 +2191,11 @@ Applying one needs the **editor** role, like every other action in the Inbox.
 panel header carries a **Select all N shown** checkbox, where N is the number of
 cards rendered underneath it — never the project's total, so what the bar is
 about to act on is on screen and countable. It shows a half-tick when only some
-of those cards are selected, and clearing it deselects the same set. Separately,
+of those cards are selected, and clearing it deselects the same set. When a link
+opened an incident that is not in the loaded list, that card sits above the list,
+the header reads "Showing 50 of 142 + 1 opened by link", and the checkbox says
+"Select all 51 shown (50 in the list + 1 opened by link)": the bulk actions include
+the linked card. Separately,
 **shift-clicking** an incident's checkbox extends the selection from the last
 checkbox you touched to the one you just clicked, and the whole run takes the
 state that clicked box moved to: shift-click a ticked box to clear a run,

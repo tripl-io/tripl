@@ -924,8 +924,26 @@ describe('AlertingInbox — the header says how much of the queue is on screen',
       }),
     })
 
-    expect(screen.getByText(/Linked from an alert/)).toBeInTheDocument()
+    expect(screen.getByText(/Opened by link, outside the list below/)).toBeInTheDocument()
     expect(document.getElementById('incident-grp-old')).not.toBeNull()
+    // The two counts say where the extra card comes from and that bulk covers it.
+    expect(screen.getByText(/Showing 1 of 57 \+ 1 opened by link/)).toBeInTheDocument()
+    expect(
+      screen.getByText('Select all 2 shown (1 in the list + 1 opened by link)'),
+    ).toBeInTheDocument()
+  })
+
+  it('scrolls the linked incident into view, focuses and highlights it once', () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    renderInbox({
+      inbox: makeInbox({ items: [makeGroup()], total: 1 }),
+      focusIncidentId: 'grp-1',
+    })
+    const card = document.getElementById('incident-grp-1')!
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(card)
+    expect(card.style.boxShadow).toContain('var(--accent)')
   })
 })
 

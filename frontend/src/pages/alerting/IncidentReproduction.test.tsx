@@ -51,3 +51,11 @@ it('records missing builds as inconclusive and rejects signed artifact URLs', ()
   fireEvent.click(screen.getByRole('button', { name: 'Add evidence to note draft' }))
   expect(append).toHaveBeenCalledWith(expect.stringContaining('healthy: missing capture'))
 })
+
+it('links the CLI install, the capture format and the reproduce reference', () => {
+  render(<IncidentReproduction initialEvent="purchase" append={vi.fn()} />)
+  fireEvent.click(screen.getByText('Reproduce tracking regression'))
+  expect(screen.getByRole('link', { name: 'tripl CLI' })).toHaveAttribute('href', expect.stringContaining('/run/cli#install'))
+  expect(screen.getByRole('link', { name: 'how to write them' })).toHaveAttribute('href', expect.stringContaining('journey-capture'))
+  expect(screen.getByRole('link', { name: 'reproduce reference' })).toHaveAttribute('href', expect.stringContaining('tripl-reproduce'))
+})
