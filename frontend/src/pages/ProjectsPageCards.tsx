@@ -321,7 +321,7 @@ function ProjectFacts({
       // branch below renders one cell, with a fallback span when empty.
       className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium text-fg">
           {summary.active_event_count > 0 ? `${coverageDisplay} implemented` : 'No active events'}
         </span>
@@ -334,7 +334,7 @@ function ProjectFacts({
           aria-valuenow={Math.round(coverageRatio * 100)}
           aria-valuetext={
             summary.active_event_count > 0
-              ? `${summary.implemented_event_count} of ${summary.active_event_count} active events implemented`
+              ? `${formatNumber(summary.implemented_event_count)} of ${formatNumber(summary.active_event_count)} active events implemented`
               : 'No active events'
           }
           className="h-1.5 w-20 overflow-hidden rounded-full bg-bg-sunken"
@@ -358,7 +358,7 @@ function ProjectFacts({
           aria-label={`In review in ${project.name}: ${pluralize(
             summary.review_pending_event_count,
             '1 event',
-            `${summary.review_pending_event_count} events`,
+            `${formatNumber(summary.review_pending_event_count)} events`,
           )}`}
           className="rounded-full no-underline"
         >
@@ -370,7 +370,7 @@ function ProjectFacts({
         <span>None in review</span>
       )}
 
-      <span className="flex items-center gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         {job ? (
           <>
             <span>Last scan</span>
@@ -380,7 +380,7 @@ function ProjectFacts({
             <span className="tnum">{formatRelativeTime(job.completed_at ?? job.started_at ?? job.created_at)}</span>
           </>
         ) : summary.scan_count > 0 ? (
-          pluralize(summary.scan_count, '1 scan configured', `${summary.scan_count} scans configured`)
+          pluralize(summary.scan_count, '1 scan configured', `${formatNumber(summary.scan_count)} scans configured`)
         ) : (
           'No scan coverage'
         )}
@@ -392,7 +392,7 @@ function ProjectFacts({
             {pluralize(
               summary.failing_scan_config_count,
               '1 scan failing',
-              `${summary.failing_scan_config_count} scans failing`,
+              `${formatNumber(summary.failing_scan_config_count)} scans failing`,
             )}
           </Chip>
         )}

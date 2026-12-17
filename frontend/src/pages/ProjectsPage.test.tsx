@@ -1050,7 +1050,7 @@ describe('ProjectsPage', () => {
     // recently updated project (Acme Android, 55) and left the other 1441
     // unreachable from anywhere on the page.
     expect(
-      screen.getByRole('link', { name: 'In review in Acme Web: 1441 events' }),
+      screen.getByRole('link', { name: 'In review in Acme Web: 1,441 events' }),
     ).toHaveAttribute('href', '/p/acme-web/events/review')
     expect(
       screen.getByRole('link', { name: 'In review in Acme Android: 55 events' }),

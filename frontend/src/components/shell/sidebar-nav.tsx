@@ -97,7 +97,7 @@ export function NavGroupSection({
 function foldedNews(groups: NavGroup[]): string | null {
   const news = groups.flatMap((group) =>
     group.items.flatMap((item) => [
-      ...(item.tone && hasNavCount(item) ? [item.countNoun ? `${item.count} ${item.countNoun}` : `${item.label} ${item.count}`] : []),
+      ...(item.tone && hasNavCount(item) ? [item.countNoun ? `${item.count} ${item.countNoun}${item.count === '1' ? '' : 's'}` : `${item.label} ${item.count}`] : []),
       ...(item.attention ? [item.attention] : []),
     ]),
   )
