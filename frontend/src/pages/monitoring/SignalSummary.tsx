@@ -27,9 +27,8 @@ export function SignalSummary({
   /** The scope's detection threshold, when the payload names one. */
   sigmaThreshold?: number | null
   /**
-   * Start an annotation on the flagged bucket. Given on the scopes without the
-   * event hero, whose signal banner already carries one; omitted for a
-   * viewer, who cannot annotate.
+   * Start an annotation on the flagged bucket; omitted for a viewer, who
+   * cannot annotate.
    */
   onAnnotate?: (bucket: string) => void
 }) {

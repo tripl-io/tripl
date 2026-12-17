@@ -73,7 +73,7 @@ export function VolumeTab({
   annotatePrefill: string | null
   dataEnd: string | null
   canWrite: boolean
-  /** The summary's "Annotate"; the event scope has its own in the hero banner. */
+  /** The summary's "Annotate" on the flagged bucket; omitted for a viewer. */
   onAnnotate?: (bucket: string) => void
   onRangeDaysChange: (days: number) => void
   onGranularityChange: (granularity: MetricsGranularity) => void

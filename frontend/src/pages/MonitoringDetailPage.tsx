@@ -43,7 +43,7 @@ import {
 import { formatMetricValue, metricAxisFormatter } from '@/lib/metricFormat'
 import { aggregateMetricPoints, clampGranularityToRange, type MetricsGranularity } from '@/lib/metrics'
 import { resolveDetailScope } from '@/lib/monitoring'
-import { currentOrgSlug, getAlertingPath, projectPath } from '@/lib/navigation'
+import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { useCanWriteProject } from '@/lib/permissions'
 import {
   eventCommentsKey,
@@ -340,7 +340,7 @@ export default function MonitoringDetailPage() {
     }
   }, [selectedTab, tabStrip])
 
-  // The hero's "Discussion (n)" chip and the banner's "Discuss".
+  // The hero's "Discussion (n)" chip.
   // The thread's own query and cache key, so the count and the thread below
   // cannot disagree, and a posted comment updates both.
   const discussionQuery = useQuery({
@@ -609,18 +609,10 @@ export default function MonitoringDetailPage() {
             searchActions.setTab('volume')
             chartsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }}
-          onAnnotate={canWrite ? startAnnotation : undefined}
           discussionCount={discussionQuery.data?.length}
           onDiscuss={jumpToDiscussion}
           onMarkVerified={canWrite && !event.reviewed && !markVerifiedMutation.isPending
             ? () => markVerifiedMutation.mutate()
-            : undefined}
-          // The signal's incident carries Ack / Mute / Resolve:
-          // its inbox item when the payload names it (#254), else the inbox.
-          alertsPath={slug
-            ? getAlertingPath(slug, {
-                incidentId: latestSignal?.incident?.id ?? latestSignal?.incident_id ?? null,
-              })
             : undefined}
           slug={slug}
         />
@@ -756,8 +748,7 @@ export default function MonitoringDetailPage() {
               annotatePrefill={annotatePrefill}
               dataEnd={dataEnd}
               canWrite={canWrite}
-              // The event hero's signal banner carries its own Annotate.
-              onAnnotate={canWrite && !isEventScope ? startAnnotation : undefined}
+              onAnnotate={canWrite ? startAnnotation : undefined}
               onRangeDaysChange={searchActions.setRangeDays}
               onGranularityChange={setGranularity}
             />
@@ -867,7 +858,24 @@ export default function MonitoringDetailPage() {
         // grid-cols-1 is minmax(0, 1fr): an auto column grew to the Fields
         // table's width on a phone and the page scrolled sideways.
         <div className="grid grid-cols-1 items-start gap-[14px] lg:grid-cols-[1.5fr_1fr] [&>*]:min-w-0">
-          <EventFieldsTable eventType={eventType} event={event} fieldDefMap={fieldDefMap} />
+          {/* Fields and the property list share the left column: the side
+              column runs longer than the Fields table alone, which left a
+              dead area beneath it. The property list (F23) is read-only here:
+              it is edited on the event's own page. */}
+          <div className="space-y-[14px]">
+            <EventFieldsTable eventType={eventType} event={event} fieldDefMap={fieldDefMap} />
+            {slug && (
+              <EventPropertiesGrid
+                slug={slug}
+                branchId={branchId}
+                eventId={event.id}
+                threshold={event.required_presence_threshold ?? null}
+                canWrite={false}
+                projectVariables={variablesQuery.data ?? EMPTY_VARIABLES}
+                fieldValues={event.field_values}
+              />
+            )}
+          </div>
           <EventSideColumn
             slug={slug ?? ''}
             event={event}
@@ -878,20 +886,6 @@ export default function MonitoringDetailPage() {
             metaFieldMap={metaFieldMap}
           />
         </div>
-      )}
-
-      {/* The event's property list (F23), read-only here: it is edited on the
-          event's own page. */}
-      {isEventScope && event && slug && (
-        <EventPropertiesGrid
-          slug={slug}
-          branchId={branchId}
-          eventId={event.id}
-          threshold={event.required_presence_threshold ?? null}
-          canWrite={false}
-          projectVariables={variablesQuery.data ?? EMPTY_VARIABLES}
-          fieldValues={event.field_values}
-        />
       )}
 
       {isEventScope && event && slug && (
@@ -945,7 +939,7 @@ export default function MonitoringDetailPage() {
         <EventPhotosSection slug={slug!} eventId={scopeId} />
       )}
       {scope === 'event' && scopeId && (
-        // The hero's "Discussion" chip and the banner's "Discuss" scroll here.
+        // The hero's "Discussion" chip scrolls here.
         <div id="event-discussion" className="scroll-mt-4">
           <EventDiscussion
             // Remounted per hand-over: the composer reads its draft once.
