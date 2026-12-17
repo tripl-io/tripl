@@ -1230,6 +1230,49 @@ async def test_filter_silent_since_days(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_filter_active_since_days_and_unowned(client: AsyncClient):
+    """The review queue's ready filter: has traffic (seen lately) and no owner."""
+    et_id, field_id, _ = await _setup_events(client, "ev-ready")
+    ids: dict[str, str] = {}
+    for index, name in enumerate(("Busy unowned", "Busy owned", "Quiet unowned", "Never seen")):
+        resp = await client.post(
+            "/api/v1/projects/ev-ready/events",
+            json={
+                "event_type_id": et_id,
+                "name": name,
+                "field_values": [{"field_definition_id": field_id, "value": f"r{index}"}],
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        ids[name] = resp.json()["id"]
+    me = (await client.get("/api/v1/auth/me")).json()["id"]
+    owned = await client.patch(
+        f"/api/v1/projects/ev-ready/events/{ids['Busy owned']}", json={"owner_id": me}
+    )
+    assert owned.status_code == 200, owned.text
+
+    now = datetime.now(UTC)
+    async with TestSessionLocal() as session, session.begin():
+        for name, ago in (
+            ("Busy unowned", timedelta(hours=1)),
+            ("Busy owned", timedelta(hours=1)),
+            ("Quiet unowned", timedelta(days=30)),
+        ):
+            row = await session.get(Event, uuid.UUID(ids[name]))
+            assert row is not None
+            row.last_seen_at = now - ago
+
+    async def names(query: str) -> set[str]:
+        resp = await client.get(f"/api/v1/projects/ev-ready/events?{query}")
+        assert resp.status_code == 200, resp.text
+        return {item["name"] for item in resp.json()["items"]}
+
+    assert await names("active_since_days=7") == {"Busy unowned", "Busy owned"}
+    assert await names("owner=none") == {"Busy unowned", "Quiet unowned", "Never seen"}
+    assert await names("owner=none&active_since_days=7") == {"Busy unowned"}
+
+
+@pytest.mark.asyncio
 async def test_bulk_create_events(client: AsyncClient):
     et_id, field_id, _ = await _setup_events(client, "ev-bulk")
     resp = await client.post(

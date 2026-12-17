@@ -229,6 +229,13 @@ showing the 03:00 numbers.
 An empty window sends nothing at all — a quiet day is silent, not a message
 saying there is nothing to report.
 
+**Editing a rule while alerts are held.** The digest is checked against the rule as
+it is saved when the digest is built, not as it was when each line was collected.
+Turn Spikes off, raise the minimum change or narrow a filter, and held lines that
+no longer match are dropped rather than sent. The minimum change is scored on the
+latest reading of each line. Turning on "confirm hourly anomalies" does not
+hold back lines that were already collected.
+
 **You can see what is being held.** A destination card on a cadence shows a
 `12 held` badge beside the schedule, and every metrics collection records
 `alerts_buffered` next to `alerts_queued` in its scan job. Both exist for one

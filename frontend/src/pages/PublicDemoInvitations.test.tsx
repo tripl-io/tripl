@@ -58,7 +58,7 @@ describe('public demo invitations', () => {
       email: 'colleague@example.com', role: 'member', expires_at: '2026-10-10T00:00:00Z',
     })
     renderDemo(<InvitePage />)
-    const signIn = await screen.findByRole('button', { name: 'Sign in with Google' })
+    const signIn = await screen.findByRole('button', { name: 'Continue with Google' })
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Your name')).not.toBeInTheDocument()
     expect(screen.getByText(/viewer access to the demo projects of this organization/)).toBeInTheDocument()
@@ -72,7 +72,7 @@ describe('public demo invitations', () => {
     })
     renderDemo(<InvitePage />, false)
     expect(await screen.findByLabelText('Password')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Sign in with Google' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument()
   })
 
   it('keeps a valid normal invitation usable when the status probe fails', async () => {
@@ -82,7 +82,7 @@ describe('public demo invitations', () => {
     })
     renderDemo(<InvitePage />, null)
     expect(await screen.findByLabelText('Password')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Sign in with Google' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument()
   })
 
   it('does not offer password creation while the demo status is still being checked', async () => {
@@ -95,7 +95,7 @@ describe('public demo invitations', () => {
     expect(await screen.findByText('Checking sign-in options…')).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
     resolveStatus({ public_demo: true, has_users: true, registration_enabled: false })
-    expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
   })
 
