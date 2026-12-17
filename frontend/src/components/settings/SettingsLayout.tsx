@@ -65,6 +65,7 @@ function firstFocusable(root: HTMLElement | null): HTMLElement | null {
  */
 export function SettingsLayout({
   activePath,
+  titlePath,
   backHref,
   projectName,
   projectSlug,
@@ -74,6 +75,8 @@ export function SettingsLayout({
 }: {
   /** Current section path (e.g. 'project/general'). */
   activePath: string
+  /** Section whose label titles the mobile bar when it differs from the lit rail item (New organization). */
+  titlePath?: string
   /** Where "Back to tripl" returns to. */
   backHref: string
   /** Active project name, used to personalize the Project group sub-label. */
@@ -119,7 +122,7 @@ export function SettingsLayout({
     return group.sub
   }
   const backLabel = backToLabel(backHref, projectName)
-  const sectionTitle = sectionLabel(activePath)
+  const sectionTitle = sectionLabel(titlePath ?? activePath)
   const wide = sectionIsWide(activePath)
 
   // Off-canvas rail state, used only below `md` — above it the `md:*` utilities

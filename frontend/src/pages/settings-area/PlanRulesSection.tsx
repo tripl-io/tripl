@@ -21,6 +21,8 @@ function MergePolicyValues({ slug }: { slug: string }) {
     queryKey: branchSettingsKey(slug),
     queryFn: () => branchSettingsApi.get(slug),
     meta: SILENT_ERROR_META,
+    // A non-admin gets a 403 here; retrying would only repeat it.
+    retry: false,
   })
   if (!query.data) return null
   const { min_approvals: min, block_self_approval: blockSelf } = query.data
