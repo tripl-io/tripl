@@ -140,8 +140,8 @@ export function VariablesCreateDialog({
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor={descriptionId}>Description</Label>
-                <Input id={descriptionId} value={description} onChange={e => setDescription(e.target.value)} placeholder="Optional" />
+                <Label htmlFor={descriptionId} optional>Description</Label>
+                <Input id={descriptionId} value={description} onChange={e => setDescription(e.target.value)} />
               </div>
             </div>
             <div className="grid gap-2">

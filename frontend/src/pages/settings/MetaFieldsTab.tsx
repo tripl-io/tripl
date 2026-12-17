@@ -366,7 +366,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                   <div className="flex gap-2">
                     <Input id={createEnumOptionsId} value={enumInput} onChange={e => setEnumInput(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMetaEnumOption(enumInput, 'create') } }}
-                      placeholder="Type option and press Enter" className="flex-1" />
+                      placeholder="Type an option, press Enter" className="flex-1" />
                     <Button type="button" variant="outline" size="sm" onClick={() => addMetaEnumOption(enumInput, 'create')}>Add</Button>
                   </div>
                   {enumOptions.length > 0 && (
@@ -440,7 +440,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="grid gap-2"><Label htmlFor={editDefaultValueId} optional>Default value</Label><Input id={editDefaultValueId} value={editDefaultValue} onChange={e => setEditDefaultValue(e.target.value)} placeholder="Optional" /></div>
+                <div className="grid gap-2"><Label htmlFor={editDefaultValueId} optional>Default value</Label><Input id={editDefaultValueId} value={editDefaultValue} onChange={e => setEditDefaultValue(e.target.value)} /></div>
                 <div className="grid gap-2">
                   <Label htmlFor={editSensitivityId}>Sensitivity</Label>
                   <NativeSelect id={editSensitivityId} value={editSensitivity} onChange={value => setEditSensitivity(value as Sensitivity)} options={SENSITIVITY_OPTIONS} />
@@ -470,7 +470,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                   <div className="flex gap-2">
                     <Input id={editEnumOptionsId} value={editEnumInput} onChange={e => setEditEnumInput(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMetaEnumOption(editEnumInput, 'edit') } }}
-                      placeholder="Type option and press Enter" className="flex-1" />
+                      placeholder="Type an option, press Enter" className="flex-1" />
                     <Button type="button" variant="outline" size="sm" onClick={() => addMetaEnumOption(editEnumInput, 'edit')}>Add</Button>
                   </div>
                   {editEnumOptions.length > 0 && (
@@ -612,11 +612,6 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
               icon={List}
               title="No meta fields yet"
               description="Meta fields are attributes every event carries, like an owner team or a Jira ticket."
-              action={canWrite ? (
-                <Button type="button" size="sm" onClick={openCreate}>
-                  <Plus className="size-3.5" />Create your first meta field
-                </Button>
-              ) : undefined}
             />
           </div>
         )}

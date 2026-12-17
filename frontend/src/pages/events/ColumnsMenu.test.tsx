@@ -47,3 +47,38 @@ describe('ColumnsMenu hidden-count badge', () => {
     expect(screen.getByText('8 off-screen')).toBeInTheDocument()
   })
 })
+
+describe('ColumnsMenu rows', () => {
+  it('lists the built-in columns in the table order, pinned ones included', () => {
+    render(
+      <ColumnsMenu
+        open
+        onOpenChange={() => {}}
+        tagsHidden={false}
+        lastSeenHidden={false}
+        fieldColumns={[]}
+        metaFields={[]}
+        hiddenColumns={new Set()}
+        healthAvailable
+        onToggle={() => {}}
+      />,
+    )
+
+    const labels = screen.getAllByRole('menuitemcheckbox').map((el) => el.textContent?.replace('pinned', ''))
+    expect(labels).toEqual([
+      'Event',
+      'Signal',
+      'Health',
+      '48h',
+      'Δ · 24h',
+      'Last seen',
+      'Status',
+      'Type',
+      'Verified',
+      'Tags',
+      'Owner',
+    ])
+    expect(screen.getByRole('menuitemcheckbox', { name: /Event/ })).toBeDisabled()
+    expect(screen.getByRole('menuitemcheckbox', { name: /Signal/ })).toBeEnabled()
+  })
+})

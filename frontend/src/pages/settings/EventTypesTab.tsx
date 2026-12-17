@@ -264,12 +264,6 @@ export function EventTypesTab({ slug }: { slug: string }) {
               icon={Shapes}
               title="No event types yet"
               description="A type holds the fields its events share, e.g. Screen View carries screen_name. Create one to categorize your events."
-              action={canWrite ? (
-                <Button type="button" size="sm" onClick={() => setCreating(true)}>
-                  <Plus className="size-3.5" />
-                  Create your first event type
-                </Button>
-              ) : undefined}
             />
           </div>
         ) : (
@@ -1197,7 +1191,6 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
           <SInput
             value={draft.display_name}
             onChange={(v) => set('display_name', v)}
-            placeholder="Optional"
           />
         </SField>
         <SField label="Type">
@@ -1230,7 +1223,6 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
           <SInput
             value={draft.description}
             onChange={(v) => set('description', v)}
-            placeholder="Optional"
           />
         </SField>
         {draft.field_type === 'enum' && (
@@ -1241,7 +1233,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
                   id={enumInputId}
                   className="mono"
                   value={enumInput}
-                  placeholder="Type option, press Enter"
+                  placeholder="Type an option, press Enter"
                   onChange={(e) => setEnumInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {

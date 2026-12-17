@@ -153,6 +153,12 @@ export function PropertyEventsSection({
           ) : undefined
         }
       >
+        {/* This tab acts at once, apart from the definition's Save changes. */}
+        {canWrite && (
+          <p className="px-4 pt-3 text-caption text-fg-tertiary">
+            Changes on this tab apply at once. They are not part of Save changes on the Definition tab.
+          </p>
+        )}
         {canWrite && selectedIds.length > 0 && (
           <div
             role="toolbar"

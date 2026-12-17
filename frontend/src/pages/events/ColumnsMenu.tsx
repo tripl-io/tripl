@@ -1,9 +1,10 @@
 import { Check, LayoutGrid } from 'lucide-react'
 import type { FieldDefinition, MetaFieldDefinition } from '@/types'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { EVENT_ATTRIBUTE_LABEL } from '@/lib/eventAttributes'
-import { LAST_SEEN_COL_KEY, ROW_METRICS_LABEL } from './utils'
+import { LAST_SEEN_COL_KEY } from './utils'
+import { EVENT_COLUMNS } from './eventColumns'
 import { HEALTH_COL_KEY } from './useColumnVisibility'
 
 export function ColumnsMenu({
@@ -34,23 +35,20 @@ export function ColumnsMenu({
   healthAvailable?: boolean
   onToggle: (key: string) => void
 }) {
-  const statusHidden = hiddenColumns.has('status')
-  // Not merely a toggle state: on the review tab the column is forced on, so it
-  // is neither hidden nor counted as hidden.
-  const reviewedHidden = hiddenColumns.has('reviewed') && !reviewedPinned
-  const monitorHidden = hiddenColumns.has('monitor')
-  const ownerHidden = hiddenColumns.has('owner')
-  const deltaHidden = hiddenColumns.has('delta')
-  const healthHidden = healthAvailable && hiddenColumns.has(HEALTH_COL_KEY)
+  // The tags and last-seen columns arrive as their own props; every other
+  // built-in column is keyed in `hiddenColumns`.
+  const isHidden = (key: string) => {
+    if (key === 'tags') return tagsHidden
+    if (key === LAST_SEEN_COL_KEY) return lastSeenHidden
+    // Not merely a toggle state: on the review tab the column is forced on, so
+    // it is neither hidden nor counted as hidden.
+    if (key === 'reviewed') return hiddenColumns.has(key) && !reviewedPinned
+    if (key === HEALTH_COL_KEY) return healthAvailable && hiddenColumns.has(key)
+    return hiddenColumns.has(key)
+  }
+  const builtIns = EVENT_COLUMNS.filter((c) => !c.mainPlanOnly || healthAvailable)
   const totalHidden =
-    (healthHidden ? 1 : 0) +
-    (statusHidden ? 1 : 0) +
-    (reviewedHidden ? 1 : 0) +
-    (monitorHidden ? 1 : 0) +
-    (ownerHidden ? 1 : 0) +
-    (deltaHidden ? 1 : 0) +
-    (tagsHidden ? 1 : 0) +
-    (lastSeenHidden ? 1 : 0) +
+    builtIns.filter((c) => !c.pinned && isHidden(c.key)).length +
     fieldColumns.filter((f) => hiddenColumns.has(`f:${f.id}`)).length +
     metaFields.filter((mf) => hiddenColumns.has(`m:${mf.id}`)).length
   // Toggled-off is only half the story: at 1512px the table is ~1665px wide in
@@ -81,63 +79,19 @@ export function ColumnsMenu({
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-60 p-1.5">
-        <div
-          className="px-2 pb-1 pt-1.5 micro-label text-fg-tertiary"
-        >
-          Toggle columns
-        </div>
-        <ColumnToggle
-          label="Status"
-          pinned={false}
-          checked={!statusHidden}
-          onChange={() => onToggle('status')}
-        />
-        <ColumnToggle
-          label={EVENT_ATTRIBUTE_LABEL.reviewed}
-          pinned={reviewedPinned}
-          checked={!reviewedHidden}
-          onChange={() => onToggle('reviewed')}
-        />
-        {/* Label follows the table heading ("Signal"); the persisted column key
-            stays `monitor` so saved preferences survive the rename. */}
-        <ColumnToggle
-          label="Signal"
-          pinned={false}
-          checked={!monitorHidden}
-          onChange={() => onToggle('monitor')}
-        />
-        {healthAvailable && (
+        <div className="px-2 pb-1 pt-1.5 micro-label text-fg-tertiary">Toggle columns</div>
+        {/* Capped: a project with many fields and meta fields would otherwise
+            run the list past the viewport. */}
+        <div className="max-h-[60vh] overflow-y-auto">
+        {builtIns.map((c) => (
           <ColumnToggle
-            label="Health"
-            pinned={false}
-            checked={!healthHidden}
-            onChange={() => onToggle(HEALTH_COL_KEY)}
+            key={c.key}
+            label={c.label}
+            pinned={c.pinned || (c.key === 'reviewed' && reviewedPinned)}
+            checked={c.pinned ? true : !isHidden(c.key)}
+            onChange={() => onToggle(c.key)}
           />
-        )}
-        <ColumnToggle
-          label="Owner"
-          pinned={false}
-          checked={!ownerHidden}
-          onChange={() => onToggle('owner')}
-        />
-        <ColumnToggle
-          label="Δ · 24h"
-          pinned={false}
-          checked={!deltaHidden}
-          onChange={() => onToggle('delta')}
-        />
-        <ColumnToggle
-          label="Tags"
-          pinned={false}
-          checked={!tagsHidden}
-          onChange={() => onToggle('tags')}
-        />
-        <ColumnToggle
-          label="Last seen"
-          pinned={false}
-          checked={!lastSeenHidden}
-          onChange={() => onToggle(LAST_SEEN_COL_KEY)}
-        />
+        ))}
         {fieldColumns.length > 0 && (
           <>
             <div
@@ -174,11 +128,6 @@ export function ColumnsMenu({
             ))}
           </>
         )}
-        <div
-          className="border-t px-2 pb-1 pt-2 text-micro border-border-subtle text-fg-tertiary"
-        >
-          Event stays pinned to the left edge while you scroll. Type and{' '}
-          {ROW_METRICS_LABEL} cannot be hidden.
         </div>
       </PopoverContent>
     </Popover>
@@ -199,28 +148,25 @@ function ColumnToggle({
   return (
     <button
       type="button"
+      role="menuitemcheckbox"
+      aria-checked={checked}
       disabled={pinned}
       onClick={onChange}
-      className="flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-body-sm hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed"
-      style={{ color: pinned ? 'var(--fg-faint)' : 'var(--fg)' }}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-body-sm hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed',
+        pinned ? 'text-fg-faint' : 'text-fg',
+      )}
     >
       <span
-        className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border"
-        style={{
-          background: checked ? 'var(--accent-solid)' : 'transparent',
-          borderColor: checked ? 'var(--accent-solid)' : 'var(--border-strong)',
-        }}
+        className={cn(
+          'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border',
+          checked ? 'border-accent-solid bg-accent-solid' : 'border-border-strong bg-transparent',
+        )}
       >
         {checked && <Check className="size-3 text-accent-solid-fg" />}
       </span>
       <span className="flex-1 truncate">{label}</span>
-      {pinned && (
-        <span
-          className="micro-label text-fg-tertiary"
-        >
-          pinned
-        </span>
-      )}
+      {pinned && <span className="micro-label text-fg-tertiary">pinned</span>}
     </button>
   )
 }

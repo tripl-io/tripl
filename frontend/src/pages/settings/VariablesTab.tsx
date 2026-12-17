@@ -14,6 +14,7 @@ import { CodeToken } from "@/components/primitives/code-token"
 import { PageContainer } from "@/components/primitives/page-container"
 import { PageHeader } from "@/components/primitives/page-header"
 import { Skeleton } from "@/components/ui/skeleton"
+import { InfoTip } from "@/components/info-tip"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
@@ -629,7 +630,10 @@ export function VariablesTab({
             )}
             {activeVariables.length > 0 ? (
               <>
-                <Table>
+                {/* A floor on the table: below it the card scrolls sideways
+                    rather than squeezing Description to a few characters per
+                    line and pushing Observed values out of sight at 1280px. */}
+                <Table className="md:min-w-[1080px]">
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-8">
@@ -664,8 +668,11 @@ export function VariablesTab({
                       {/* The events a scan has SEEN this variable in (its value
                           contexts), not every event whose template names it:
                           "Events" read as the latter and undercounted. */}
-                      <TableHead className="hidden w-[13%] md:table-cell" title="Events a scan observed this property in">Observed in</TableHead>
-                      <TableHead className="hidden w-[20%] md:table-cell">Description</TableHead>
+                      <TableHead className="hidden w-[13%] md:table-cell">
+                        Observed in
+                        <span className="ml-1 inline-flex align-middle normal-case"><InfoTip help="Events a scan observed this property in." /></span>
+                      </TableHead>
+                      <TableHead className="hidden min-w-56 w-[20%] md:table-cell">Description</TableHead>
                       <TableHead className="hidden md:table-cell">Documented values</TableHead>
                       <TableHead className="hidden md:table-cell">Observed values</TableHead>
                       {/* Pinned to the right edge, so on a phone the row actions
@@ -765,11 +772,6 @@ export function VariablesTab({
                   icon={VariableIcon}
                   title="No properties yet"
                   description="Scans create them as they find value families, or define one to reuse across event field values."
-                  action={canWrite ? (
-                    <Button type="button" size="sm" onClick={() => setShowForm(true)}>
-                      <Plus className="size-3.5" />Create your first property
-                    </Button>
-                  ) : undefined}
                 />
               </div>
             )}
