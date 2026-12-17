@@ -91,3 +91,20 @@ describe('BranchList "Waiting on you" filter', () => {
     expect(screen.queryByText(/Waiting on you/)).toBeNull()
   })
 })
+
+describe('BranchList order', () => {
+  it('lists main first even when the API returns it after the drafts', () => {
+    render(
+      <BranchList
+        items={[FEATURE, MAIN]}
+        selectedId={null}
+        activeBranchId={null}
+        countsByBranch={new Map()}
+        usersById={new Map()}
+        onSelect={vi.fn()}
+      />,
+    )
+    const rows = screen.getAllByRole('button').filter(b => /main|feature\//.test(b.textContent ?? ''))
+    expect(rows[0]).toHaveTextContent(/^main/)
+  })
+})

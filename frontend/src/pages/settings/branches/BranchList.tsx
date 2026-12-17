@@ -56,8 +56,11 @@ export function BranchList({
   // stale pick falls back to the open list.
   const pinned = pickedTab === 'waiting' && waitingBranches.length === 0 ? null : pickedTab
   const tab: BranchListTab = pinned ?? (selectedIsLanded ? 'merged' : 'active')
-  const shown =
+  const unsorted =
     tab === 'merged' ? landedBranches : tab === 'waiting' ? waitingBranches : activeBranches
+  // The API lists main by age, which put it under 22 drafts; it is the
+  // reference the rest are compared with, so it leads.
+  const shown = [...unsorted].sort((a, b) => Number(b.kind === 'main') - Number(a.kind === 'main'))
   // The dot beside "↑n" explained itself only in a `title`: a visible
   // legend whenever a listed row wears one.
   const legendId = useId()
@@ -68,6 +71,9 @@ export function BranchList({
   return (
     <Panel
       title="Branches"
+      // A long list scrolls inside its card on a wide screen, so the review
+      // beside it stays in view instead of 22 rows setting the page height.
+      bodyClassName="lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto"
       right={
         <SegmentedControl
           size="sm"
