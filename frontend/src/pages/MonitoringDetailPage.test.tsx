@@ -842,9 +842,9 @@ describe('MonitoringDetailPage event detail', () => {
     // and the chart whatever the event's status.
     const specCards = screen.getAllByTestId('event-spec-card')
     expect(specCards).toHaveLength(1)
-    const tabs = screen.getAllByRole('tab')[0]
+    const tabs = screen.getAllByRole('tab')[0]!
     expect(
-      tabs.compareDocumentPosition(specCards[0]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      tabs.compareDocumentPosition(specCards[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(screen.getByText('PII')).toBeInTheDocument()
     // Real breakdown column from the event surfaces in the side column.
