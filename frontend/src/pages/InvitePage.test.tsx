@@ -465,6 +465,20 @@ describe('InvitePage', () => {
       expect(await screen.findByText('Joined organization home')).toBeInTheDocument()
     })
 
+    it('shows both the invited and the signed-in address', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+        const url = urlOf(input)
+        if (url.endsWith(`/auth/invitations/${TOKEN}`)) return Promise.resolve(jsonResponse(PREVIEW))
+        return Promise.reject(new Error(`Unexpected request: ${url}`))
+      })
+      renderInvitePage(undefined, signedInAs('other@example.com'))
+
+      await screen.findByRole('button', { name: 'Accept with this account' })
+      const note = screen.getByText(/This invite is for/)
+      expect(note).toHaveTextContent('member@example.com')
+      expect(note).toHaveTextContent('other@example.com')
+    })
+
     it('offers to sign out and redeem the link into another account', async () => {
       vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
         const url = urlOf(input)

@@ -305,7 +305,8 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
             <div className="space-y-4">
               <div className="space-y-1">
                 <p className="text-body text-fg-tertiary">
-                  You are signed in as <strong>{signedIn.email}</strong>.
+                  This invite is for <strong>{preview.email}</strong>. You are signed in as{' '}
+                  <strong>{signedIn.email}</strong>.
                 </p>
               </div>
 

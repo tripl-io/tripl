@@ -183,8 +183,8 @@ export async function waitForDemoHistory(page: Page, slug: string): Promise<void
 export async function deleteDemo(page: Page): Promise<void> {
   const banner = page.locator('[data-demo-banner]')
   await banner.getByRole('button', { name: /^Manage demo/ }).click()
-  await page.getByRole('menuitem', { name: 'Delete…' }).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete demo' }).click()
+  await page.getByRole('menuitem', { name: 'Delete demo project…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete demo project' }).click()
   await expect(demoButton(page)).toBeVisible()
 }
 

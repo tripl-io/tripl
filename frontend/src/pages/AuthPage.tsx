@@ -88,7 +88,7 @@ function passwordError(value: string, kind: 'current' | 'new'): string | null {
  * naming one of them is said under that input, not as "password: …" above
  * the button.
  */
-const AUTH_SERVER_FIELDS = ['email', 'password', 'name'] as const
+const AUTH_SERVER_FIELDS = ['email', 'password', 'name', 'org_slug'] as const
 const RESET_SERVER_FIELDS = ['new_password'] as const
 
 function orgNameError(value: string): string | null {
@@ -270,6 +270,14 @@ export default function AuthPage() {
       authApi.confirmPasswordReset({ token: resetToken, new_password: newPassword }),
   })
 
+  function onTabKeyDown(event: React.KeyboardEvent) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const next = mode === 'login' ? 'register' : 'login'
+    switchMode(next)
+    requestAnimationFrame(() => document.getElementById(`auth-tab-${next}`)?.focus())
+  }
+
   function switchMode(next: AuthMode) {
     setChosenMode(next)
     setSubmittedMode(null)
@@ -319,7 +327,7 @@ export default function AuthPage() {
   const askOrg = mode === 'register' && hosted
   const orgErrors = {
     name: submitted && askOrg ? orgNameError(orgName) : null,
-    slug: submitted && askOrg ? orgSlugError(orgSlug) : null,
+    slug: (submitted && askOrg ? orgSlugError(orgSlug) : null) ?? authServer.fields.org_slug ?? null,
   }
   const forgotEmailError = submitted ? emailError(email) : null
   const newPasswordError =
@@ -420,7 +428,10 @@ export default function AuthPage() {
               <div role="tablist" aria-label="Account" className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-bg-sunken p-1">
                 <button
                   type="button"
+                  id="auth-tab-login"
                   role="tab"
+                  onKeyDown={onTabKeyDown}
+                  tabIndex={mode === 'login' ? 0 : -1}
                   aria-selected={mode === 'login'}
                   className={cn(
                     'rounded-lg px-3 py-2 text-body font-medium transition-colors',
@@ -434,7 +445,10 @@ export default function AuthPage() {
                 </button>
                 <button
                   type="button"
+                  id="auth-tab-register"
                   role="tab"
+                  onKeyDown={onTabKeyDown}
+                  tabIndex={mode === 'register' ? 0 : -1}
                   aria-selected={mode === 'register'}
                   className={cn(
                     'rounded-lg px-3 py-2 text-body font-medium transition-colors',
@@ -640,7 +654,10 @@ export default function AuthPage() {
                         <span className="font-mono text-fg-muted">/o/{orgSlug.trim() || '<slug>'}</span>
                         <button
                           type="button"
-                          onClick={() => setEditingSlug(true)}
+                          onClick={() => {
+                            setEditingSlug(true)
+                            requestAnimationFrame(() => document.getElementById('auth-org-slug')?.focus())
+                          }}
                           className="font-medium text-accent underline-offset-4 hover:underline"
                         >
                           Edit

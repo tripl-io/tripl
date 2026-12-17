@@ -542,7 +542,7 @@ The demo offers two guides, and they do different jobs.
   On your first visit to Home the welcome panel stands in for the strip;
   the strip appears there once you start a chapter or put the panel away.
 
-  Dismiss it at any point — including after finishing. The welcome panel is a
+  End a chapter at any point with **End chapter** (a toast offers **Undo**, and the chapter resumes from **Tour & chapters**); a finished chapter's strip has **Close**. The welcome panel is a
   single row, so Home leads with the product rather than with
   onboarding: a line saying how many short chapters there are and that the
   guide points at every click, **Start: &lt;chapter&gt;** (or **Continue: &lt;chapter&gt;** once you
