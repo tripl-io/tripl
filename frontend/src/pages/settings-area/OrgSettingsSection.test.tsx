@@ -14,6 +14,12 @@ import type { OrgSection } from './org-settings/orgSettingsModel'
  * operator's ceilings and the endpoint/credential group said out loud.
  */
 
+const mockAdmin = vi.hoisted(() => ({ value: true }))
+vi.mock('@/lib/permissions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/permissions')>()),
+  useIsPlatformAdmin: () => mockAdmin.value,
+}))
+
 function renderSection(section: OrgSection, settings: OrgSettings = orgSettingsFixture()) {
   const get = vi.spyOn(orgSettingsApi, 'get').mockResolvedValue(settings)
   const update = vi.spyOn(orgSettingsApi, 'update').mockResolvedValue(settings)
@@ -35,6 +41,7 @@ function input(label: string): HTMLElement {
 }
 
 afterEach(() => {
+  mockAdmin.value = true
   vi.restoreAllMocks()
 })
 
@@ -110,7 +117,8 @@ describe('Organization › AI', () => {
     renderSection('ai', settings)
 
     expect(await screen.findByText(/its AI is off/)).toBeInTheDocument()
-    expect(screen.getAllByText('Not shared by the platform')).toHaveLength(2)
+    // Two fields and the banner.
+    expect(screen.getAllByText('Not shared by the platform')).toHaveLength(3)
   })
 
   it("probes the organization's own provider", async () => {
@@ -170,6 +178,16 @@ describe('Organization › Email', () => {
     expect(await screen.findByTestId('platform-twin-banner')).toHaveTextContent('Overrides Platform › Mail relay')
   })
 
+  it('says nothing is inherited when the platform shares nothing, and links the twin to platform admins only', async () => {
+    mockAdmin.value = false
+    const base = orgSettingsFixture()
+    renderSection('email', { ...base, operator_fallback: 'none' })
+    const banner = await screen.findByTestId('platform-twin-banner')
+    expect(banner).toHaveTextContent('Not shared by Platform › Mail relay')
+    expect(banner).not.toHaveTextContent('Inherits')
+    expect(within(banner).queryByRole('link')).toBeNull()
+  })
+
   it('warns when the port and the security mode disagree', async () => {
     const base = orgSettingsFixture()
     renderSection('email', {
@@ -186,7 +204,7 @@ describe('Organization › Email', () => {
     // The relay these fields set is the account relay too, and Platform › Mail
     // relay edits the same values.
     expect(note).toHaveTextContent(/account mail/)
-    expect(note).toHaveTextContent(/Platform › Mail relay/)
+    expect(screen.getByTestId('platform-twin-banner')).toHaveTextContent(/Platform › Mail relay/)
     expect(screen.queryByText(/Platform maximum/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Use the inherited value' })).toBeNull()
   })
@@ -285,7 +303,8 @@ describe('Organization › Search (F20 PR10)', () => {
     renderSection('search', settings)
 
     expect(await screen.findByText(/semantic search is off for it\. Keyword search still works/)).toBeInTheDocument()
-    expect(screen.getAllByText('Not shared by the platform')).toHaveLength(3)
+    // Three fields and the banner.
+    expect(screen.getAllByText('Not shared by the platform')).toHaveLength(4)
   })
 
   it("shows the platform's endpoint as text in the operator scope", async () => {

@@ -5,7 +5,7 @@ import { useActiveOrg } from '@/components/active-org-context'
 import { ErrorState } from '@/components/error-state'
 import { SHeader, SettingsSaveBar } from '@/components/settings/kit'
 import { sectionLabel } from '@/components/settings/nav'
-import { PLATFORM_SECTION_LABELS, type PlatformSectionKey } from '@/components/settings/platform-sections'
+import { type PlatformSectionKey } from '@/components/settings/platform-sections'
 import { useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -98,11 +98,11 @@ const RE_EMBED_NOTE =
 function sectionNote(settings: OrgSettings, section: OrgSection): string | null {
   const parts: string[] = []
   if (settings.scope === 'operator') {
-    const twin = `Platform › ${PLATFORM_SECTION_LABELS[PLATFORM_TWIN[section]]}`
+    // The banner above names the Platform twin and links to it.
     parts.push(
       section === 'email'
-        ? `On this self-hosted instance these are the platform’s own settings, the ones ${twin} edits: account mail (sign-up, password reset, invitations) uses this relay too, and any other organization inherits it.`
-        : `On this self-hosted instance these are the platform’s own settings, the ones ${twin} edits, and any other organization inherits them.`,
+        ? 'On this self-hosted instance these are the platform’s own settings: account mail (sign-up, password reset, invitations) uses this relay too, and any other organization inherits it.'
+        : 'On this self-hosted instance these are the platform’s own settings, and any other organization inherits them.',
     )
   } else {
     if (section === 'email') {

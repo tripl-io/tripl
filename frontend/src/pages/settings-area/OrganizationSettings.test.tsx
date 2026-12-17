@@ -120,6 +120,7 @@ function renderSection(
     org = 'acme',
     role = 'owner' as Role,
     platformAdmin = false,
+    search = '',
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
   } = {},
 ) {
@@ -135,7 +136,7 @@ function renderSection(
   return render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={value}>
-        <MemoryRouter initialEntries={[`/o/${org}/settings`]}>
+        <MemoryRouter initialEntries={[`/o/${org}/settings${search}`]}>
           <ActiveOrgProvider>
             <Routes>
               <Route path="/o/:org/settings" element={section} />
@@ -341,12 +342,19 @@ describe('Organization › Details', () => {
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
   })
 
+  it('sends an old ?create=1 link on to the New organization page', async () => {
+    mockApi()
+    renderSection(<OrganizationGeneralSection />, { search: '?create=1' })
+    expect(await screen.findByTestId('where')).toHaveTextContent('/settings/organization/new')
+  })
+
   it('keeps "Create organization" off Details, and from everyone but a platform admin on its own page', async () => {
     mockApi()
     const details = renderSection(<OrganizationGeneralSection />, { platformAdmin: true })
     expect(await screen.findByLabelText('Name')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()
     details.unmount()
+    answerStatus({ multi_org: true })
     renderSection(<NewOrganizationSection />)
     expect(await screen.findByText('You cannot create organizations on this instance.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create organization' })).toBeNull()

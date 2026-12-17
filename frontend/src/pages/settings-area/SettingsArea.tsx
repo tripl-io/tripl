@@ -180,7 +180,8 @@ export default function SettingsArea({ section }: { section: string }) {
 
   return (
     <SettingsLayout
-      activePath={railPathFor(section)}
+      // New organization has no rail item: Details, its neighbour, stays lit.
+      activePath={section === 'organization/new' ? 'organization/general' : railPathFor(section)}
       backHref={backHref}
       projectName={projectName}
       projectSlug={slug}

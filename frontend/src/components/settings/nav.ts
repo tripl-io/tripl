@@ -448,6 +448,8 @@ export function sectionPathForUrl(pathname: string): string | null {
  * pick-a-project states.
  */
 export function sectionLabel(path: string): string | undefined {
+  // Not a rail item (the switcher links to it), but a page with a title.
+  if (path === 'organization/new') return 'New organization'
   return itemForPath(path)?.label
 }
 

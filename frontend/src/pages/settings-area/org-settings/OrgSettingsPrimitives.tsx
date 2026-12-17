@@ -16,6 +16,7 @@ import {
   savedValue,
   sourceOf,
 } from './orgSettingsModel'
+import { useIsPlatformAdmin } from '@/lib/permissions'
 import { formatNumber } from '@/lib/format'
 import { settingsPath } from '@/lib/navigation'
 import { PLATFORM_SECTION_LABELS, platformSectionPath, type PlatformSectionKey } from '@/components/settings/platform-sections'
@@ -249,16 +250,23 @@ export function PlatformTwinBanner({
   section: OrgSection
   twin: PlatformSectionKey
 }) {
+  const platformAdmin = useIsPlatformAdmin()
   const twinLabel = `Platform › ${PLATFORM_SECTION_LABELS[twin]}`
   const operator = settings.scope === 'operator'
   const overrides =
     !operator &&
     Object.entries(settings.sources).some(([key, source]) => key.startsWith(`${section}.`) && source === 'org')
+  // With the platform's fallback off and no value of this organization's own,
+  // nothing is inherited: the feature is off for it.
+  const notShared =
+    !operator && !overrides && settings.operator_fallback === 'none' && section !== 'limits' && section !== 'storage'
   const text = operator
     ? `Same values as ${twinLabel}`
     : overrides
       ? `Overrides ${twinLabel}`
-      : `Inherits ${twinLabel}`
+      : notShared
+        ? `Not shared by ${twinLabel}`
+        : `Inherits ${twinLabel}`
   return (
     <div
       data-testid="platform-twin-banner"
@@ -269,15 +277,19 @@ export function PlatformTwinBanner({
       ) : (
         // An override is badged "Organization" on each of its fields; the
         // banner's own chip is for the value in force when none is.
-        !overrides && <OrgSourceBadge source="override" />
+        !overrides && <OrgSourceBadge source={notShared ? 'disabled' : 'override'} />
       )}
       <span>{text}</span>
-      <Link
-        to={settingsPath(`/settings/${platformSectionPath(twin)}`)}
-        className="font-medium text-accent no-underline hover:underline"
-      >
-        Open {twinLabel}
-      </Link>
+      {/* Platform pages are a platform admin's: to anyone else the link is a
+          gated page, so it is not offered. */}
+      {platformAdmin && (
+        <Link
+          to={settingsPath(`/settings/${platformSectionPath(twin)}`)}
+          className="font-medium text-accent no-underline hover:underline"
+        >
+          Open {twinLabel}
+        </Link>
+      )}
     </div>
   )
 }

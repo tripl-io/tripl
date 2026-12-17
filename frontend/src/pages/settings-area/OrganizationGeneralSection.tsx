@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 
 import { orgsApi, type OrgUpdate } from '@/api/orgs'
 import { AUTH_QUERY_KEY } from '@/components/auth-context'
@@ -19,9 +19,11 @@ import { useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/hooks/useConfirm'
+import { NEW_ORG_PATH } from '@/components/shell/org-switcher-model'
+import { settingsPath } from '@/lib/navigation'
 import { orgHomePath } from '@/lib/activeOrg'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import { useCanCreateOrg, useOrgCreationIsEnterprise } from '@/lib/deploymentMode'
+import { authStatusQueryOptions, useCanCreateOrg, useOrgCreationIsEnterprise } from '@/lib/deploymentMode'
 import { EnterpriseFeature } from '@/components/settings/EnterpriseFeature'
 import { ORG_CREATION_TEASER } from '@/extensions/teasers'
 import { useIsOrgOwner, useIsOwner } from '@/lib/permissions'
@@ -55,6 +57,9 @@ const DEFAULT_ACCESS_HINTS: Readonly<Record<DefaultProjectRole, string>> = {
  */
 export default function OrganizationGeneralSection() {
   const { slug } = useActiveOrg()
+  const [searchParams] = useSearchParams()
+  // Links from before the form had its own page.
+  if (searchParams.get('create') === '1') return <Navigate to={settingsPath(NEW_ORG_PATH)} replace />
 
   return (
     <div>
@@ -77,6 +82,8 @@ export default function OrganizationGeneralSection() {
 export function NewOrganizationSection() {
   const canCreateOrg = useCanCreateOrg()
   const orgCreationIsEnterprise = useOrgCreationIsEnterprise()
+  // Both hooks are false until /status answers: the refusal waits for it.
+  const statusLoaded = useQuery(authStatusQueryOptions()).data !== undefined
   return (
     <div>
       <SHeader
@@ -85,7 +92,7 @@ export function NewOrganizationSection() {
       />
       {canCreateOrg && <CreateOrganizationCard />}
       {orgCreationIsEnterprise && <EnterpriseFeature teaser={ORG_CREATION_TEASER} />}
-      {!canCreateOrg && !orgCreationIsEnterprise && (
+      {statusLoaded && !canCreateOrg && !orgCreationIsEnterprise && (
         <ReadOnlyNotice className="mb-5">You cannot create organizations on this instance.</ReadOnlyNotice>
       )}
     </div>
@@ -338,11 +345,6 @@ function CreateOrganizationCard() {
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [slugError, setSlugError] = useState<string | null>(null)
-
-  // Arriving from the switcher's "Create organization": the form is the page.
-  useEffect(() => {
-    document.getElementById('new-org-name')?.focus({ preventScroll: true })
-  }, [])
 
   const createMut = useMutation({
     meta: SILENT_ERROR_META,
