@@ -1912,8 +1912,9 @@ picks a **kind** and then reveals kind-specific config; a new metric starts on
 **From tracked events**, and a kind card says when the project has no events or
 no fact tables to build from, and is faded (still selectable) until it has. A
 project that tracks no events starts a new metric on **From a fact table**
-instead, or on **Custom SQL** when it has no fact tables either. **Description**,
-**color** and the **internal name** sit under **More options**. Creating a new metric opens a template gallery
+instead, or on **Custom SQL** when it has no fact tables either. The **internal name** is
+filled in from the display name and sits in **Details**; **Description** and
+**color** sit under **More options**. Creating a new metric opens a template gallery
 first: **Start from scratch** skips it, and a **Browse templates** link on the
 form brings it back. The top bar names the edited metric: **Metrics › Active
 Sessions › Edit** (a fact table's editor reads **Metrics › Fact tables ›
@@ -1966,7 +1967,7 @@ condition operator it does not know — where the warning shows before anything
 was edited. Edits to the name, description, unit, color, status or dimension
 columns keep the history.
 
-A new metric is saved with **Create and start collecting**, or **Save as
+A new metric is saved with **Create metric**, or **Save as
 draft** when it is not ready; a draft is not collected. A new **Custom SQL**
 metric whose current query has not previewed cleanly — never previewed, edited
 since, or the preview failed — asks before it is created, since collection

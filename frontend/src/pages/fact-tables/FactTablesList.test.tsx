@@ -145,7 +145,7 @@ describe('FactTablesList', () => {
     renderList()
 
     expect(await screen.findByText('No fact tables yet')).toBeInTheDocument()
-    expect(screen.queryByText('Sources in use')).toBeNull()
+    expect(screen.queryByText('Unused')).toBeNull()
     expect(screen.queryByText('Tables in use')).toBeNull()
   })
 })
@@ -228,6 +228,9 @@ describe('FactTablesList rows', () => {
     // Tables, not a sum of metric_count: a cross-table ratio counts in both
     // tables' metric_count, so summing them double-counted it.
     expect(screen.getByText('Tables in use').parentElement?.textContent).toBe('Tables in use1')
+    expect(screen.getByText('Unused').parentElement?.textContent).toBe('Unused1')
+    // The strip no longer repeats the total the panel caption carries.
+    expect(screen.queryByText('Sources in use')).toBeNull()
   })
 
   it('deletes a table from its row menu after a confirm, without opening it', async () => {

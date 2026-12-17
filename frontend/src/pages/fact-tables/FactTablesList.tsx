@@ -131,22 +131,6 @@ export function FactTablesList({ slug }: { slug?: string }) {
         // First run: no strip of zeroes over the empty state, as on Events
         // and Scans.
         <MiniStatStrip boxed>
-          <MiniStat
-            label="Fact tables"
-            value={data ? formatNumber(data.total ?? factTables.length) : <StatValueSkeleton />}
-          />
-          {/* Counts the sources fact tables read, not every connected one, and
-              the label says so. */}
-          <MiniStat
-            label="Sources in use"
-            value={
-              data ? (
-                formatNumber(new Set(factTables.map(t => t.data_source_id).filter(Boolean)).size)
-              ) : (
-                <StatValueSkeleton />
-              )
-            }
-          />
           {/* Tables at least one metric reads. Not a sum of
               `metric_count`: that counts ratio operands too, so a cross-table
               ratio would be counted once per table it reads. */}
@@ -155,6 +139,19 @@ export function FactTablesList({ slug }: { slug?: string }) {
             value={
               data ? (
                 formatNumber(factTables.filter(t => (t.metric_count ?? 0) > 0).length)
+              ) : (
+                <StatValueSkeleton />
+              )
+            }
+          />
+          {/* The complement of "Tables in use": the ones nothing reads, which
+              are the ones worth cleaning up. The total is the panel's caption
+              below, and the strip no longer says it a second time. */}
+          <MiniStat
+            label="Unused"
+            value={
+              data ? (
+                formatNumber(factTables.filter(t => (t.metric_count ?? 0) === 0).length)
               ) : (
                 <StatValueSkeleton />
               )

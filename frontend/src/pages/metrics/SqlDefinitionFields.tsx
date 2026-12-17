@@ -220,7 +220,7 @@ export function SqlDefinitionFields({
 
   return (
     <>
-      <SCard title="Source" description="Where the query runs, and how often.">
+      <SCard title="Warehouse and schedule" description="Where the query runs, and how often.">
         <Field
           label="Data source"
           htmlFor={noDataSources ? false : 'metric-sql-data-source'}
@@ -293,6 +293,8 @@ export function SqlDefinitionFields({
             dialect={dataSources.find(ds => ds.id === draft.dataSourceId)?.db_type}
             tables={schemaTables}
             minHeight="220px"
+            // Scrolls inside the editor instead of stretching the page.
+            maxHeight="360px"
             readOnly={!canWrite}
             ariaRequired
             ariaInvalid={!!errors['metric-sql-query']}

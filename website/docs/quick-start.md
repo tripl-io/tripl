@@ -391,7 +391,7 @@ time bucket and is monitored exactly like an event. Pick a kind:
 ![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.light.webp#gh-light-mode-only)
 ![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.dark.webp#gh-dark-mode-only)
 
-The create form ends in **Create and start collecting**, or **Save as draft**
+The create form ends in **Create metric**, or **Save as draft**
 when the definition is not ready: a draft is not collected until you press
 **Activate** on its page. On an active metric, press **Collect now** (or
 **Recompute**, as it reads on a fact-table metric) to get a first
