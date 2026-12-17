@@ -252,6 +252,13 @@ describe('ScanBadges — next metrics run', () => {
     expect(screen.getByText('Next run due now')).toBeInTheDocument()
   })
 
+  it('words a long-overdue slot as a sentence, not "Next run overdue by"', () => {
+    const late = new Date(Date.now() - 58 * 60_000).toISOString()
+    render(<ScanBadges sc={badgeConfig()} intervalLabel={{ '1h': 'Hourly' }} nextRunAt={late} />)
+
+    expect(screen.getByText('Next run is overdue by 58m')).toBeInTheDocument()
+  })
+
   it('shows no next run on a scan the scheduler never collects, or without the server\'s answer', () => {
     const soon = new Date(Date.now() + 30 * 60_000).toISOString()
     const { rerender } = render(

@@ -629,7 +629,7 @@ class TestDryRunAPI:
         # one layer down, exactly the string this guard was added to stop
         # reaching a user.
         shown = user_visible_422(resp)
-        assert "Event type column" in shown, shown
+        assert "Event name column" in shown, shown
         assert "event_type_id" not in shown, shown
 
         # The body shape the product actually posts. `toDryRunRequest`
@@ -650,7 +650,7 @@ class TestDryRunAPI:
         )
         assert as_the_form_sends_it.status_code == 422, as_the_form_sends_it.text
         shown = user_visible_422(as_the_form_sends_it)
-        assert "Event type column" in shown, shown
+        assert "Event name column" in shown, shown
         assert "event_type_id" not in shown, shown
 
         with_column = await client.post(

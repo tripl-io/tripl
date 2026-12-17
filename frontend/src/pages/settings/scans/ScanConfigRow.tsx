@@ -113,7 +113,7 @@ export function ScanBadges({
   const nextRunMs = monitoring && nextRunAt ? Date.parse(nextRunAt) : Number.NaN
   if (!compact && !Number.isNaN(nextRunMs)) {
     const due = formatDueIn(nextRunMs)
-    items.push({ key: 'next-run', label: due === 'due now' ? 'Next run due now' : `Next run ${due}` })
+    items.push({ key: 'next-run', label: due === 'due now' ? 'Next run due now' : due.startsWith('overdue') ? `Next run is ${due}` : `Next run ${due}` })
   }
   // A lookback is the predicate `<time column> >= now() - N`, so with no time
   // column it bounds nothing. Showing it anyway put "Lookback 24h" on the header

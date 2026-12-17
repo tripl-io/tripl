@@ -288,7 +288,7 @@ async def scan_configs_binding_event_types(
     body names each blocking scan, so an unscoped answer shows one project's
     operator a scan belonging to another project and blocks a delete they have
     no way to unblock — the remedy the sentence offers (rebind it, give it an
-    Event type column, delete it) is not reachable from the project they are in.
+    Event name column, delete it) is not reachable from the project they are in.
     Nothing below this layer enforces that a config binds a type from its own
     project: ``scan_configs.event_type_id`` is a plain single-column FK and
     ``scan_service`` validates only ``data_source_id`` against the project. So a
@@ -343,10 +343,10 @@ def event_type_binding_conflict_detail(
         "that scan would collect into nothing" if one else "those scans would collect into nothing"
     )
     instruction = (
-        "Point the scan at another event type, give it an Event type column so it "
+        "Point the scan at another event type, give it an Event name column so it "
         "discovers its types from the data, or delete it"
         if one
-        else "Point those scans at another event type, give them an Event type column so "
+        else "Point those scans at another event type, give them an Event name column so "
         "they discover their types from the data, or delete them"
     )
     return (

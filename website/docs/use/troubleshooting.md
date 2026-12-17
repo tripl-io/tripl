@@ -527,7 +527,7 @@ to every curated message rather than leaving each raise site to remember it:
   writing a capped result would erase the tail of the window rather than leave
   it as it was. Narrow the metric's breakdown or replay in shorter chunks.
 - **Misconfigured event typing.** *"Scan failed: This scan has no Event type and
-  no Event type column, so it cannot name any events. Set one under the scan's
+  no Event name column, so it cannot name any events. Set one under the scan's
   Configuration tab."* The config names neither, so it cannot name a single event. The scan form no
   longer lets one be created or saved — **Event type** and **Event name column**
   are asked for together in the always-visible block, and **Create scan** stays

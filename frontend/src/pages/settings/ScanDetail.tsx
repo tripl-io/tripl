@@ -282,7 +282,8 @@ export function ScanDetail({
   const lastMetricPoints = jobMetricPoints(lastMetricsJob)
   // The header no longer carries a "Next run" badge, so the due time shows
   // here even before the first collection.
-  const nextPart = freshness.nextAt != null ? `next ${formatDueIn(freshness.nextAt)}` : null
+  const dueIn = freshness.nextAt != null ? formatDueIn(freshness.nextAt) : null
+  const nextPart = dueIn == null ? null : dueIn.startsWith('overdue') ? dueIn : `next ${dueIn}`
   const metricsDelta = mode !== 'monitoring'
     ? undefined
     : freshness.lastAt

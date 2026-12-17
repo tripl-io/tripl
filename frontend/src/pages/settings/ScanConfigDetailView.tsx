@@ -271,6 +271,9 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
                 <Button
                   variant="outline"
                   size="sm"
+                  // A phone has the Configuration tab a few pixels below; a second
+                  // way there only costs the title its width.
+                  className="hidden sm:inline-flex"
                   onClick={() => setTab('configuration')}
                 >
                   <Sliders className="size-3.5" />
