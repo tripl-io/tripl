@@ -632,7 +632,7 @@ export function MetricForm({
           back={<PageBackLink label="Metrics" onClick={onBack ?? onClose} />}
           // A new metric has no name to tell apart; the back link already says
           // where it lives, so the eyebrow would say "Metric" a third time.
-          eyebrow={metric ? 'Checks · Metric' : undefined}
+          eyebrow={metric ? 'Quality · Metric' : undefined}
           // The edited metric is named, so two open editors are told apart.
           title={metric ? `${canWrite ? 'Edit' : 'Metric'} · ${metric.display_name}` : 'New metric'}
         />

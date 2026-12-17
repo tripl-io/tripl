@@ -12,7 +12,7 @@ import { buildNavGroups, currentOrgSlug, navGroupPlace, projectPath } from '@/li
 export interface TourStep {
   id: string
   /**
-   * Where this surface sits in the sidebar — "More › Checks" for a page folded
+   * Where this surface sits in the sidebar — "More › Quality" for a page folded
    * under More — read from `buildNavGroups` itself, never typed here (#251):
    * the typed copy said Govern for Plan branches and Alerting and drifted
    * every time the sidebar moved an item. Null for one of the main pages

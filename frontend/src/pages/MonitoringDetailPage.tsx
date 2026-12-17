@@ -123,10 +123,10 @@ export default function MonitoringDetailPage() {
   // every page follows, instead of a separate back button above the
   // header; the top bar's breadcrumb is the way back.
   const eyebrow = scope === 'metric'
-    ? 'Checks · Metric'
+    ? 'Quality · Metric'
     : scope === 'event_type'
       ? 'Plan · Event type'
-      : 'Checks · Project total'
+      : 'Quality · Project total'
 
   // Tab, range, granularity and filters live in the URL.
   const [search, searchActions] = useMonitoringDetailSearch()

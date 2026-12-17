@@ -131,7 +131,7 @@ export function ProductTour({ slug, open, onOpenChange }: ProductTourProps) {
     return () => window.removeEventListener('storage', onStorage)
   }, [slug, steps.length])
 
-  // The step names where its page sits ("More › Checks"); while the tour
+  // The step names where its page sits ("More › Quality"); while the tour
   // shows it, the sidebar unfolds More so the reader finds the row it names.
   const revealPath = open && !step.action ? (step.to.split('?')[0] ?? null) : null
   useEffect(() => {

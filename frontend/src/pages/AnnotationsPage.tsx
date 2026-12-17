@@ -119,7 +119,7 @@ export default function AnnotationsPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Checks"
+        eyebrow="Quality"
         title="Annotations"
         description="Every chart marker in the project (deploys, releases and notes) and the expected windows around campaigns and holidays."
       />

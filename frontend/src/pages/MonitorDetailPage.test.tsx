@@ -850,7 +850,7 @@ describe('MonitorDetailPage — the shared page header', () => {
     renderDetail()
     const heading = await screen.findByRole('heading', { level: 1, name: 'payment_failed spike' })
 
-    const { container } = render(<PageHeader eyebrow="Checks" title="Metrics" />)
+    const { container } = render(<PageHeader eyebrow="Quality" title="Metrics" />)
     const reference = container.querySelector('h1')
     expect(reference).not.toBeNull()
     expect(heading.className).toBe(reference?.className)

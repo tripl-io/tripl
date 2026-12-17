@@ -446,7 +446,7 @@ describe('Layout detail crumbs from the entity', () => {
       '/p/demo/alerting?section=monitors',
     )
     expect(within(banner).queryByText('Observe')).toBeNull()
-    expect(within(banner).queryByText('Checks')).toBeNull()
+    expect(within(banner).queryByText('Quality')).toBeNull()
   })
 
   it('files an event type\'s volume under Event types, not Anomalies', async () => {
@@ -459,7 +459,7 @@ describe('Layout detail crumbs from the entity', () => {
     expect(within(banner).getByText('Event types')).toBeInTheDocument()
     // The same group the nav files Event types under, not Checks.
     expect(within(banner).getAllByText('Plan').length).toBeGreaterThan(0)
-    expect(within(banner).queryByText('Checks')).toBeNull()
+    expect(within(banner).queryByText('Quality')).toBeNull()
     expect(within(banner).queryByText('Anomalies')).toBeNull()
   })
 })

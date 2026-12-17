@@ -41,7 +41,7 @@ describe('ProductTour — points the sidebar at a page folded under More', () =>
       </MemoryRouter>
     )
     const { rerender } = render(tree(true))
-    expect(screen.getByText('More › Checks')).toBeInTheDocument()
+    expect(screen.getByText('More › Quality')).toBeInTheDocument()
     // The sidebar unfolds More for a page inside it (app-sidebar.test.tsx).
     expect(screen.getByTestId('reveal')).toHaveTextContent('/p/acme/coverage')
 

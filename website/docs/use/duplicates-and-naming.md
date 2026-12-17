@@ -219,7 +219,7 @@ reads the catalog and writes nothing.
 
 ## The Duplicates view
 
-**More › Checks › Duplicates** (`/p/<project>/duplicates`) lists the likely duplicate
+**More › Quality › Duplicates** (`/p/<project>/duplicates`) lists the likely duplicate
 clusters already in the catalog. It looks at events that are `live`,
 `implemented` or `ready_for_dev` on the current branch and compares **only
 events of the same event type**, scored the same way as above. Pairs at or above

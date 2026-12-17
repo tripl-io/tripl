@@ -26,7 +26,7 @@ demoTest('the annotations page lists every marker and planned event, and deletes
   })
   expect(created.status(), await created.text()).toBe(201)
 
-  // Annotations is folded under the sidebar's More (More › Checks), which a
+  // Annotations is folded under the sidebar's More (More › Quality), which a
   // fresh browser meets folded.
   const more = page.getByRole('button', { name: /^More/ })
   if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click()

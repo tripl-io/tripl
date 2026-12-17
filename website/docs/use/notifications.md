@@ -117,7 +117,7 @@ posted is skipped.
 Open the bell in the top bar. The **Notifications** tab lists your
 notifications across all your projects, newest first, with the unread count on
 the tab. Click a notification to go to what it is about. **Mark all read**
-clears the unread count. The **Signals** tab shows the open incidents, active
+clears the unread count. The **Incidents** tab shows the open incidents, active
 signals and recent alert deliveries described in
 [Feature reference › Top-bar bell](./feature-reference.md#top-bar-alerts-bell).
 
