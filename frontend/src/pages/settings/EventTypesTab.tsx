@@ -253,7 +253,6 @@ export function EventTypesTab({ slug }: { slug: string }) {
               title="Couldn't load event types"
               error={typesQuery.error}
               onRetry={() => { void typesQuery.refetch() }}
-              retryLabel="Retry"
             />
           </div>
         ) : sorted.length === 0 ? (

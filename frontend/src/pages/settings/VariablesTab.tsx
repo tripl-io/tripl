@@ -580,7 +580,6 @@ export function VariablesTab({
               title="Couldn't load properties"
               error={variablesQuery.error}
               onRetry={() => { void variablesQuery.refetch() }}
-              retryLabel="Retry"
             />
           </div>
         ) : (

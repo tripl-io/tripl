@@ -169,7 +169,7 @@ describe('ApiKeysSection', () => {
     renderSection()
 
     expect(await screen.findByText("Couldn't load API keys")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(screen.queryByText(/No API keys yet/)).not.toBeInTheDocument()
     expect(screen.queryByText(/0 active/)).not.toBeInTheDocument()
   })

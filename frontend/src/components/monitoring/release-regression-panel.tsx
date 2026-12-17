@@ -201,7 +201,6 @@ export function ReleaseRegressionPanel({
             onRetry={() => {
               void query.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         ) : (

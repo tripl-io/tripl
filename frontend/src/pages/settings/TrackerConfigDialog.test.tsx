@@ -180,7 +180,7 @@ describe('TrackerConfigDialog', () => {
     expect(screen.getByText('Network down')).toBeInTheDocument()
     expect(screen.queryByText('Loading tracker…')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Try again/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
     expect(await screen.findByLabelText('Project key')).toHaveValue('ENG')
   })
 

@@ -149,7 +149,6 @@ export default function CoveragePage() {
           onRetry={() => {
             void projectQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : isNewProject ? null : (
@@ -161,7 +160,7 @@ export default function CoveragePage() {
               // The Overview's rule, so the tile it links from shows this figure
               // in the same colour.
               tone={summary ? planCoverageTone(implemented, active) : 'neutral'}
-              labelAddon={<InfoTip help={PLAN_COVERAGE_HELP} />}
+              labelAddon={<InfoTip help={PLAN_COVERAGE_HELP} label="About plan coverage" />}
             />
             <MiniStat
               label="Active events"
@@ -224,7 +223,7 @@ export default function CoveragePage() {
             deadQuery.data ? (
               <span className="inline-flex items-center gap-1">
                 {`${countOf(deadTotal, 'implemented event', 'implemented events')} with no data in the last ${DEAD_DAYS} days`}
-                <InfoTip help={GAP_BASIS_HELP} />
+                <InfoTip help={GAP_BASIS_HELP} label="About the gap basis" />
               </span>
             ) : undefined
           }
@@ -237,7 +236,6 @@ export default function CoveragePage() {
                 onRetry={() => {
                   void deadQuery.refetch()
                 }}
-                retryLabel="Retry"
                 compact
               />
             </div>

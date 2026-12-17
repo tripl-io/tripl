@@ -183,7 +183,6 @@ function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolea
             onRetry={() => {
               void refetch()
             }}
-            retryLabel="Retry"
           />
         ) : overrides.length === 0 ? (
           <p className="text-body text-fg-tertiary">
@@ -337,7 +336,6 @@ export function MonitoringTab({ slug }: { slug: string }) {
         title="Couldn't load detection settings"
         error={settingsQuery.error}
         onRetry={() => { void settingsQuery.refetch() }}
-        retryLabel="Retry"
       />
     )
   }

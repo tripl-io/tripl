@@ -5,7 +5,6 @@ import { INPUT_BASE, INPUT_EDGE } from './input-style'
 import {
   Field,
   NativeSelect,
-  PageHead,
   Panel,
   RadioCards,
   SCard,
@@ -201,14 +200,29 @@ describe('Kit control contrast', () => {
     expect(INPUT_BASE.border).toBe(INPUT_EDGE)
   })
 
-  it('paints an off Toggle with the --input token, not --border-strong', () => {
-    render(<ToggleRow label="Enabled" value={false} />)
+  it('wraps ui/Switch: off Toggle is the --input track, and it reports changes', () => {
+    const onChange = vi.fn()
+    render(<ToggleRow label="Enabled" value={false} onChange={onChange} />)
     const toggle = screen.getByRole('switch', { name: 'Enabled' })
-    expect(toggle).toHaveStyle({ background: 'var(--input)' })
+    expect(toggle).toHaveAttribute('data-slot', 'switch')
+    expect(toggle.className).toContain('data-[state=unchecked]:bg-input')
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    expect(onChange).toHaveBeenCalledWith(true)
   })
 })
 
 describe('Field required and error', () => {
+  it('shows an Optional tag outside the control name, and not when required', () => {
+    render(
+      <Field label="Nickname" optional>
+        <TextInput value="" />
+      </Field>,
+    )
+    expect(screen.getByRole('textbox', { name: 'Nickname' })).toBeInTheDocument()
+    expect(screen.getByText('Optional')).toBeInTheDocument()
+  })
+
   it('marks the control required without putting the asterisk in its name', () => {
     render(
       <Field label="Name" required>
@@ -397,17 +411,11 @@ describe('Field for forms with an error summary', () => {
   })
 })
 
-describe('Kit page headers share PageHeader', () => {
-  it('renders SHeader and PageHead with the same h1', () => {
-    const { unmount } = render(<SHeader title="Members" description="Who can sign in." />)
-    const shHeading = screen.getByRole('heading', { level: 1, name: 'Members' })
-    const shClass = shHeading.className
-    unmount()
-
-    render(<PageHead eyebrow="Checks" title="Coverage" right={<button type="button">Run</button>} />)
-    const phHeading = screen.getByRole('heading', { level: 1, name: 'Coverage' })
-    expect(phHeading.className).toBe(shClass)
-    expect(screen.getByText('Checks')).toBeInTheDocument()
+describe('SHeader', () => {
+  it('renders the shared PageHeader h1 with its actions', () => {
+    render(<SHeader eyebrow="Settings" title="Members" description="Who can sign in." actions={<button type="button">Run</button>} />)
+    expect(screen.getByRole('heading', { level: 1, name: 'Members' })).toBeInTheDocument()
+    expect(screen.getByText('Settings')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument()
   })
 })

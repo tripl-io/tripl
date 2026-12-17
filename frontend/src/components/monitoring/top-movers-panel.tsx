@@ -96,7 +96,6 @@ export function TopMoversPanel({
         onRetry={() => {
           void refetch()
         }}
-        retryLabel="Retry"
         compact
       />
     )
@@ -353,7 +352,6 @@ function BreakdownDrilldown({
           onRetry={() => {
             void refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       </div>

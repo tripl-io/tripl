@@ -71,7 +71,6 @@ export function OverviewPlanHealthPanel({
             onRetry={() => {
               void query.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         ) : !data ? (

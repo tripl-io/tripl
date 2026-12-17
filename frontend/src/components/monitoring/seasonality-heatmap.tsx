@@ -149,7 +149,6 @@ export function SeasonalityHeatmap({
         onRetry={() => {
           void refetch()
         }}
-        retryLabel="Retry"
         compact
       />
     )

@@ -592,7 +592,6 @@ export default function ReconciliationPage() {
                   onRetry={() => {
                     void coverageQuery.refetch()
                   }}
-                  retryLabel="Retry"
                   compact
                 />
               </div>
@@ -617,7 +616,7 @@ export default function ReconciliationPage() {
                   </span>
                   <span className="inline-flex items-center gap-1 text-caption text-fg-tertiary">
                     occurrences matched
-                    <InfoTip help={DATA_MATCH_HELP} />
+                    <InfoTip help={DATA_MATCH_HELP} label="About matched occurrences" />
                   </span>
                 </div>
                 <CoverageStrip items={coverage.items} days={coverage.days} />
@@ -678,7 +677,6 @@ export default function ReconciliationPage() {
                     onRetry={() => {
                       void shadowQuery.refetch()
                     }}
-                    retryLabel="Retry"
                     compact
                   />
                 </div>
@@ -918,7 +916,6 @@ export default function ReconciliationPage() {
                     onRetry={() => {
                       void deadQuery.refetch()
                     }}
-                    retryLabel="Retry"
                     compact
                   />
                 </div>

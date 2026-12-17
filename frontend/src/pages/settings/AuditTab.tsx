@@ -472,7 +472,6 @@ export function AuditLog({ source }: { source: AuditSource }) {
                   title="Couldn't load the audit log"
                   error={listQuery.error}
                   onRetry={() => { void listQuery.refetch() }}
-                  retryLabel="Retry"
                 />
               )}
             </div>

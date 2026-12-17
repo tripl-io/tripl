@@ -2,6 +2,7 @@ import { useContext } from 'react'
 import { AlertTriangle, Lock, RefreshCw } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { AuthContext } from '@/components/auth-context'
+import { StateIconWell } from '@/components/states/state-icon-well'
 import { Button } from '@/components/ui/button'
 import { cn, getErrorMessage } from '@/lib/utils'
 
@@ -22,7 +23,7 @@ export function ErrorState({
   error,
   description,
   onRetry,
-  retryLabel = 'Try again',
+  retryLabel = 'Retry',
   compact = false,
   className,
   headingLevel = 2,
@@ -31,6 +32,7 @@ export function ErrorState({
   error?: unknown
   description?: string
   onRetry?: () => void
+  /** Defaults to "Retry"; override only for a different action ("Retry session check"). */
   retryLabel?: string
   compact?: boolean
   className?: string
@@ -72,9 +74,7 @@ export function ErrorState({
       )}
     >
       <div className={cn('flex gap-3', compact ? 'items-start' : 'items-center')}>
-        <div className="mt-0.5 rounded-full bg-destructive/10 p-2 text-destructive">
-          <AlertTriangle className="size-4" aria-hidden="true" />
-        </div>
+        <StateIconWell icon={AlertTriangle} tone="danger" size="sm" className={compact ? 'size-8' : undefined} />
         <div className="min-w-0 flex-1">
           {/* h2 for the same reason as EmptyState: an error surface replaces a
               page's content directly under its h1. On

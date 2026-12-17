@@ -97,7 +97,7 @@ describe('EntityNotFound / QueryErrorState', () => {
       </MemoryRouter>,
     )
     expect(screen.getByRole('heading', { name: 'Metric not found' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
 
     rerender(
       <MemoryRouter>
@@ -110,7 +110,7 @@ describe('EntityNotFound / QueryErrorState', () => {
       </MemoryRouter>,
     )
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load this metric')
-    screen.getByRole('button', { name: 'Try again' }).click()
+    screen.getByRole('button', { name: 'Retry' }).click()
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
 })

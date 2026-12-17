@@ -2525,7 +2525,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
 
     expect(await screen.findByRole('heading', { name: 'Metric not found' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Back to Metrics/ })).toHaveAttribute('href', '/p/demo/metrics')
-    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -2542,7 +2542,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     })
     renderMetricDetail()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Try again/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
 
     expect(await screen.findByRole('heading', { name: 'Daily Active Users' })).toBeInTheDocument()
     expect(definitionCalls).toBe(2)

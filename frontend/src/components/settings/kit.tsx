@@ -7,6 +7,7 @@ import {
   useRef,
 } from 'react'
 import { ChevronDown, Save } from 'lucide-react'
+import { Switch } from '@/components/ui/switch'
 import {
   FieldControlIdContext,
   createFieldControlIdSlot,
@@ -35,14 +36,34 @@ import { cn } from '@/lib/utils'
  * project's design tokens (var(--*)) rather than the shadcn UI kit, so the
  * dense, card-driven settings idiom stays self-contained and consistent with
  * the redesigned BranchesTab / ReconciliationPage page style.
+ *
+ * Rules for picking a control (apply them in new code and when touching old):
+ *
+ * - On/off: `Switch` (`Toggle` / `ToggleRow` here wrap `ui/Switch`, the one
+ *   implementation) APPLIES IMMEDIATELY on change. `ui/Checkbox` is a value
+ *   that is part of a form saved with a Save button, and the row-select box in
+ *   tables. Never a raw `<input type="checkbox">`.
+ * - Select: `NativeSelect` (here) is the default for every form field; a raw
+ *   `<select>` is lint-forbidden in pages. The Radix `ui/Select` is allowed
+ *   only where the native one cannot do the job: options with icons or a
+ *   second line, a trigger that is a compact chip in a toolbar or filter bar
+ *   (FilterSelect), or a list that needs search (use a combobox then).
+ *   Never mix the two inside one form.
+ * - Field: wrap every labelled control in `Field` (label, required/optional
+ *   marker, hint, error live inside it). No hand-built `Label` + grid, no
+ *   literal "(optional)" text; use `required` or `optional`.
+ * - Save: a settings page with a draft uses `SettingsSaveBar` (top). A long
+ *   authoring form uses `forms/SaveBar` (bottom). A dialog uses
+ *   `forms/DialogFormFooter`. One save model per page.
+ * - Cards: `SCard` (settings rows), `Panel` (page sections with a header
+ *   bar) and `ui/Card` share one geometry (`rounded-card`, 1px `--border`,
+ *   `--surface`, `px-4 py-3` header, 16px gutter). Pick by content, not look.
  */
 
 // ───────── Page header ─────────
 /**
  * The settings pages' header: the shared `PageHeader` with the settings
- * rhythm (a 28px gap before the first card). It used to draw its own 21px
- * title and 13px description while `PageHead` drew 22px / 12px, two
- * "canonical" headers that disagreed.
+ * rhythm (a 28px gap before the first card).
  */
 export function SHeader({
   eyebrow,
@@ -104,8 +125,8 @@ export function SCard({
     tone === 'danger' ? 'color-mix(in oklab, var(--danger) 40%, var(--border))' : 'var(--border)'
   return (
     <section
-      className="mb-5 overflow-hidden rounded-card"
-      style={{ background: 'var(--surface)', border: `1px solid ${borderColor}` }}
+      className="mb-5 overflow-hidden rounded-card border border-border bg-surface"
+      style={tone === 'danger' ? { borderColor } : undefined}
       aria-labelledby={title ? headingId : undefined}
     >
       {(title || description) && (
@@ -172,6 +193,7 @@ export function Field({
   last,
   htmlFor,
   required,
+  optional,
   error,
   errorId: ownErrorId,
   announceError = true,
@@ -190,6 +212,12 @@ export function Field({
    * uses, where a bare red "*" was colour-only and read as "star".
    */
   required?: boolean
+  /**
+   * Marks the row optional with a quiet "Optional" tag beside the label. Use
+   * it in a form where most fields are required; never write "(optional)"
+   * into the label text. Ignored when `required`.
+   */
+  optional?: boolean
   /**
    * The row's validation message. Rendered under the control, announced as it
    * appears, and tied to the control through `aria-describedby` plus
@@ -241,6 +269,10 @@ export function Field({
       *
     </span>
   ) : null
+  const optionalMark =
+    optional && !required ? (
+      <span className="ml-1.5 text-body-sm font-normal text-fg-tertiary">Optional</span>
+    ) : null
   const caption = (
     <>
       <div className="flex items-center gap-2">
@@ -258,6 +290,7 @@ export function Field({
             </label>
           )}
           {requiredMark}
+          {optionalMark}
         </span>
         {labelRight}
       </div>
@@ -405,31 +438,16 @@ export function Toggle({
   'aria-labelledby'?: string
   'aria-label'?: string
 }) {
+  // The one switch: ui/Switch, which owns the track colours (off is the 3:1
+  // `--input` token, on the bright `--accent`; see theme-contrast.test.ts).
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={value}
+    <Switch
+      checked={value}
+      onCheckedChange={(next) => onChange?.(next)}
+      disabled={disabled}
       aria-labelledby={ariaLabelledby}
       aria-label={ariaLabel}
-      disabled={disabled}
-      onClick={() => onChange?.(!value)}
-      className="relative inline-flex h-[20px] w-[34px] shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-      style={{
-        // Off is `--input`, the 3:1 form-control token ui/switch uses too:
-        // --border-strong measured ~1.6:1 (light) and ~1.3:1 (dark) on the
-        // card, so an off toggle barely read as a control. On is the
-        // bright --accent, as in ui/switch: --accent-solid would sit at the
-        // off track's lightness in dark (see theme-contrast.test.ts).
-        background: value ? 'var(--accent)' : 'var(--input)',
-        cursor: disabled ? 'not-allowed' : 'pointer',
-      }}
-    >
-      <span
-        className="inline-block size-4 rounded-full bg-background shadow-lg transition-transform"
-        style={{ transform: value ? 'translateX(16px)' : 'translateX(2px)' }}
-      />
-    </button>
+    />
   )
 }
 
@@ -902,23 +920,6 @@ export function RadioCards({
   )
 }
 
-// ───────── Page header ─────────
-
-/** `PageHeader` under its older kit name; `right` is its `actions` slot. */
-export function PageHead({
-  eyebrow,
-  title,
-  description,
-  right,
-}: {
-  eyebrow?: string
-  title: string
-  description?: string
-  right?: ReactNode
-}) {
-  return <PageHeader eyebrow={eyebrow} title={title} description={description} actions={right} />
-}
-
 // ───────── Panel ─────────
 
 export type PanelTone = 'warning' | 'danger'
@@ -1030,7 +1031,9 @@ export function Panel({
 // ───────── Save bar ─────────
 
 /**
- * The one save model for a settings page: a bar pinned to the top of
+ * The one save model for a settings page (SaveBar rules: settings = this bar
+ * at the top, authoring forms = `forms/SaveBar` at the bottom, dialogs =
+ * `DialogFormFooter`; never two on one page): a bar pinned to the top of
  * the scrolling pane with Discard and Save changes, so every page with a
  * draft saves the same way. It is the Platform pages' bar, lifted out so Project
  * General can drop its per-card footer Save buttons and use it too.
