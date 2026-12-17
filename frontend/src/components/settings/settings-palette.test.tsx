@@ -45,6 +45,15 @@ async function openPalette(): Promise<HTMLElement> {
   return await screen.findByRole('dialog')
 }
 
+describe('Settings command palette shortcut', () => {
+  it('opens on Ctrl+physical K under a non-Latin layout and blocks the browser search', async () => {
+    renderPalette()
+    const notPrevented = fireEvent.keyDown(window, { key: 'л', code: 'KeyK', ctrlKey: true })
+    expect(notPrevented).toBe(false)
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+  })
+})
+
 describe('Settings command palette destinations', () => {
   it('offers every settings section the rail lists, at its own path', async () => {
     const { onLeave } = renderPalette()

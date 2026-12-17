@@ -17,6 +17,7 @@ import {
 } from '@/components/command-palette-context'
 import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import { lazyWithReload } from '@/lib/lazyWithReload'
+import { isPaletteToggle } from '@/lib/paletteShortcut'
 
 const CommandPalette = lazyWithReload(loadCommandPalette)
 
@@ -107,8 +108,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const isToggle =
-        (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)
+      const isToggle = isPaletteToggle(event)
       if (!isToggle) return
       const target = event.target
       if (
