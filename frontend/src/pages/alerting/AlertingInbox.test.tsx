@@ -871,7 +871,7 @@ describe('AlertingInbox — the header says how much of the queue is on screen',
     // The header used to print 57 above a list of 20, with no control of any
     // kind — 37 incidents reachable by no means at all.
     expect(screen.getByText('Showing 2 of 57 · last 30 days + still silenced')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Load more (55 left)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show more (55 left)' })).toBeInTheDocument()
     expect(screen.queryByText(/Of the 2 incidents loaded/)).toBeNull()
   })
 
@@ -1435,7 +1435,7 @@ describe('AlertingInbox — the card leads with what broke and by how much', () 
 
     expect(screen.getByRole('heading', { name: 'No alert rules yet' })).toBeInTheDocument()
     expect(screen.queryByText('0 incidents')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Create a rule' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New rule' }))
     expect(onGoToMonitors).toHaveBeenCalledTimes(1)
   })
 

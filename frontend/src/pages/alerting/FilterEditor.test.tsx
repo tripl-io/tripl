@@ -238,7 +238,7 @@ describe('FilterEditor — metric filter', () => {
     ])
 
     expect(await screen.findByText('Checkout rate')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Filter field' })).toHaveTextContent('Metric')
+    expect(screen.getByRole('combobox', { name: 'Filter field' })).toHaveDisplayValue('Metric')
     expect(screen.getByRole('button', { name: 'Remove filter 1: Metric' })).toBeInTheDocument()
     expect(screen.queryByText('met-1')).toBeNull()
   })

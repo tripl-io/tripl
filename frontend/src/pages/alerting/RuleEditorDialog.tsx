@@ -1,4 +1,7 @@
 import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { NativeSelect } from '@/components/settings/kit'
+import { OptionalTag } from './OptionalTag'
 import { ChevronRight, History, TriangleAlert } from "lucide-react"
 
 import { MAX_ALERT_RULE_NAME_LENGTH } from "@/api/alerting"
@@ -9,7 +12,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ScenarioCoachMark } from "@/demo/ScenarioCoachMark"
 import { useDirtySinceOpen } from "@/hooks/useUnsavedChangesGuard"
 import { FieldError } from "@/components/forms/FieldError"
@@ -549,7 +551,7 @@ export function RuleEditorDialog({
                 </label>
                 <p id="rule-confirm-hourly-hint" className="m-0 text-body-sm text-fg-muted">
                   For moderate spikes or drops, require a similar move in the previous or next hour.
-                  Isolated changes stay visible without an alert. Changes of 50% or more skip this check.
+                  Isolated changes stay visible without an alert; moves of 50% or more skip the check.
                 </p>
               </div>
                 </>
@@ -621,17 +623,15 @@ export function RuleEditorDialog({
                       onBlur={() => touch('cooldown_minutes')}
                       {...invalidAria('rule-cooldown', numericError('cooldown_minutes'))}
                     />
-                    <Select
-                      value={cooldownDraft.unit}
-                      onValueChange={value => setCooldown(cooldownDraft.amount, value as CooldownUnit)}
-                    >
-                      <SelectTrigger aria-label="Cooldown unit" className="w-32"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {COOLDOWN_UNITS.map(unit => (
-                          <SelectItem key={unit.value} value={unit.value}>{unit.value}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <div className="w-32">
+                      <NativeSelect
+                        aria-label="Cooldown unit"
+                        width="fill"
+                        value={cooldownDraft.unit}
+                        onChange={value => setCooldown(cooldownDraft.amount, value as CooldownUnit)}
+                        options={COOLDOWN_UNITS.map(unit => unit.value)}
+                      />
+                    </div>
                   </div>
                   <FieldError inputId="rule-cooldown" message={numericError('cooldown_minutes')} />
                 </div>
@@ -643,7 +643,7 @@ export function RuleEditorDialog({
               id="rule-where"
               step={3}
               title="Where"
-              lead="The channel that receives the alert."
+              lead="The destination that receives the alert."
             >
               <div className="grid gap-2">
                 <span className="inline-flex items-baseline gap-0.5">
@@ -690,33 +690,30 @@ export function RuleEditorDialog({
               {showScanPicker ? (
                 <div className="grid gap-2">
                   <Label htmlFor="rule-scan">Scan</Label>
-                  <Select
+                  <NativeSelect
+                    id="rule-scan"
+                    width="fill"
                     value={ruleForm.scan_config_id || ALL_SCANS_OPTION}
-                    onValueChange={value => setRuleForm(current => ({
+                    onChange={value => setRuleForm(current => ({
                       ...current,
                       scan_config_id: value === ALL_SCANS_OPTION ? '' : value,
                     }))}
-                  >
-                    <SelectTrigger id="rule-scan"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={ALL_SCANS_OPTION}>All scans</SelectItem>
-                      {/* The bound scan's name is not known until the list
-                          answers; say so rather than render a blank trigger.
-                          */}
-                      {!scansLoaded
+                    options={[
+                      { value: ALL_SCANS_OPTION, label: 'All scans' },
+                      // The bound scan's name is not known until the list
+                      // answers; say so rather than render a blank select.
+                      ...(!scansLoaded
                         && ruleForm.scan_config_id
-                        && !scans.some(scan => scan.id === ruleForm.scan_config_id) && (
-                        <SelectItem value={ruleForm.scan_config_id} disabled>
-                          {scansFailed ? 'Scan unavailable (scan list failed to load)' : 'Loading scans…'}
-                        </SelectItem>
-                      )}
-                      {scans.map(scan => (
-                        <SelectItem key={scan.id} value={scan.id}>
-                          {scan.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                        && !scans.some(scan => scan.id === ruleForm.scan_config_id)
+                        ? [{
+                          value: ruleForm.scan_config_id,
+                          label: scansFailed ? 'Scan unavailable (scan list failed to load)' : 'Loading scans…',
+                          disabled: true,
+                        }]
+                        : []),
+                      ...scans.map(scan => ({ value: scan.id, label: scan.name })),
+                    ]}
+                  />
                   <p className={`m-0 text-caption ${metricsOnly ? 'text-(--warning)' : 'text-fg-subtle'}`}>
                     {metricsOnly
                       ? 'Metric signals are project-wide, so a rule bound to one scan never delivers them. Pick All scans.'
@@ -746,7 +743,7 @@ export function RuleEditorDialog({
                       >
                         <span className="tnum text-fg-subtle" aria-hidden="true">4</span>
                         Customize message
-                        <span className="font-normal text-fg-subtle">(optional)</span>
+                        <OptionalTag />
                         <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 transition-transform" />
                       </button>
                     </CollapsibleTrigger>
@@ -875,7 +872,7 @@ export function RuleEditorDialog({
               <Button type="button" variant="outline">Cancel</Button>
             </DialogClose>
             {/* The demo's create-rule step goes on in here: its ring was on
-                Add rule, under this dialog now. The tag hangs below the
+                New rule, under this dialog now. The tag hangs below the
                 footer: on the step's own side, the left, it covered Cancel. */}
             <ScenarioCoachMark
               step="alerting/create-rule"
@@ -886,7 +883,7 @@ export function RuleEditorDialog({
               align="end"
             >
               <Button type="submit" disabled={isPending}>
-                {isEditing ? 'Save' : 'Create'}
+                {isEditing ? 'Save' : 'Create rule'}
               </Button>
             </ScenarioCoachMark>
           </DialogFooter>

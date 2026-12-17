@@ -326,7 +326,7 @@ describe('MonitorsSection mute', () => {
     // The duration is on the control, so no mute is silent — the same labels
     // the Inbox uses, in a menu rather than an inline reveal that pushed the
     // row's columns sideways.
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute Prod drops for 24h' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute rule Prod drops for 24h' }))
 
     await waitFor(() => expect(mute).toHaveBeenCalled())
     expect(at(mute.mock.calls, 0)[0]).toBe('acme-ios')
@@ -342,7 +342,7 @@ describe('MonitorsSection mute', () => {
 
     expect(await screen.findByText(/^muted until /)).toBeInTheDocument()
     await openRowMenu()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute Prod drops' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute rule Prod drops' }))
 
     await waitFor(() => expect(unmute).toHaveBeenCalledWith('acme-ios', 'rule-1'))
   })
@@ -391,8 +391,8 @@ describe('MonitorsSection mute', () => {
     // And the menu offers Mute, not Unmute — the row agrees with itself
     // about which state the rule is in.
     await openRowMenu()
-    expect(screen.getByRole('menuitem', { name: 'Mute Prod drops for 24h' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Unmute Prod drops' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Mute rule Prod drops for 24h' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Unmute rule Prod drops' })).toBeNull()
   })
 
   it('can only mute a rule for a fixed time — no open-ended choice here', async () => {
@@ -411,7 +411,7 @@ describe('MonitorsSection mute', () => {
     await openRowMenu()
 
     for (const label of ['1h', '24h', '7d']) {
-      expect(screen.getByRole('menuitem', { name: `Mute Prod drops for ${label}` }))
+      expect(screen.getByRole('menuitem', { name: `Mute rule Prod drops for ${label}` }))
         .toBeInTheDocument()
     }
     // The COUNT as well, per surface. Three surfaces map `MUTE_PRESETS` and each
@@ -419,7 +419,7 @@ describe('MonitorsSection mute', () => {
     // of this row — not something one assertion in another file can hold for it.
     // A predicate, not an interpolated RegExp: the target is a rule name a user
     // typed, and a `(` in it would quietly match something else.
-    const presetPrefix = 'Mute Prod drops for '
+    const presetPrefix = 'Mute rule Prod drops for '
     expect(
       screen.getAllByRole('menuitem', { name: (name: string) => name.startsWith(presetPrefix) }),
     ).toHaveLength(3)
@@ -434,11 +434,11 @@ describe('MonitorsSection mute', () => {
     // It also replaces a canary this row gave up when it moved to the shared helpers. The component
     // used to write `Mute ${ruleName} for ${preset.label}` as a literal, so it
     // was LEXICALLY incapable of the open-ended phrasing: a leak would have
-    // rendered the visibly broken "Mute Prod drops for Until I unmute". It now
+    // rendered the visibly broken "Mute rule Prod drops for Until I unmute". It now
     // calls `muteChoiceName`, which contains that branch, so the same leak
     // would read as grammatical English. This assertion is the replacement.
     expect(
-      screen.queryByRole('menuitem', { name: muteChoiceName('Prod drops', INDEFINITE_MUTE) }),
+      screen.queryByRole('menuitem', { name: muteChoiceName('rule Prod drops', INDEFINITE_MUTE) }),
     ).toBeNull()
     expect(screen.queryByText(INDEFINITE_MUTE.label)).toBeNull()
   })
@@ -581,8 +581,8 @@ describe('MonitorsSection ?new=rule', () => {
     expect(scopeBox('Metrics')).toBeChecked()
     expect(scopeBox('Project total')).not.toBeChecked()
     // One filter row: Metric · is one of · the metric from the URL.
-    expect(within(dialog).getByRole('combobox', { name: 'Filter field' })).toHaveTextContent('Metric')
-    expect(within(dialog).getByRole('combobox', { name: 'Filter operator' })).toHaveTextContent('is one of')
+    expect(within(dialog).getByRole('combobox', { name: 'Filter field' })).toHaveDisplayValue('Metric')
+    expect(within(dialog).getByRole('combobox', { name: 'Filter operator' })).toHaveDisplayValue('is one of')
     expect(await within(dialog).findByText('Checkout rate')).toBeInTheDocument()
     expect(metricsCatalogApi.get).toHaveBeenCalledWith('acme-ios', 'met-1')
 
@@ -604,7 +604,7 @@ describe('MonitorsSection rule editor', () => {
     vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
     renderSection()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     expect(screen.getByLabelText('Name')).toHaveAttribute(
       'maxLength',
       String(MAX_ALERT_RULE_NAME_LENGTH),
@@ -617,7 +617,7 @@ describe('MonitorsSection rule editor', () => {
       destinations: [makeDestination(), makeDestination({ id: 'dest-2', name: 'Slack', type: 'slack' })],
     })
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
 
     expect(screen.getByText('New alert rule')).toBeInTheDocument()
     expect(screen.getByLabelText('Destination')).toBeInTheDocument()
@@ -625,7 +625,7 @@ describe('MonitorsSection rule editor', () => {
     // through its destination. Create says so on submit instead of sitting
     // disabled with no reason.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New rule' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(screen.getByText('Pick a destination.')).toBeInTheDocument()
   })
 
@@ -638,7 +638,7 @@ describe('MonitorsSection rule editor', () => {
       ],
     })
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
 
     expect(screen.getByRole('combobox', { name: 'Destination' })).toHaveTextContent('TG')
   })
@@ -650,9 +650,9 @@ describe('MonitorsSection rule editor', () => {
     )
     renderSection()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Checkout drops' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Rule "Checkout drops" created'))
   })
@@ -685,7 +685,7 @@ describe('MonitorsSection empty states', () => {
     const goToDestinations = vi.fn()
     renderSection({ rules: [], destinations: [], onGoToDestinations: goToDestinations })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add a destination' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Go to Destinations' }))
 
     expect(goToDestinations).toHaveBeenCalled()
   })
@@ -891,7 +891,7 @@ describe('MonitorsSection row writes that fail say why', () => {
     renderSection()
 
     await openRowMenu()
-    fireEvent.click(screen.getAllByRole('menuitem', { name: /^Mute Prod drops for / })[0]!)
+    fireEvent.click(screen.getAllByRole('menuitem', { name: /^Mute rule Prod drops for / })[0]!)
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Forbidden', expect.anything()))
   })
@@ -1007,7 +1007,7 @@ describe('MonitorsSection rule form — what is saved is what is shown', () => {
       destinations: [makeDestination(), makeDestination({ id: 'dest-2', name: 'Slack', type: 'slack' })],
     })
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     // No format is offered before a destination is: the choices are per channel.
     expect(screen.queryByRole('combobox', { name: 'Message format' })).toBeNull()
 
@@ -1024,7 +1024,7 @@ describe('MonitorsSection rule form — what is saved is what is shown', () => {
 
     expect(screen.getByRole('combobox', { name: 'Message format' })).toHaveTextContent('Plain text')
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New rule' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0]![1]).toBe('dest-1')
@@ -1145,7 +1145,7 @@ describe('MonitorsSection — rows read as sentences', () => {
 
     await screen.findByRole('link', { name: 'Prod drops' })
     // No bell-with-slash on an unmuted row: mute is an action in the menu.
-    expect(screen.queryByRole('button', { name: 'Mute Prod drops' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mute rule Prod drops' })).toBeNull()
     const menu = await openRowMenu()
     expect(within(menu).getByRole('menuitem', { name: 'Replay Prod drops' })).toHaveTextContent('Replay')
   })

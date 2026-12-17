@@ -4,6 +4,8 @@ import { BellRing } from 'lucide-react'
 
 import { MAX_INBOX_NOTE_LENGTH, alertingApi } from '@/api/alerting'
 import { Chip } from '@/components/primitives/chip'
+import { DashedNote } from '@/components/primitives/dashed-note'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { EmptyState } from '@/components/empty-state'
 import { Panel } from '@/components/settings/kit'
 import { Button } from '@/components/ui/button'
@@ -455,7 +457,7 @@ export function AlertingInbox({
             action={
               canWrite ? (
                 <Button size="sm" onClick={onGoToMonitors}>
-                  Create a rule
+                  New rule
                 </Button>
               ) : undefined
             }
@@ -519,25 +521,24 @@ export function AlertingInbox({
               so it is null while loading and null on an error, and this renders
               nothing in both. */}
           {windowTruncatedAt && (
-            <p
-              role="status"
-              className="rounded-md border border-dashed p-3 text-body-sm text-fg-tertiary"
-            >
+            <DashedNote>
+              <p role="status">
               This project sent more alerts in the {LOOKBACK_LABEL} than the Inbox reads at
               once, so the list starts at {formatDateTime(windowTruncatedAt)}. An incident
               whose last delivery was before then is not here unless it is still silenced —
               it has not been resolved, and its own link still opens it.
-            </p>
+              </p>
+            </DashedNote>
           )}
           {isLoading ? (
             // Card-shaped, not a sentence in a dashed box (#237).
             <SectionSkeleton variant="list" rows={3} label="Loading incidents…" />
           ) : isError ? (
-            <p role="alert" className="rounded-lg border border-dashed p-4 text-body text-destructive">
+            <InlineAlert tone="error">
               Could not load the inbox: {getErrorMessage(loadError)}
-            </p>
+            </InlineAlert>
           ) : items.length === 0 && !pinnedGroup ? (
-            <div className="rounded-lg border border-dashed p-4 text-body text-fg-tertiary">
+            <DashedNote size="lg" className="text-fg-tertiary">
               {statusFilter || hasActiveInboxFilters(filters) ? (
                 <>
                   {/* Naming the filter is the difference between "nothing has
@@ -574,7 +575,7 @@ export function AlertingInbox({
                 // "correlated alert groups".
                 `No incidents in the ${LOOKBACK_LABEL}. When a rule fires, it shows up here.`
               )}
-            </div>
+            </DashedNote>
           ) : (
             <>
               {/* No second "Of the N loaded: x open" line: the header says how
@@ -598,7 +599,7 @@ export function AlertingInbox({
                   disabled={isLoadingMore}
                   onClick={onLoadMore}
                 >
-                  {isLoadingMore ? 'Loading…' : `Load more (${total - items.length} left)`}
+                  {isLoadingMore ? 'Loading…' : `Show more (${total - items.length} left)`}
                 </Button>
               )}
             </>

@@ -803,7 +803,7 @@ describe('ProjectSettingsPage', () => {
     )
 
     // The rule form moved to the Monitors section with the rules.
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
 
     const dialog = await screen.findByRole('dialog')
     // The templates are collapsed by default.
@@ -871,7 +871,7 @@ describe('ProjectSettingsPage', () => {
       </QueryClientProvider>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
     // A link outside the dialog: the modal marks the rest of the page inert
@@ -879,7 +879,7 @@ describe('ProjectSettingsPage', () => {
     fireEvent.click(screen.getByText('Switch project'))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(await screen.findByRole('button', { name: /Add rule/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /New rule/ })).toBeInTheDocument()
   })
 
   it('renders alert rule summary on the alerting tab', async () => {

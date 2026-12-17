@@ -50,13 +50,13 @@ export function DestinationTestResult({ pending, result, error, onDismiss }: Des
           {pending && 'Sending a test message…'}
           {!pending && result?.ok && (
             result.sent_at
-              ? `Test message reached the channel at ${formatDateTime(result.sent_at)}.`
-              : 'Test message reached the channel.'
+              ? `Test message reached the destination at ${formatDateTime(result.sent_at)}.`
+              : 'Test message reached the destination.'
           )}
           {refusal && (
             refusal.detail
               ? `Test message not delivered. ${refusal.summary}`
-              : `The channel refused the test message: ${refusal.summary}`
+              : `The destination refused the test message: ${refusal.summary}`
           )}
           {failed && `Test send failed: ${getErrorMessage(error)}`}
         </p>

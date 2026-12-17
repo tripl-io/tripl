@@ -155,11 +155,11 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
                     {manualOpen ? 'Hide manual setup' : 'Set it up manually'}
                   </Button>
                   <p className="m-0 mt-1 text-body-sm text-fg-subtle">
-                    Another channel (Jira, Linear, PagerDuty, a webhook…) or your own rule. Pick a channel,
+                    Another destination type (Jira, Linear, PagerDuty, a webhook…) or your own rule. Pick a type,
                     add its details, then choose what should alert.
                   </p>
                 </div>
-                {manualOpen && <div role="group" aria-label="Pick a channel">{channelPicker}</div>}
+                {manualOpen && <div role="group" aria-label="Pick a destination type">{channelPicker}</div>}
               </div>
             )}
           </>
@@ -179,7 +179,7 @@ export function AlertingGuidedSetup({ slug, channels, hasScans, onPickChannel }:
             <Step
               n={2}
               state="available"
-              title="Pick a channel"
+              title="Pick a destination type"
               body="Where alerts land. You add its details next, then a rule; nothing is sent until a rule says so."
             >
               {channelPicker}

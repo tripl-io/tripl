@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { DashedNote } from '@/components/primitives/dashed-note'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { useMutation } from '@tanstack/react-query'
 import { AlertTriangle, History } from 'lucide-react'
 
@@ -15,13 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { NativeSelect } from '@/components/settings/kit'
 import { Chip } from '@/components/primitives/chip'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { AlertMessageFormat, AlertRule, AlertRuleSimulateResponse, ScanConfig } from '@/types'
@@ -352,18 +348,15 @@ export function RuleReplayDialog({
           <div className="flex flex-wrap items-start gap-3">
             <div className="grid content-start gap-1">
               <Label htmlFor="replay-window" className="text-body-sm">Window</Label>
-              <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
-                <SelectTrigger id="replay-window" className="w-32">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {DAYS_OPTIONS.map((option) => (
-                    <SelectItem key={option} value={String(option)}>
-                      Last {option}d
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="w-32">
+                <NativeSelect
+                  id="replay-window"
+                  width="fill"
+                  value={String(days)}
+                  onChange={(v) => setDays(Number(v))}
+                  options={DAYS_OPTIONS.map((option) => ({ value: String(option), label: `Last ${option}d` }))}
+                />
+              </div>
             </div>
             {/* Every threshold the simulation can vary, tried WITHOUT saving it:
                 answering "would Min % 300 cut these incidents" used to mean
@@ -484,15 +477,15 @@ export function RuleReplayDialog({
           </div>
 
           {simulateMut.isError && (
-            <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-body text-destructive">
+            <InlineAlert tone="error">
               Replay failed: {getErrorMessage(simulateMut.error)}
-            </div>
+            </InlineAlert>
           )}
 
           {resultIsStale && (
-            <p role="status" className="rounded-md border border-dashed p-2 text-body-sm text-fg-tertiary">
-              Settings changed since this replay — press Replay to see results for them.
-            </p>
+            <DashedNote className="px-3 py-2">
+              <p role="status">Settings changed since this replay — press Replay to see results for them.</p>
+            </DashedNote>
           )}
 
           {result && (
@@ -560,9 +553,9 @@ export function RuleReplayDialog({
               )}
 
               {displayResult && displayResult.firings.length === 0 ? (
-                <div className="rounded-md border border-dashed p-4 text-center text-body text-fg-tertiary">
+                <DashedNote size="lg" className="text-center">
                   No firings in this window. Try widening the range or relaxing thresholds.
-                </div>
+                </DashedNote>
               ) : (
                 displayResult && (
                   // A focusable named scroll region lets keyboard users reach columns

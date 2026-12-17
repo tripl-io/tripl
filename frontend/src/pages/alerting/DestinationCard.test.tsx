@@ -140,7 +140,7 @@ describe('DestinationCard test send', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Send a test message through TG' }))
 
-    expect(await screen.findByText(/Test message reached the channel at/)).toBeInTheDocument()
+    expect(await screen.findByText(/Test message reached the destination at/)).toBeInTheDocument()
     expect(test).toHaveBeenCalledWith('acme-ios', 'dest-1')
   })
 
@@ -239,11 +239,11 @@ describe('DestinationCard after an edit', () => {
     const { update } = renderCard()
 
     fireEvent.click(screen.getByRole('button', { name: 'Send a test message through TG' }))
-    expect(await screen.findByText(/The channel refused the test message: Unauthorized/)).toBeInTheDocument()
+    expect(await screen.findByText(/The destination refused the test message: Unauthorized/)).toBeInTheDocument()
 
     update(makeDestination({ chat_id: '-100999', updated_at: '2026-08-13T00:00:00Z' }))
 
-    expect(screen.queryByText(/The channel refused the test message/)).toBeNull()
+    expect(screen.queryByText(/The destination refused the test message/)).toBeNull()
   })
 
   it('drops the result when the editor is opened, since it can replace a secret', async () => {
@@ -251,11 +251,11 @@ describe('DestinationCard after an edit', () => {
     renderCard()
 
     fireEvent.click(screen.getByRole('button', { name: 'Send a test message through TG' }))
-    expect(await screen.findByText(/The channel refused the test message: Unauthorized/)).toBeInTheDocument()
+    expect(await screen.findByText(/The destination refused the test message: Unauthorized/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit destination TG' }))
 
-    expect(screen.queryByText(/The channel refused the test message/)).toBeNull()
+    expect(screen.queryByText(/The destination refused the test message/)).toBeNull()
   })
 
   it('keeps the result across a write that does not touch the channel settings', async () => {
@@ -263,13 +263,13 @@ describe('DestinationCard after an edit', () => {
     const { update } = renderCard()
 
     fireEvent.click(screen.getByRole('button', { name: 'Send a test message through TG' }))
-    expect(await screen.findByText(/The channel refused the test message: Unauthorized/)).toBeInTheDocument()
+    expect(await screen.findByText(/The destination refused the test message: Unauthorized/)).toBeInTheDocument()
 
     // The digest flusher's `last_flushed_at` tick and the Enabled switch both
     // move `updated_at` without changing what the test was a test of.
     update(makeDestination({ enabled: false, updated_at: '2026-08-13T00:00:00Z' }))
 
-    expect(screen.getByText(/The channel refused the test message: Unauthorized/)).toBeInTheDocument()
+    expect(screen.getByText(/The destination refused the test message: Unauthorized/)).toBeInTheDocument()
   })
 
   it('can be dismissed', async () => {
@@ -277,11 +277,11 @@ describe('DestinationCard after an edit', () => {
     renderCard()
 
     fireEvent.click(screen.getByRole('button', { name: 'Send a test message through TG' }))
-    expect(await screen.findByText('Test message reached the channel.')).toBeInTheDocument()
+    expect(await screen.findByText('Test message reached the destination.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss the test result for TG' }))
 
-    expect(screen.queryByText('Test message reached the channel.')).toBeNull()
+    expect(screen.queryByText('Test message reached the destination.')).toBeNull()
   })
 })
 
@@ -372,10 +372,17 @@ describe('DestinationCard delete', () => {
 })
 
 describe('DestinationCard — other messages sent here', () => {
-  it('names the weekly digest and plan changes the dialog turned on', () => {
+  it('names the plan changes the dialog turned on', () => {
     renderCard(makeDestination({ type: 'slack', weekly_digest_enabled: true, plan_changes_enabled: true }))
 
-    expect(screen.getByText('Also sends: weekly digest, plan changes')).toBeInTheDocument()
+    expect(screen.getByText('Also sends: plan changes')).toBeInTheDocument()
+  })
+
+  it('does not list the weekly digest, which is on by default', () => {
+    renderCard(makeDestination({ type: 'slack', weekly_digest_enabled: true, plan_changes_enabled: false }))
+
+    expect(screen.getByText('Slack')).toBeInTheDocument()
+    expect(screen.queryByText(/Also sends/)).toBeNull()
   })
 
   it('says nothing for a disabled destination', () => {

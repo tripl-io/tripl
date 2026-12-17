@@ -15,7 +15,7 @@ import { countOf } from "@/lib/plural"
 import { formatInProjectZone } from "./deliverySchedule"
 import { ChannelGlyph, channelLabel } from "./channelMeta"
 import { describeDeletionImpact } from "./deletionImpact"
-import { receivesPlanChanges, receivesWeeklyDigest } from "./destinationForm"
+import { receivesPlanChanges } from "./destinationForm"
 import { describeTestFailure, destinationScheduleLabel } from "./destinationCardLabels"
 import { invalidateAlertingConfig } from "./alertingCache"
 
@@ -111,8 +111,9 @@ export function DestinationCard({
   // What else this channel is sent besides rule alerts: the dialog's "Other
   // messages sent here", so the card does not hide what the dialog configures.
   // A disabled destination sends nothing, so the line would contradict the chip.
+  // The weekly digest is on by default, so it is not worth a line on most
+  // cards; the dialog still shows and changes it.
   const alsoSent: string[] = !destination.enabled ? [] : [
-    receivesWeeklyDigest(destination.type) && destination.weekly_digest_enabled && 'weekly digest',
     receivesPlanChanges(destination.type) && destination.plan_changes_enabled && 'plan changes',
   ].filter((label): label is string => !!label)
   const refusal = testResult && !testResult.ok ? describeTestFailure(testResult.error, testResult) : null
@@ -299,13 +300,13 @@ export function DestinationCard({
                 {testDestinationMut.isPending && 'Sending a test message…'}
                 {!testDestinationMut.isPending && testResult?.ok && (
                   testResult.sent_at
-                    ? `Test message reached the channel at ${formatDateTime(testResult.sent_at)}.`
-                    : 'Test message reached the channel.'
+                    ? `Test message reached the destination at ${formatDateTime(testResult.sent_at)}.`
+                    : 'Test message reached the destination.'
                 )}
                 {!testDestinationMut.isPending && refusal && (
                   refusal.detail
                     ? `Test message not delivered. ${refusal.summary}`
-                    : `The channel refused the test message: ${refusal.summary}`
+                    : `The destination refused the test message: ${refusal.summary}`
                 )}
                 {!testDestinationMut.isPending && !testResult && testFailed && (
                   `Test send failed: ${getErrorMessage(testDestinationMut.error)}`

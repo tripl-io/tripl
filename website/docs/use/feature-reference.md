@@ -88,7 +88,7 @@ Audit log carry no count.
 **Keyboard shortcuts.** Letter keys work anywhere outside a text field. **?**
 opens the shortcut sheet, which lists them all. **c** presses the page's
 **New …** button (New event, New metric), or the create button a page marks as
-its own when it is labelled otherwise (**Add rule**, **Add connection**,
+its own when it is labelled otherwise (**New rule**, **Add connection**,
 **Create key**). **/** focuses the list's search box, and **Ctrl K** (**⌘K** on a
 Mac) opens **Search or jump**. **Esc** closes a dialog, menu or drawer.
 Inside a project, **g** then a letter, pressed within a second, goes to a page:
@@ -1771,9 +1771,9 @@ first. On **All projects** (the workspace pages) the tab lists **Projects needin
 worst first ("Checkout app · 1 open incident · 3 signals"): a project with an
 open incident links to its Inbox, one with only signals to its Anomalies list.
 Its footer link, **All projects**, opens the project list. See
-[Alerting](./alerting.md). The destination dialog has no Channel
-select on create — the channel comes from the **Add destination** item that
-opened it — and edit shows the channel read-only.
+[Alerting](./alerting.md). The destination dialog has no Type
+select on create — the type comes from the **New destination** item that
+opened it — and edit shows it read-only as **Type**.
 
 ### Alert rules
 

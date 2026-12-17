@@ -40,7 +40,7 @@ message should arrive within seconds.
 ## 2. Write a rule
 
 A rule decides which signals are worth interrupting someone for. On the
-**Rules** tab, press **Add rule**.
+**Rules** tab, press **New rule**.
 
 ![The New alert rule dialog: what to watch, when to alert, and the cooldown](/img/screenshots/alert-rule-new.light.webp#gh-light-mode-only)
 ![The New alert rule dialog: what to watch, when to alert, and the cooldown](/img/screenshots/alert-rule-new.dark.webp#gh-dark-mode-only)
@@ -54,7 +54,7 @@ A rule decides which signals are worth interrupting someone for. On the
 3. **Where:** the destination from step 1.
 
 The sentence at the bottom of the dialog reads the rule back in plain words.
-Check it, then press **Create**.
+Check it, then press **Create rule**.
 
 ## 3. Replay it before you rely on it
 
