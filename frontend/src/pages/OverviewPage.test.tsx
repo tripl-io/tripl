@@ -1131,6 +1131,7 @@ describe('OverviewPage — design review follow-ups', () => {
 
     expect(await screen.findByRole('list', { name: 'Setup steps' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /^You are an? / })).not.toBeInTheDocument()
+    expect(screen.queryByText('Start with six words')).not.toBeInTheDocument()
   })
 
   it('offers the empty state its own Connect button once the checklist is dismissed', async () => {

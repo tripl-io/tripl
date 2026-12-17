@@ -280,7 +280,7 @@ describe('ActivityPanel', () => {
 
 
 describe('ActivityPanel limits and failures', () => {
-  it('shows "20+" with a View all link when the feed is at the fetch limit', async () => {
+  it('shows "20+" when the feed is at the fetch limit', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       mockJsonResponse(
         Array.from({ length: 20 }, (_, i) =>
@@ -290,7 +290,7 @@ describe('ActivityPanel limits and failures', () => {
     )
     renderActivityPanel('demo')
     expect(await screen.findByText('last 7 days · 20+ items')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View all' })).toHaveAttribute('href', '/p/demo/alerting')
+    expect(screen.queryByRole('link', { name: 'View all' })).not.toBeInTheDocument()
   })
 
   it('says "refresh failed", not "offline", when the fetch errors', async () => {

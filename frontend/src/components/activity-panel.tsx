@@ -1,10 +1,8 @@
 import { RefreshCw, X, Zap } from 'lucide-react'
-import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { StaleDataNotice } from '@/components/states'
 import { IconButton } from '@/components/ui/icon-button'
-import { getAlertingPath } from '@/lib/navigation'
 import { useRegisterInlineRail } from '@/components/activity-rail-store'
 import { ActivityFeed } from '@/components/activity-feed'
 import { useQuery } from '@tanstack/react-query'
@@ -139,11 +137,6 @@ export function ActivityPanel({
           <span>
             last 7 days · {atLimit ? `${items.length}+ items` : countOf(items.length, 'item', 'items')}
           </span>
-          {atLimit && slug && (
-            <Link to={getAlertingPath(slug)} className="ml-auto text-accent hover:underline">
-              View all
-            </Link>
-          )}
         </div>
       )}
     </aside>

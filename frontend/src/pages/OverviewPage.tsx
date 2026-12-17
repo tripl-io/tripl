@@ -16,6 +16,7 @@ import { FirstWordsCard } from '@/components/first-words-card'
 import { OverviewStartHere } from '@/components/overview-start-here'
 import { buildStartHere } from '@/lib/startHere'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
+import { useOnboardingChecklistVisible } from '@/components/onboarding-visibility'
 import {
   countRealSources,
   hasExecutedScanJob,
@@ -274,12 +275,19 @@ export default function OverviewPage() {
   const demoWelcomeDismissed = useWelcomeDismissed(slug ?? '')
   const newcomerDismissed = useNewcomerDismissed(projectQuery.data?.id, authUser?.id)
   const demoWelcomeShown = !!projectQuery.data?.is_demo && !demoWelcomeDismissed
+  const checklistVisible = useOnboardingChecklistVisible(
+    slug ?? '',
+    projectQuery.data?.id,
+    summary,
+    countRealSources(sources),
+    projectQuery.data?.is_demo,
+  )
   const newcomerShown = !!slug && !!newcomerRole && !!projectQuery.data && !newcomerDismissed
   // One onboarding block at a time: the demo welcome, else the newcomer card,
   // else (for managers) the checklist. The six words are the quietest of them
-  // and wait until the others are gone, so Home does not open on a stack.
+  // and wait until the others (including the checklist) are gone, so Home does not open on a stack.
   const showNewcomer = newcomerShown && !demoWelcomeShown
-  const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown
+  const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown && !(checklistVisible && !newcomerRole)
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
   const showStartHere = Boolean(

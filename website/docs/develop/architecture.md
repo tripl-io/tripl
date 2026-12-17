@@ -325,7 +325,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   drag-and-drop reordering.
 - The project information architecture is five main pages — **Home, Events,
   Alerts, Data, Reconciliation** — and a folded **More** with three
-  sub-headings (**Plan, Checks, Admin**), the same for every role, defined once in
+  sub-headings (**Plan, Quality, Admin**), the same for every role, defined once in
   `src/lib/navigation.ts` and consumed by the sidebar, the breadcrumbs, the
   command palette and the product tour. Data sources, members, API keys, personal
   security, and instance controls live in the separate Settings surface.

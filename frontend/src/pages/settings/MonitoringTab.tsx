@@ -448,7 +448,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
           and Alerting pages that lead here. Detection raises SIGNALS; alert
           rules are layered on top. The shared page header gives it a real h1. */}
       <PageHeader
-        eyebrow="Checks"
+        eyebrow="Quality"
         title="Detection settings"
         description="When tripl flags a spike or drop, across every scan in this project."
       />

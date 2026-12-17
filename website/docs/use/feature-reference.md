@@ -46,7 +46,7 @@ always had.
 |------|----------|
 | Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans), **Reconciliation** |
 | **More › Plan** | Event types, Properties, Meta fields, Relations, Docs, Plan branches, Plan history |
-| **More › Checks** | Anomalies, Duplicates, Coverage, Metrics, Annotations |
+| **More › Quality** | Anomalies, Duplicates, Coverage, Metrics, Annotations |
 | **More › Admin** | Audit log (owners only; the heading is hidden with it) |
 
 **More** opens by itself when the page on screen is inside it, and when the demo
@@ -66,7 +66,7 @@ then your user row: the whole row opens the **account menu** (**Profile**,
 **Sign out**); the **Search or jump** palette has a **Documentation** row too; **Appearance** opens as a
 popover beside the button that opened it. The top bar's crumbs are links: the
 project, then the surfaces under it (**Alerts › Rules** opens the
-Alerts page and then its Rules tab). A More sub-heading (Plan, Checks, Admin) is
+Alerts page and then its Rules tab). A More sub-heading (Plan, Quality, Admin) is
 not a page, so its crumb stays plain text, and a main page has none. While the pages read a
 plan branch, a **branch strip** under the top bar names the branch and its
 status, offers **New event** on that branch (to editors, until it is merged or
@@ -700,7 +700,7 @@ are in [Notifications & watching](./notifications.md).
 ### Event photos & specs
 
 **Where:** the **Photos & specs** panel on an event's **monitoring detail** page
-(Events → open an event, or click an event's signal on More › Checks ›
+(Events → open an event, or click an event's signal on More › Quality ›
 Anomalies). It is shown for the `event` scope only.
 
 You can upload images (JPEG, PNG, GIF, or WebP by default, up to 10 MB each by default.
@@ -1638,7 +1638,7 @@ layout.
 **Where:** Home (the project's home page, route
 `/p/<slug>/overview`). A status line under
 the title lists what needs a look — open incidents, failing scans and broken
-alert channels (enabled destinations whose latest delivery failed), each linking
+destinations (enabled destinations whose latest delivery failed), each linking
 to where it is worked on. The KPI strip right under it carries the open-signal
 count, and a warning panel names any data source that is failing or whose last
 connection test is stale.
@@ -1667,7 +1667,7 @@ waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
 show, with a count of the rest. Only reviews asked of you by name appear; being
 able to approve a branch as an editor does not put it there.
 
-Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken alert channel, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. The first time a person opens Home, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A single data source that needs attention is named in Start here and gets no separate banner; several keep the banner, which names each. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
+Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A single data source that needs attention is named in Start here and gets no separate banner; several keep the banner, which names each. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
 
 The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Significant signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
@@ -1911,7 +1911,7 @@ until the period is replayed.
 
 ### Metrics catalog
 
-**Where:** More › Checks › Metrics (route `/p/<slug>/metrics`). A project-wide catalog of
+**Where:** More › Quality › Metrics (route `/p/<slug>/metrics`). A project-wide catalog of
 user-defined **metrics** — numbers tracked over time, the counterpart to the event
 catalog. Each row shows the metric's name, kind, status (`draft` / `active` /
 `archived`), interval, and latest signal state. Metrics are **not branched**: the
@@ -2009,7 +2009,7 @@ and `archived` metrics stop collecting.
 
 ### Fact tables
 
-**Where:** More › Checks › Metrics › **Fact tables**. A fact table is a reusable,
+**Where:** More › Quality › Metrics › **Fact tables**. A fact table is a reusable,
 project-wide data definition behind fact metrics: a safe read-only `SELECT` or
 top-level `WITH ... SELECT`, a timestamp column, previewed columns/types,
 identifier columns, and named row-filter fragments, each written in a SQL
@@ -2135,7 +2135,7 @@ email, Jira, Linear, PagerDuty, or Microsoft Teams under **Alerts** (see
 
 ### Anomalies
 
-**Where:** More › Checks › Anomalies (route `/p/<slug>/anomalies`). A standalone,
+**Where:** More › Quality › Anomalies (route `/p/<slug>/anomalies`). A standalone,
 cross-event list of every open monitoring signal, biggest first by
 **relative effect** (`relative_effect`, with `|z|` only breaking ties) — the same
 order Home's **Changed sharply** bucket and the top-bar bell use, so a quiet
@@ -2304,7 +2304,7 @@ in the project and leaves
 your `manual` annotations exactly where they were. It is remembered per user,
 in this browser, and starts on.
 
-**The Annotations page.** More › Checks › **Annotations** lists every annotation in the
+**The Annotations page.** More › Quality › **Annotations** lists every annotation in the
 project in one place, newest first, with the series each one is on (linking to
 its chart) or *project-wide*, and a filter by source (manual, releases, API).
 Expected windows are listed above them. Editors and owners can delete either from
@@ -2668,7 +2668,7 @@ this and simply goes quiet.
 
 ### Duplicates {#duplicates}
 
-**Where:** More › Checks › Duplicates (route `/p/:slug/duplicates`), next to
+**Where:** More › Quality › Duplicates (route `/p/:slug/duplicates`), next to
 Reconciliation. It lists clusters of likely duplicate events on the current
 branch: events that are `live`, `implemented` or `ready_for_dev`, compared only
 within their own event type and grouped when pairs score at or above the
@@ -2763,7 +2763,7 @@ See the [Agent API Guide](../integrate/agent-api-guide.md#health-score).
 
 ### Coverage
 
-**Where:** More › Checks › Coverage (route `/p/<slug>/coverage`). A read-only
+**Where:** More › Quality › Coverage (route `/p/<slug>/coverage`). A read-only
 plan-coverage overview, complementary to Reconciliation's data-match view. The
 rollup leads with **plan coverage** — the canonical share of active events that
 are implemented — alongside active, implemented, **In review**, and archived
@@ -3289,7 +3289,7 @@ user); until that answers they quote the shipped defaults, 50,000 and 100,000.
 
 **Metric points**, not "metric rows": these are points on a metric time series —
 what anomaly detection and alerts are built on — and *Metrics* is the name of a
-different surface (More › Checks › Metrics, the catalog of user-defined metrics). The
+different surface (More › Quality › Metrics, the catalog of user-defined metrics). The
 figure sums all four counters a run reports (per-event, per-type, and their
 breakdown variants), so the list and the detail page always show the same number
 for the same run.
@@ -3549,7 +3549,7 @@ contenteditable). It offers: **Navigate** commands (All projects, Data sources,
 Members, Profile, and owner-only Runtime); the current project's own
 destinations, built from the sidebar's nav model so every sidebar destination
 has a row, grouped as the sidebar groups them (the main pages under **Pages**,
-then **More › Plan**, **More › Checks** and **More › Admin**) and filtered
+then **More › Plan**, **More › Quality** and **More › Admin**) and filtered
 by role exactly as the sidebar filters them, plus a
 **Settings & help** group for the three that are not sidebar entries (Project settings,
 Concepts, Detection settings); a **Projects** switcher; an
