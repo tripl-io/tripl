@@ -17,7 +17,6 @@ import {
   incidentMagnitudeLabel,
   incidentMagnitudeTitle,
   incidentReasonLabel,
-  isHandledInboxStatus,
   priorDecisionLabel,
 } from '@/lib/alertStatus'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
@@ -301,8 +300,6 @@ export function AlertingInbox({
     return out
   }, [inbox, pinnedGroup])
 
-  const openCount = items.filter(group => !isHandledInboxStatus(group.status)).length
-  const handledCount = items.length - openCount
 
   // Every card on screen, in render order: the pinned deep-linked one first (it
   // sits above the list), then the loaded pages. This is both what "select all
@@ -443,7 +440,7 @@ export function AlertingInbox({
           mid-sentence; viewers get the sentence without it, since a rule is
           an editor write. */}
       {!hasRules && (
-        <Panel title="Inbox" subtitle="0 incidents">
+        <Panel title={<span className="sr-only">Inbox</span>}>
           <EmptyState
             size="sm"
             headingLevel={3}
@@ -461,14 +458,15 @@ export function AlertingInbox({
         </Panel>
       )}
       {hasRules && (
+      // The heading stays for heading navigation but is not drawn: the tab
+      // above it is already called Inbox.
       <Panel
-        title="Inbox"
-        subtitle={subtitle}
-        // The Panel's `right` slot was going unused while the list it heads had
-        // no control of any kind: 37 of 57 production incidents were reachable
-        // by no means at all.
-        right={
-          <div className="flex flex-wrap items-center gap-3">
+        title={<span className="sr-only">Inbox</span>}
+        // Select-all sits beside the count it refers to, not at the far edge of
+        // a 1000px header where it read as a stranger to the list.
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>{subtitle}</span>
             {/* "Select all N shown", not "select all N matching" — the number in
                 the label is the number of cards under it, so what the bulk bar
                 is about to act on is on screen and countable. That is the line
@@ -476,7 +474,7 @@ export function AlertingInbox({
                 of rows nobody has seen, not a sweep of the page in front of
                 you, which today costs 50 ticks on 16px boxes. */}
             {canWrite && selectableIds.length > 0 && (
-              <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5">
                 <Checkbox
                   checked={allShownSelected ? true : selectedShownCount > 0 ? 'indeterminate' : false}
                   onCheckedChange={checked => setIncidentsSelected(selectableIds, checked === true)}
@@ -486,9 +484,9 @@ export function AlertingInbox({
                 <span className="whitespace-nowrap text-caption text-fg-tertiary">
                   Select all {selectableIds.length} shown
                 </span>
-              </div>
+              </span>
             )}
-          </div>
+          </span>
         }
       >
         <div className="space-y-3 p-4">
@@ -521,7 +519,7 @@ export function AlertingInbox({
               role="status"
               className="rounded-md border border-dashed p-3 text-body-sm text-fg-tertiary"
             >
-              This project sent more alerts in the last 30 days than the Inbox reads at
+              This project sent more alerts in the {LOOKBACK_LABEL} than the Inbox reads at
               once, so the list starts at {formatDateTime(windowTruncatedAt)}. An incident
               whose last delivery was before then is not here unless it is still silenced —
               it has not been resolved, and its own link still opens it.
@@ -575,16 +573,10 @@ export function AlertingInbox({
             </div>
           ) : (
             <>
-              {/* Counted over the rows actually loaded, and labelled as such:
-                  the server returns a total but no per-status breakdown, and a
-                  number that looks project-wide while describing one page is
-                  how "52 open" turns into a decision nobody can retrace. */}
-              {!statusFilter && items.length > 0 && (
-                <p className="text-body-sm text-fg-tertiary">
-                  Of the {countOf(items.length, 'incident', 'incidents')} loaded: {openCount} open ·{' '}
-                  {handledCount} handled
-                </p>
-              )}
+              {/* No second "Of the N loaded: x open" line: the header says how
+                  many are shown, and the Status filter carries the per-status
+                  counts, so a third count over a third population only
+                  disagreed with them. */}
               {pinnedGroup && (
                 <div className="space-y-1">
                   <p className="text-body-sm text-fg-tertiary">
@@ -866,10 +858,10 @@ const IncidentCard = memo(function IncidentCard({
                 clip to nine characters while the buttons kept full width. */}
             {scopePath ? (
               <Link to={scopePath} className="hover:underline">
-                {headline.primary || 'Unnamed scope'}
+                {headline.primary ? breakable(headline.primary) : 'Unnamed scope'}
               </Link>
             ) : (
-              <span>{headline.primary || 'Unnamed scope'}</span>
+              <span>{headline.primary ? breakable(headline.primary) : 'Unnamed scope'}</span>
             )}
             {headline.more > 0 && (
               <>
@@ -980,7 +972,7 @@ const IncidentCard = memo(function IncidentCard({
               <a
                 key={sibling.correlation_group_id}
                 href={`#incident-${sibling.correlation_group_id}`}
-                className="underline underline-offset-2 hover:text-foreground"
+                className="hover:text-foreground hover:underline"
                 title="The same scope is also open as a different kind of signal. Silencing one does not silence the other — they are separate suppression keys."
               >
                 also here as {incidentReasonLabel(sibling.direction, sibling.scope_types)}
@@ -1148,11 +1140,13 @@ const IncidentCard = memo(function IncidentCard({
           <ActionSlot caption={INBOX_ACTION_CAPTIONS.acknowledge} captionId={`${captionId}-ack`}>
             <Button
               size="sm"
-              variant="outline"
+              // Filled only while it is the move on offer: a disabled solid
+              // accent button on a handled card read as a call to action.
+              variant={group.status === 'open' ? 'default' : 'outline'}
               className="max-sm:h-9 max-sm:px-3"
+              title={INBOX_ACTION_CAPTIONS.acknowledge}
               aria-label={`Acknowledge ${target}`}
               aria-describedby={`${captionId}-ack`}
-              title="Stops re-delivery until the scope goes quiet, then this reopens by itself. Reversible."
               disabled={isPending || group.status !== 'open'}
               onClick={() => runAction('acknowledge')}
             >
@@ -1170,7 +1164,6 @@ const IncidentCard = memo(function IncidentCard({
               className="max-sm:h-9 max-sm:px-3"
               aria-label={`Resolve ${target}`}
               aria-describedby={`${captionId}-resolve`}
-              title="Files this as handled. Like Acknowledge, it stops re-delivery until the scope goes quiet, then reopens by itself. Reversible."
               disabled={isPending || group.status === 'resolved'}
               onClick={() => runAction('resolve')}
             >
@@ -1194,12 +1187,12 @@ const IncidentCard = memo(function IncidentCard({
             // deliberate; the slot below is written the same way for the same
             // reason.
             aria-label={isMuted ? `Change mute on ${target}` : muteName(target)}
+            title={INBOX_ACTION_CAPTIONS.mute}
             aria-describedby={`${captionId}-mute`}
-            title="Silences this exact scan + rule + scope + signal kind + direction — for a preset duration, or until you unmute it. The only action that survives the scope going quiet."
             disabled={isPending}
             onClick={() => setMuteOpen(current => !current)}
           >
-            {isMuted ? 'Change mute' : 'Mute'}
+            {isMuted ? 'Change mute' : 'Mute incident'}
           </Button>
           </ActionSlot>
           {/* The undo for a mute is named Unmute. The backend's `reopen` clears
@@ -1288,7 +1281,7 @@ const IncidentCard = memo(function IncidentCard({
               announced by comes from that module too, not just the list, so
               this surface cannot drift from the other two by rewording one
               `aria-label` in place. */}
-          <span>{isMuted ? 'Change mute to' : 'Mute for'}</span>
+          <span>{isMuted ? 'Change mute on this incident to' : 'Mute this incident for'}</span>
           {INBOX_MUTE_CHOICES.map(choice => (
             <Button
               key={choice.label}
@@ -1344,6 +1337,21 @@ const IncidentCard = memo(function IncidentCard({
 })
 
 /**
+ * A scope name with a line-break opportunity after each separator, so a long
+ * identifier wraps at `_`, `:`, `/` or `.` instead of mid-word at 390px
+ * ("forecast_par / ameters").
+ */
+function breakable(name: string): ReactNode {
+  const parts = name.split(/(?<=[_:/.])/)
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
+}
+
+/**
  * One fixed-width action slot: the button, and under it what it does.
  *
  * The width belongs to the slot, so a longer caption wraps inside it instead of
@@ -1363,9 +1371,13 @@ function ActionSlot({
   children: ReactNode
 }) {
   return (
-    <div className={cn('flex w-[8.5rem] flex-col items-start gap-0.5', hidden && 'invisible')}>
+    <div className={cn('flex flex-col items-start sm:min-w-[6.5rem]', hidden && 'invisible max-sm:hidden')}>
       {children}
-      <span id={captionId} className="px-1 text-caption leading-snug text-fg-tertiary">
+      {/* sr-only, not drawn: a hint under every button of every card was a wall
+          of grey text, and the buttons' own words now say the difference
+          ("Mute incident", "Resolve"). The caption stays the button's
+          accessible description. */}
+      <span id={captionId} className="sr-only">
         {caption}
       </span>
     </div>

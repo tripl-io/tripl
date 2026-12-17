@@ -43,7 +43,7 @@ import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
  * `table-fixed` plus explicit widths: without it the multi-kilobyte summary
  * cell's max-width never bound, every short column collapsed to min-content and
  * a single timestamp wrapped over four lines, inflating rows to ~100px.
- * The min-width is what the eight columns actually need; the
+ * The min-width is what the eight columns actually need (the fixed ones add up to 724px; 940 leaves "What fired" ~215px); the
  * Table's own container scrolls, so the page body never does.
  *
  * Below `md` each row is a card instead: time · status, then the
@@ -54,24 +54,28 @@ import { recurrenceNote, rescoreNote } from "./deliveredItemNotes"
  */
 export function DeliveryTable({ children }: { children: ReactNode }) {
   return (
-    <Table className="table-fixed max-md:block md:min-w-[1000px]">
+    <Table className="table-fixed max-md:block md:min-w-[940px]">
       <TableHeader className="max-md:sr-only">
         <TableRow>
-          <TableHead className="w-[96px]">Time</TableHead>
-          <TableHead className="w-[84px]">Status</TableHead>
+          <TableHead className="w-[92px]">Time</TableHead>
+          <TableHead className="w-[76px]">Status</TableHead>
           {/* Destination and rule are the two columns a reader scans for,
               and they were cut to nine characters while "What fired" took
               ~40% of the row. The Channel column is gone: the icon
               in front of the destination says the same thing. */}
-          <TableHead className="w-[176px]">Destination</TableHead>
-          <TableHead className="w-[168px]">Rule</TableHead>
-          <TableHead className="w-[128px]">Scan</TableHead>
-          <TableHead className="w-[56px] text-right">Count</TableHead>
+          <TableHead className="w-[104px]">Destination</TableHead>
+          <TableHead className="w-[116px]">Rule</TableHead>
+          {/* Wide enough for "Snowplow Events (iOS)": scan names are the long,
+              look-alike values, and at 128px three of them read "Snowplow
+              Event…". The slack comes from Destination, which is mostly a
+              short name. */}
+          <TableHead className="w-[196px]">Scan</TableHead>
+          <TableHead className="w-[52px] text-right">Count</TableHead>
           {/* Not "Error / Preview": the preview was the first 87 characters
               of a message whose first four lines are a fixed template
               header repeating the five cells to its left. */}
           <TableHead>What fired</TableHead>
-          <TableHead className="w-[104px]"></TableHead>
+          <TableHead className="w-[88px]"></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className="max-md:block">{children}</TableBody>
@@ -411,7 +415,7 @@ export function AlertDeliveryRow({
               pushed this row's baseline off its neighbours'. */}
           <Chip tone={status === 'failed' ? 'danger' : status === 'sent' ? 'success' : 'neutral'}>{status}</Chip>
         </TableCell>
-        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-2">
+        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-2 max-md:py-0.5">
           <div className="flex min-w-0 items-center gap-1.5" title={delivery.destination_name}>
             <ChannelGlyph
               type={delivery.channel}
@@ -433,14 +437,20 @@ export function AlertDeliveryRow({
             </span>
           )}
         </TableCell>
-        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-3">
+        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-3 max-md:py-0.5">
           <span className="block truncate" title={delivery.rule_name}>{delivery.rule_name}</span>
+          {/* The phone card hides the Scan and Count cells; without this line
+              the two facts that tell look-alike rows apart were only in the
+              expanded row. */}
+          <span className="block truncate text-caption text-fg-tertiary md:hidden">
+            {delivery.scan_name} · {delivery.matched_count} matched
+          </span>
         </TableCell>
         <TableCell className="text-body-sm max-md:hidden">
           <span className="block truncate" title={delivery.scan_name}>{delivery.scan_name}</span>
         </TableCell>
         <TableCell className="tnum text-right text-body-sm max-md:hidden">{delivery.matched_count}</TableCell>
-        <TableCell className="text-body-sm text-fg-tertiary max-md:col-span-3 max-md:row-start-4">
+        <TableCell className="text-body-sm text-fg-tertiary max-md:col-span-3 max-md:row-start-4 max-md:py-0.5">
           {/* Truncated here; the whole message is the first thing in the
               expanded row, where touch and screen-reader users can reach it
               too — a `title` alone reaches neither. */}
@@ -450,12 +460,15 @@ export function AlertDeliveryRow({
             </span>
           ) : firedSummary ? (
             <div className="min-w-0">
-              <span className="block truncate" title={firedTitle}>{firedSummary.headline}</span>
-              {firedSummary.rest > 0 && (
-                <span className="block truncate text-micro" title={firedTitle}>
-                  +{firedSummary.rest} more
-                </span>
-              )}
+              {/* Two lines, with the "+N more" inline: a one-line truncation cut
+                  event names at ~25 characters while the row is two lines tall
+                  anyway (the time cell stacks date over hour). */}
+              <span className="line-clamp-2 break-words" title={firedTitle}>
+                {firedSummary.headline}
+                {firedSummary.rest > 0 && (
+                  <span className="text-micro"> +{firedSummary.rest} more</span>
+                )}
+              </span>
             </div>
           ) : '—'}
         </TableCell>

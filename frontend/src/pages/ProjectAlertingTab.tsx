@@ -155,6 +155,11 @@ function SectionSuspense({ section, children }: { section: AlertingSection; chil
 // could not show. Reading a rule and editing it lived under different nav
 // items, which is how the two drifted about mute. Merged later.
 const ALERTING_SECTIONS = ['inbox', 'monitors', 'destinations', 'audit'] as const
+const SECTION_ALIASES: Record<string, AlertingSection> = {
+  rules: 'monitors',
+  deliveries: 'audit',
+  'delivery-log': 'audit',
+}
 type AlertingSection = (typeof ALERTING_SECTIONS)[number]
 
 const SECTION_LABELS: Record<AlertingSection, string> = {
@@ -245,7 +250,11 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   // Declared above the queries because several of them are gated on it: a
   // section that is not on screen should not cost a request.
   const [searchParams, setSearchParams] = useSearchParams()
-  const requestedSection = searchParams.get('section')
+  // The names the tabs show are accepted too: a link written from the UI's own
+  // words (`?section=rules`, `?section=deliveries`) otherwise fell to the
+  // default tab. The keys stay `monitors` and `audit` because stored links use them.
+  const rawSection = searchParams.get('section') ?? ''
+  const requestedSection = Object.hasOwn(SECTION_ALIASES, rawSection) ? SECTION_ALIASES[rawSection] : rawSection
   const section: AlertingSection = (ALERTING_SECTIONS as readonly string[]).includes(
     requestedSection ?? '',
   )

@@ -201,7 +201,12 @@ afterEach(() => {
 })
 
 describe('AlertDeliveryRow retry', () => {
-  it('renders a Retry control only for failed deliveries', () => {
+  it('repeats the scan and count under the rule for the phone card, which hides those cells', () => {
+  renderRow(mockDelivery({ scan_name: 'Pageviews scan', matched_count: 7 }))
+  expect(screen.getByText('Pageviews scan · 7 matched')).toHaveClass('md:hidden')
+})
+
+it('renders a Retry control only for failed deliveries', () => {
     renderRow(mockDelivery({ status: 'sent', error_message: null }))
     expect(screen.queryByRole('button', { name: 'Retry delivery' })).toBeNull()
   })

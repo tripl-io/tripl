@@ -132,6 +132,10 @@ export function InboxFilterBar({
         value={status || ANY}
         onValueChange={next => onStatusChange(next === ANY ? '' : (next as InboxStatusFilter))}
         options={inboxStatusOptions(statusCounts)}
+        // Standing on the default view is not a filter, so it is drawn like the
+        // unset chips beside it: one solid accent chip next to three dashed
+        // ones read as the only control that mattered.
+        className={status !== '' && status === defaultStatus ? 'border-dashed bg-transparent text-fg-muted' : undefined}
       />
       <FilterSelect
         label="Kind"

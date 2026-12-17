@@ -192,6 +192,16 @@ describe('AlertingInbox item and scope counts', () => {
     ])
   })
 
+  it('offers a line break after each separator of a long scope name, and keeps the name whole as text', () => {
+    const { container } = renderInbox({
+      inbox: makeInbox({ items: [makeGroup({ scope_names: ['spot:show:forecast_parameters'] })] }),
+    })
+
+    expect(screen.getByText('spot:show:forecast_parameters')).toBeInTheDocument()
+    // `spot:` `show:` `forecast_` + `parameters`: three break opportunities.
+    expect(container.querySelectorAll('wbr')).toHaveLength(3)
+  })
+
   it('says "8+" once the server cut the scope list', async () => {
     const names = Array.from({ length: 8 }, (_, index) => `scope_${index}`)
     renderInbox({
@@ -263,6 +273,12 @@ describe('AlertingInbox — one size per card', () => {
  * button that carries it is the same slot that says "Unmute" on a muted card.
  */
 describe('AlertingInbox — the undo for a mute is called Unmute', () => {
+  it('shows "Mute incident" as the visible text, apart from the rule-level Mute', () => {
+    renderInbox()
+    const button = screen.getByRole('button', { name: /^Mute / })
+    expect(button).toHaveTextContent(/^Mute incident$/)
+  })
+
   it('names the muted card\'s undo "Unmute", not "Reopen"', () => {
     renderInbox({
       inbox: makeInbox({
@@ -856,7 +872,7 @@ describe('AlertingInbox — the header says how much of the queue is on screen',
     // kind — 37 incidents reachable by no means at all.
     expect(screen.getByText('Showing 2 of 57 · last 30 days + still silenced')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Load more (55 left)' })).toBeInTheDocument()
-    expect(screen.getByText(/Of the 2 incidents loaded: 2 open · 0 handled/)).toBeInTheDocument()
+    expect(screen.queryByText(/Of the 2 incidents loaded/)).toBeNull()
   })
 
   it('stops claiming 30 days when the server could not reach back that far', () => {
@@ -1400,7 +1416,7 @@ describe('AlertingInbox — the card leads with what broke and by how much', () 
     renderInbox({ hasRules: false, onGoToMonitors })
 
     expect(screen.getByRole('heading', { name: 'No alert rules yet' })).toBeInTheDocument()
-    expect(screen.getByText('0 incidents')).toBeInTheDocument()
+    expect(screen.queryByText('0 incidents')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Create a rule' }))
     expect(onGoToMonitors).toHaveBeenCalledTimes(1)
   })
@@ -1420,12 +1436,12 @@ describe('AlertingInbox — owners (F07, #260)', () => {
     { user_id: 'u-2', name: 'oleg' },
   ]
 
-  it('names the owners and offers an editor "Notify owners"', () => {
+  it('names the owners and offers an editor "Email owners now"', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ owners })] }) })
 
     expect(screen.getByText('Event type owners: @anna, @oleg')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: `Notify owners of ${TARGET} by email` }),
+      screen.getByRole('button', { name: `Email owners of ${TARGET} now` }),
     ).toBeInTheDocument()
   })
 
@@ -1433,7 +1449,7 @@ describe('AlertingInbox — owners (F07, #260)', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ owners })] }) }, 'viewer')
 
     expect(screen.getByText('Event type owners: @anna, @oleg')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Notify owners/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Email owners/ })).toBeNull()
   })
 
   it('says nothing about owners on an unowned incident', () => {

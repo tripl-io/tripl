@@ -26,7 +26,7 @@ import type {
 type Schemas = components['schemas']
 
 /**
- * The owners a manual "Notify owners" tried (F07, #260). Accepts the bare list
+ * The owners a manual "Email owners now" tried (F07, #260). Accepts the bare list
  * as well as the `{ owners }` envelope, so the card reads the same rows
  * whichever of the two the route answers with.
  */
@@ -369,7 +369,7 @@ export const alertingApi = {
     ),
 
   /**
-   * The same for a signal no rule routed to an incident — the "Notify owners"
+   * The same for a signal no rule routed to an incident — the "Email owners now"
    * on the drilldown's Signal card (F07, #260).
    */
   notifySignalOwners: async (slug: string, scope: SignalTriageScope) =>
