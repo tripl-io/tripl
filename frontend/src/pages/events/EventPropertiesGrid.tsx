@@ -293,6 +293,13 @@ export function EventPropertiesGrid({
       }
     >
       {dialog}
+      {/* The Save bar above does not cover this card: say so where the edits
+          are made, instead of leaving it to a code comment. */}
+      {canWrite && (
+        <p className="px-4 pt-3 text-caption text-fg-tertiary">
+          Changes here save at once; the Save button covers the form above.
+        </p>
+      )}
       {query.isError && !query.data ? (
         <div className="p-4">
           <ErrorState

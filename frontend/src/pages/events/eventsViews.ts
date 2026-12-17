@@ -9,7 +9,10 @@ export const EVENT_VIEWS = [
 
 /** The page title for each view: the review route used to say "Events". */
 export function eventsPageTitle(activeTab: string, activeType: EventType | null): string {
-  if (activeType) return `${activeType.display_name} events`
+  if (activeType) {
+    // "Structured Event" + " events" read as a stutter.
+    return /events?$/i.test(activeType.display_name) ? activeType.display_name : `${activeType.display_name} events`
+  }
   if (activeTab === 'review') return 'Review queue'
   if (activeTab === 'archived') return 'Archived events'
   return 'Events'

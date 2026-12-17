@@ -190,6 +190,8 @@ describe('EventsHeader', () => {
     expect(eventsPageTitle('archived', null)).toBe('Archived events')
     expect(eventsPageTitle('all', null)).toBe('Events')
     expect(eventsPageTitle('review', PAGE_VIEW)).toBe('Page View events')
+    // A name that already ends in "event" is not suffixed again.
+    expect(eventsPageTitle('se', { ...PAGE_VIEW, display_name: 'Structured Event' } as EventType)).toBe('Structured Event')
 
     render(
       <MemoryRouter>

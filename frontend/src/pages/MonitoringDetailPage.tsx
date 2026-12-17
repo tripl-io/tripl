@@ -695,7 +695,7 @@ export default function MonitoringDetailPage() {
           only say "no data" until they have. Once the event is
           live the chart leads and the spec follows the fields. */}
       {isEventScope && event && slug && !LIVE_STATUSES.has(event.status) && (
-        <EventSpecCard slug={slug} event={event} eventType={eventType} metaFieldMap={metaFieldMap} />
+        <EventSpecCard slug={slug} event={event} eventType={eventType} />
       )}
 
       {isEventScope && event && (
@@ -734,7 +734,7 @@ export default function MonitoringDetailPage() {
       )}
 
       {isEventScope && event && slug && LIVE_STATUSES.has(event.status) && (
-        <EventSpecCard slug={slug} event={event} eventType={eventType} metaFieldMap={metaFieldMap} />
+        <EventSpecCard slug={slug} event={event} eventType={eventType} />
       )}
 
       {/* The hero's "Charts" action scrolls here. The anchor used to be a

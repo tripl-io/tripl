@@ -364,15 +364,12 @@ export function RelationsTab({ slug }: { slug: string }) {
                 ) : undefined}
               />
             ) : (
+              // The header's New relation is the one CTA; the page subtitle
+              // already says what a relation is.
               <EmptyState
                 icon={Link2}
                 title="No relations yet"
-                description="A relation joins a field on one event type to a field on another, so drift and coverage can follow the join."
-                action={canWrite ? (
-                  <Button type="button" size="sm" onClick={openCreate}>
-                    <Plus className="size-3.5" />Create your first relation
-                  </Button>
-                ) : undefined}
+                description={canWrite ? 'Use New relation above to add the first one.' : 'Nothing has been declared on this project.'}
               />
             )}
           </div>

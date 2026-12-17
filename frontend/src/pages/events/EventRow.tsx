@@ -559,6 +559,7 @@ export const EventRow = memo(function EventRow({
             // the two contradict louder. Volume change is not good or
             // bad by itself, so only a large move is toned.
             const color = deltaColor(pct)
+            const rounded = Number(pct.toFixed(0)) + 0 // + 0 turns -0 into 0
             return (
               <span
                 style={{ color }}
@@ -569,8 +570,9 @@ export const EventRow = memo(function EventRow({
                 className={delta.partial ? 'underline decoration-dotted underline-offset-2' : undefined}
                 data-partial={delta.partial || undefined}
               >
-                {pct >= 0 ? '+' : ''}
-                {pct.toFixed(0)}%
+                {/* Rounded first: -0.3 drew "-0%" and +0.2 "+0%", a sign on no change. */}
+                {rounded > 0 ? '+' : ''}
+                {rounded}%
               </span>
             )
           })()}

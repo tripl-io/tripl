@@ -228,7 +228,8 @@ describe('RelationsTab', () => {
     it('invites the first relation once a type has a field, with one example on the page', async () => {
       renderEmpty(TYPES)
 
-      expect(await screen.findByRole('button', { name: /Create your first relation/ })).toBeInTheDocument()
+      expect(await screen.findByText('No relations yet')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Create your first relation/ })).not.toBeInTheDocument()
       await waitFor(() => expect(eventTypesApi.list).toHaveBeenCalled())
       expect(screen.getByRole('button', { name: /New relation/ })).toBeEnabled()
       expect(screen.queryByText(/Purchase\.user_id/)).not.toBeInTheDocument()

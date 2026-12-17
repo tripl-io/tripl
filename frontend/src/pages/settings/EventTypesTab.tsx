@@ -258,18 +258,12 @@ export function EventTypesTab({ slug }: { slug: string }) {
           </div>
         ) : sorted.length === 0 ? (
           // The first thing a new project creates, so the empty state teaches
-          // what a type is for and offers the step.
+          // what a type is for; the header's "New type" button is the step.
           <div className="px-4 py-8">
             <EmptyState
               icon={Shapes}
               title="No event types yet"
               description="A type holds the fields its events share, e.g. Screen View carries screen_name. Create one to categorize your events."
-              action={canWrite ? (
-                <Button type="button" size="sm" onClick={() => setCreating(true)}>
-                  <Plus className="size-3.5" />
-                  Create your first event type
-                </Button>
-              ) : undefined}
             />
           </div>
         ) : (
@@ -1193,11 +1187,10 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
             />
           </SField>
         )}
-        <SField label="Display name">
+        <SField label="Display name" optional>
           <SInput
             value={draft.display_name}
             onChange={(v) => set('display_name', v)}
-            placeholder="Optional"
           />
         </SField>
         <SField label="Type">
@@ -1226,11 +1219,10 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
             </span>
           </div>
         </SField>
-        <SField label="Description" last={draft.field_type !== 'enum'}>
+        <SField label="Description" optional last={draft.field_type !== 'enum'}>
           <SInput
             value={draft.description}
             onChange={(v) => set('description', v)}
-            placeholder="Optional"
           />
         </SField>
         {draft.field_type === 'enum' && (
@@ -1241,7 +1233,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
                   id={enumInputId}
                   className="mono"
                   value={enumInput}
-                  placeholder="Type option, press Enter"
+                  placeholder="Type an option, press Enter"
                   onChange={(e) => setEnumInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
@@ -1565,6 +1557,7 @@ export function SField({
   last,
   htmlFor,
   required,
+  optional,
   children,
 }: {
   label: string
@@ -1573,6 +1566,8 @@ export function SField({
   htmlFor?: string | false
   /** The kit's required mark beside the label; the control sets its own `aria-required`. */
   required?: boolean
+  /** A muted "(optional)" beside the caption, in place of an "Optional" placeholder. */
+  optional?: boolean
   children: ReactNode
 }) {
   const hintId = useId()
@@ -1587,6 +1582,7 @@ export function SField({
       last={last}
       htmlFor={htmlFor}
       required={required}
+      labelRight={optional ? <span className="text-fg-tertiary">(optional)</span> : undefined}
       labelWidth={180}
     >
       <SFieldHintContext.Provider value={hint ? hintId : undefined}>{children}</SFieldHintContext.Provider>
