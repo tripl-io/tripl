@@ -319,6 +319,10 @@ export function AlertingInbox({
     return pinnedGroup ? [pinnedGroup.correlation_group_id, ...loaded] : loaded
   }, [inbox, pinnedGroup, isLoading, isError])
   const selectedShownCount = selectableIds.filter(id => selectedIncidents.has(id)).length
+  // One string for the visible text and the accessible name (label-in-name).
+  const selectAllLabel = pinnedGroup
+    ? `Select all ${selectableIds.length} shown (${items.length} in the list + 1 opened by link)`
+    : `Select all ${selectableIds.length} shown`
   const allShownSelected =
     selectableIds.length > 0 && selectedShownCount === selectableIds.length
 
@@ -479,14 +483,11 @@ export function AlertingInbox({
                 <Checkbox
                   checked={allShownSelected ? true : selectedShownCount > 0 ? 'indeterminate' : false}
                   onCheckedChange={checked => setIncidentsSelected(selectableIds, checked === true)}
-                  aria-label={`Select all ${selectableIds.length} shown incidents`}
+                  aria-label={pinnedGroup ? selectAllLabel : `${selectAllLabel} incidents`}
                   title="Shift-click two incident checkboxes to select everything between them."
                 />
-                <span className="whitespace-nowrap text-body-sm text-fg-secondary">
-                  {pinnedGroup
-                    ? `Select all ${selectableIds.length} shown (${items.length} in the list + 1 opened by link)`
-                    : `Select all ${selectableIds.length} shown`}
-                </span>
+                {/* May wrap: with the link suffix it is ~55 characters, wider than a phone. */}
+                <span className="text-body-sm text-fg-secondary">{selectAllLabel}</span>
               </span>
             )}
           </span>
