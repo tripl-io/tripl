@@ -11,4 +11,11 @@ describe('ReviewQueueNote', () => {
     expect(note).toHaveTextContent('Mark as verified')
     expect(note).toHaveTextContent(/keeps it here/)
   })
+
+  it('explains the same rule to read-only users without imperatives', () => {
+    render(<ReviewQueueNote canWrite={false} />)
+    const note = screen.getByTestId('review-queue-note')
+    expect(note).toHaveTextContent(/editor/)
+    expect(note).not.toHaveTextContent('Use Set status')
+  })
 })

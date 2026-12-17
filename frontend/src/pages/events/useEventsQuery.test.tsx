@@ -152,6 +152,24 @@ describe('useEventsQuery.fetchAllMatchingIds', () => {
     expect(result.current.filterNeedsOwner).toBe(true)
   })
 
+  it('keeps Ready exclusive with the Owner and Silent filters', async () => {
+    const { result } = renderEventsQuery()
+    await waitFor(() => expect(result.current.eventsQuery.isSuccess).toBe(true))
+
+    act(() => result.current.setFilterOwnedByMe(true))
+    await waitFor(() => expect(result.current.filterOwnedByMe).toBe(true))
+    act(() => result.current.setFilterSilentDays(14))
+    await waitFor(() => expect(result.current.filterSilentDays).toBe(14))
+    act(() => result.current.setFilterNeedsOwner(true))
+    await waitFor(() => expect(result.current.filterNeedsOwner).toBe(true))
+    expect(result.current.filterOwnedByMe).toBe(false)
+    expect(result.current.filterSilentDays).toBeUndefined()
+
+    act(() => result.current.setFilterOwnedByMe(true))
+    await waitFor(() => expect(result.current.filterOwnedByMe).toBe(true))
+    expect(result.current.filterNeedsOwner).toBe(false)
+  })
+
   it('sends the property filter to the server, and clears it back to the default request', async () => {
     const { result } = renderEventsQuery()
     await waitFor(() => expect(result.current.eventsQuery.isSuccess).toBe(true))

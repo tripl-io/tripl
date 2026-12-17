@@ -186,8 +186,10 @@ export function useEventsQuery({
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
-          if (v !== undefined) next.set('silent_days', String(v))
-          else next.delete('silent_days')
+          if (v !== undefined) {
+            next.set('silent_days', String(v))
+            next.delete('ready')
+          } else next.delete('silent_days')
           return next
         },
         { replace: true },
@@ -235,8 +237,13 @@ export function useEventsQuery({
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
-          if (v) next.set('ready', 'needs-owner')
-          else next.delete('ready')
+          if (v) {
+            next.set('ready', 'needs-owner')
+            // Ready already means "active in the last week, no owner": a kept
+            // Owner or Silent filter would be contradicted or silently overridden.
+            next.delete('owner')
+            next.delete('silent_days')
+          } else next.delete('ready')
           return next
         },
         { replace: true },
@@ -249,8 +256,10 @@ export function useEventsQuery({
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
-          if (v) next.set('owner', 'me')
-          else next.delete('owner')
+          if (v) {
+            next.set('owner', 'me')
+            next.delete('ready')
+          } else next.delete('owner')
           return next
         },
         { replace: true },

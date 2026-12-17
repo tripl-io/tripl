@@ -72,7 +72,7 @@ function StatHelp({ help }: { help: string }) {
 function ChartSignalsAddon() {
   return (
     <>
-      <span className="font-normal normal-case text-fg-tertiary">chart series only</span>
+      <span className="whitespace-nowrap font-normal normal-case text-fg-tertiary">chart series only</span>
       <StatHelp help={CHART_SIGNALS_HELP} />
     </>
   )

@@ -414,9 +414,10 @@ A few more things about the Events page:
   views.
 - An event leaves the **Review queue** when its status moves on from
   **In review** (bulk **Set status**). **Mark as verified** only sets the
-  **Verified** flag and keeps it there; a note above the queue says so.
+  **Verified** flag and keeps it there; a note above the queue says so, also for read-only members.
   **Ready: Has traffic, no owner** in the filter row narrows any view to events
-  seen in the last 7 days that nobody owns yet.
+  seen in the last 7 days that nobody owns yet; it replaces the **Owner** and
+  **Activity** filters (picking either one clears it).
 - **Chart signals** in the header counts open signals on the series the chart
   shows (the project total and each event type) only. The project-wide count on
   Overview and Anomalies also includes single events and metrics, so it can be

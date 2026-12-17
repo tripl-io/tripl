@@ -776,7 +776,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
       {!blockingError && (
         <>
           {!canWrite && <ReadOnlyNotice className="mb-3" />}
-          {activeTab === 'review' && !hasNoEvents && canWrite && <ReviewQueueNote />}
+          {activeTab === 'review' && !hasNoEvents && <ReviewQueueNote canWrite={canWrite} />}
           {hasNoEvents ? (
             <EventsFirstRun
               slug={slug}
