@@ -325,7 +325,7 @@ afterEach(() => {
 
 /** Radix opens a dropdown on pointerdown (or a key), not on click. */
 async function openAddDestinationMenu() {
-  const trigger = await screen.findByRole('button', { name: /Add destination/ })
+  const trigger = await screen.findByRole('button', { name: /New destination/ })
   fireEvent.keyDown(trigger, { key: 'Enter' })
 }
 
@@ -485,7 +485,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
    * An inbox server that actually pages and filters, so the list controls are
    * exercised against the contract rather than against a stub that ignores
    * them. `pageSize` is the server's own cap: the client asks for 50, and a
-   * smaller answer is what forces the accumulate path that "Load more" is.
+   * smaller answer is what forces the accumulate path that "Show more" is.
    */
   function mockPagedInbox(
     groups: Record<string, unknown>[],
@@ -726,13 +726,13 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
     renderInboxTab()
 
     expect(await screen.findByText('Showing 2 of 3 · last 30 days + still silenced')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Load more (1 left)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show more (1 left)' }))
 
     // Appended, not swapped: the third row joins the first two.
     expect(await screen.findByText('Showing 3 of 3 · last 30 days + still silenced')).toBeInTheDocument()
     expect(screen.getByText('event_0')).toBeInTheDocument()
     expect(screen.getByText('event_2')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Load more/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Show more/ })).toBeNull()
     expect(inboxUrls.at(-1)).toContain('offset=2')
   })
 
@@ -753,7 +753,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
 
   it('shows an incident once when a refetch shifts it across the page seam', async () => {
     // Paging is by offset under a 60s refetch. An incident inserted at the head
-    // between page 1 and "Load more" starts page 2 one row early, so its first
+    // between page 1 and "Show more" starts page 2 one row early, so its first
     // row is page 1's last one again — two cards under one React key.
     const groups = Array.from({ length: 3 }, (_, index) =>
       makeInboxGroup({
@@ -789,15 +789,15 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
     })
     renderInboxTab()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more (1 left)' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more (1 left)' }))
 
     expect(await screen.findByText('event_2')).toBeInTheDocument()
     expect(document.querySelectorAll('[id="incident-grp-1"]')).toHaveLength(1)
     expect(screen.getAllByText('event_1')).toHaveLength(1)
   })
 
-  it('continues "Load more" from the server cursor, not an offset', async () => {
-    // An incident on page 1 acknowledged before "Load more" sorts DOWN past the
+  it('continues "Show more" from the server cursor, not an offset', async () => {
+    // An incident on page 1 acknowledged before "Show more" sorts DOWN past the
     // seam; with an offset page 2 would start one row late and never serve the
     // next one. The cursor continues after the last row the page holds.
     const groups = Array.from({ length: 3 }, (_, index) =>
@@ -842,14 +842,14 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
     })
     renderInboxTab()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more (1 left)' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more (1 left)' }))
 
     expect(await screen.findByText('event_2')).toBeInTheDocument()
     const loadMore = inboxUrls.find((url) => url.searchParams.has('cursor'))
     expect(loadMore?.searchParams.get('cursor')).toBe('after-grp-1')
     expect(loadMore?.searchParams.has('offset')).toBe(false)
     // The server said this was the last page.
-    expect(screen.queryByRole('button', { name: /Load more/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument()
   })
 
   it('pins a deep-linked incident the list does not contain', async () => {
@@ -1613,7 +1613,7 @@ describe('ProjectAlertingTab — demo projects are zero-egress', () => {
     for (const label of ['Slack', 'Telegram', 'Webhook', 'Email', 'Jira', 'Linear', 'PagerDuty', 'Microsoft Teams']) {
       expect(screen.queryByRole('button', { name: label })).toBeNull()
     }
-    expect(screen.queryByRole('button', { name: /Add destination/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /New destination/ })).toBeNull()
   })
 
   it('renders the local sink card, badged as sending nothing', async () => {
@@ -2140,7 +2140,7 @@ describe('ProjectAlertingTab — viewer role', () => {
     expect(screen.getByText('Cooldown')).toBeInTheDocument()
 
     for (const name of [
-      'Add rule',
+      'New rule',
       'Edit rule payment_failed spike',
       // Mute and Delete live behind this menu.
       'More actions for payment_failed spike',
@@ -2172,7 +2172,7 @@ describe('ProjectAlertingTab — viewer role', () => {
     configured()
     renderTab('monitors', 'member')
     expect(await screen.findByRole('switch', { name: 'Toggle payment_failed spike' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: /Add rule/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /New rule/ })).toBeEnabled()
     expect(screen.queryByText(/you have the viewer role in this project/i)).toBeNull()
   })
 
@@ -2398,7 +2398,7 @@ describe('ProjectAlertingTab — guided setup lands step 2 on step 3', () => {
     fireEvent.change(screen.getByLabelText('Webhook URL'), {
       target: { value: 'https://hooks.slack.com/services/T/B/X' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create destination' }))
   }
 
   it('switches to Monitors and opens the rule form on the new destination', async () => {
@@ -2644,7 +2644,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
 
   const configured = () => [makeDestination({ rules: [makeRule()] })]
 
-  /** Open "Add destination" → `label`, name it, fill `fields` by label, and Create. */
+  /** Open "New destination" → `label`, name it, fill `fields` by label, and Create. */
   async function createFromDestinations(label: string, fields: Record<string, string>) {
     await openAddDestinationMenu()
     fireEvent.click(await screen.findByRole('menuitem', { name: label }))
@@ -2653,7 +2653,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     for (const [field, value] of Object.entries(fields)) {
       fireEvent.change(within(dialog).getByLabelText(field), { target: { value } })
     }
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create destination' }))
   }
 
   const CHANNELS: [string, string, Record<string, string>, Record<string, unknown>][] = [
@@ -2774,7 +2774,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     const target = within(dialog).getByLabelText('Target URL')
     expect(target).toHaveAttribute('type', 'password')
     expect(target).toHaveAttribute('autocomplete', 'new-password')
-    expect(within(dialog).getByLabelText('Secret header value (optional)')).toHaveAttribute('autocomplete', 'new-password')
+    expect(within(dialog).getByLabelText('Secret header value')).toHaveAttribute('autocomplete', 'new-password')
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Show Target URL' }))
     expect(target).toHaveAttribute('type', 'text')
@@ -2787,10 +2787,10 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
 
     await createFromDestinations('Webhook', {
       'Target URL': 'https://example.com/hook',
-      'Secret header name (optional)': 'X-Key',
+      'Secret header name': 'X-Key',
     })
 
-    const value = await screen.findByLabelText('Secret header value (optional)')
+    const value = await screen.findByLabelText('Secret header value')
     expect(value).toHaveAttribute('aria-invalid', 'true')
     expect(writes).toHaveLength(0)
   })
@@ -2803,7 +2803,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Telegram' }))
     const dialog = await screen.findByRole('dialog', { name: 'New Telegram destination' })
     expect(dialog.querySelector('form')).toHaveAttribute('novalidate')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create destination' }))
 
     for (const label of ['Name', 'Bot token', 'Chat ID']) {
       const input = within(dialog).getByLabelText(label)
@@ -2884,7 +2884,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
 
     // A read-only line, not a select: a channel is fixed once saved.
     expect(within(dialog).getByTestId('dest-channel')).toHaveTextContent('Local sink')
-    expect(within(dialog).queryByRole('combobox', { name: 'Channel' })).toBeNull()
+    expect(within(dialog).queryByRole('combobox', { name: 'Type' })).toBeNull()
     expect(within(dialog).queryByLabelText('API key')).toBeNull()
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Sink' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -2960,7 +2960,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
     // it; the select that used to sit here only offered to wipe the form, and
     // carried the last channel's server error onto the next.
     expect(within(dialog).getByText('New Slack destination')).toBeInTheDocument()
-    expect(within(dialog).queryByRole('combobox', { name: 'Channel' })).toBeNull()
+    expect(within(dialog).queryByRole('combobox', { name: 'Type' })).toBeNull()
     expect(within(dialog).queryByTestId('dest-channel')).toBeNull()
   })
 

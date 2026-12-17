@@ -1,4 +1,6 @@
 import { Panel } from '@/components/settings/kit'
+import { DashedNote } from '@/components/primitives/dashed-note'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { Button } from '@/components/ui/button'
 import { FilterBar, FilterBarItem, FilterSelect } from '@/components/ui/filter-bar'
 import { useOffsetPaging, type PagedQueryState } from '@/hooks/useOffsetPaging'
@@ -146,9 +148,9 @@ export function AlertAuditPanel({
     // opposite facts about a project someone is checking after an incident.
     if (isError) {
       return (
-        <p role="alert" className="rounded-lg border border-destructive/40 p-4 text-body text-destructive">
+        <InlineAlert tone="error">
           Could not load the delivery log. Retry in a moment; the filters above are unchanged.
-        </p>
+        </InlineAlert>
       )
     }
     // `!deliveries` as well as `isLoading`, because the page keeps the previous
@@ -160,15 +162,15 @@ export function AlertAuditPanel({
     }
     if (strandedPastEnd && !pinnedDelivery) {
       return (
-        <div className="rounded-lg border border-dashed p-4 text-body text-fg-tertiary">
+        <DashedNote size="lg">
           This page is now empty — the log changed while you were reading it. Use Newer to go back
           to the last page with deliveries.
-        </div>
+        </DashedNote>
       )
     }
     if (items.length === 0 && !pinnedDelivery) {
       return (
-        <div className="rounded-lg border border-dashed p-4 text-body text-fg-tertiary">
+        <DashedNote size="lg">
           {/* "No deliveries yet." on a filtered view asserted that the project
               had never delivered — on a project that had delivered 115 times,
               because Status=Failed matched none of them. Say
@@ -176,7 +178,7 @@ export function AlertAuditPanel({
           {filtersActive
             ? 'No deliveries match these filters. Clear them to see the full log.'
             : 'No deliveries yet.'}
-        </div>
+        </DashedNote>
       )
     }
     return (
@@ -245,7 +247,7 @@ export function AlertAuditPanel({
                 unfilterable, and this repo has had the same list drift apart
                 four ways before. */}
             <FilterSelect
-              label="Channel"
+              label="Type"
               value={deliveryFilters.channel || ANY}
               onValueChange={value => updateFilters({ channel: value === ANY ? '' : value })}
               options={CHANNEL_META.map(({ channel, label }) => ({ value: channel, label }))}

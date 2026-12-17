@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { ChevronDown, Plus, Webhook } from 'lucide-react'
 
 import { EmptyState } from '@/components/empty-state'
@@ -89,14 +90,14 @@ export function DestinationsSection({
     </p>
   )
 
-  // The one way to add a channel, top-right like Monitors' "Add rule", in the
+  // The one way to add a channel, top-right like Monitors' "New rule", in the
   // empty state too: a second row of per-channel buttons restated this menu.
   const addDestinationMenu = canWrite && !isDemo && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button size="sm">
           <Plus aria-hidden="true" />
-          Add destination
+          New destination
           <ChevronDown aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
@@ -133,7 +134,7 @@ export function DestinationsSection({
             title="No alert destinations"
             description={
               canWrite && !isDemo
-                ? 'Use Add destination above to connect Slack, Telegram, email, a webhook, Jira, Linear, PagerDuty or Microsoft Teams, then attach rules to it.'
+                ? 'Use New destination above to connect Slack, Telegram, email, a webhook, Jira, Linear, PagerDuty or Microsoft Teams, then attach rules to it.'
                 : 'Slack, Telegram, email, a webhook, Jira, Linear, PagerDuty or Microsoft Teams can be connected here, then rules attach to it.'
             }
             action={isDemo ? <div className="max-w-sm">{demoChannelNotice}</div> : undefined}
@@ -167,7 +168,7 @@ export function DestinationsSection({
 
         {/* A populated demo still says why there is no add menu. */}
         {hasDestinations && isDemo && (
-          <div className="rounded-card border border-dashed p-3">{demoChannelNotice}</div>
+          <DashedNote>{demoChannelNotice}</DashedNote>
         )}
       </div>
     </Panel>

@@ -165,7 +165,7 @@ type AlertingSection = (typeof ALERTING_SECTIONS)[number]
 
 const SECTION_LABELS: Record<AlertingSection, string> = {
   inbox: 'Inbox',
-  // "Rules", not "Monitors": the tab, its "Add rule", the "New alert
+  // "Rules", not "Monitors": the tab, its "New rule", the "New alert
   // rule" dialog and the list's "N alert rules" named one object three ways.
   // The section KEY stays `monitors` — deep links already carry it.
   monitors: 'Rules',

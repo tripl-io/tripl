@@ -88,7 +88,7 @@ export function QuickAlertsCard({ slug, canWrite }: { slug: string; canWrite: bo
           {/* Radios, not toggle buttons: the manual picker has a button per
               channel, and one name should mean one control. */}
           <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0" disabled={orphan !== null}>
-            <legend className="sr-only">Channel</legend>
+            <legend className="sr-only">Destination type</legend>
             {CHANNEL_OPTIONS.map(option => (
               <label
                 key={option.value}

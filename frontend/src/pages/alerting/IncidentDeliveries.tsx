@@ -2,6 +2,9 @@ import { useMemo } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 
 import { alertingApi } from '@/api/alerting'
+import { InlineAlert } from '@/components/primitives/inline-alert'
+import { InlineEmpty } from '@/components/primitives/dashed-note'
+import { SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { countOf } from '@/lib/plural'
 import { getErrorMessage } from '@/lib/utils'
@@ -66,7 +69,7 @@ export function IncidentDeliveries({
   const total = data?.pages[0]?.total ?? 0
 
   if (isLoading) {
-    return <p className="mt-2 text-micro text-fg-tertiary">Loading deliveries…</p>
+    return <SectionSkeleton variant="list" rows={2} label="Loading deliveries…" className="mt-2" />
   }
 
   // A failed request must not read as "nothing was sent". They are opposite
@@ -74,17 +77,17 @@ export function IncidentDeliveries({
   // empty state would state the reassuring one on no evidence.
   if (isError) {
     return (
-      <p role="alert" className="mt-2 text-micro text-destructive">
+      <InlineAlert tone="error" className="mt-2">
         Could not load deliveries: {getErrorMessage(error)}
-      </p>
+      </InlineAlert>
     )
   }
 
   if (items.length === 0) {
     return (
-      <p className="mt-2 text-micro text-fg-tertiary">
+      <InlineEmpty className="mt-2 px-0 py-2 text-left">
         No delivery recorded for this incident.
-      </p>
+      </InlineEmpty>
     )
   }
 

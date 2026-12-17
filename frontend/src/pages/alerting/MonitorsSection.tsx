@@ -574,7 +574,7 @@ export function MonitorsSection({
               {/* Marked for the `c` shortcut, which otherwise looks for "New …". */}
               <Button size="sm" variant="outline" onClick={openNewRule} data-create-action="">
                 <Plus className="mr-2 h-4 w-4" />
-                Add rule
+                New rule
               </Button>
             </ScenarioCoachMark>
           ) : undefined
@@ -588,7 +588,7 @@ export function MonitorsSection({
               description={
                 hasDestinations
                   ? 'tripl already watches every event’s rhythm and raises signals on spikes and drops. A rule decides which of those signals matter and where they go.'
-                  : 'A rule delivers to a destination, and this project has none yet. Add a channel first, then route signals to it.'
+                  : 'A rule delivers to a destination, and this project has none yet. Add a destination first, then route signals to it.'
               }
               action={
                 !canWrite
@@ -597,12 +597,12 @@ export function MonitorsSection({
                     ? (
                         <Button size="sm" onClick={openNewRule}>
                           <Plus className="mr-2 h-4 w-4" />
-                          Add rule
+                          New rule
                         </Button>
                       )
                     : (
                         <Button size="sm" variant="outline" onClick={onGoToDestinations}>
-                          Add a destination
+                          New destination
                         </Button>
                       )
               }

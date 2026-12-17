@@ -173,7 +173,7 @@ export function InboxFilterBar({
           from={value.firedFrom}
           to={value.firedTo}
           onRangeChange={({ from, to }) => onChange({ ...value, firedFrom: from, firedTo: to })}
-          hint={`Dates narrow the ${INBOX_LOOKBACK_DAYS} days this list already covers — an older incident is not reachable from here, and its own link still opens it.`}
+          hint={`Dates narrow the ${INBOX_LOOKBACK_DAYS} days this list already covers; an older incident's own link still opens it.`}
         />
       </FilterBarItem>
     </FilterBar>

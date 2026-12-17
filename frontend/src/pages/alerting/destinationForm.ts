@@ -325,7 +325,7 @@ function webhookHeaderProblems(
 
 /** Human names for the payload keys a server error can point at. */
 export const DESTINATION_FIELD_LABELS: Readonly<Record<string, string>> = {
-  type: 'Channel',
+  type: 'Type',
   name: 'Name',
   enabled: 'Destination enabled',
   delivery_schedule_cron: 'Delivery schedule',

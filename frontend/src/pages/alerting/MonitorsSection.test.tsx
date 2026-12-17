@@ -581,8 +581,8 @@ describe('MonitorsSection ?new=rule', () => {
     expect(scopeBox('Metrics')).toBeChecked()
     expect(scopeBox('Project total')).not.toBeChecked()
     // One filter row: Metric · is one of · the metric from the URL.
-    expect(within(dialog).getByRole('combobox', { name: 'Filter field' })).toHaveTextContent('Metric')
-    expect(within(dialog).getByRole('combobox', { name: 'Filter operator' })).toHaveTextContent('is one of')
+    expect(within(dialog).getByRole('combobox', { name: 'Filter field' })).toHaveDisplayValue('Metric')
+    expect(within(dialog).getByRole('combobox', { name: 'Filter operator' })).toHaveDisplayValue('is one of')
     expect(await within(dialog).findByText('Checkout rate')).toBeInTheDocument()
     expect(metricsCatalogApi.get).toHaveBeenCalledWith('acme-ios', 'met-1')
 
@@ -604,7 +604,7 @@ describe('MonitorsSection rule editor', () => {
     vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
     renderSection()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     expect(screen.getByLabelText('Name')).toHaveAttribute(
       'maxLength',
       String(MAX_ALERT_RULE_NAME_LENGTH),
@@ -617,7 +617,7 @@ describe('MonitorsSection rule editor', () => {
       destinations: [makeDestination(), makeDestination({ id: 'dest-2', name: 'Slack', type: 'slack' })],
     })
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
 
     expect(screen.getByText('New alert rule')).toBeInTheDocument()
     expect(screen.getByLabelText('Destination')).toBeInTheDocument()
@@ -625,7 +625,7 @@ describe('MonitorsSection rule editor', () => {
     // through its destination. Create says so on submit instead of sitting
     // disabled with no reason.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New rule' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(screen.getByText('Pick a destination.')).toBeInTheDocument()
   })
 
@@ -638,7 +638,7 @@ describe('MonitorsSection rule editor', () => {
       ],
     })
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
 
     expect(screen.getByRole('combobox', { name: 'Destination' })).toHaveTextContent('TG')
   })
@@ -650,9 +650,9 @@ describe('MonitorsSection rule editor', () => {
     )
     renderSection()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Checkout drops' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Rule "Checkout drops" created'))
   })
@@ -685,7 +685,7 @@ describe('MonitorsSection empty states', () => {
     const goToDestinations = vi.fn()
     renderSection({ rules: [], destinations: [], onGoToDestinations: goToDestinations })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add a destination' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New destination' }))
 
     expect(goToDestinations).toHaveBeenCalled()
   })
@@ -1007,7 +1007,7 @@ describe('MonitorsSection rule form — what is saved is what is shown', () => {
       destinations: [makeDestination(), makeDestination({ id: 'dest-2', name: 'Slack', type: 'slack' })],
     })
 
-    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /New rule/ }))
     // No format is offered before a destination is: the choices are per channel.
     expect(screen.queryByRole('combobox', { name: 'Message format' })).toBeNull()
 
@@ -1024,7 +1024,7 @@ describe('MonitorsSection rule form — what is saved is what is shown', () => {
 
     expect(screen.getByRole('combobox', { name: 'Message format' })).toHaveTextContent('Plain text')
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New rule' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0]![1]).toBe('dest-1')

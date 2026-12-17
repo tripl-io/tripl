@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDown, Loader2, RotateCcw, Sparkles } from "lucide-react"
@@ -431,7 +432,7 @@ export function AlertDeliveryRow({
           {(delivery.is_local || delivery.is_simulated) && (
             <span
               className="block truncate text-caption text-warning"
-              title="Recorded locally by the demo sink — nothing was sent to an external channel"
+              title="Recorded locally by the demo sink — nothing was sent to an external destination"
             >
               {delivery.is_simulated ? 'Local · simulated' : 'Local'}
             </span>
@@ -552,7 +553,7 @@ export function AlertDeliveryRow({
                     className="h-9 px-3 text-body-sm sm:h-7 sm:px-2"
                     onClick={() => void refetchDetail()}
                   >
-                    Try again
+                    Retry
                   </Button>
                 </div>
               )}
@@ -591,9 +592,9 @@ export function AlertDeliveryRow({
                 </div>
               )}
               {detail.items.length === 0 ? (
-                <div className="rounded-lg border border-dashed p-4 text-body-sm text-fg-tertiary">
+                <DashedNote size="lg">
                   {emptyItemsNotice(detail.matched_count)}
-                </div>
+                </DashedNote>
               ) : (
                 <div className="rounded-lg border">
                   <Table>

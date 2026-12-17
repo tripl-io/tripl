@@ -83,7 +83,7 @@ describe('DestinationDialog — Send test before saving', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Send test' }))
 
-    expect(await screen.findByText('Test message reached the channel.')).toBeInTheDocument()
+    expect(await screen.findByText('Test message reached the destination.')).toBeInTheDocument()
     expect(testDestinationDraft).toHaveBeenCalledWith(
       'demo',
       expect.objectContaining({
@@ -101,7 +101,7 @@ describe('DestinationDialog — Send test before saving', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Send test' }))
 
-    await screen.findByText('Test message reached the channel.')
+    await screen.findByText('Test message reached the destination.')
     const body = testDestinationDraft.mock.lastCall?.[1]
     expect(body).toBeDefined()
     expect(body?.destination_id).toBe('dest-1')
@@ -133,13 +133,13 @@ describe('DestinationDialog — Send test before saving', () => {
     renderDialog({ mode: 'edit', destination: makeSlack() })
 
     fireEvent.click(screen.getByRole('button', { name: 'Send test' }))
-    await screen.findByText('Test message reached the channel.')
+    await screen.findByText('Test message reached the destination.')
 
     // A result about the old webhook under a new one would be a false answer.
     fireEvent.change(screen.getByLabelText('Webhook URL'), {
       target: { value: 'https://hooks.slack.com/services/T/B/Y' },
     })
-    expect(screen.queryByText('Test message reached the channel.')).toBeNull()
+    expect(screen.queryByText('Test message reached the destination.')).toBeNull()
   })
 })
 
@@ -156,7 +156,7 @@ describe('DestinationDialog — PagerDuty and Microsoft Teams', () => {
     fireEvent.change(severity, { target: { value: 'critical' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send test' }))
 
-    await screen.findByText('Test message reached the channel.')
+    await screen.findByText('Test message reached the destination.')
     expect(testDestinationDraft).toHaveBeenCalledWith(
       'demo',
       expect.objectContaining({
@@ -177,7 +177,7 @@ describe('DestinationDialog — PagerDuty and Microsoft Teams', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Send test' }))
 
-    await screen.findByText('Test message reached the channel.')
+    await screen.findByText('Test message reached the destination.')
     expect(testDestinationDraft).toHaveBeenCalledWith(
       'demo',
       expect.objectContaining({ type: 'teams', teams_webhook_url: 'https://contoso.webhook.office.com/x' }),

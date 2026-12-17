@@ -2,7 +2,7 @@ import { useState } from "react"
 
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { NativeSelect } from "@/components/settings/kit"
 
 import {
   CADENCE_OPTIONS,
@@ -95,9 +95,11 @@ export function DeliveryScheduleField({
   return (
     <div className="grid gap-2">
       <Label htmlFor="destination-cadence">Delivery schedule</Label>
-      <Select
+      <NativeSelect
+        id="destination-cadence"
+        width="fill"
         value={draft.mode}
-        onValueChange={mode => {
+        onChange={mode => {
           const next = { ...draft, mode: mode as CadenceMode }
           // Seed Custom from whatever the preset currently means, so the box is
           // never blank and an accidental switch loses nothing.
@@ -105,44 +107,25 @@ export function DeliveryScheduleField({
           update(next)
         }}
         disabled={disabled}
-      >
-        <SelectTrigger
-          id="destination-cadence"
-          // Only the mode picker exists for "immediate" and the presets, so it
-          // carries the error there; with a time or cron box the box does.
-          aria-invalid={error && !hasCadenceInput(draft.mode) ? true : undefined}
-          aria-describedby={error && !hasCadenceInput(draft.mode) ? "destination-cadence-error" : undefined}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {CADENCE_OPTIONS.map(option => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        // Only the mode picker exists for "immediate" and the presets, so it
+        // carries the error there; with a time or cron box the box does.
+        aria-invalid={error && !hasCadenceInput(draft.mode) ? true : undefined}
+        aria-describedby={error && !hasCadenceInput(draft.mode) ? "destination-cadence-error" : undefined}
+        options={CADENCE_OPTIONS}
+      />
 
       {(draft.mode === "daily" || draft.mode === "weekly") && (
         <div className="grid gap-2 sm:grid-cols-2">
           {draft.mode === "weekly" && (
-            <Select
+            <NativeSelect
+              id="destination-cadence-weekday"
+              aria-label="Day of week"
+              width="fill"
               value={String(draft.weekday)}
-              onValueChange={weekday => update({ ...draft, weekday: Number(weekday) })}
+              onChange={weekday => update({ ...draft, weekday: Number(weekday) })}
               disabled={disabled}
-            >
-              <SelectTrigger id="destination-cadence-weekday" aria-label="Day of week">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {WEEKDAY_LABELS.map((label, index) => (
-                  <SelectItem key={label} value={String(index)}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={WEEKDAY_LABELS.map((label, index) => ({ value: String(index), label }))}
+            />
           )}
           {/* The native time picker, not free text: a phone gets a
               time wheel instead of a full keyboard, and "9:30am" or "09.30"

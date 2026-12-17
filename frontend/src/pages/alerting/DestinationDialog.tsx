@@ -1,4 +1,6 @@
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { OptionalTag } from './OptionalTag'
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Eye, EyeOff, Send } from 'lucide-react'
 
@@ -311,7 +313,10 @@ export function DestinationDialog({
     const error = errorFor(field)
     return (
       <div className="grid gap-2">
-        <Label htmlFor={id} optional={optional}>{label}</Label>
+        <span className="inline-flex items-baseline">
+          <Label htmlFor={id}>{label}</Label>
+          {optional && <OptionalTag />}
+        </span>
         <Input
           id={id}
           autoComplete="off"
@@ -345,7 +350,10 @@ export function DestinationDialog({
     const error = errorFor(field)
     return (
       <div className="grid gap-2">
-        <Label htmlFor={id} optional={optional}>{label}</Label>
+        <span className="inline-flex items-baseline">
+          <Label htmlFor={id}>{label}</Label>
+          {optional && <OptionalTag />}
+        </span>
         <SecretInput
           id={id}
           label={label}
@@ -401,7 +409,7 @@ export function DestinationDialog({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {textField('name', 'dest-name', 'Name')}
                 <div className="grid gap-2">
-                  <span className="text-body leading-none font-medium">Channel</span>
+                  <span className="text-body leading-none font-medium">Type</span>
                   <p className="flex h-9 items-center gap-2 text-body text-fg-tertiary" data-testid="dest-channel">
                     <ChannelGlyph type={form.type} aria-hidden="true" className="size-4 shrink-0" />
                     {channelLabel(form.type)}
@@ -450,14 +458,14 @@ export function DestinationDialog({
                   placeholder: existing?.target_url_set ? 'Leave empty to keep current URL' : examplePlaceholder('https://example.com/webhook'),
                 })}
                 {removeWebhookHeader ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3 text-body-sm text-fg-tertiary">
+                  <DashedNote className="flex flex-wrap items-center justify-between gap-2">
                     <span role="status">
                       The secret header {existing?.webhook_header_name ? `"${existing.webhook_header_name}" ` : ''}will be removed on save.
                     </span>
                     <Button type="button" variant="outline" size="sm" onClick={() => setRemoveWebhookHeader(false)}>
                       Keep it
                     </Button>
-                  </div>
+                  </DashedNote>
                 ) : (
                   <>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -708,7 +716,7 @@ export function DestinationDialog({
               <Button type="button" variant="outline">Cancel</Button>
             </DialogClose>
             <Button type="submit" disabled={mutation.isPending}>
-              {existing ? 'Save' : 'Create'}
+              {existing ? 'Save' : 'Create destination'}
             </Button>
           </DialogFooter>
         </form>
