@@ -238,7 +238,7 @@ describe('ProjectSettingsPage', () => {
     const confirmOff = await screen.findByRole('alertdialog', { name: 'Stop detecting anomalies in this project?' })
     fireEvent.click(within(confirmOff).getByRole('button', { name: 'Turn off detection' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    // Numeric settings are a draft saved together by "Save changes": saving
+    // Numeric settings are a draft saved together by "Save": saving
     // per field persisted every intermediate value as a live detection
     // setting, and the impact preview reads the same draft. Toggles still
     // save immediately.
@@ -247,7 +247,7 @@ describe('ProjectSettingsPage', () => {
     const settling = screen.getAllByDisplayValue('36')[0]!
     fireEvent.change(settling, { target: { value: '48' } })
     expect(patchBodies).not.toContainEqual(expect.objectContaining({ sigma_threshold: 5.5 }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => {
       expect(patchBodies).toContainEqual({ anomaly_detection_enabled: false })

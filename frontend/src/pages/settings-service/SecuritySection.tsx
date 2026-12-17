@@ -51,7 +51,7 @@ export function SecuritySection({
           stacked
           hint={
             registrationOpen
-              ? 'Open: anyone who can reach this instance can create an account and joins as a member: they can read the member roster and create projects, but see no existing project until someone adds them. Close this once your team has accounts.'
+              ? 'Open: anyone who can reach this instance can create an account and joins as a member. They see only the projects someone adds them to, or all of them if the organization\'s default access to projects allows it. Close this once your team has accounts.'
               : 'Disabled: sign-up is refused, except the first account on an instance with no users, which becomes owner. You can still add people under Settings → Organization → Invitations.'
           }
           last

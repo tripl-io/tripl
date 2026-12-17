@@ -134,8 +134,8 @@ describe('Instance Security & access — registration', () => {
     // used to say "joins as editor … edit any shared project", which overstated
     // the exposure.
     expect(hint).toHaveTextContent(/joins as a member/i)
-    expect(hint).toHaveTextContent(/roster/i)
-    expect(hint).toHaveTextContent(/see no existing project until someone adds them/i)
+    expect(hint).toHaveTextContent(/only the projects someone adds them to/i)
+    expect(hint).toHaveTextContent(/default access to projects/i)
     expect(hint).not.toHaveTextContent(/editor|edit any shared project/i)
     expect(hint).not.toHaveTextContent(/connection metadata/i)
   })
