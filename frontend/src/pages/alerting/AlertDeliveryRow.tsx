@@ -57,21 +57,25 @@ export function DeliveryTable({ children }: { children: ReactNode }) {
     <Table className="table-fixed max-md:block md:min-w-[860px]">
       <TableHeader className="max-md:sr-only">
         <TableRow>
-          <TableHead className="w-[96px]">Time</TableHead>
-          <TableHead className="w-[84px]">Status</TableHead>
+          <TableHead className="w-[92px]">Time</TableHead>
+          <TableHead className="w-[76px]">Status</TableHead>
           {/* Destination and rule are the two columns a reader scans for,
               and they were cut to nine characters while "What fired" took
               ~40% of the row. The Channel column is gone: the icon
               in front of the destination says the same thing. */}
-          <TableHead className="w-[176px]">Destination</TableHead>
-          <TableHead className="w-[168px]">Rule</TableHead>
-          <TableHead className="w-[128px]">Scan</TableHead>
-          <TableHead className="w-[56px] text-right">Count</TableHead>
+          <TableHead className="w-[132px]">Destination</TableHead>
+          <TableHead className="w-[132px]">Rule</TableHead>
+          {/* Wide enough for "Snowplow Events (iOS)": scan names are the long,
+              look-alike values, and at 128px three of them read "Snowplow
+              Event…". The slack comes from Destination, which is mostly a
+              short name. */}
+          <TableHead className="w-[172px]">Scan</TableHead>
+          <TableHead className="w-[52px] text-right">Count</TableHead>
           {/* Not "Error / Preview": the preview was the first 87 characters
               of a message whose first four lines are a fixed template
               header repeating the five cells to its left. */}
           <TableHead>What fired</TableHead>
-          <TableHead className="w-[104px]"></TableHead>
+          <TableHead className="w-[88px]"></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className="max-md:block">{children}</TableBody>
@@ -411,7 +415,7 @@ export function AlertDeliveryRow({
               pushed this row's baseline off its neighbours'. */}
           <Chip tone={status === 'failed' ? 'danger' : status === 'sent' ? 'success' : 'neutral'}>{status}</Chip>
         </TableCell>
-        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-2">
+        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-2 max-md:py-0.5">
           <div className="flex min-w-0 items-center gap-1.5" title={delivery.destination_name}>
             <ChannelGlyph
               type={delivery.channel}
@@ -433,14 +437,14 @@ export function AlertDeliveryRow({
             </span>
           )}
         </TableCell>
-        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-3">
+        <TableCell className="text-body-sm max-md:col-span-3 max-md:row-start-3 max-md:py-0.5">
           <span className="block truncate" title={delivery.rule_name}>{delivery.rule_name}</span>
         </TableCell>
         <TableCell className="text-body-sm max-md:hidden">
           <span className="block truncate" title={delivery.scan_name}>{delivery.scan_name}</span>
         </TableCell>
         <TableCell className="tnum text-right text-body-sm max-md:hidden">{delivery.matched_count}</TableCell>
-        <TableCell className="text-body-sm text-fg-tertiary max-md:col-span-3 max-md:row-start-4">
+        <TableCell className="text-body-sm text-fg-tertiary max-md:col-span-3 max-md:row-start-4 max-md:py-0.5">
           {/* Truncated here; the whole message is the first thing in the
               expanded row, where touch and screen-reader users can reach it
               too — a `title` alone reaches neither. */}

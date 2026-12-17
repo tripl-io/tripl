@@ -192,6 +192,16 @@ describe('AlertingInbox item and scope counts', () => {
     ])
   })
 
+  it('offers a line break after each separator of a long scope name, and keeps the name whole as text', () => {
+    const { container } = renderInbox({
+      inbox: makeInbox({ items: [makeGroup({ scope_names: ['spot:show:forecast_parameters'] })] }),
+    })
+
+    expect(screen.getByText('spot:show:forecast_parameters')).toBeInTheDocument()
+    // `spot:` `show:` `forecast_` + `parameters`: three break opportunities.
+    expect(container.querySelectorAll('wbr')).toHaveLength(3)
+  })
+
   it('says "8+" once the server cut the scope list', async () => {
     const names = Array.from({ length: 8 }, (_, index) => `scope_${index}`)
     renderInbox({

@@ -411,7 +411,9 @@ function RecencyStrip({ monitor }: { monitor: MonitorDetail }) {
         label="Firing scopes"
         value={`${formatNumber(monitor.firing_scope_count)} of ${formatNumber(monitor.active_scope_count)}`}
         valueTone={monitor.firing_scope_count > 0 ? 'danger' : undefined}
-        delta="watched"
+        // "watched" read as the Watching row's three signal kinds ("0 of 2
+        // watched" over three chips). The denominator is scopes, so say so.
+        delta="scopes"
       />
     </MiniStatStrip>
   )
@@ -697,6 +699,8 @@ function DestinationPanel({ slug, monitor }: { slug?: string; monitor: MonitorDe
   )
 }
 
+const HISTORY_PAGE = 10
+
 function FiredHistoryTimeline({
   slug,
   items,
@@ -718,8 +722,44 @@ function FiredHistoryTimeline({
   /** The last retry that failed, shown on its own row. */
   retryError: { deliveryId: string; message: string } | null
 }) {
+  // The page fetches the latest 50 of what can be hundreds; drawing them all
+  // made a 700-delivery rule a 2,400px scroll. Ten, then more on request.
+  const [visible, setVisible] = useState(HISTORY_PAGE)
+  const shown = items.slice(0, visible)
   return (
-    <Panel title="Fired history" subtitle={total > 0 ? `${total} total` : undefined}>
+    <Panel
+      title="Fired history"
+      subtitle={
+        total > 0
+          ? shown.length < total
+            ? `Latest ${shown.length} of ${total}`
+            : `${total} total`
+          : undefined
+      }
+      footer={
+        items.length > 0 && (shown.length < items.length || items.length < total) ? (
+          <>
+            {shown.length < items.length && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setVisible((n) => n + HISTORY_PAGE)}>
+                Show {Math.min(HISTORY_PAGE, items.length - shown.length)} more
+              </Button>
+            )}
+            {shown.length >= items.length && items.length < total && (
+              <span className="text-body-sm text-fg-tertiary">
+                This page keeps the latest {items.length}; older firings are in the{' '}
+                <Link
+                  to={projectPath(currentOrgSlug(), slug ?? '', '/alerting?section=audit')}
+                  className="underline underline-offset-2 hover:text-foreground"
+                >
+                  Delivery log
+                </Link>
+                .
+              </span>
+            )}
+          </>
+        ) : undefined
+      }
+    >
       {isLoading ? (
         <LoadingState className="px-4 py-6 text-body-sm" />
       ) : isError ? (
@@ -732,7 +772,7 @@ function FiredHistoryTimeline({
         </div>
       ) : (
         <ul className="m-0 list-none p-0">
-          {items.map((delivery) => (
+          {shown.map((delivery) => (
             <DeliveryRow
               key={delivery.id}
               slug={slug}

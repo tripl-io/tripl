@@ -462,12 +462,11 @@ export function AlertingInbox({
       // above it is already called Inbox.
       <Panel
         title={<span className="sr-only">Inbox</span>}
-        subtitle={subtitle}
-        // The Panel's `right` slot was going unused while the list it heads had
-        // no control of any kind: 37 of 57 production incidents were reachable
-        // by no means at all.
-        right={
-          <div className="flex flex-wrap items-center gap-3">
+        // Select-all sits beside the count it refers to, not at the far edge of
+        // a 1000px header where it read as a stranger to the list.
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>{subtitle}</span>
             {/* "Select all N shown", not "select all N matching" — the number in
                 the label is the number of cards under it, so what the bulk bar
                 is about to act on is on screen and countable. That is the line
@@ -487,7 +486,7 @@ export function AlertingInbox({
                 </span>
               </div>
             )}
-          </div>
+          </span>
         }
       >
         <div className="space-y-3 p-4">
@@ -859,10 +858,10 @@ const IncidentCard = memo(function IncidentCard({
                 clip to nine characters while the buttons kept full width. */}
             {scopePath ? (
               <Link to={scopePath} className="hover:underline">
-                {headline.primary || 'Unnamed scope'}
+                {headline.primary ? breakable(headline.primary) : 'Unnamed scope'}
               </Link>
             ) : (
-              <span>{headline.primary || 'Unnamed scope'}</span>
+              <span>{headline.primary ? breakable(headline.primary) : 'Unnamed scope'}</span>
             )}
             {headline.more > 0 && (
               <>
@@ -973,7 +972,7 @@ const IncidentCard = memo(function IncidentCard({
               <a
                 key={sibling.correlation_group_id}
                 href={`#incident-${sibling.correlation_group_id}`}
-                className="underline underline-offset-2 hover:text-foreground"
+                className="hover:text-foreground hover:underline"
                 title="The same scope is also open as a different kind of signal. Silencing one does not silence the other — they are separate suppression keys."
               >
                 also here as {incidentReasonLabel(sibling.direction, sibling.scope_types)}
@@ -1334,6 +1333,21 @@ const IncidentCard = memo(function IncidentCard({
 })
 
 /**
+ * A scope name with a line-break opportunity after each separator, so a long
+ * identifier wraps at `_`, `:`, `/` or `.` instead of mid-word at 390px
+ * ("forecast_par / ameters").
+ */
+function breakable(name: string): ReactNode {
+  const parts = name.split(/(?<=[_:/.])/)
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
+}
+
+/**
  * One fixed-width action slot: the button, and under it what it does.
  *
  * The width belongs to the slot, so a longer caption wraps inside it instead of
@@ -1353,7 +1367,7 @@ function ActionSlot({
   children: ReactNode
 }) {
   return (
-    <div className={cn('flex min-w-[6.5rem] flex-col items-start', hidden && 'invisible')}>
+    <div className={cn('flex flex-col items-start sm:min-w-[6.5rem]', hidden && 'invisible max-sm:hidden')}>
       {children}
       {/* sr-only, not drawn: a hint under every button of every card was a wall
           of grey text, and the buttons' own words now say the difference
