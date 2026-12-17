@@ -124,7 +124,6 @@ export function FactTablesList({ slug }: { slug?: string }) {
           onRetry={() => {
             void factTablesQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : isEmpty ? null : (

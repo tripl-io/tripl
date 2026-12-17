@@ -112,7 +112,6 @@ export function VariableDetailPage({ slug, variableId }: { slug: string; variabl
           title="Couldn't load this property"
           error={error}
           onRetry={() => { void refetch() }}
-          retryLabel="Retry"
         />
       </PageContainer>
     )

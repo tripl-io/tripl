@@ -2599,7 +2599,7 @@ describe('BranchesTab review flows', () => {
     expect(await within(dialog).findByText('Could not load the merge policy')).toBeInTheDocument()
     expect(within(dialog).getByText('Network down')).toBeInTheDocument()
 
-    fireEvent.click(within(dialog).getByRole('button', { name: /Try again/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /Retry/ }))
     expect(await within(dialog).findByLabelText('Required approvals')).toBeInTheDocument()
   })
 

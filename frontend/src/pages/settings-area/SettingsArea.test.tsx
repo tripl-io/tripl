@@ -269,7 +269,7 @@ describe('SettingsArea project binding', () => {
 
     renderArea('project/general')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
 
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
     expect(screen.queryByText(/Reload the page/i)).toBeNull()
@@ -287,7 +287,7 @@ describe('SettingsArea project binding', () => {
       .getAllByRole('alert')
       .filter((node) => within(node).queryByRole('heading', { name: 'Projects could not be loaded' }))
     expect(cards).toHaveLength(1)
-    expect(within(at(cards, 0)).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(within(at(cards, 0)).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('still renders workspace sections with no project bound', async () => {

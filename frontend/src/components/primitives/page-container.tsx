@@ -1,20 +1,24 @@
 import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
 
-export type PageContainerWidth = 'full' | 'narrow'
+export type PageContainerWidth = 'narrow' | 'default' | 'wide' | 'full'
 
 type PageContainerProps = ComponentProps<'div'> & {
   /**
-   * `full` (default): list, dashboard and detail pages, as wide as the shell.
-   * `narrow`: forms and settings-style pages, capped at 880px. Both start at
-   * the shell's left content edge, so every page lines up with the banner and
-   * the top bar above it.
+   * `full` (default; `wide` is the same): list, dashboard and detail pages, as
+   * wide as the shell. `narrow`: forms and settings-style pages, capped at
+   * 880px. `default`: a settings-style page with a table or two columns,
+   * capped at 1100px. All start at the shell's left content edge, so every
+   * page lines up with the banner and the top bar above it. Use these instead
+   * of a per-page `max-w-[…px]`.
    */
   width?: PageContainerWidth
 }
 
 const WIDTH_CLASS: Record<PageContainerWidth, string> = {
   full: '',
+  wide: '',
+  default: 'max-w-[1100px]',
   narrow: 'max-w-[880px]',
 }
 

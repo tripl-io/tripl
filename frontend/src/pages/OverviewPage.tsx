@@ -344,7 +344,6 @@ export default function OverviewPage() {
           onRetry={() => {
             void projectQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : (
@@ -497,7 +496,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void volumeQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -599,7 +597,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void topEventsQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -701,7 +698,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void activityQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -738,7 +734,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void sourcesQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}

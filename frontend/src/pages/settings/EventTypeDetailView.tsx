@@ -139,7 +139,6 @@ export function EventTypeDetail({ slug, eventTypeId }: { slug: string; eventType
           title="Couldn't load this event type"
           error={error}
           onRetry={() => { void refetch() }}
-          retryLabel="Retry"
         />
       </div>
     )

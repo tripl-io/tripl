@@ -199,7 +199,7 @@ describe('ReconciliationPage', () => {
     // Coverage page's plan-coverage KPI — they measure different things. An
     // info tip a keyboard can reach, not a `title` only a mouse could.
     expect(
-      screen.getByRole('button', { name: /tracked event occurrences in warehouse data/i }),
+      screen.getByRole('button', { name: /about matched occurrences/i }),
     ).toBeInTheDocument()
     expect(screen.queryByText('data-match coverage')).not.toBeInTheDocument()
     expect(

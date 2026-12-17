@@ -478,7 +478,6 @@ export default function AnomaliesPage() {
           onRetry={() => {
             void signalsQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : isEmpty ? null : (

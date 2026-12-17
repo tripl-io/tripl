@@ -736,7 +736,6 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
           onRetry={() => {
             void metricsQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : isEmpty ? null : (

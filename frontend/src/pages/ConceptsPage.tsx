@@ -2,7 +2,8 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowRight, type LucideIcon } from 'lucide-react'
 import { Chip } from '@/components/primitives/chip'
 import { PageContainer } from '@/components/primitives/page-container'
-import { PageHead, Panel } from '@/components/settings/kit'
+import { Panel } from '@/components/settings/kit'
+import { PageHeader } from '@/components/primitives/page-header'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { PRODUCT_PILLARS, type PillarId } from '@/components/workspace-welcome-pillars'
 import { PLAN_COVERAGE_HELP } from '@/lib/coverage'
@@ -465,7 +466,7 @@ export default function ConceptsPage() {
 
   return (
     <PageContainer className="space-y-8">
-      <PageHead
+      <PageHeader
         eyebrow="Help & reference"
         title="Concepts"
         description="How tripl models your plan. Three jobs turn a tracking plan into something you can trust: plan what should happen, observe what actually does, and govern the gap between them."

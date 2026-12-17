@@ -694,7 +694,7 @@ describe('MonitorDetailPage', () => {
       'href',
       '/p/demo/alerting?section=monitors',
     )
-    expect(screen.queryByRole('button', { name: /Try again|Retry/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -708,7 +708,7 @@ describe('MonitorDetailPage', () => {
     renderDetail()
 
     expect(await screen.findByText('Could not load this alert rule')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument()
   })
 
   it('shows the page shape while the rule loads, not a sentence', () => {

@@ -22,6 +22,12 @@ describe('TermHint', () => {
     )
   })
 
+  it('has a glossary definition for every preset', () => {
+    for (const hint of Object.values(TERM_HINTS)) {
+      expect(hint.definition.length).toBeGreaterThan(10)
+    }
+  })
+
   it('spells every preset as the glossary does, so its anchor resolves', () => {
     expect(Object.values(TERM_HINTS).map((hint) => termAnchor(hint.term))).toEqual([
       'term-scans',

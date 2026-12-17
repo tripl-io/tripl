@@ -325,7 +325,7 @@ describe('DocsPage (F22) states and file actions', () => {
     vi.mocked(docsApi.tree).mockRejectedValueOnce(new ApiError('boom', 500))
     renderPage('/p/demo/docs')
     expect(await screen.findByText("Couldn't load the docs")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('navigation', { name: 'Docs' })).toBeInTheDocument()
   })
 
@@ -383,7 +383,7 @@ describe('DocsPage (F22) states and file actions', () => {
     vi.mocked(docsApi.read).mockRejectedValueOnce(new ApiError('boom', 500))
     renderPage('/p/demo/docs/project/references/queries.md')
     expect(await screen.findByText("Couldn't load this note")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { name: 'Event query recipes', level: 2 })).toBeInTheDocument()
   })
 

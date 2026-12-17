@@ -24,6 +24,30 @@ function Table({
   )
 }
 
+/**
+ * Overflow wrapper for a raw `<table>` that is not the ui `Table` (which
+ * already scrolls itself): wide columns scroll sideways inside it, with the
+ * same edge fade, instead of stretching the page. `bordered` adds the card
+ * frame for a table that sits on the page rather than inside a Panel.
+ */
+function TableScroll({
+  bordered = false,
+  className,
+  ...props
+}: React.ComponentProps<"div"> & { bordered?: boolean }) {
+  return (
+    <div
+      data-slot="table-scroll"
+      className={cn(
+        "tripl-scroll-x w-full overflow-x-auto",
+        bordered && "rounded-card border border-border bg-surface [--scroll-x-bg:var(--surface)]",
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
 function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return <thead data-slot="table-header" className={cn("[&_tr]:border-b", className)} {...props} />
 }
@@ -101,4 +125,4 @@ function TableCaption({ className, ...props }: React.ComponentProps<"caption">) 
   )
 }
 
-export { Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow }
+export { Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow, TableScroll }

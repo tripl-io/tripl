@@ -608,7 +608,7 @@ describe('ScanDetail', () => {
 
     expect(await screen.findByText("Couldn't load platform presence")).toBeInTheDocument()
     expect(screen.queryByText('No platform column configured')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('shows when a queued run was queued, and asks before stopping it', async () => {

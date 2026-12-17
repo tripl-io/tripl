@@ -56,7 +56,7 @@ import {
   type InboxFilterState,
 } from './alerting/inboxFilters'
 import { CHANNEL_META } from './alerting/channelMeta'
-import { PageHead } from '@/components/settings/kit'
+import { PageHeader } from '@/components/primitives/page-header'
 import { CountBadge } from '@/components/primitives/count-badge'
 import { PageContainer } from '@/components/primitives/page-container'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -1211,7 +1211,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   return (
     <PageContainer>
       {dialog}
-      <PageHead
+      <PageHeader
         title="Alerts"
         // A demo can only reach the local sink, so promising Slack/Telegram
         // delivery at the top of the page sells something this project cannot

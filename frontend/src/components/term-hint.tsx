@@ -1,7 +1,6 @@
-import { Info } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { termAnchor } from '@/lib/glossary'
+import { InfoGlyph, InfoIcon, INFO_ICON_CLASS } from '@/components/primitives/info-icon'
+import { GLOSSARY_SHORT, type GlossaryTerm, termAnchor } from '@/lib/glossary'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 /**
@@ -10,10 +9,10 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
  * one-line definition, and a click opens the term's row on the Concepts page
  * (#238). Meant for a PageHeader `titleAddon`.
  *
- * `term` must be the glossary's own spelling, since the anchor is derived from
- * it; `definition` is the line to show, kept short. It carries its own
- * TooltipProvider, as IconButton does, so a page renders it outside the app's
- * root provider too (page tests mount without one).
+ * `term` must be the glossary's own spelling (the anchor is derived from it).
+ * The definition is read from `lib/glossary` (`GLOSSARY_SHORT`), so the tooltip
+ * and the glossary cannot disagree; pass `definition` only for a term not in
+ * the glossary yet. Same trigger as InfoTip (`InfoIcon`).
  */
 export function TermHint({
   slug,
@@ -21,23 +20,19 @@ export function TermHint({
   definition,
 }: {
   slug: string
-  term: string
-  definition: string
+  term: GlossaryTerm | (string & {})
+  definition?: string
 }) {
+  const text = definition ?? (GLOSSARY_SHORT as Record<string, string>)[term]
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Link
-            to={projectPath(currentOrgSlug(), slug, `/concepts#${termAnchor(term)}`)}
-            aria-label={`What is ${term}? Open in Concepts`}
-            className="inline-flex items-center rounded-sm text-fg-tertiary transition-colors hover:text-fg focus-visible:text-fg"
-          >
-            <Info className="size-3.5" aria-hidden="true" />
-          </Link>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-xs">{definition}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <InfoIcon content={text}>
+      <Link
+        to={projectPath(currentOrgSlug(), slug, `/concepts#${termAnchor(term)}`)}
+        aria-label={`What is ${term}? Open in Concepts`}
+        className={INFO_ICON_CLASS}
+      >
+        <InfoGlyph />
+      </Link>
+    </InfoIcon>
   )
 }

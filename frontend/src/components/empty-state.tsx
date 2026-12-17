@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { StateIconWell } from '@/components/states/state-icon-well'
 import { cn } from '@/lib/utils'
 
 export type EmptyStateSize = 'default' | 'sm'
@@ -46,18 +47,7 @@ export function EmptyState({
         className,
       )}
     >
-      {Icon &&
-        (compact ? (
-          // A sunken well in the panel form too, so an empty panel reads as
-          // intentional rather than as a stray icon.
-          <div className="mb-2.5 flex size-10 items-center justify-center rounded-full bg-bg-sunken">
-            <Icon className="size-5 text-fg-tertiary" aria-hidden="true" />
-          </div>
-        ) : (
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-            <Icon className="size-5 text-fg-tertiary" aria-hidden="true" />
-          </div>
-        ))}
+      {Icon && <StateIconWell icon={Icon} size={size} className={compact ? 'mb-2.5' : 'mb-4'} />}
       {/* On the type scale: the page form titles at 15px over 13px
           body; the panel form sits under a 12.5px panel title, so it titles
           at that size over caption body instead of out-sizing it. */}

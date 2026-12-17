@@ -32,7 +32,7 @@ describe('ErrorState', () => {
 
   it('offers a retry button named by its label', () => {
     const onRetry = vi.fn()
-    render(<ErrorState title="Failed" error={new Error('boom')} onRetry={onRetry} retryLabel="Retry" />)
+    render(<ErrorState title="Failed" error={new Error('boom')} onRetry={onRetry} />)
     screen.getByRole('button', { name: 'Retry' }).click()
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
@@ -53,7 +53,7 @@ describe('ErrorState during an expired session', () => {
     )
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText('Authentication required')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.getByRole('status')).toHaveTextContent('Waiting for you to sign in again')
   })
 

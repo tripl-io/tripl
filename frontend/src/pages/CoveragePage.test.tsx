@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { projectsApi } from '@/api/projects'
 import { reconciliationApi } from '@/api/reconciliation'
 import type { DeadEventsResponse } from '@/api/reconciliation'
-import { DEAD_EVENT_DAYS, PLAN_COVERAGE_HELP } from '@/lib/coverage'
+import { DEAD_EVENT_DAYS } from '@/lib/coverage'
 import type { Project, ProjectSummary } from '@/types'
 import CoveragePage from './CoveragePage'
 
@@ -100,7 +100,7 @@ describe('CoveragePage', () => {
     // than as a cross-page footnote.
     expect(
       screen.getByRole('button', {
-        name: 'Implemented events older than 30 days that sent no data in the last 30 days.',
+        name: 'About the gap basis',
       }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Silent > 30d/)).not.toBeInTheDocument()
@@ -135,7 +135,7 @@ describe('CoveragePage', () => {
 
     renderPage()
 
-    const tip = await screen.findByRole('button', { name: PLAN_COVERAGE_HELP })
+    const tip = await screen.findByRole('button', { name: 'About plan coverage' })
     expect(tip.closest('dl')).toHaveTextContent('Plan coverage')
   })
 

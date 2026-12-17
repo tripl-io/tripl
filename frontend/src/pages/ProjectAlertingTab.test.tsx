@@ -2912,7 +2912,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
 
     expect(await screen.findByText('Could not load alert destinations')).toBeInTheDocument()
     expect(screen.queryByText('No alert destinations')).toBeNull()
-    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument()
   })
 
   it('does not tell Monitors there are no rules when the list failed', async () => {
