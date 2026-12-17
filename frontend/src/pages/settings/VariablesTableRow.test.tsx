@@ -190,7 +190,7 @@ describe('VariablesTableRow on a phone', () => {
     expect(descriptions).toHaveLength(2)
     expect(descriptions.map((node) => node.tagName)).toEqual(['P', 'SPAN'])
     expect(descriptions[0]).toHaveClass('md:hidden')
-    expect(descriptions[1].closest('td')).toHaveClass('hidden', 'md:table-cell')
+    expect(descriptions[1]?.closest('td')).toHaveClass('hidden', 'md:table-cell')
   })
 
   it('names the values alone when no event is known, and says nothing when scans saw nothing', () => {
