@@ -252,7 +252,7 @@ function EventSectionSwitch({
         <button
           key={value}
           type="button"
-          aria-current={value === section ? 'true' : undefined}
+          aria-current={value === section ? 'location' : undefined}
           onClick={() => onSelect(value)}
           className={cn(
             '-mb-px border-b-2 px-3 py-2 text-body-sm font-medium transition-colors',

@@ -357,7 +357,10 @@ export default function MonitoringDetailPage() {
     const target = section === 'monitoring' ? chartsRef.current : document.getElementById(`event-section-${section}`)
     target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   }
+  const deepLinkedSection = useRef<EventSection | null>(null)
   const selectSection = (section: EventSection) => {
+    // Recorded so the deep-link effect does not scroll a second time.
+    deepLinkedSection.current = section
     searchActions.setSection(section)
     scrollToSection(section)
   }
@@ -367,13 +370,15 @@ export default function MonitoringDetailPage() {
     document.getElementById('event-detail-discussion-body')?.focus({ preventScroll: true })
   }
 
-  const deepLinkedSection = useRef<EventSection | null>(null)
   const sectionReady = scope === 'event' && Boolean(eventQuery.data)
   useEffect(() => {
     if (!sectionReady || search.section === 'overview') return
     if (deepLinkedSection.current === search.section) return
     deepLinkedSection.current = search.section
-    scrollToSection(search.section)
+    // After the paint, so cards that mounted with the event are laid out.
+    const section = search.section
+    const frame = requestAnimationFrame(() => scrollToSection(section))
+    return () => cancelAnimationFrame(frame)
     // Once per landing on a section; the click path scrolls for itself.
   }, [sectionReady, search.section])
 

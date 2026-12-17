@@ -303,9 +303,11 @@ export function VersionsTab({
             <>
               {signal && (
                 // MetricsMultiSeriesChart draws no reference line, so the flagged
-                // hour is named above the chart instead of dropped.
+                // hour is named above the chart instead of dropped. It is the
+                // signal's own bucket (the collection interval), not the chart's
+                // granularity: an hourly comparison must not read "one day".
                 <p data-testid="versions-signal-hour" className="mb-2 text-caption text-fg-tertiary">
-                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, granularity)}</span>
+                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, nativeGranularity ?? 'hour')}</span>
                 </p>
               )}
               <MetricsMultiSeriesChart

@@ -1364,9 +1364,9 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual([
       'Overview', 'Specification', 'Monitoring', 'History',
     ])
-    expect(within(nav).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'true')
+    expect(within(nav).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'location')
     fireEvent.click(screen.getByRole('button', { name: 'Spec' }))
-    expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'true')
+    expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'location')
   })
 
   it('does not claim "no events" before the series arrives', async () => {
