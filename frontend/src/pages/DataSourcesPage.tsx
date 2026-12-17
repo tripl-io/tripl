@@ -605,18 +605,20 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
             value={statsPending ? <StatValueSkeleton /> : String(healthyCount)}
             // No "up" delta: it read "Healthy 2 · up", a trend the page never
             // measured.
-            tone={statsPending ? undefined : 'success'}
+            tone={statsPending || healthyCount === 0 ? undefined : 'success'}
             pulse={!statsPending && healthyCount > 0}
           />
           <MiniStat
             label="Warnings"
             value={statsPending ? <StatValueSkeleton /> : String(warningCount)}
-            tone={!statsPending && warningCount > 0 ? 'danger' : 'neutral'}
+            // Amber, not red: a stale check is "re-test to confirm", and red above
+            // scans that all succeed read as an outage.
+            tone={!statsPending && warningCount > 0 ? 'warning' : 'neutral'}
           />
         </MiniStatStrip>
         {canAddConnection && (
           // Marked for the `c` shortcut, which otherwise looks for "New …".
-          <Button onClick={() => setShowForm(true)} size="sm" data-create-action="">
+          <Button onClick={() => setShowForm(true)} size="sm" className="max-sm:h-10" data-create-action="">
             <Plus className="h-3.5 w-3.5" />
             Add connection
           </Button>
@@ -887,10 +889,9 @@ function DataSourceCard({
   // last-test row now leads with the health word; the chip only stands in
   // when there is no row (an untested source).
   const hasTestRow = !!(ds.last_test_status && ds.last_test_message)
-  // A failed test or a stale "healthy" check both leave the user stuck with a
-  // problem and no obvious next step, so we surface inline recovery actions
-  // (re-test / edit) right where the failure is reported, not just in the
-  // card's management footer.
+  // A failed test or a stale "healthy" check reads "Re-test" on the footer's
+  // one Test button. The banner used to repeat Re-test and Edit connection
+  // above the same footer's Test and Edit.
   const needsRecovery = stale || ds.last_test_status === 'failed'
   // BigQuery has no port (the adapter deletes it) and no username, so the usual
   // host:port/database summary would print a meaningless ":8123". It is a
@@ -1025,18 +1026,6 @@ function DataSourceCard({
               </span>
             )}
           </div>
-          {canManage && needsRecovery && (
-            <div className="flex items-center gap-1 px-2.5 pb-2.5">
-              <Button variant="outline" size="xs" onClick={onTest} disabled={testing}>
-                <Plug className="h-3 w-3" />
-                {testing ? 'Re-testing…' : 'Re-test connection'}
-              </Button>
-              <Button variant="ghost" size="xs" onClick={onEdit}>
-                <Pencil className="h-3 w-3" />
-                Edit connection
-              </Button>
-            </div>
-          )}
         </div>
       )}
 
@@ -1053,18 +1042,18 @@ function DataSourceCard({
         <div
           className="flex items-center gap-1 border-t px-2.5 py-2 border-border-subtle bg-bg-sunken"
         >
-          <Button variant="ghost" size="sm" onClick={onTest} disabled={testing}>
+          <Button variant="ghost" size="sm" className="max-sm:h-10" onClick={onTest} disabled={testing}>
             <Plug className="h-3 w-3" />
-            {testing ? 'Testing…' : 'Test'}
+            {testing ? 'Testing…' : needsRecovery ? 'Re-test' : 'Test'}
           </Button>
-          <Button variant="ghost" size="sm" onClick={onEdit}>
+          <Button variant="ghost" size="sm" className="max-sm:h-10" onClick={onEdit}>
             <Pencil className="h-3 w-3" />
             Edit
           </Button>
           <div className="flex-1" />
           <IconButton
             variant="ghost"
-            className="text-fg-tertiary hover:text-destructive"
+            className="text-fg-tertiary hover:text-destructive max-sm:size-10"
             onClick={onDelete}
             label={`Delete data source ${ds.name}`}
           >

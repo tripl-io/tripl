@@ -341,7 +341,7 @@ def build_dry_run_payload(
     if len(refusals) > _MAX_REFUSAL_ERRORS:
         extra = len(refusals) - _MAX_REFUSAL_ERRORS
         noun = "value" if extra == 1 else "values"
-        errors.append(f"{extra} further Event type column {noun} cannot name an event type either.")
+        errors.append(f"{extra} further Event name column {noun} cannot name an event type either.")
 
     for target in targets:
         existing_fds = (

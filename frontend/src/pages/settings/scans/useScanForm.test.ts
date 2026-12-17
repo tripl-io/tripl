@@ -279,7 +279,7 @@ describe('scanFormBlocker', () => {
       'A scan needs a name, a data source and a base query.',
     )
     expect(scanFormBlocker(formState({ eventTypeId: '', eventTypeColumn: '' }))).toBe(
-      'Pick an Event type, or the Event type column your event names are in.',
+      'Pick an Event type, or the Event name column your event names are in.',
     )
     expect(scanFormBlocker(formState({ timeColumn: '' }))).toBe(
       'Catalog + monitoring needs a time column and a schedule.',

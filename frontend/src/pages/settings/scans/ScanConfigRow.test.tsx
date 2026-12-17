@@ -200,6 +200,43 @@ describe('ScanBadges — metrics bounds belong to the mode that applies them', (
   })
 })
 
+describe('ScanBadges — compact', () => {
+  it('keeps the bounds and drops facts the scan page shows as rows or stats', () => {
+    const inAnHour = new Date(Date.now() + 61 * 60_000).toISOString()
+    render(
+      <ScanBadges
+        sc={badgeConfig({ json_value_paths: ['a.b'], app_version_column: 'ver' })}
+        intervalLabel={{ '1h': 'Hourly' }}
+        nextRunAt={inAnHour}
+        compact
+      />,
+    )
+
+    expect(screen.getByText('Scan cap 1,000')).toBeInTheDocument()
+    // The causal note and the Mode row already say monitoring and the cadence.
+    expect(screen.queryByText('Hourly')).toBeNull()
+    expect(screen.queryByText('Monitoring')).toBeNull()
+    expect(screen.queryByText(/Next run/)).toBeNull()
+    expect(screen.queryByText(/JSON value/)).toBeNull()
+    expect(screen.queryByText(/App version column/)).toBeNull()
+    expect(screen.queryByText(/Breakdowns/)).toBeNull()
+  })
+})
+
+describe('ScanBadges — compact, misconfigured', () => {
+  it('keeps the mode fault and the cadence, which no other line on the page names', () => {
+    render(
+      <ScanBadges
+        sc={badgeConfig({ time_column: null })}
+        intervalLabel={{ '1h': 'Hourly' }}
+        compact
+      />,
+    )
+    expect(screen.getByText('Needs a time column')).toBeInTheDocument()
+    expect(screen.getByText('Hourly')).toBeInTheDocument()
+  })
+})
+
 describe('ScanBadges — next metrics run', () => {
   it('puts the scheduler\'s next run beside the interval of a monitoring scan', () => {
     const inAnHour = new Date(Date.now() + 61 * 60_000).toISOString()
@@ -213,6 +250,13 @@ describe('ScanBadges — next metrics run', () => {
     render(<ScanBadges sc={badgeConfig()} intervalLabel={{ '1h': 'Hourly' }} nextRunAt={past} />)
 
     expect(screen.getByText('Next run due now')).toBeInTheDocument()
+  })
+
+  it('words a long-overdue slot as a sentence, not "Next run overdue by"', () => {
+    const late = new Date(Date.now() - 58 * 60_000).toISOString()
+    render(<ScanBadges sc={badgeConfig()} intervalLabel={{ '1h': 'Hourly' }} nextRunAt={late} />)
+
+    expect(screen.getByText('Next run is overdue by 58m')).toBeInTheDocument()
   })
 
   it('shows no next run on a scan the scheduler never collects, or without the server\'s answer', () => {

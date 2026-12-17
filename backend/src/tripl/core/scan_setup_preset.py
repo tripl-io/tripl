@@ -5,7 +5,7 @@ event's name and a JSON column holding its properties (Segment, RudderStack,
 Amplitude and Mixpanel exports, GA4 flattened). The custom setup can express
 that, but only by knowing four of its internals: a name format of exactly
 ``{event}``, no JSON value paths (a listed path becomes a literal value instead
-of a property), no Event type column (it would give every event its own event
+of a property), no Event name column (it would give every event its own event
 type) and an event type to file the events under.
 
 The preset is a MAPPING onto those existing fields, not a second pipeline:

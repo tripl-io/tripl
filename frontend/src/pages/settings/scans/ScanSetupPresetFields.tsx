@@ -73,7 +73,7 @@ export function SetupPresetChoice({
 /**
  * The preset's questions: which column names the event, which JSON column holds
  * its properties, and which event type files them. Everything the custom setup
- * asks on top (name format, JSON value paths, Event type column, group rules)
+ * asks on top (name format, JSON value paths, Event name column, group rules)
  * the backend derives from these.
  */
 export function PresetColumnFields({

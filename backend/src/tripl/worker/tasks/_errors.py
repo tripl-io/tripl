@@ -97,7 +97,7 @@ SCAN_FAILED_PREFIX = "Scan failed"
 # event_type_column must be specified" — two database columns no screen in the
 # product shows, in a run report whose reader is looking for something to click.
 NO_EVENT_NAMING_MSG = (
-    "This scan has no Event type and no Event type column, so it cannot name "
+    "This scan has no Event type and no Event name column, so it cannot name "
     "any events. Set one under the scan's Configuration tab."
 )
 

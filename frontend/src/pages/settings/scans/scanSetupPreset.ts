@@ -21,7 +21,7 @@ export const SETUP_PRESET_OPTIONS: {
     value: 'custom',
     label: 'Custom',
     description:
-      'Choose the event type column, the name format, which JSON keys to keep as values, and grouping rules yourself.',
+      'Choose the event name column, the name format, which JSON keys to keep as values, and grouping rules yourself.',
   },
 ]
 

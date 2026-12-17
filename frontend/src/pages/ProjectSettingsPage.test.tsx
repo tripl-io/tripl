@@ -1427,7 +1427,7 @@ describe('ProjectSettingsPage', () => {
 
     // Every scan must say where its event names come from, in both modes, so
     // this one names the column it reads them from.
-    fireEvent.change(screen.getByLabelText('Event type column'), { target: { value: 'screen' } })
+    fireEvent.change(screen.getByLabelText('Event name column'), { target: { value: 'screen' } })
     // Catalog + monitoring is the default, and it will not create a scan until
     // both of the columns the dispatcher reads are answered.
     fireEvent.change(screen.getByLabelText('Time column'), { target: { value: 'created_at' } })
@@ -1631,7 +1631,7 @@ describe('ProjectSettingsPage', () => {
     await screen.findByTestId('scan-preview-panel')
 
     // Catalog-only scans still have to say where their event names come from.
-    fireEvent.change(screen.getByLabelText('Event type column'), { target: { value: 'event_name' } })
+    fireEvent.change(screen.getByLabelText('Event name column'), { target: { value: 'event_name' } })
 
     // App version is orthogonal to monitoring, so this scan is catalog-only —
     // which is exactly the mode where leaving the schedule empty is legitimate.

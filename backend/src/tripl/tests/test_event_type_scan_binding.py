@@ -238,7 +238,7 @@ async def test_the_refusal_names_every_scan_and_agrees_with_its_own_count(
     assert "collected into by 2 scans: 'Android checkout'; 'Web checkout'" in detail, detail
     assert "those scans would collect into nothing" in detail, detail
     assert "Point those scans at another event type" in detail, detail
-    assert "give them an Event type column" in detail, detail
+    assert "give them an Event name column" in detail, detail
     assert await _event_type_names(client, slug) == ["checkout"]
 
 

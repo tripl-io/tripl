@@ -432,7 +432,7 @@ features show in Community as tagged teasers in Settings.
 1. The api creates or updates a `ScanConfig`.
 2. Running it creates a `ScanJob`.
 3. A Celery task executes the query against the warehouse via the adapter.
-4. A **grouped** run resolves each distinct value of the event type column to an
+4. A **grouped** run resolves each distinct value of the event name column to an
    `EventType` through the shared resolver
    (`worker.utils.event_types.ensure_event_type_with_fields`), creating the type
    and a `FieldDefinition` per unreserved column when it is absent — the same

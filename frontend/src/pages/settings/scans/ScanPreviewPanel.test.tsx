@@ -186,7 +186,7 @@ describe('ScanPreviewPanel — a draft that cannot name its events', () => {
     const note = screen.getByText(/Nothing tells this scan how to name events yet/)
     expect(note).toBeInTheDocument()
     expect(note).toHaveTextContent(
-      'Pick an Event type, or the Event type column your event names are in.',
+      'Pick an Event type, or the Event name column your event names are in.',
     )
     // No failure framing, and no database field names anywhere on the panel.
     expect(screen.queryByText('Could not work out what this scan would create')).toBeNull()

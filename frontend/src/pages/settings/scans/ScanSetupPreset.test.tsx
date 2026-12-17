@@ -270,7 +270,7 @@ describe('the New scan page with the Event + properties setup', () => {
 
     fireEvent.click(await screen.findByLabelText('Event + properties'))
     // The custom naming questions are gone, and so is their section.
-    expect(screen.queryByLabelText('Event type column')).toBeNull()
+    expect(screen.queryByLabelText('Event name column')).toBeNull()
     expect(screen.queryByRole('button', { name: /Event names and grouping/ })).toBeNull()
     expect(screen.getByLabelText('Event type')).toHaveDisplayValue('Events (created if missing)')
 

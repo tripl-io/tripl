@@ -326,7 +326,7 @@ export function ScanEssentialsSection({
         </div>
       )}
 
-      <Field label="Name" htmlFor="scan-name">
+      <Field label="Name" htmlFor="scan-name" required>
         <Input
           id="scan-name"
           value={state.name}
@@ -334,7 +334,7 @@ export function ScanEssentialsSection({
           placeholder="e.g. Main events scan"
         />
       </Field>
-      <Field label="Data source" htmlFor="scan-data-source">
+      <Field label="Data source" htmlFor="scan-data-source" required>
         {sourceLocked ? (
           <Input id="scan-data-source" value={sourceName} disabled className="max-w-[280px]" />
         ) : (
@@ -361,7 +361,7 @@ export function ScanEssentialsSection({
       )}
       {/* id={false}: SqlEditor is a CodeMirror contenteditable, not a labelable
           element — it names itself with ariaLabel below. */}
-      <Field label="Base query" htmlFor={false} hint="Used as a subquery. tripl wraps it to scan windows.">
+      <Field label="Base query" htmlFor={false} required hint="Used as a subquery. tripl wraps it to scan windows.">
         <LazySqlEditor
           ariaLabel="SQL base query"
           value={state.baseQuery}
@@ -434,7 +434,7 @@ export function ScanEssentialsSection({
         <Field
           label="Event type"
           htmlFor="scan-event-type"
-          hint="Give every row the same event type, or read each event's name from a column."
+          hint="Give every row the same event type, or leave it on 'Name events from a column' and pick the Event name column."
         >
           <NativeSelect
             id="scan-event-type"
@@ -449,8 +449,9 @@ export function ScanEssentialsSection({
       )}
       {!preset && namesEventsFromColumn && (
         <Field
-          label="Event type column"
+          label="Event name column"
           htmlFor="scan-event-type-column"
+          required={!state.eventTypeId}
           hint={
             state.eventTypeId
               ? 'The Event type above names these events, so this column names nothing — and it never becomes an event field either. Clear it if you did not mean to set it.'
@@ -507,6 +508,7 @@ export function ScanEssentialsSection({
       <Field
         label="Time column"
         htmlFor="scan-time-column"
+        required={monitoring}
         hint={
           monitoring
             ? 'The timestamp tripl buckets metric points by. Required for monitoring.'
@@ -536,28 +538,24 @@ export function ScanEssentialsSection({
             ...timeColumnChoices,
           ]}
         />
-        {monitoringPairIsNext && !state.timeColumn && (
-          <p
-            id="scan-time-column-error"
-            role="alert"
-            data-slot="field-error"
-            className="mt-1.5 text-body-sm leading-[1.45] text-danger"
-          >
-            {/* The select above is `disabled={!preview}` and reads "Load preview
-                first", so "Pick a time column" pointed at a control the reader
-                cannot use. An explicit Event type satisfies the blocker without
-                a preview, and a saved never-dispatched config opens with none —
-                both reach this branch. Name the step that IS available instead
-                of dropping the warning, which would let a saved broken config
-                open quiet. */}
-            {preview
-              ? 'Pick a time column — monitoring buckets metric points by it.'
-              : 'Load a preview to choose a time column — monitoring needs one.'}
-          </p>
-        )}
+        {/* A FieldError like its siblings, so the id wiring is shared. Without a
+            preview the select is disabled ("Load preview first"), so the
+            message names the step that IS available; an explicit Event type
+            or a saved never-dispatched config reaches this branch too. */}
+        <FieldError
+          inputId="scan-time-column"
+          announce
+          message={
+            monitoringPairIsNext && !state.timeColumn
+              ? preview
+                ? 'Pick a time column — monitoring buckets metric points by it.'
+                : 'Load a preview to choose a time column — monitoring needs one.'
+              : null
+          }
+        />
       </Field>
       {monitoring && (
-        <Field label="Schedule" htmlFor="scan-interval" hint="How often this scan runs." last={!preview}>
+        <Field label="Schedule" htmlFor="scan-interval" required hint="How often this scan runs." last={!preview}>
           <NativeSelect
             id="scan-interval"
             value={state.interval}
@@ -633,7 +631,7 @@ export function EventNamingSection({ form, readOnly }: SectionProps) {
   } = form
   // Event + properties derives every field here from its two columns.
   if (state.setupPreset === 'event_properties') return null
-  // "Event type column" is no longer here — it is half of the essentials'
+  // "Event name column" is no longer here — it is half of the essentials'
   // "where does the event name come from?" question, and burying the field a
   // scan cannot run without behind a header saying to leave it alone is what
   // made every default scan fail. What is left is genuinely optional, so the

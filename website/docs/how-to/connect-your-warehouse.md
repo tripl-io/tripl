@@ -335,8 +335,8 @@ are expanded into properties as on Trino.
 ## 3. Check it stays healthy
 
 The new card shows the result of the last test: **Healthy** in green, a warning
-in amber once that result is more than a week old, or the error in red with
-**Re-test connection** and **Edit connection** beside it. A test only proves the
+in amber once that result is more than a week old, or the error in red. The card's footer then offers
+**Re-test** (the usual **Test** button) and **Edit**. A test only proves the
 warehouse was reachable at that moment, so re-test after you rotate a password or
 change the network.
 

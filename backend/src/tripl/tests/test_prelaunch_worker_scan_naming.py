@@ -1,6 +1,6 @@
 """A chosen Event type names a scan's events on every path, column or not.
 
-The scan form saves both an Event type and an Event type column when a user
+The scan form saves both an Event type and an Event name column when a user
 picks a column and then a fixed Event type, and tells them the column then
 names nothing. The manual run and the dry run agreed; the scheduled collection,
 a replay and the metric-row collectors let the column win, so every tick filed
@@ -90,7 +90,7 @@ def sync_session() -> Iterator[Session]:
 
 
 def _seed_bound_scan(session: Session) -> tuple[Project, EventType, ScanConfig]:
-    """A scan bound to one Event type that ALSO carries an Event type column."""
+    """A scan bound to one Event type that ALSO carries an Event name column."""
     project = Project(id=uuid.uuid4(), name="Naming", slug="naming", description="")
     session.add(project)
     session.flush()

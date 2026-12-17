@@ -1150,7 +1150,7 @@ def test_auto_created_event_type_refuses_a_name_longer_than_the_column(
         # right-truncation ``user_facing_error`` applies to a curated message
         #: an un-elided value would push it off the end.
         assert _TOO_LONG not in message
-        assert user_facing_error(excinfo.value).endswith("pick a different Event type column.")
+        assert user_facing_error(excinfo.value).endswith("pick a different Event name column.")
 
         # The limit itself is legal.
         at_the_limit = ensure_event_type_with_fields(
@@ -1377,7 +1377,7 @@ def test_dry_run_totals_the_refusals_it_does_not_spell_out(
             assert len(payload["errors"]) == _MAX_REFUSAL_ERRORS + 1
             assert payload["errors"][0] == event_type_name_rejection(f"{_TOO_LONG}0")
             assert payload["errors"][-1] == (
-                f"{extra} further Event type column {tail} cannot name an event type either."
+                f"{extra} further Event name column {tail} cannot name an event type either."
             )
 
 

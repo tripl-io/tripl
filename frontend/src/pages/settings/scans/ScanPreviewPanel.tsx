@@ -33,7 +33,7 @@ import { formatPreviewCell } from './scanUtils'
  */
 const NO_EVENT_TARGET_TEXT =
   'Nothing tells this scan how to name events yet, so there is nothing to work out. '
-  + 'Pick an Event type, or the Event type column your event names are in.'
+  + 'Pick an Event type, or the Event name column your event names are in.'
 
 const NOT_CHECKED_YET_TEXT = 'The sample rows are loaded. Now tripl can work out what this scan would create.'
 

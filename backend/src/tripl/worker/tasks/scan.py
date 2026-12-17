@@ -274,7 +274,7 @@ def execute_scan(
             config.event_type_column,
         )
         if scan_group_column(config) is not None:
-            # Event type column groups rows into different event types.
+            # Event name column groups rows into different event types.
             # Use GROUPING SETS to get per-group cardinalities in one query.
             logger.info("Using grouped scan with GROUPING SETS")
             (

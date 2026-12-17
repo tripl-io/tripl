@@ -241,7 +241,7 @@ monitored tracking plan.
      [The Event + properties setup](./use/feature-reference.md#event-properties-setup).
      Otherwise keep **Custom** and answer **Event type** below.
    - **Event type** (Custom) — give every row the same event type, or leave it on *Name
-     events from a column* and pick the **Event type column** whose values are
+     events from a column* and pick the **Event name column** whose values are
      the event names. One of the two is required: a scan with neither cannot name
      a single event, and **Create scan** stays disabled until you answer.
    - **Time column** — the timestamp tripl buckets counts by, and what bounds

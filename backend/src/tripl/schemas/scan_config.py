@@ -156,7 +156,7 @@ class ScanConfigCreate(BaseModel):
     event_group_rules: list[EventGroupRule] = Field(default_factory=list)
     # "event_properties": names come from ``event_name_column`` and every key of
     # ``properties_column`` is catalogued as a property; the name format, JSON
-    # value paths, Event type column and group rules are derived
+    # value paths, Event name column and group rules are derived
     # (``core.scan_setup_preset``). "custom": everything as sent.
     setup_preset: ScanSetupPreset = "custom"
     event_name_column: str | None = Field(default=None, min_length=1, max_length=255)
@@ -232,7 +232,7 @@ class ScanConfigCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_monitoring_selection(self) -> ScanConfigCreate:
-        # First: the preset decides the event type column checked below.
+        # First: the preset decides the event name column checked below.
         _apply_preset_to_model(self)
         check_scalar_columns_unreserved(
             metric_breakdown_columns=self.metric_breakdown_columns,
@@ -686,7 +686,7 @@ class ScanDryRunRequest(BaseModel):
             # agent API and the CLI surface it verbatim. "event_type_id" is the
             # exact vocabulary this epic exists to keep off a user's screen.
             raise ValueError(
-                "set either Event type or Event type column, so the preview "
+                "set either Event type or Event name column, so the preview "
                 "knows how this scan names its events"
             )
         return self

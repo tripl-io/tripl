@@ -3,6 +3,7 @@ import type { DataSource, ScanConfig } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Link } from 'react-router-dom'
 import { Chip } from '@/components/primitives/chip'
+import { freshnessChipContent } from '@/lib/sourceFreshness'
 import { FreshnessChip } from '@/components/source-freshness/freshness-chip'
 import { Ban, CheckCircle2, Clock, Loader2, MinusCircle, Play, XCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -70,6 +71,7 @@ export function ScanBadges({
   sc,
   intervalLabel,
   nextRunAt = null,
+  compact = false,
 }: {
   sc: ScanConfig
   intervalLabel: Record<string, string>
@@ -78,6 +80,12 @@ export function ScanBadges({
    * Shown beside the interval; omitted where the server has not said.
    */
   nextRunAt?: string | null
+  /**
+   * Only the bounds, not facts the page already shows: the scan's own page has
+   * the next run in its Metric points stat and the JSON values, app version,
+   * breakdowns, drift fields and group rules as rows right below.
+   */
+  compact?: boolean
 }) {
   // Three of the badges below describe `collect_metrics` and nothing else, and
   // only a monitoring scan is ever dispatched to it — the scheduler selects on
@@ -91,15 +99,21 @@ export function ScanBadges({
   const items: ConfigBadge[] = []
   // A lucide clock, not the ⏱ character: with no emoji font that drew a
   // missing-glyph box, and with one a colour emoji among monochrome icons.
-  if (sc.interval) {
+  // Compact is the scan's own page: for a monitoring scan the causal note
+  // already says "Runs every hour" and the Mode row says Monitoring, so both
+  // chips would be a third and fourth statement of the same two facts.
+  // Misconfigured keeps both: that note names no cadence.
+  const mode = scanModeOf(sc)
+  const repeatsPage = compact && mode !== 'misconfigured'
+  if (sc.interval && !(repeatsPage && monitoring)) {
     items.push({ key: 'interval', label: intervalLabel[sc.interval] ?? sc.interval, icon: Clock })
   }
   // Only a scan the scheduler collects has a next run; the server sends null
   // for any other, and a stale value must not outlive a mode switch.
   const nextRunMs = monitoring && nextRunAt ? Date.parse(nextRunAt) : Number.NaN
-  if (!Number.isNaN(nextRunMs)) {
+  if (!compact && !Number.isNaN(nextRunMs)) {
     const due = formatDueIn(nextRunMs)
-    items.push({ key: 'next-run', label: due === 'due now' ? 'Next run due now' : `Next run ${due}` })
+    items.push({ key: 'next-run', label: due === 'due now' ? 'Next run due now' : due.startsWith('overdue') ? `Next run is ${due}` : `Next run ${due}` })
   }
   // A lookback is the predicate `<time column> >= now() - N`, so with no time
   // column it bounds nothing. Showing it anyway put "Lookback 24h" on the header
@@ -114,18 +128,18 @@ export function ScanBadges({
   if (monitoring && sc.metrics_row_limit) {
     items.push({ key: 'metrics-cap', label: `Metrics cap ${formatNumber(sc.metrics_row_limit)}` })
   }
-  if (sc.json_value_paths.length) {
+  if (!compact && sc.json_value_paths.length) {
     items.push({ key: 'json', label: countOf(sc.json_value_paths.length, 'JSON value kept', 'JSON values kept') })
   }
-  if (monitoring && sc.metric_breakdown_columns.length) {
+  if (!compact && monitoring && sc.metric_breakdown_columns.length) {
     items.push({ key: 'breakdowns', label: `Breakdowns ${sc.metric_breakdown_columns.length}` })
   }
-  if (monitoring && sc.distribution_drift_fields.length) {
+  if (!compact && monitoring && sc.distribution_drift_fields.length) {
     items.push({ key: 'distribution', label: `Distribution ${sc.distribution_drift_fields.length}` })
   }
   // The column's own name, in mono and named as a column: "Version
   // app_version" read like a version number.
-  if (sc.app_version_column) {
+  if (!compact && sc.app_version_column) {
     items.push({
       key: 'app-version',
       label: <>App version column <span className="mono">{sc.app_version_column}</span></>,
@@ -133,16 +147,19 @@ export function ScanBadges({
   }
   // The Overview and the editor call these event group rules; "Groups 18"
   // said neither what was grouped nor that 18 counts rules.
-  if (sc.event_group_rules.length) {
+  if (!compact && sc.event_group_rules.length) {
     items.push({
       key: 'group-rules',
       label: countOf(sc.event_group_rules.length, 'event group rule', 'event group rules'),
     })
   }
 
+  const showFreshness = freshnessChipContent(sc.freshness) !== null
+  if (repeatsPage && items.length === 0 && !showFreshness) return null
+
   return (
     <div className="flex flex-wrap gap-1.5">
-      <ScanModeBadge sc={sc} />
+      {!repeatsPage && <ScanModeBadge sc={sc} />}
       {/* Late / overdue source (F16, #269); nothing when fresh or unknown. */}
       <FreshnessChip freshness={sc.freshness} />
       {items.map(({ key, label, icon: Icon }) => (

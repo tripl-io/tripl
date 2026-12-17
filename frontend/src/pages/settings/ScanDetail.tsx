@@ -186,6 +186,8 @@ export function ScanDetail({
   // Leading identical failed runs collapse behind one expander; the streak
   // banner already summarizes them.
   const [streakExpanded, setStreakExpanded] = useState(false)
+  // The page loads 50 runs; ten rows say how the scan is doing.
+  const [runsShown, setRunsShown] = useState(RUNS_PAGE_SIZE)
   const [applyGroupsMessage, setApplyGroupsMessage] = useState('')
   const [highlightedJobId, setHighlightedJobId] = useState<string | null>(null)
   const { confirm, dialog } = useConfirm()
@@ -278,11 +280,15 @@ export function ScanDetail({
   // `breakdown_event_metrics ?? event_metrics` fallback disagreed with the chip
   // for every scan that had breakdowns.
   const lastMetricPoints = jobMetricPoints(lastMetricsJob)
+  // The header no longer carries a "Next run" badge, so the due time shows
+  // here even before the first collection.
+  const dueIn = freshness.nextAt != null ? formatDueIn(freshness.nextAt) : null
+  const nextPart = dueIn == null ? null : dueIn.startsWith('overdue') ? dueIn : `next ${dueIn}`
   const metricsDelta = mode !== 'monitoring'
     ? undefined
     : freshness.lastAt
-      ? `${formatRelativeTime(freshness.lastAt)}${freshness.nextAt != null ? ` · next ${formatDueIn(freshness.nextAt)}` : ''}`
-      : 'no collection yet'
+      ? [formatRelativeTime(freshness.lastAt), nextPart].filter(Boolean).join(' · ')
+      : ['no collection yet', nextPart].filter(Boolean).join(' · ')
   // Retry belongs to the failure that is still current: on an old failure that
   // later runs succeeded past it, it read as something left to fix (#247).
   const latestSettledId = jobs.find(j => j.status !== 'pending' && j.status !== 'running')?.id ?? null
@@ -422,7 +428,7 @@ export function ScanDetail({
       <div className="grid items-start gap-3 lg:grid-cols-2">
         <Panel title="Event mapping">
           {/* "Auto-detect" claimed a detection that never happened: with no
-              event type AND no event type column a scan cannot name anything,
+              event type AND no event name column a scan cannot name anything,
               and every run of it fails. The form asks the two together now, so
               this row says which of the two answers the config gave. */}
           <KV
@@ -434,7 +440,7 @@ export function ScanDetail({
                 : <NoneTag />)
             }
           />
-          <KV label="Event type column" value={scanConfig.event_type_column || <NoneTag />} mono={!!scanConfig.event_type_column} />
+          <KV label="Event name column" value={scanConfig.event_type_column || <NoneTag />} mono={!!scanConfig.event_type_column} />
           <KV
             label="App version column"
             value={
@@ -540,15 +546,19 @@ export function ScanDetail({
                 <XCircle className="size-3.5" aria-hidden="true" />
                 Failed last {failingStreakShown} runs
               </span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => retryMut.mutate()}
-                disabled={retryMut.isPending}
-              >
-                <RotateCcw className="size-3" aria-hidden="true" />
-                {retryMut.isPending ? 'Starting…' : 'Run again'}
-              </Button>
+              {/* Run is an editor's action: a viewer gets the failure, not a
+                  button the backend would refuse. */}
+              {canRun && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => retryMut.mutate()}
+                  disabled={retryMut.isPending}
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  {retryMut.isPending ? 'Starting…' : 'Run again'}
+                </Button>
+              )}
             </div>
             {streakError && (
               <div className="text-body-sm text-danger">
@@ -608,14 +618,23 @@ export function ScanDetail({
                   {streakExpanded && streakJobs.map(renderJobRow)}
                 </>
               )}
-              {restJobs.map(renderJobRow)}
+              {restJobs.slice(0, runsShown).map(renderJobRow)}
             </TableBody>
           </Table>
+        )}
+        {restJobs.length > runsShown && (
+          <div className="border-t px-4 py-2 border-border-subtle">
+            <Button variant="ghost" size="sm" onClick={() => setRunsShown(n => n + RUNS_PAGE_SIZE)}>
+              Show more runs ({restJobs.length - runsShown})
+            </Button>
+          </div>
         )}
       </Panel>
     </div>
   )
 }
+
+const RUNS_PAGE_SIZE = 10
 
 // Columns a phone can do without; the row keeps when, rows read and status.
 const LOW_VALUE_COLUMN = 'hidden md:table-cell'
