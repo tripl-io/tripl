@@ -214,4 +214,53 @@ describe('DuplicatesPage (F12, #265)', () => {
     expect(await screen.findByRole('heading', { name: '2 events · 90% alike' })).toBeInTheDocument()
     expect(duplicatesApi.clusters).toHaveBeenLastCalledWith('demo', 'c2', null, expect.anything())
   })
+
+  it('dismisses every pair of a false-positive cluster in one decision, after a confirm', async () => {
+    vi.mocked(duplicatesApi.clusters).mockResolvedValue({
+      ...PAGE,
+      items: [
+        {
+          score: 0.97,
+          events: ['a', 'b', 'c'].map(id => ({
+            id: `q-${id}`,
+            name: `quiz_option_${id}`,
+            status: 'live' as const,
+            volume_7d: 1,
+            event_type_id: 'et-1',
+          })),
+        },
+      ],
+    })
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'None are duplicates' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/3 pairs stop being reported/)).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'None are duplicates' }))
+    })
+
+    await waitFor(() => expect(duplicatesApi.dismiss).toHaveBeenCalledTimes(3))
+  })
+
+  it('opens the first clusters and folds the rest to a header with their names', async () => {
+    const mk = (n: number) => ({
+      score: 0.9,
+      events: [1, 2].map(k => ({
+        id: `c${n}-${k}`,
+        name: `cluster_${n}_event_${k}`,
+        status: 'live' as const,
+        volume_7d: k,
+        event_type_id: 'et-1',
+      })),
+    })
+    vi.mocked(duplicatesApi.clusters).mockResolvedValue({ ...PAGE, items: [0, 1, 2, 3].map(mk) })
+    renderPage()
+
+    await screen.findAllByRole('heading', { name: '2 events · 90% alike' })
+    expect(screen.getAllByRole('list', { name: 'Events in this cluster' })).toHaveLength(3)
+    expect(screen.getByText('cluster_3_event_1, cluster_3_event_2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show events' }))
+    expect(screen.getAllByRole('list', { name: 'Events in this cluster' })).toHaveLength(4)
+  })
 })

@@ -62,3 +62,12 @@ export function volumeLabel(volume: number): string {
   if (volume <= 0) return 'no data in 7 days'
   return `${formatNumber(volume)} in 7 days`
 }
+
+/** Every unordered pair of a cluster's members: what "none are duplicates" records. */
+export function clusterPairs(cluster: DuplicateCluster): [DuplicateClusterEvent, DuplicateClusterEvent][] {
+  const pairs: [DuplicateClusterEvent, DuplicateClusterEvent][] = []
+  cluster.events.forEach((a, i) => {
+    for (const b of cluster.events.slice(i + 1)) pairs.push([a, b])
+  })
+  return pairs
+}

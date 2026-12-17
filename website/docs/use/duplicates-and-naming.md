@@ -253,6 +253,10 @@ For each event other than the kept one:
   pair no longer links a cluster in this project, on any branch (a branch copy
   is recorded against the main event it came from); the two can still meet in
   one cluster through a third event. The dismissal records who made it and when.
+- **None are duplicates**, in the cluster's header, does the same for every
+  pair in the cluster at once, for a cluster that is a false positive (the
+  options of one quiz, say). After the first three, clusters start folded to a
+  header naming their first events; **Show events** opens one.
 
 ### What "merge" does and does not do
 

@@ -2670,6 +2670,8 @@ For each event other than the kept one:
   [Retiring an event](#retiring-an-event).
 - **Not a duplicate**: dismisses the pair of that event and the kept one, for
   the project on every branch.
+- **None are duplicates**: the same for every pair in the cluster, from its
+  header. Clusters after the first three start folded.
 
 Viewers see the list; setting a successor and dismissing need an editor. How
 pairs are scored is in [Duplicates & naming](./duplicates-and-naming.md).

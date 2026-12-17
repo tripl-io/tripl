@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DuplicateCluster } from '@/types'
-import { clusterKey, proposedKeeper, uniqueClusters, volumeLabel } from './duplicateClusters'
+import { clusterKey, clusterPairs, proposedKeeper, uniqueClusters, volumeLabel } from './duplicateClusters'
 
 const cluster = (events: DuplicateCluster['events']): DuplicateCluster => ({ events, score: 0.93 })
 
@@ -55,5 +55,18 @@ describe('duplicate clusters (F12, #265)', () => {
   it('says when nothing arrived', () => {
     expect(volumeLabel(0)).toBe('no data in 7 days')
     expect(volumeLabel(1234)).toMatch(/1.?234 in 7 days/)
+  })
+
+  it('lists every unordered pair of a cluster once', () => {
+    const events = ['a', 'b', 'c', 'd'].map(id => ({
+      id,
+      name: id,
+      status: 'live' as const,
+      volume_7d: 1,
+      event_type_id: 'et-1',
+    }))
+    const pairs = clusterPairs(cluster(events))
+    expect(pairs).toHaveLength(6)
+    expect(pairs.map(([x, y]) => x.id + y.id)).toContain('bd')
   })
 })
