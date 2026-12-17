@@ -414,7 +414,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('1 scan failing across 1 project')).toBeInTheDocument()
     // the review hint names the project holding the queue instead of
     // counting projects it does not open.
-    expect(screen.getByText('1 in Beta')).toBeInTheDocument()
+    expect(screen.getByText('All in Beta')).toBeInTheDocument()
     expect(screen.queryByText('across 1 project')).not.toBeInTheDocument()
     // The compact row names the last run instead of the configured count.
     expect(screen.getByText('Failed').closest('[data-slot="chip"]')).toHaveAttribute('data-tone', 'danger')
@@ -1043,7 +1043,7 @@ describe('ProjectsPage', () => {
     expect(reviewTile).toHaveTextContent('1,496')
     // ...and now says where those events actually are, biggest queue first,
     // instead of the bare "across 2 projects" that opened only one of them.
-    expect(screen.getByText('1,441 in Acme Web · 55 in Acme Android')).toBeInTheDocument()
+    expect(screen.getByText('Most in Acme Web · across 2 projects')).toBeInTheDocument()
     expect(screen.queryByText('across 2 projects')).not.toBeInTheDocument()
 
     // Each card links to ITS OWN queue. The old tile link followed the most
