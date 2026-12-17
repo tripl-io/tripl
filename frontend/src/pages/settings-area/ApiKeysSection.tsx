@@ -303,7 +303,9 @@ export default function ApiKeysSection() {
               </Field>
             )}
             <Field
-              label={scope === 'check_upload' ? 'Project' : 'Project (optional)'}
+              label="Project"
+              required={scope === 'check_upload'}
+              optional={scope !== 'check_upload'}
               htmlFor="key-project"
               hint={
                 projectProblem ? (
@@ -322,7 +324,8 @@ export default function ApiKeysSection() {
               />
             </Field>
             <Field
-              label="Expires in (optional)"
+              label="Expires in"
+              optional
               htmlFor="key-expires"
               hint={
                 expiryProblem ? (

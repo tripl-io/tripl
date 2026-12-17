@@ -68,7 +68,7 @@ export default function OrganizationGeneralSection() {
         description="This organization's name, address and default access to projects. Its projects, data sources, API keys and members are its own."
       />
       {slug ? <OrganizationCards org={slug} /> : (
-        <ReadOnlyNotice className="mb-5">You are not a member of any organization.</ReadOnlyNotice>
+        <ReadOnlyNotice>You are not a member of any organization.</ReadOnlyNotice>
       )}
     </div>
   )
@@ -93,7 +93,7 @@ export function NewOrganizationSection() {
       {canCreateOrg && <CreateOrganizationCard />}
       {orgCreationIsEnterprise && <EnterpriseFeature teaser={ORG_CREATION_TEASER} />}
       {statusLoaded && !canCreateOrg && !orgCreationIsEnterprise && (
-        <ReadOnlyNotice className="mb-5">You cannot create organizations on this instance.</ReadOnlyNotice>
+        <ReadOnlyNotice>You cannot create organizations on this instance.</ReadOnlyNotice>
       )}
     </div>
   )

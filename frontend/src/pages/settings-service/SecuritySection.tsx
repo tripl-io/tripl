@@ -51,8 +51,8 @@ export function SecuritySection({
           stacked
           hint={
             registrationOpen
-              ? 'Open: anyone who can reach this instance can create an account. A new account joins as a member: it can read the member roster and create projects of its own, but sees no existing project until someone adds it, unless the organization’s default access to projects lets every member in. Data source connection details stay with organization owners and admins. Close this once your team has accounts.'
-              : 'Disabled: POST /auth/register is refused with a 403 — except the very first account on an instance with no users, which always works and becomes owner. You can still add people while this is off: Settings → Organization → Invitations issues a single-use link for one address, at a role you pick.'
+              ? 'Open: anyone who can reach this instance can create an account and joins as a member: they can read the member roster and create projects, but see no existing project until someone adds them. Close this once your team has accounts.'
+              : 'Disabled: sign-up is refused, except the first account on an instance with no users, which becomes owner. You can still add people under Settings → Organization → Invitations.'
           }
           last
         >

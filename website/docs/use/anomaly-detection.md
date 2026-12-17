@@ -175,7 +175,7 @@ These live in the project's **Detection settings** (route `/p/<slug>/settings/mo
 On the page the dials are grouped into **Sensitivity** (`sigma_threshold`,
 `min_expected_count` and the fallback baseline's window and history) and
 **Timing** (`recent_signal_window_hours`, `anomaly_ingestion_settling_minutes`),
-one **How detection works** disclosure explains them all. Edits are drafted on the card and written together by **Save changes** (**Discard** drops them; a **Saved** note confirms). A value outside its allowed
+one **How detection works** disclosure explains them all. Edits are drafted on the card and written together by **Save** (**Discard** drops them; a **Saved** note confirms). A value outside its allowed
 range stays in the box, marked **Not saved**, until it is corrected; nothing
 out of range is written. Where scopes carry a false-positive override of the sigma threshold or min expected count, the field says how many, linking to **Scope overrides** below the preview. Turning `anomaly_detection_enabled` off asks for
 confirmation first, and while detection is off a banner says so on Detection

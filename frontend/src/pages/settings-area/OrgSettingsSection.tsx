@@ -141,7 +141,7 @@ export default function OrgSettingsSection({ section }: { section: OrgSection })
       {slug ? (
         <OrgSettingsForm key={slug} org={slug} section={section} />
       ) : (
-        <ReadOnlyNotice className="mb-5">You are not a member of any organization.</ReadOnlyNotice>
+        <ReadOnlyNotice>You are not a member of any organization.</ReadOnlyNotice>
       )}
     </div>
   )

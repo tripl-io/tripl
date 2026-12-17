@@ -1,3 +1,4 @@
+import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -247,7 +248,7 @@ export default function ServiceSettingsSection({
 
   if (!platformAdmin) {
     return (
-      <div className="max-w-3xl">
+      <PageContainer width="narrow">
         <Card>
           <CardContent>
             <PageHeader title="Platform settings" />
@@ -257,7 +258,7 @@ export default function ServiceSettingsSection({
             </p>
           </CardContent>
         </Card>
-      </div>
+      </PageContainer>
     )
   }
 

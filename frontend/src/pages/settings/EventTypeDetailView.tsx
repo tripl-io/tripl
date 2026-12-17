@@ -384,7 +384,7 @@ function SettingsTab({ slug, eventType, branchId, onDeleted }: SettingsTabProps)
   const onEditingChange = useCallback((editing: boolean) => setEditingField(editing), [])
   return (
     <div className="max-w-[880px]">
-      {!canWrite && <ReadOnlyNotice className="mb-3" />}
+      {!canWrite && <ReadOnlyNotice />}
       <div hidden={editingField}>
         <GeneralCard slug={slug} eventType={eventType} branchId={branchId} canWrite={canWrite} />
       </div>

@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import type { ReactNode } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import type { VariableRetirementCounts } from '@/api/projects'
@@ -37,8 +38,7 @@ export function DangerRow({
 }) {
   return (
     <div
-      className={DANGER_ROW_CONTAINER_CLASS}
-      style={{ borderBottom: last ? 'none' : '1px solid var(--border-subtle)' }}
+      className={cn(DANGER_ROW_CONTAINER_CLASS, last ? 'border-b-0' : 'border-b border-border-subtle')}
     >
       <div className={DANGER_ROW_CLASS}>
         <div className="min-w-0 flex-1">
@@ -140,8 +140,7 @@ export function DangerRetireVariablesRow({
         : null
   return (
     <div
-      className={DANGER_ROW_CONTAINER_CLASS}
-      style={{ borderBottom: last ? 'none' : '1px solid var(--border-subtle)' }}
+      className={cn(DANGER_ROW_CONTAINER_CLASS, last ? 'border-b-0' : 'border-b border-border-subtle')}
     >
       <div className={DANGER_ROW_CLASS}>
         <div className="min-w-0 flex-1">

@@ -1806,13 +1806,11 @@ describe('VariablesTab — review follow-ups', () => {
 
     fireEvent.click(await screen.findByLabelText('Select property one'))
 
-    const selectAll = screen.getByLabelText('Select all 2 matching properties') as HTMLInputElement
-    expect(selectAll.indeterminate).toBe(true)
-    expect(selectAll).not.toBeChecked()
+    const selectAll = screen.getByLabelText('Select all 2 matching properties')
+    expect(selectAll).toHaveAttribute('aria-checked', 'mixed')
 
     fireEvent.click(screen.getByLabelText('Select property two'))
-    expect(selectAll.indeterminate).toBe(false)
-    expect(selectAll).toBeChecked()
+    expect(selectAll).toHaveAttribute('aria-checked', 'true')
   })
 })
 
