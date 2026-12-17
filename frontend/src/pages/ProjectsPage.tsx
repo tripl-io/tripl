@@ -399,17 +399,17 @@ export default function MainPage() {
                     ? `${pluralize(
                         failingScanConfigCount,
                         '1 scan failing',
-                        `${failingScanConfigCount} scans failing`,
+                        `${formatNumber(failingScanConfigCount)} scans failing`,
                       )} across ${pluralize(
                         projectsWithFailedScan,
                         '1 project',
-                        `${projectsWithFailedScan} projects`,
+                        `${formatNumber(projectsWithFailedScan)} projects`,
                       )}`
                     : projectsWithRunningScan > 0
                       ? pluralize(
                           projectsWithRunningScan,
                           '1 project is currently running a scan',
-                          `${projectsWithRunningScan} projects are currently running scans`,
+                          `${formatNumber(projectsWithRunningScan)} projects are currently running scans`,
                         )
                       : projectsWithLatestScanJob > 0
                         ? 'Latest scan runs are healthy'
@@ -424,7 +424,7 @@ export default function MainPage() {
                 unit={pluralize(portfolio.monitoringSignalCount, 'signal', 'signals')}
                 hint={
                   portfolio.monitoringSignalCount > 0
-                    ? `${pluralize(projectsWithSignals, '1 project currently has', `${projectsWithSignals} projects currently have`)} open signals`
+                    ? `${pluralize(projectsWithSignals, '1 project currently has', `${formatNumber(projectsWithSignals)} projects currently have`)} open signals`
                     : 'Monitoring is quiet across the workspace'
                 }
                 tone={portfolio.monitoringSignalCount > 0 ? 'danger' : 'success'}

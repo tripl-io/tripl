@@ -1521,7 +1521,10 @@ project's menu on the workspace page — asks you to type the project's slug
 before **Delete project** arms, and a refused delete is reported inside the
 dialog.
 
-The workspace page lists projects as compact rows, each with a **Details** fold;
+The workspace page lists projects as compact rows, each with a **Details** fold
+(the first project's fold starts open);
+the attention tiles show **Failed runs** as `0` with a check when all is well, and
+**In review** is neutral, with a hint naming the project holding most of the queue;
 the facts row on each card says **No open incidents** or counts them
 (Details does not repeat it), and a project with nothing set up yet offers **Continue setup**. A project's latest-run line says
 **N warehouse rows read** for a metrics run and **N combos grouped in the
