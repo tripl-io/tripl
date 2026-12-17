@@ -27,6 +27,7 @@ import { Sparkline } from '@/components/primitives/sparkline'
 import { Panel } from '@/components/settings/kit'
 import { OverviewPlanHealthPanel } from './OverviewPlanHealthPanel'
 import { OverviewBuckets } from './OverviewBuckets'
+import { PanelLink } from './OverviewPanelLink'
 import { OverviewMine } from './OverviewMine'
 import { OverviewWaitingOnYou } from './OverviewWaitingOnYou'
 import { PageContainer } from '@/components/primitives/page-container'
@@ -47,7 +48,7 @@ import { useOnboardingDismissed } from '@/lib/onboardingDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
 import { formatPlanCoverage, planCoverageTone } from '@/lib/coverage'
-import { dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
+import { DATA_SOURCE_HEALTH, dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import { APP_LOCALE, formatNumber } from '@/lib/format'
 import { formatRatioDelta } from '@/lib/percentDelta'
@@ -188,6 +189,12 @@ export default function OverviewPage() {
     ? allSources.filter((s) => s.project_id == null || s.project_id === projectId)
     : allSources
 
+  // Failing or stale sources (a source never tested is not a warning, it is new).
+  const attentionSources = sources.filter((source) => {
+    const { label } = sourceHealth(source)
+    return label === DATA_SOURCE_HEALTH.failing.label || label === DATA_SOURCE_HEALTH.stale.label
+  })
+
   // "Open signals" comes from the SAME array the "Changed sharply" bucket renders —
   // now the significant, all-scope signals — so the headline equals the sidebar
   // badge (monitoring_signal_count) and the Anomalies page.
@@ -248,6 +255,10 @@ export default function OverviewPage() {
   // never disagree with the header above them.
   const authUser = useContext(AuthContext)?.user
   const newcomerRole = newcomerRoleFor(authUser, projectQuery.data)
+  // The checklist is the page's one next-step owner for a manager; the empty
+  // state below points at it instead of repeating its first step.
+  const checklistShown =
+    !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
 
   // A nonexistent slug is a 404 on the project query itself: replace the whole
   // widget grid with the app's full-page not-found. Non-404 project
@@ -271,11 +282,9 @@ export default function OverviewPage() {
           slug && summary && !isBlankProject ? (
             <OverviewStatus
               slug={slug}
-              signalCount={signalsQuery.data ? signalCount : null}
               openIncidents={summary.open_incident_count}
               failingScans={summary.failing_scan_config_count}
               failingDestinations={summary.failing_alert_destination_count ?? 0}
-              sources={sourcesQuery.isSuccess ? sources : null}
             />
           ) : undefined
         }
@@ -315,37 +324,18 @@ export default function OverviewPage() {
         <EmptyState
           icon={Database}
           title="Home fills in after your first scan"
-          description="Connect a data source and run a scan. Volume, top events, anomalies and source health then show up here."
+          description={
+            checklistShown
+              ? 'Follow the checklist above. Volume, top events, anomalies and source health then show up here.'
+              : 'Connect a data source and run a scan. Volume, top events, anomalies and source health then show up here.'
+          }
           action={
             offerConnectSource ? <ConnectDataSourceButton /> : undefined
           }
         />
       ) : (
       <>
-      {/* Where the plan and the warehouse disagree, first: undocumented,
-          missing, changed sharply. Each count is its full list's total. The
-          capped list of open signals that sat under the KPIs is the third
-          bucket now, so the page lists them once. */}
-      {slug && projectQuery.isSuccess && (
-        <OverviewBuckets
-          slug={slug}
-          branchId={branchId}
-          signals={signals}
-          signalsPending={isSignalsPending}
-          signalsError={signalsQuery.isError}
-          scanned={!!summary && hasExecutedScanJob(summary)}
-        />
-      )}
-
-      {/* What the reader owns or watches, with its open signals. */}
-      {slug && projectQuery.isSuccess && authUser && (
-        <OverviewMine slug={slug} userId={authUser.id} signals={signals} />
-      )}
-
-      {/* Plan-branch reviews asked of the reader; absent when there are none. */}
-      {slug && projectQuery.isSuccess && authUser && <OverviewWaitingOnYou currentSlug={slug} />}
-
-      {/* KPI strip. The exception tiles link where the work is. */}
+            {/* KPI strip. The exception tiles link where the work is. */}
       {projectQuery.isError ? (
         <ErrorState
           title="Home unavailable"
@@ -447,6 +437,35 @@ export default function OverviewPage() {
         </MiniStatStrip>
       )}
 
+      {/* A source that is stale or failing, said before the lists: its health
+          sat at the very bottom of the page, under eight other panels. */}
+      {!sourcesQuery.isError && attentionSources.length > 0 && (
+        <SourceAttentionBanner sources={attentionSources} />
+      )}
+
+      {/* Where the plan and the warehouse disagree, first: undocumented,
+          missing, changed sharply. Each count is its full list's total. The
+          capped list of open signals that sat under the KPIs is the third
+          bucket now, so the page lists them once. */}
+      {slug && projectQuery.isSuccess && (
+        <OverviewBuckets
+          slug={slug}
+          branchId={branchId}
+          signals={signals}
+          signalsPending={isSignalsPending}
+          signalsError={signalsQuery.isError}
+          scanned={!!summary && hasExecutedScanJob(summary)}
+        />
+      )}
+
+      {/* What the reader owns or watches, with its open signals. */}
+      {slug && projectQuery.isSuccess && authUser && (
+        <OverviewMine slug={slug} userId={authUser.id} signals={signals} />
+      )}
+
+      {/* Plan-branch reviews asked of the reader; absent when there are none. */}
+      {slug && projectQuery.isSuccess && authUser && <OverviewWaitingOnYou currentSlug={slug} />}
+
       {/* Volume — one scan config, named. Once labelled "project total", where it plotted 2.4 % of
           acme-ios's volume directly above a "Top events" row 12× larger. */}
       <Panel
@@ -463,12 +482,7 @@ export default function OverviewPage() {
         // The card leads to the chart it summarises.
         right={
           projectTotalPath && volumePoints.length > 0 ? (
-            <Link
-              to={projectTotalPath}
-              className="rounded-md px-2 py-1 text-body-sm no-underline transition-colors hover:bg-[var(--surface-hover)] text-accent"
-            >
-              Open chart
-            </Link>
+            <PanelLink to={projectTotalPath}>Open chart</PanelLink>
           ) : undefined
         }
       >
@@ -712,6 +726,7 @@ export default function OverviewPage() {
       )}
 
       {/* Plan health (F15, #268): the main plan's score beside the sources'. */}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
       {slug && <OverviewPlanHealthPanel slug={slug} sparklineVariant={chartStyle} />}
 
       {/* Source health */}
@@ -767,6 +782,7 @@ export default function OverviewPage() {
         )}
         </div>
       </Panel>
+      </div>
       </>
       )}
     </PageContainer>
@@ -844,47 +860,31 @@ function KpiLink({ to, children }: { to?: string; children: ReactNode }) {
  */
 function OverviewStatus({
   slug,
-  signalCount,
   openIncidents,
   failingScans,
   failingDestinations,
-  sources,
 }: {
   slug: string
-  /** Null while the signals are still loading. */
-  signalCount: number | null
   openIncidents: number
   failingScans: number
   /** Enabled alert destinations whose latest delivery failed. */
   failingDestinations: number
-  /** Null while the sources are still loading. */
-  sources: DataSource[] | null
 }) {
-  const linkStyle = { color: 'var(--accent)' }
+  const linkClass = 'text-accent'
   const parts: ReactNode[] = []
-  // "Open signals", the KPI's word for this count: the line said "3 open
-  // anomalies" a few pixels above "Open signals 3", which read as two things.
-  if (signalCount != null) {
-    parts.push(
-      signalCount > 0 ? (
-        <Link to={projectPath(currentOrgSlug(), slug, '/anomalies')} style={linkStyle}>
-          {countOf(signalCount, 'open signal', 'open signals')}
-        </Link>
-      ) : (
-        'No open signals'
-      ),
-    )
-  }
+  // Open signals and source health are not here: the stat strip right under
+  // this line carries the signal count, and a stale or failing source gets its
+  // own banner, so the same facts were said three times.
   if (openIncidents > 0) {
     parts.push(
-      <Link to={getAlertingPath(slug)} style={linkStyle}>
+      <Link to={getAlertingPath(slug)} className={linkClass}>
         {countOf(openIncidents, 'open incident', 'open incidents')}
       </Link>,
     )
   }
   if (failingScans > 0) {
     parts.push(
-      <Link to={projectPath(currentOrgSlug(), slug, '/scans')} style={linkStyle}>
+      <Link to={projectPath(currentOrgSlug(), slug, '/scans')} className={linkClass}>
         {countOf(failingScans, 'failing scan', 'failing scans')}
       </Link>,
     )
@@ -893,16 +893,10 @@ function OverviewStatus({
   // next to the failing scans rather than only on the Alerting page.
   if (failingDestinations > 0) {
     parts.push(
-      <Link to={getAlertingPath(slug)} style={linkStyle}>
+      <Link to={getAlertingPath(slug)} className={linkClass}>
         {countOf(failingDestinations, 'broken alert channel', 'broken alert channels')}
       </Link>,
     )
-  }
-  if (sources && sources.length > 0) {
-    const tones = sources.map((source) => sourceHealth(source).tone)
-    const failing = tones.filter((tone) => tone === 'danger').length
-    if (failing > 0) parts.push(countOf(failing, 'source failing', 'sources failing'))
-    else if (tones.every((tone) => tone === 'success')) parts.push('sources healthy')
   }
   if (parts.length === 0) return null
   return (
@@ -914,6 +908,43 @@ function OverviewStatus({
         </Fragment>
       ))}
     </span>
+  )
+}
+
+/**
+ * Sources that are failing or whose last good check is stale, as a warning
+ * ahead of the lists. Each row opens the source.
+ */
+function SourceAttentionBanner({ sources }: { sources: DataSource[] }) {
+  return (
+    <Panel
+      tone="warning"
+      title={sources.length === 1 ? 'A data source needs attention' : 'Data sources need attention'}
+    >
+      <ul className="m-0 list-none divide-y p-0 border-border-subtle">
+        {sources.map((source) => {
+          const { label } = sourceHealth(source)
+          return (
+            <li key={source.id}>
+              <Link
+                to={settingsPath(`/settings/data-sources/${source.id}`)}
+                className="flex min-h-(--row-h) flex-wrap items-center gap-x-2 px-4 py-2 text-body-sm no-underline hover:bg-[var(--surface-hover)] text-inherit"
+              >
+                <span className="min-w-0 flex-1 basis-32 truncate font-medium" title={source.name}>
+                  {source.name}
+                </span>
+                <span className="text-caption text-fg-tertiary">
+                  {label} ·{' '}
+                  {source.last_test_at
+                    ? `connection last tested ${formatRelativeTime(source.last_test_at)}`
+                    : 'never tested'}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
   )
 }
 

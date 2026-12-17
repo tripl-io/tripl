@@ -17,6 +17,7 @@ import {
   shadowEventsPreviewKey,
 } from '@/lib/queryKeys'
 import type { MonitoringSignal } from '@/types'
+import { PanelLink } from './OverviewPanelLink'
 import { SignalRow } from './OverviewSignalRow'
 
 /** Rows a bucket shows before its "View all" link takes over. */
@@ -24,8 +25,6 @@ const BUCKET_ROWS = 5
 /** Of those, the rows held for broken properties when there are some. */
 const DRIFT_ROWS = 2
 
-const linkClass =
-  'rounded-md px-2 py-1 text-body-sm no-underline transition-colors hover:bg-[var(--surface-hover)] text-accent'
 const rowClass =
   'flex min-h-(--row-h) items-center gap-2 py-1 no-underline transition-colors hover:bg-[var(--surface-hover)] text-inherit'
 
@@ -206,9 +205,9 @@ export function OverviewBuckets({
           empty={drifts.length > 0 ? undefined : 'Nothing changed sharply.'}
           extraLink={
             driftTotal ? (
-              <Link to={propertiesPath} className={linkClass}>
+              <PanelLink to={propertiesPath}>
                 {countOf(driftTotal, 'property change', 'property changes')}
-              </Link>
+              </PanelLink>
             ) : undefined
           }
         >
@@ -254,16 +253,9 @@ function BucketsSummary({
   if (counts.every((count) => count === 0)) {
     return <span>Nothing undocumented, missing or changed sharply.</span>
   }
-  const parts: string[] = []
-  if (undocumented !== undefined) {
-    parts.push(countOf(undocumented, 'undocumented event', 'undocumented events'))
-  }
-  if (missing !== undefined) parts.push(countOf(missing, 'missing event', 'missing events'))
-  if (changed !== undefined) parts.push(`${formatNumber(changed)} changed sharply`)
-  if (brokenProperties) {
-    parts.push(countOf(brokenProperties, 'property change', 'property changes'))
-  }
-  return <span>{parts.join(' · ')}</span>
+  // Otherwise silent: each bucket's heading carries its own count, and the
+  // same four numbers up here said every one of them twice.
+  return null
 }
 
 function Bucket({
@@ -294,19 +286,19 @@ function Bucket({
   const shown = count !== undefined && (count > 0 || empty !== undefined) ? count : undefined
   return (
     <section aria-label={title} className="px-4 py-3">
-      <div className="flex flex-wrap items-baseline gap-x-2">
+      {/* Stacked below sm: title and count, then the hint at full width, then
+          the links, instead of squeezing the hint into a narrow column. */}
+      <div className="flex flex-col gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-2">
         <h3 className="text-body-sm font-semibold">
           {title}
           {shown !== undefined && (
             <span className="tnum ml-1.5 text-fg-tertiary">{formatNumber(shown)}</span>
           )}
         </h3>
-        <span className="flex-1 text-caption text-fg-tertiary">{caption}</span>
+        <span className="text-caption text-fg-tertiary sm:flex-1">{caption}</span>
         {extraLink}
         {shown !== undefined && (
-          <Link to={href} className={linkClass}>
-            View all ({formatNumber(shown)})
-          </Link>
+          <PanelLink to={href}>View all</PanelLink>
         )}
       </div>
       <div className="mt-1 divide-y border-border-subtle">

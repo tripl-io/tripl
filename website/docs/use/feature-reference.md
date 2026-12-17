@@ -1634,12 +1634,14 @@ layout.
 
 **Where:** Home (the project's home page, route
 `/p/<slug>/overview`). A status line under
-the title sums up the project in one sentence — open signals, open incidents,
-failing scans, broken alert channels (enabled destinations whose latest delivery
-failed) and source trouble, each linking to where it is worked on.
+the title lists what needs a look — open incidents, failing scans and broken
+alert channels (enabled destinations whose latest delivery failed), each linking
+to where it is worked on. The KPI strip right under it carries the open-signal
+count, and a warning panel names any data source that is failing or whose last
+connection test is stale.
 
-Below it, **What disagrees** puts first where the tracking plan and the
-warehouse part ways, with one line of counts and three buckets of at most five
+Under the strip, **What disagrees** puts first where the tracking plan and the
+warehouse part ways, with three buckets of at most five
 rows each: **Undocumented** (events that arrive but are not in the tracking
 plan, the Reconciliation page's new undocumented events), **Missing** (events
 in the plan that have not arrived in the last 30 days, the same list as on
@@ -1652,9 +1654,9 @@ property drift has its own count and link to Properties, as it is not an
 anomaly, and is left out on a working branch, where Properties does not list
 it. Until a scan has run the panel says nothing has been compared yet instead
 of an all-clear. Each signal row reads *&lt;actual&gt; vs &lt;expected&gt; expected*
-and names the bucket it counts. **Mine** follows: the events and event types
+and names the bucket it counts. **Mine** follows (one line when you own and watch nothing): the events and event types
 you own or watch, each with its open signals, those with signals first, and an
-**Events I own** link to the Events list filtered to **Owner: me**. **Waiting on
+**Owned events** link to the Events list filtered to **Owner: me**. **Waiting on
 you** appears under it only when someone asked you to review a plan branch: the
 branches still open for review across every project you belong to, oldest
 request first, each with its status, project, author and how long it has
@@ -1662,7 +1664,7 @@ waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
 show, with a count of the rest. Only reviews asked of you by name appear; being
 able to approve a branch as an editor does not put it there.
 
-Then a KPI strip shows Active events, Implemented, **In review**, **Open signals**
+The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Open signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
 agree with its Events list); the last three are links to the review queue, the Anomalies
 page and Coverage. Below the 90% bar **Plan coverage** is amber, as on the
@@ -1680,7 +1682,7 @@ add up to 100%, since unmatched traffic counts in the total),
 **Recent activity** (the activity rail's own rows: an icon per event action,
 scan-generated events named by their values, alert rows opening their
 delivery, and a scan's burst collapsed into one expandable row), and **Source
-health**, whose rows carry a status chip and
+health**, beside **Plan health** on a wide screen, whose rows carry a status chip and
 link to the data source. Source health also shows the
 [freshness](#source-freshness) chip of a late or overdue source, and a **Late or
 overdue scans** list naming each such scan and opening its scan page, so a

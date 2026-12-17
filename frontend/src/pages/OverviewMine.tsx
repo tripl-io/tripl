@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { formatNumber } from '@/lib/format'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { countOf } from '@/lib/plural'
+import { PanelLink } from './OverviewPanelLink'
 import {
   eventTypesKey,
   overviewMineKey,
@@ -148,18 +149,26 @@ export function OverviewMine({
   })
   const ownedTotal = ownedQuery.data?.total ?? 0
 
+  // Nothing owned or watched: one line, not a panel of chrome around a hint.
+  if (!failed && !pending && entries.length === 0) {
+    return (
+      <p className="m-0 px-1 text-body-sm text-fg-tertiary">
+        <span className="font-semibold text-fg">Mine</span>
+        {' · '}Nothing yet. Watch an event or an event type, or become its owner, and it shows up
+        here with its open signals.
+      </p>
+    )
+  }
+
   return (
     <Panel
       title="Mine"
       subtitle="Events and event types you own or watch, with their open signals."
       right={
         ownedTotal > 0 ? (
-          <Link
-            to={projectPath(org, slug, '/events?owner=me')}
-            className="rounded-md px-2 py-1 text-body-sm no-underline transition-colors hover:bg-[var(--surface-hover)] text-accent"
-          >
-            {`Events I own (${formatNumber(ownedTotal)})`}
-          </Link>
+          <PanelLink to={projectPath(org, slug, '/events?owner=me')}>
+            {`Owned events (${formatNumber(ownedTotal)})`}
+          </PanelLink>
         ) : undefined
       }
     >
@@ -168,11 +177,6 @@ export function OverviewMine({
           <div className="text-body-sm text-fg-tertiary">Could not load what you own or watch.</div>
         ) : pending ? (
           <Skeleton className="h-5 w-2/3" />
-        ) : entries.length === 0 ? (
-          <div className="text-body-sm text-fg-tertiary">
-            Nothing yet. Watch an event or an event type, or become its owner, and it shows up
-            here with its open signals.
-          </div>
         ) : (
           <ul className="divide-y border-border-subtle" aria-label="Mine">
             {entries.slice(0, MINE_ROWS).map((entry) => (
