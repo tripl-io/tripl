@@ -1073,7 +1073,7 @@ const IncidentCard = memo(function IncidentCard({
           under the action buttons (`order-1`) however many links are drawn.
           DOM order keeps the note box ahead of the action buttons, so a
           keyboard user still meets it before the actions that send it. */}
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
       {/* A cited summary of the incident (F14, #267). Collapsed and fetched
           only when opened; renders nothing while AI is off. */}
       <IncidentSummary slug={slug} correlationGroupId={id} canWrite={canWrite} className="contents" />

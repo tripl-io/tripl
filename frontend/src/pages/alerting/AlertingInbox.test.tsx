@@ -731,7 +731,21 @@ describe('AlertingInbox — one link row per card', () => {
     expect(note.parentElement).toBe(sent.parentElement)
     // Same link styling on both; the action buttons are not link siblings.
     expect(note.className).toBe(sent.className)
-    expect(screen.getByRole('button', { name: /^Acknowledge/ }).parentElement).not.toBe(note.parentElement)
+    const ack = screen.getByRole('button', { name: /^Acknowledge/ })
+    // The action row is a direct child of the link row, on its own line, first.
+    const actions = ack.closest('.order-1')!
+    expect(actions.className).toContain('basis-full')
+    expect(actions.parentElement).toBe(note.parentElement)
+    expect(note.parentElement!.contains(actions)).toBe(true)
+  })
+
+  it('gives a panel order-2, basis-full and min-w-0 so a wide table scrolls inside it', () => {
+    renderInbox()
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    const box = screen.getByRole('textbox', { name: /^Note on onboarding/ })
+    const panel = box.closest('.order-2')!
+    expect(panel.className).toContain('basis-full')
+    expect(panel.className).toContain('min-w-0')
   })
 
   it('drops the note box to its own line, still ahead of the actions in the DOM', () => {

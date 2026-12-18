@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { formatDateTime } from '@/lib/datetime'
 import { cn } from '@/lib/utils'
 
-import { INBOX_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
+import { INBOX_INLINE_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
 import { useIncidentSummary } from './useIncidentSummary'
 
 const SMALL_BUTTON = 'h-9 px-3 text-body-sm sm:h-7 sm:px-2 sm:text-caption'
@@ -54,7 +54,7 @@ export function IncidentSummary({
         {open ? 'Hide summary' : 'Summary'}
       </InboxLinkButton>
       {open && (
-        <div id={panelId} className={cn(INBOX_PANEL_CLASS, 'mt-2 rounded-sm border px-3 py-2')}>
+        <div id={panelId} className={cn(INBOX_INLINE_PANEL_CLASS, 'mt-2 rounded-sm border px-3 py-2')}>
           <SummaryContent
             correlationGroupId={correlationGroupId}
             canWrite={canWrite}

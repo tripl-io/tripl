@@ -36,7 +36,7 @@ export function DialogFormFooter({
   formId?: string
   /** For a footer outside a form: runs instead of a native submit. */
   onSubmit?: () => void
-  /** Extra content on the left (a status line, a secondary link). */
+  /** Extra content on the left (secondary buttons, a status line). Stretches below sm; style a status line yourself. */
   leading?: ReactNode
   /** Wraps the submit button (a demo coach mark, say). */
   wrapSubmit?: (submit: ReactNode) => ReactNode
@@ -56,7 +56,7 @@ export function DialogFormFooter({
   )
   return (
     <DialogFooter className={className}>
-      {leading && <div className="min-w-0 flex-1 self-center text-body-sm text-fg-tertiary">{leading}</div>}
+      {leading && <div className="flex min-w-0 flex-1 flex-col gap-2 text-body-sm sm:flex-row sm:flex-wrap sm:items-center">{leading}</div>}
       <Button type="button" variant="outline" onClick={() => leave(onCancel)} disabled={pending}>
         {cancelLabel}
       </Button>

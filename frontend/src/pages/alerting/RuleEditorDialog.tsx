@@ -840,7 +840,7 @@ export function RuleEditorDialog({
             // under the destination picker it has nothing to do with.
             leading={
             isEditing && (onReplaySaved || (onReplayDraft && dirty)) && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                 {onReplaySaved && (
                   <Button
                     type="button"

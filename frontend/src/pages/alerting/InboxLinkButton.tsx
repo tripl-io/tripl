@@ -28,4 +28,10 @@ export function InboxLinkButton({
  * Layout hints for what a link opens: the panel drops to its own full-width
  * line under the link row (and under the action buttons, which are order-1).
  */
-export const INBOX_PANEL_CLASS = 'order-2 basis-full'
+export const INBOX_PANEL_CLASS = 'order-2 basis-full min-w-0'
+
+/**
+ * For a panel that sits right after its own link in the DOM (Summary,
+ * Reproduce): no order, so visual order equals focus order.
+ */
+export const INBOX_INLINE_PANEL_CLASS = 'basis-full min-w-0'

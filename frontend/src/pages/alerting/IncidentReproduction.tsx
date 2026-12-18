@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { INBOX_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
+import { INBOX_INLINE_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
 
 const verdicts = ['reproduced', 'verified', 'still_failing', 'inconclusive', 'no_regression']
 
@@ -105,7 +105,7 @@ export function IncidentReproduction({ initialEvent, append, className }: {
       <InboxLinkButton aria-expanded={open} onClick={() => setOpen(!open)}>
         Reproduce tracking regression
       </InboxLinkButton>
-      {open && <div className={cn(INBOX_PANEL_CLASS, 'mt-2 grid gap-2')}>
+      {open && <div className={cn(INBOX_INLINE_PANEL_CLASS, 'mt-2 grid gap-2')}>
         <label>Tracked event<Input value={event} maxLength={200} onChange={e => setEvent(e.target.value)} /></label>
         <p>
           Run the same synthetic journey on both builds. Save the captures as healthy.json and suspect.json
