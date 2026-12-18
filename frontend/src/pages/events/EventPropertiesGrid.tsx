@@ -276,7 +276,7 @@ export function EventPropertiesGrid({
           ? 'Loading…'
           : entries.length === 0
             ? referenced.length > 0
-              ? `None listed yet · field values use ${referenced.length}`
+              ? 'None listed yet'
               : 'No properties on this event yet.'
             : `${entries.length} on this event · ${requiredCount} required${
               referenced.length > 0 ? ` · ${referenced.length} more used in field values` : ''

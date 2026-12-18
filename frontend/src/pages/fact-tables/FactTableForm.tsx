@@ -990,19 +990,16 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
                 void onDelete()
               }}
               disabled={busy}
-              // On a phone Save leads, then Cancel, and this sits apart at the
-              // foot instead of between them.
-              className="max-sm:order-3 max-sm:mt-2 max-sm:w-full"
             >
               <Trash2 aria-hidden="true" />
               Delete fact table
             </Button>
           )}
-          <Button type="button" variant={canWrite ? 'ghost' : 'outline'} onClick={onClose} className="max-sm:order-2 max-sm:w-full">
+          <Button type="button" variant={canWrite ? 'ghost' : 'outline'} onClick={onClose}>
             {canWrite ? 'Cancel' : 'Close'}
           </Button>
           {canWrite && (
-            <Button type="submit" disabled={busy} className="max-sm:order-1 max-sm:w-full">
+            <Button type="submit" disabled={busy}>
               {saveMut.isPending || previewMut.isPending ? (
                 <Loader2 className="animate-spin" aria-hidden="true" />
               ) : isNew ? (

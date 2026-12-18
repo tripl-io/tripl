@@ -75,7 +75,7 @@ export function ColumnCheckboxPicker({
         />
       )}
       {options.length > 0 ? (
-        <div className="grid gap-1.5 sm:grid-cols-2 md:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-1.5">
           {shown.map(name => {
             const isReserved = reservedSet.has(name)
             return (
@@ -89,7 +89,7 @@ export function ColumnCheckboxPicker({
                   aria-label={`Break down by ${name}`}
                   onCheckedChange={() => toggle(name)}
                 />
-                <span className="mono min-w-0 flex-1 truncate">{name}</span>
+                <span className="mono min-w-0 flex-1 truncate" title={name}>{name}</span>
                 {isReserved && (
                   <Chip size="xs" variant="outline">
                     reserved

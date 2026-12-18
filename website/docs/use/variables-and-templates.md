@@ -460,7 +460,7 @@ saved appears after **Save**, and meta values are not read. On main, accepting
 a scan's new-property drift for the event also takes that property off the
 block as soon as the drift goes, since both work from the list. On a plan branch the additions are written to the
 branch's copy of the event, as every other change in the card is. The header
-counts what is missing (**None listed yet · field values use 3**, or **… · 2
+counts what is missing (**None listed yet**, or **… · 2
 more used in field values**). Read-only, on the monitoring page or for a
 viewer, the card only says how many properties the field values use; the list
 is edited on the event's edit page.

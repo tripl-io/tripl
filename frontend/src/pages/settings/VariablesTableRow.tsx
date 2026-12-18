@@ -8,6 +8,7 @@ import { CodeToken } from '@/components/primitives/code-token'
 import { TableCell, TableRow } from '@/components/ui/table'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { SCENARIO_SEEDED } from '@/demo/scenarioModel'
+import { breakable } from '@/lib/breakable'
 import { countOf } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { Variable } from '@/types'
@@ -88,10 +89,10 @@ function VariablesTableRowImpl({
   const eventLabel = (ref: { id: string | null; name: string }): ReactNode =>
     ref.id && eventHref && inRouter ? (
       <Link to={eventHref(ref.id)} className="text-accent no-underline hover:underline">
-        {ref.name}
+        {breakable(ref.name)}
       </Link>
     ) : (
-      ref.name
+      breakable(ref.name)
     )
   const hiddenEvents = Math.max(0, eventCount - eventNames.length)
   const observedValues = variable.sample_values ?? []
@@ -188,7 +189,7 @@ function VariablesTableRowImpl({
           </div>
         )}
       </TableCell>
-      <TableCell className="hidden text-body-sm align-top wrap-anywhere md:table-cell">
+      <TableCell className="hidden text-body-sm align-top break-words md:table-cell">
         {eventCount === 0 ? (
           <span className="text-fg-tertiary">—</span>
         ) : eventNames.length <= MAX_INLINE_EVENTS ? (

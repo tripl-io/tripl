@@ -202,15 +202,15 @@ function EventDetailHeader({
           {slug && <WatchButton slug={slug} entityType="event" entityId={event.main_event_id ?? event.id} />}
           {/* Named for what it opens, the chart tabs below: "Metrics" is the
               catalog under More › Quality, which this page lists under "Used by". */}
-          <Button variant="outline" onClick={onOpenCharts}>
+          <Button variant="outline" onClick={onOpenCharts} title="Charts">
             <TrendingUp aria-hidden="true" />
-            Charts
+            <span className="max-sm:sr-only">Charts</span>
           </Button>
           {/* The spec sat past the charts and the fields: one screen of scrolling. */}
           {onOpenSpec && (
-            <Button variant="outline" onClick={onOpenSpec}>
+            <Button variant="outline" onClick={onOpenSpec} title="Spec">
               <FileText aria-hidden="true" />
-              Spec
+              <span className="max-sm:sr-only">Spec</span>
             </Button>
           )}
           {onEdit && (

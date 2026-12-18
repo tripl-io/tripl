@@ -98,7 +98,7 @@ function MetricsTabs({ slug, tab }: { slug?: string; tab: MetricsTab }) {
         return (
           <span key={t.id} className="flex items-center">
             {link}
-            <span className="-ml-1.5 pb-0.5">
+            <span className="-ml-3 -mr-2 flex items-center [&_a]:p-2">
               <TermHint slug={slug} {...TERM_HINTS.factTables} />
             </span>
           </span>

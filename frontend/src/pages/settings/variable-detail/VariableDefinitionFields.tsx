@@ -162,6 +162,7 @@ export function VariableDefinitionFields({
           <Label htmlFor={typeId}>Type</Label>
           <NativeSelect
             id={typeId}
+            width="fill"
             value={draft.type}
             onChange={(value) => draft.setType(value as VariableType)}
             options={VARIABLE_TYPE_OPTIONS}
