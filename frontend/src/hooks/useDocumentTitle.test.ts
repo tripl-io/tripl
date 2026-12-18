@@ -75,7 +75,7 @@ describe('resolveTitleFromPath: project routes', () => {
   it('keeps redirect-only surfaces on a real label so they never flash not-found', () => {
     expect(resolveTitleFromPath('/p/acme/settings/alerting')).toMatchObject({ label: 'Alerts' })
     expect(resolveTitleFromPath('/p/acme/settings/audit')).toMatchObject({ label: 'Audit log' })
-    expect(resolveTitleFromPath('/p/acme/settings/scans')).toMatchObject({ label: 'Data' })
+    expect(resolveTitleFromPath('/p/acme/settings/scans')).toMatchObject({ label: 'Scans' })
     expect(resolveTitleFromPath('/p/acme/settings/event-types/abc123')).toMatchObject({ label: 'Event types' })
     expect(resolveTitleFromPath('/p/acme/fact-tables')).toMatchObject({ label: 'Fact tables' })
     expect(resolveTitleFromPath('/p/acme/monitors')).toMatchObject({ label: 'Alert rules' })

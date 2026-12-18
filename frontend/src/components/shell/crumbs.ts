@@ -78,7 +78,7 @@ const CONCEPTS_AREA = 'Help & reference'
 // row's name, and the trail skipped the list ("Plan › Screen View").
 const LIST_ROW_ROUTE = /^\/p\/[^/]+\/(?:branches|event-types|variables|scans|docs)\/[^/]/
 
-/** Project settings proper, which hands general and plan rules to the takeover. */
+/** Project settings proper, which hands general to the takeover. */
 const PROJECT_SETTINGS_ROUTE = /^\/p\/[^/]+\/settings(?:\/|$)/
 
 /**
@@ -96,7 +96,7 @@ export function resolveCrumbs(fullPathname: string, slug?: string, projectName?:
   // template leaking into the UI.
   // Plain strings are nav groups (not pages); a surface passes a Crumb with
   // its link. The project crumb opens the project's home.
-  // A null area is a main page's (Home, Events, Alerts, Data, Reconciliation): no heading.
+  // A null area is a main page's (Home, Events, Alerts, Scans, Reconciliation): no heading.
   const withProject = (...rest: (string | Crumb | null)[]): Crumb[] => {
     const trail = rest
       .filter((crumb): crumb is string | Crumb => crumb !== null)

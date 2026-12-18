@@ -398,7 +398,7 @@ Defined in [frontend/src/App.tsx](frontend/src/App.tsx):
 - `/`: single-project redirect or workspace project list
 - `/workspace`
 - `/settings/{members|api-keys|profile|security|data-sources}`
-- `/settings/project/{general|members|plan-rules}`
+- `/settings/project/{general|members|check-runs}` (`plan-rules` redirects to `/p/:slug/branches?policy=1`)
 - `/settings/{organization|instance|platform}/:sub` (Organization, Settings →
   Platform — addressed as `instance/<x>` — and the platform console)
 - `/p/:slug/overview`

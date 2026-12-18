@@ -13,6 +13,8 @@ export type Term = {
   path?: string
   surface?: string
   workspace?: boolean
+  /** Also print "Formerly ..." on the row: only for a rename people still look for by its old name. */
+  showFormerly?: boolean
   formerly?: readonly string[]
 }
 

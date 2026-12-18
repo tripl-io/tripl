@@ -20,7 +20,7 @@ counts are what anomaly detection and alerts are built on.
 
 ## 1. Start a new scan
 
-In your project, open **Data** and press **New scan**.
+In your project, open **Scans** and press **New scan**.
 
 ![The New scan form: what this scan does, name, data source, base query and preview](/img/screenshots/scan-new.light.webp#gh-light-mode-only)
 ![The New scan form: what this scan does, name, data source, base query and preview](/img/screenshots/scan-new.dark.webp#gh-dark-mode-only)

@@ -277,17 +277,17 @@ const STALE_RESULT_OPACITY = 0.55
  */
 const NAV_KEYWORDS: Record<string, string[]> = {
   // The sidebar's main pages under their names before they were Home,
-  // Alerts and Data: the words people learned still find them.
+  // Alerts and Scans: the words people learned still find them.
   overview: ['overview', 'live activity', 'dashboard', 'kpi'],
   schema: ['schema & fields', 'schema', 'custom properties'],
   // The destinations by name too: a PagerDuty or Slack destination is set up
   // on this page in every edition, so "pagerduty" must not find only the
   // Enterprise escalation settings.
   alerting: ['alerting', 'monitors', 'alert rules', 'incidents', 'inbox', 'destinations', 'slack', 'telegram', 'teams', 'pagerduty', 'webhook'],
-  anomalies: ['signals', 'spikes', 'drops'],
+  anomalies: ['signals', 'spikes', 'drops', 'detection settings', 'sensitivity', 'threshold'],
   metrics: ['fact tables', 'kpi'],
-  scans: ['scans', 'data source', 'sql', 'freshness'],
-  branches: ['review', 'merge'],
+  scans: ['data', 'warehouse', 'sql', 'freshness'],
+  branches: ['review', 'merge', 'merge policy', 'plan rules', 'approvals'],
   history: ['snapshots', 'revisions'],
   duplicates: ['merge', 'near-duplicates', 'naming', 'successor'],
   // The app says undocumented and missing events; the old names, which the

@@ -71,7 +71,8 @@ function TabFallback({ tab, detail }: { tab: FunctionalTab; detail: boolean }) {
  * `/p/:slug/<surface>[/:itemId]` (#238); App.tsx mounts
  * this page for each with `surface` set. `/p/:slug/settings/<tab>` keeps only
  * project settings: `monitoring` (detection) renders here, `general` and
- * `plan-rules` go to the full-takeover Settings area, and every surface that
+ * `plan-rules` go to the full-takeover Settings area (plan rules to Plan
+ * branches › Merge policy), and every surface that
  * moved out redirects to its new address with the item id, query string and
  * hash intact — alert messages already sent carry `?item=` / `?incident=`.
  *
@@ -124,12 +125,12 @@ export default function ProjectSettingsPage({
     tab = surface
   } else {
     // Bare /p/:slug/settings and the old general config tab both belong to the
-    // full-takeover Settings area now, as do the plan rules.
+    // full-takeover Settings area now; the plan rules are Plan branches' Merge policy.
     if (!urlTab || urlTab === 'general') {
       return <Navigate to={settingsPath(`/settings/project/general?project=${encodeURIComponent(slug)}`)} replace />
     }
     if (urlTab === 'plan-rules') {
-      return <Navigate to={settingsPath(`/settings/project/plan-rules?project=${encodeURIComponent(slug)}`)} replace />
+      return <Navigate to={`${projectPath(currentOrgSlug(), encodeURIComponent(slug), '/branches')}?policy=1`} replace />
     }
     if (urlTab === 'members') {
       return <Navigate to={settingsPath(`/settings/project/members?project=${encodeURIComponent(slug)}`)} replace />

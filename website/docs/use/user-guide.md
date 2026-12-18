@@ -23,7 +23,7 @@ investigating a signal, inviting the team.
 :::
 
 Inside a project, the left sidebar starts with five pages — **Home**,
-**Events**, **Alerts**, **Data** and **Reconciliation** — and folds the rest
+**Events**, **Alerts**, **Scans** and **Reconciliation** — and folds the rest
 under **More**, in three sub-headings: **Plan**, **Quality** and **Admin**. The
 menu is the same for every role. More opens by itself when the page you are on,
 or the page the demo guide or the product tour points at, is inside it, and it
@@ -537,7 +537,7 @@ branch. Approvals are tied to the reviewed plan hash, so any later content edit
 makes them stale and requires review again. An approval also stops counting
 once its author loses editor access to the project (removed, or demoted to
 viewer); the branch marks it "(no access)" and leaves it out of the approvals
-count. **Settings → Project → Plan rules**
+count. The Merge policy dialog on **Plan branches**
 lists these gates in one place. Organization-wide rules (naming, forbidden
 properties, sensitive fields, a protected main) are [plan
 governance](../enterprise/governance.md), an Enterprise feature.

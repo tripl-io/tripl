@@ -1121,7 +1121,7 @@ describe('ReconciliationPage design review (#248)', () => {
     expect(
       await screen.findByRole('heading', { name: 'Nothing to reconcile yet' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Go to Data' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Go to Scans' })).toHaveAttribute(
       'href',
       '/p/demo/scans',
     )

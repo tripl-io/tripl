@@ -8,7 +8,7 @@ import { orgSettingsFixture } from '@/test/orgSettings'
 import OrgSettingsSection from './OrgSettingsSection'
 
 /**
- * Organization › Photos (F20 PR11): where the organization's photos go and
+ * Organization › Photo storage (F20 PR11): where the organization's photos go and
  * what an upload may be. The bucket and its service-account key are one group,
  * the key is write-only, the size cap is at most the platform's and the content
  * types a subset of the platform's list.
@@ -54,7 +54,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Organization › Photos', () => {
+describe('Organization › Photo storage', () => {
   it("shows the platform's storage and limits while the organization has none", async () => {
     renderStorage()
     expect(await screen.findByText('Where photos are stored')).toBeInTheDocument()

@@ -333,6 +333,6 @@ describe('ProductTour — handing off to a chapter', () => {
 
     expect(screen.queryByRole('list', { name: 'Scenario chapters' })).toBeNull()
     // The surfaces are still one click away.
-    expect(screen.getByRole('link', { name: /^Data$/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Scans$/ })).toBeInTheDocument()
   })
 })

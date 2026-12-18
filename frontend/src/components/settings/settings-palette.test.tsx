@@ -106,7 +106,7 @@ describe('Settings command palette destinations', () => {
         expect(within(palette).getByText(item.label)).toBeInTheDocument()
       }
     }
-    for (const label of ['Email', 'AI', 'Semantic search', 'Photos', 'Trackers', 'Limits']) {
+    for (const label of ['Email', 'AI', 'Semantic search', 'Photo storage', 'Trackers', 'Limits']) {
       expect(within(palette).queryByText(label), `public demo offered "${label}"`).toBeNull()
     }
   })

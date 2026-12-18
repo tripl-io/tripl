@@ -120,7 +120,7 @@ describe('SettingsLayout signposting', () => {
     expect(back).toHaveAttribute('href', '/p/demo/events')
   })
 
-  it('links the bound project\'s tracking plan and alerting from the Project group (#238)', () => {
+  it('links the bound project\'s detection settings from the Project group', () => {
     render(
       <RouterProvider
         router={dataRouter(
@@ -131,22 +131,23 @@ describe('SettingsLayout signposting', () => {
       />,
     )
 
-    expect(screen.getByRole('link', { name: 'Tracking plan & alerting' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Detection settings' })).toHaveAttribute(
       'href',
-      '/p/demo/event-types',
+      '/p/demo/settings/monitoring',
     )
+    expect(screen.queryByRole('link', { name: 'Tracking plan & alerting' })).toBeNull()
   })
 
-  it('lists Plan rules untagged, now that its gates exist', () => {
+  it('has no Plan rules item: its gates are Plan branches\' Merge policy', () => {
     renderSettings('members')
 
-    const planRules = screen.getByRole('link', { name: 'Plan rules' })
-    expect(planRules).not.toHaveTextContent('Soon')
+    expect(screen.queryByRole('link', { name: 'Plan rules' })).toBeNull()
   })
 
-  it('offers no tracking-plan link while no project is bound', () => {
+  it('offers no detection link while no project is bound', () => {
     renderSettings('members')
 
+    expect(screen.queryByRole('link', { name: 'Detection settings' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Tracking plan & alerting' })).toBeNull()
   })
 
@@ -174,7 +175,7 @@ describe('SettingsLayout project switcher', () => {
           path: '*',
           element: (
             <SettingsLayout
-              activePath="project/plan-rules"
+              activePath="project/members"
               backHref="/p/demo/events"
               projectName="Demo"
               projectSlug="demo"
@@ -185,7 +186,7 @@ describe('SettingsLayout project switcher', () => {
           ),
         },
       ],
-      { initialEntries: ['/settings/project/plan-rules?project=demo'] },
+      { initialEntries: ['/settings/project/members?project=demo'] },
     )
     render(<RouterProvider router={router} />)
 
@@ -195,7 +196,7 @@ describe('SettingsLayout project switcher', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Other' }))
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/settings/project/plan-rules')
+      expect(router.state.location.pathname).toBe('/settings/project/members')
     })
     expect(router.state.location.search).toBe('?project=other')
   })
@@ -261,7 +262,7 @@ describe('SettingsLayout nav accessibility', () => {
 
 describe('SettingsLayout on a public demo', () => {
   // The organization's own settings a public demo answers with 403.
-  const REFUSED = ['Email', 'AI', 'Semantic search', 'Photos', 'Trackers', 'Limits']
+  const REFUSED = ['Email', 'AI', 'Semantic search', 'Photo storage', 'Trackers', 'Limits']
 
   it('leaves the sections the demo refuses out of the rail and the palette', async () => {
     render(

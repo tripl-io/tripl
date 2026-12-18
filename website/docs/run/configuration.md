@@ -308,7 +308,7 @@ on a `self_hosted` instance the default organization cannot change it in
 settings (`422`).
 
 **Photo storage per organization.** An organization's owners and admins can
-give it storage of its own under **Settings → Organization → Photos**: a GCS
+give it storage of its own under **Settings → Organization → Photo storage**: a GCS
 bucket with the organization's own service-account JSON key (pasted in the
 page, encrypted at rest, never returned: the response only says whether one is
 configured). On a `self_hosted` instance an organization other than the default
@@ -349,8 +349,8 @@ must be `https` and public (checked on save and before every call).
 | Security & access (CORS, cookies, headers, rate limits, `REGISTRATION_MODE`) | Operator | **Settings → Platform** |
 | Observability (request id, logging, metrics, tracing) | Operator | **Settings → Platform** |
 | `PHOTO_LOCAL_DIR`, `GCS_PHOTO_CREDENTIALS_PATH` (server paths) | Operator | **Settings → Platform** |
-| Photo storage: backend, GCS bucket, public URLs, URL lifetime, service-account JSON (organization only) | Organization (inherits the operator's store when unset) | **Settings → Organization → Photos** |
-| `PHOTO_MAX_SIZE_MB`, `PHOTO_ALLOWED_MIME` | Organization (capped by / a subset of the operator's) | **Settings → Organization → Photos** |
+| Photo storage: backend, GCS bucket, public URLs, URL lifetime, service-account JSON (organization only) | Organization (inherits the operator's store when unset) | **Settings → Organization → Photo storage** |
+| `PHOTO_MAX_SIZE_MB`, `PHOTO_ALLOWED_MIME` | Organization (capped by / a subset of the operator's) | **Settings → Organization → Photo storage** |
 | Search embeddings: switch, provider, model, key, base URL | Organization (the operator's base URL is env-only) | **Settings → Organization → Semantic search** |
 | `SEARCH_EMBEDDING_DIMENSIONS` | Operator, env-only (1536) | read-only |
 | Jira / Linear tracker defaults (site, account, token, project; key, team) | Organization (no operator layer; projects override) | **Settings → Organization → Trackers** |

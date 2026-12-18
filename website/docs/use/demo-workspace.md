@@ -533,7 +533,7 @@ The demo offers two guides, and they do different jobs.
   with a schedule, so a step advances only when the run or collection **you**
   started settles — a background run never ticks it forward. A run that fails, or that a reset wipes out, sends you
   back to the action with an explanation rather than leaving you waiting. The
-  current Data page also follows that exact run to its terminal status, even if a
+  current Scans page also follows that exact run to its terminal status, even if a
   realtime update is missed, so completing the step never requires a reload.
   Progress is remembered per project (in your browser), so reloading mid-scan
   resumes the watch, and two tabs on the same demo keep each other's progress.

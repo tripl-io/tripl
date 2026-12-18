@@ -74,7 +74,7 @@ describe('buildTourSteps', () => {
     expect(byId.get('events')).toBe('Events')
     expect(byId.get('branches')).toBe('Plan branches')
     expect(byId.get('alerting')).toBe('Alerts')
-    expect(byId.get('scans')).toBe('Data')
+    expect(byId.get('scans')).toBe('Scans')
     expect(byId.get('live-activity')).toBe('Home')
     const pageSteps = [
       'events',

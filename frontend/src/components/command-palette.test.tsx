@@ -244,7 +244,7 @@ describe('CommandPalette', () => {
     expect(screen.getByText('Properties')).toBeInTheDocument()
     expect(screen.getByText('Detection settings')).toBeInTheDocument()
     expect(screen.getByText('Alerts')).toBeInTheDocument()
-    expect(screen.getByText('Data')).toBeInTheDocument()
+    expect(screen.getByText('Scans')).toBeInTheDocument()
 
     // The keyboard-active row wears the focus ring, the same one the settings
     // palette's rows wear: cmdk keeps DOM focus in the input, so the ring
@@ -433,7 +433,7 @@ describe('CommandPalette', () => {
     // The rest of the organization's settings stay.
     expect(screen.getByText('Invitations')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Email')).toBeNull())
-    for (const label of ['AI', 'Photos', 'Trackers', 'Limits']) {
+    for (const label of ['AI', 'Photo storage', 'Trackers', 'Limits']) {
       expect(screen.queryByText(label), `public demo offered "${label}"`).toBeNull()
     }
   })
@@ -1540,9 +1540,25 @@ describe('CommandPalette reach and noise (#238)', () => {
   })
 
   it.each([
+    ['photos', 'Photo storage'],
+    ['bucket', 'Photo storage'],
+    ['detection settings', 'Anomalies'],
+    ['merge policy', 'Plan branches'],
+  ])('finds a page by a word its label lacks: %s finds %s', async (word, label) => {
+    mockDemo()
+    renderHarness('/p/demo/events')
+    fireEvent.click(screen.getByTestId('open-palette'))
+    const input = await screen.findByPlaceholderText(/Search projects/i)
+    await screen.findByText('Demo')
+
+    fireEvent.change(input, { target: { value: word } })
+    expect(await screen.findByRole('option', { name: new RegExp(label) })).toBeInTheDocument()
+  })
+
+  it.each([
     ['overview', 'Home'],
     ['alerting', 'Alerts'],
-    ['scans', 'Data'],
+    ['data', 'Scans'],
   ])('finds a renamed sidebar page by its old name: %s finds %s', async (oldName, label) => {
     mockDemo()
     renderHarness('/p/demo/events')

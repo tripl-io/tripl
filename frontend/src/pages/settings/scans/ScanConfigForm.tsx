@@ -323,10 +323,10 @@ export function ScanCreatePage({
           pointing at what. */}
       <PageHeader
         className="mb-[18px]"
-        eyebrow="Data · Scan"
+        eyebrow="Scans · Scan"
         title="New scan"
         description="Point a warehouse query at tripl, and choose what it does with the rows."
-        back={<PageBackLink label="Data" onClick={onBack} />}
+        back={<PageBackLink label="Scans" onClick={onBack} />}
       />
 
       <ScanEssentialsSection {...sectionProps} />

@@ -237,7 +237,7 @@ describe('ProjectGeneralSection', () => {
       .forEach((select) => expect(select).not.toBeDisabled())
   })
 
-  // The settings rail already links "Tracking plan & alerting" and back to
+  // The settings rail already links "Detection settings" and back to
   // the project (SettingsLayout.test.tsx); header buttons repeating them made
   // four exits to three pages.
   it('leaves the ways out of settings to the rail', async () => {
@@ -250,7 +250,7 @@ describe('ProjectGeneralSection', () => {
     renderSection()
 
     expect(await screen.findByLabelText('Name')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Tracking plan & alerting' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Detection settings' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'View project' })).toBeNull()
   })
 

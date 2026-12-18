@@ -122,15 +122,46 @@ describe('SettingsArea project binding', () => {
     )
   })
 
+  it('sends the old Plan rules address to Plan branches with the Merge policy open', async () => {
+    vi.spyOn(projectsApi, 'list').mockResolvedValue(projects)
+    const router = createMemoryRouter(
+      [
+        { path: '/p/:slug/branches', element: <div>Plan branches page</div> },
+        { path: '*', element: <SettingsArea section="project/plan-rules" /> },
+      ],
+      { initialEntries: ['/settings/project/plan-rules?project=acme-android'] },
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AuthContext.Provider value={ownerAuthValue()}>
+          <RouterProvider router={router} />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Plan branches page')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/p/acme-android/branches')
+    expect(router.state.location.search).toBe('?policy=1')
+  })
+
+  it('shows the project picker first when the old Plan rules address names no project', async () => {
+    vi.spyOn(projectsApi, 'list').mockResolvedValue(projects)
+
+    renderArea('project/plan-rules')
+
+    expect(await screen.findByRole('button', { name: /Acme iOS/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Plan rules' })).toBeNull()
+  })
+
   it('binds the project the user picks from the empty state', async () => {
     vi.spyOn(projectsApi, 'list').mockResolvedValue(projects)
 
-    // Plan rules is the project-scoped section with no data fetching of its own.
-    renderArea('project/plan-rules')
+    // Members is a project-scoped section.
+    renderArea('project/members')
 
     fireEvent.click(await screen.findByRole('button', { name: /Acme iOS/ }))
 
-    expect(await screen.findByRole('heading', { name: 'Plan rules' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Access' })).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByRole('link', { name: /^Back to (?!workspace)/ })).toHaveAttribute(
         'href',
@@ -196,7 +227,7 @@ describe('SettingsArea project binding', () => {
     // Another tab has since visited acme-ios; this one came from acme-android.
     window.localStorage.setItem(LAST_SLUG_STORAGE_KEY, 'acme-ios')
 
-    renderArea('project/plan-rules', '?project=acme-android')
+    renderArea('project/members', '?project=acme-android')
 
     await waitFor(() => {
       expect(screen.getByRole('link', { name: /^Back to (?!workspace)/ })).toHaveAttribute(
@@ -360,9 +391,9 @@ describe('SettingsArea follows a slug rename', () => {
     await rename('acme-ios-2')
 
     await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'Plan rules' })).toHaveAttribute(
+      expect(screen.getByRole('link', { name: 'Access' })).toHaveAttribute(
         'href',
-        '/settings/project/plan-rules?project=acme-ios-2',
+        '/settings/project/members?project=acme-ios-2',
       )
     })
     expect(screen.queryByText(/Could not load this project|Project not found/)).not.toBeInTheDocument()
@@ -486,7 +517,7 @@ describe('SettingsArea on a public demo', () => {
 
     const rail = await screen.findByRole('navigation', { name: 'Settings' })
     await waitFor(() => expect(within(rail).queryByRole('link', { name: 'Email' })).toBeNull())
-    for (const label of ['AI', 'Semantic search', 'Photos', 'Trackers', 'Limits']) {
+    for (const label of ['AI', 'Semantic search', 'Photo storage', 'Trackers', 'Limits']) {
       expect(within(rail).queryByRole('link', { name: label }), `public demo listed "${label}"`).toBeNull()
     }
     expect(within(rail).getByRole('link', { name: 'Invitations' })).toBeInTheDocument()

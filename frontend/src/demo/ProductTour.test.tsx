@@ -44,13 +44,13 @@ describe('ProductTour', () => {
     expect(overviewLinks).toHaveLength(1)
 
     const scans = buildTourSteps('acme').find((step) => step.id === 'scans')
-    expect(screen.getByRole('link', { name: /^Data$/i })).toHaveAttribute('title', scans?.blurb)
+    expect(screen.getByRole('link', { name: /^Scans$/i })).toHaveAttribute('title', scans?.blurb)
   })
 
   it('closes when a surface is picked', () => {
     const calls: boolean[] = []
     renderTour((open) => calls.push(open))
-    fireEvent.click(screen.getByRole('link', { name: /^Data$/i }))
+    fireEvent.click(screen.getByRole('link', { name: /^Scans$/i }))
     expect(calls).toContain(false)
   })
 })

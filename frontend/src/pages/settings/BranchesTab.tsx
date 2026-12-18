@@ -74,7 +74,25 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
   // and it used to leave you on main with no hint how to start.
   const [switchAfterCreate, setSwitchAfterCreate] = useState(true)
   const detailRef = useRef<HTMLDivElement>(null)
-  const [policyOpen, setPolicyOpen] = useState(false)
+  // `?policy=1` opens the Merge policy dialog on arrival: the old Plan rules
+  // address redirects here. Dropped on close so a reload does not reopen it.
+  // Followed on change too, as `?new=1` is: an old link opened while this page
+  // is already mounted.
+  const wantsPolicy = searchParams.get('policy') === '1'
+  const [policyOpen, setPolicyOpenState] = useState(wantsPolicy)
+  const [seenPolicy, setSeenPolicy] = useState(wantsPolicy)
+  if (seenPolicy !== wantsPolicy) {
+    setSeenPolicy(wantsPolicy)
+    if (wantsPolicy) setPolicyOpenState(true)
+  }
+  const setPolicyOpen = (open: boolean) => {
+    setPolicyOpenState(open)
+    if (!open && searchParams.has('policy')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('policy')
+      setSearchParams(next, { replace: true })
+    }
+  }
   const [trackerOpen, setTrackerOpen] = useState(false)
   const [createName, setCreateName] = useState('')
   const [createDescription, setCreateDescription] = useState('')
