@@ -476,7 +476,7 @@ describe('AlertingInbox — the card says what fired', () => {
     expect(screen.queryByText(/0\.0%/)).toBeNull()
   })
 
-  it('says a re-fired incident was already handled, and by whom', () => {
+  it('shows when a re-fired incident was closed, reopened and why', () => {
     renderInbox({
       inbox: makeInbox({
         items: [
@@ -485,13 +485,17 @@ describe('AlertingInbox — the card says what fired', () => {
             acted_at: '2026-07-30T12:00:00Z',
             acted_by: 'user-1',
             acted_by_name: 'V. Denisov',
+            reopened_at: '2026-07-31T08:00:00Z',
+            reopen_reason: 'new_firing',
           }),
         ],
         total: 1,
       }),
     })
 
-    expect(screen.getByText(/Closed .* by V\. Denisov · firing again/)).toBeInTheDocument()
+    expect(screen.getByText(/^Closed .* by V\. Denisov$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Reopened .* · it fired again after it was closed$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Last delivery /)).toBeInTheDocument()
   })
 
   it('links each rule by its own id, not by position', () => {

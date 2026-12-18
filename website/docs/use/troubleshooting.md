@@ -199,9 +199,10 @@ sends. A break anywhere in that chain produces silence.
    direction)*, so it silences one scope of one rule and nothing else.
 
    They do not expire alike. **Acknowledged**, **resolved** and **false
-   positive** last only as long as the incident: the first collection in which
-   that scope stops firing puts the row back to `open`, so the next occurrence
-   is a *new* incident and alerts normally. A **mute** is the exception — it
+   positive** last only as long as the incident: the row stays as you left it
+   while the scope is quiet, and goes back to `open` when the scope fires
+   again (the card records when and why), so that occurrence is a *new*
+   incident and alerts normally. A **mute** is the exception — it
    holds for its full `muted_until` whatever the signal does in between, and an
    **indefinite** mute (Inbox only) holds until you press **Reopen**. A lapsed
    mute counts as `open` again on its own.

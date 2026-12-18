@@ -19,7 +19,7 @@ import {
   incidentMagnitudeLabel,
   incidentMagnitudeTitle,
   incidentReasonLabel,
-  priorDecisionLabel,
+  incidentTimeline,
 } from '@/lib/alertStatus'
 import { breakable } from '@/lib/breakable'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
@@ -786,7 +786,7 @@ const IncidentCard = memo(function IncidentCard({
   // tooltip: "+62%" beside "62.2%" read as two different facts.
   const magnitudeTitle = incidentMagnitudeTitle(group, { withPercent: deltaBadge !== null })
   const largestChange = incidentLargestChangeLabel(group)
-  const decision = priorDecisionLabel(group)
+  const timeline = incidentTimeline(group)
   const isMuted = group.status === 'muted'
 
   // Emptying the box is how a note is DELETED, and it used to be the one
@@ -1018,9 +1018,14 @@ const IncidentCard = memo(function IncidentCard({
             ))}
           </div>
         )}
-        {decision && (
-          <div className="mt-1 text-body-sm text-fg-secondary">{decision}</div>
-        )}
+        <ul
+          aria-label="Incident timeline"
+          className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-body-sm text-fg-secondary"
+        >
+          {timeline.map(entry => (
+            <li key={entry.key}>{entry.text}</li>
+          ))}
+        </ul>
       </div>
       </div>
       {/* Guarded on the EFFECTIVE flag, not on the timestamp: a lapsed mute

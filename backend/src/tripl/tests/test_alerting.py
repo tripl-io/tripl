@@ -9037,3 +9037,47 @@ def test_a_drift_family_ignores_the_direction_switches(
         candidate, scope_type=MetricScopeType.event.value, actual_count=500.0, expected_count=100.0
     )
     assert rule_matches_anomaly(_build_rule(include_events=True, **off), event) is False
+
+
+@pytest.mark.asyncio
+async def test_manual_reopen_is_recorded_and_other_statuses_carry_no_reopen(
+    client: AsyncClient,
+) -> None:
+    """A person's Reopen leaves ``reopened_at`` / ``reopen_reason=manual``; an
+    incident that is not open reports neither."""
+    project_resp = await client.post(
+        "/api/v1/projects",
+        json={"name": "Reopen Record", "slug": "reopen-record", "description": ""},
+    )
+    project_id = uuid.UUID(project_resp.json()["id"])
+    scan_config_id, rule_ids, destination_id = await _seed_inbox_fixture(project_id)
+    group_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    await _seed_inbox_delivery(
+        project_id,
+        scan_config_id=scan_config_id,
+        destination_id=destination_id,
+        rule_id=rule_ids[0],
+        created_at=now - timedelta(hours=1),
+        items=[
+            _inbox_item(
+                scope_type="event",
+                bucket=now - timedelta(hours=1),
+                percent_delta=100.0,
+                correlation_group_id=group_id,
+            )
+        ],
+    )
+    url = f"/api/v1/projects/reopen-record/alert-inbox/{group_id}/actions"
+
+    resolved = (await client.post(url, json={"action": "resolve"})).json()["group"]
+    assert resolved["status"] == "resolved"
+    assert resolved["reopened_at"] is None and resolved["reopen_reason"] is None
+
+    reopened = (await client.post(url, json={"action": "reopen"})).json()["group"]
+    assert reopened["status"] == "open"
+    assert reopened["reopen_reason"] == "manual"
+    assert reopened["reopened_at"] is not None
+
+    acked = (await client.post(url, json={"action": "acknowledge"})).json()["group"]
+    assert acked["reopened_at"] is None and acked["reopen_reason"] is None

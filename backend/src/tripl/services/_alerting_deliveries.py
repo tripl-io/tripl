@@ -18,7 +18,11 @@ from tripl import cache
 from tripl.alert_templates import has_baseline, percent_delta_or_none
 from tripl.alert_timeline import item_covers_bucket, item_last_bucket
 from tripl.core.bucketing import to_utc
-from tripl.models.alert_correlation_state import AlertCorrelationState
+from tripl.models.alert_correlation_state import (
+    REOPEN_REASON_MANUAL,
+    REOPEN_REASON_MUTE_EXPIRED,
+    AlertCorrelationState,
+)
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -698,6 +702,16 @@ def _build_inbox_group_response(
     scan_names = sorted({row[4].name for row in rows})
     delivery_ids = {row[1].id for row in rows}
     status = _effective_inbox_status(state, now)
+    reopened_at = state.reopened_at if state is not None else None
+    reopen_reason = state.reopen_reason if state is not None else None
+    if status == "open" and state is not None and state.status == "muted":
+        # A lapsed mute reads as open before any worker flipped the row: say so.
+        reopened_at = state.muted_until
+        reopen_reason = REOPEN_REASON_MUTE_EXPIRED
+    elif status != "open":
+        # Only an open incident has a reopen to explain.
+        reopened_at = None
+        reopen_reason = None
     # Deviations that were MEASURED. A row with no baseline stores 0.0 as a
     # placeholder, and folding it in made a zero-baseline group — the loudest
     # class there is — sort as the smallest deviation in the inbox.
@@ -754,6 +768,8 @@ def _build_inbox_group_response(
         acted_at=state.acted_at if state else None,
         acted_by=state.acted_by if state else None,
         acted_by_name=acted_by_name,
+        reopened_at=reopened_at,
+        reopen_reason=reopen_reason,
     )
 
 
@@ -1554,6 +1570,10 @@ async def _apply_inbox_action_to_state(
     elif action == "reopen":
         state.status = "open"
         state.muted_until = None
+        # A person's reopen is recorded like the system's, so the card can say
+        # which one moved the incident (``acted_at`` is this same instant).
+        state.reopened_at = now
+        state.reopen_reason = REOPEN_REASON_MANUAL
     elif action == "false_positive":
         state.status = "false_positive"
         state.muted_until = None

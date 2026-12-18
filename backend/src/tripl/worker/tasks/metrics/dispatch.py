@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,7 +21,11 @@ from tripl.alerting_matching import (
 from tripl.core.analyzers.anomaly_detector import SCOPE_METRIC
 from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.core.intervals import INTERVALS
-from tripl.models.alert_correlation_state import AlertCorrelationState
+from tripl.models.alert_correlation_state import (
+    REOPEN_REASON_MUTE_EXPIRED,
+    REOPEN_REASON_NEW_FIRING,
+    AlertCorrelationState,
+)
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -223,6 +227,8 @@ def _suppressed_correlation_group_ids(
         if state.status == "muted" and muted_until is not None and muted_until <= now:
             state.status = "open"
             state.muted_until = None
+            state.reopened_at = now
+            state.reopen_reason = REOPEN_REASON_MUTE_EXPIRED
             continue
         suppressed.add(state.correlation_group_id)
     return suppressed
@@ -274,6 +280,20 @@ def _unsent_incident_should_resend(
     )
 
 
+def _incident_fired_at(state: AlertRuleState, anomaly: AlertMatchCandidate) -> datetime:
+    """When the firing behind a delivered anomaly began, for ``_release_incident_decisions``.
+
+    The EARLIER of the rule state's ``opened_at`` and the anomaly's bucket. A
+    decision taken at or after either one stays: after ``opened_at`` it was made
+    during this very incident (an incident that kept firing keeps its old
+    ``opened_at``); after the bucket it is about the reading that is still
+    firing (a volume scope closes and re-enters on the same old bucket, which is
+    not news). Only a decision older than both is about a previous incident.
+    """
+    opened_at = optional_to_utc(state.opened_at) or datetime.now(UTC)
+    return min(opened_at, to_utc(anomaly.bucket))
+
+
 def _reopen_closed_incidents(
     session: Session,
     *,
@@ -281,12 +301,19 @@ def _reopen_closed_incidents(
     scan_config_id: uuid.UUID | None,
     rule_id: uuid.UUID,
     scope_keys: Iterable[tuple[str, str]],
-) -> None:
-    """Clear an incident-scoped inbox decision once the incident is over.
+) -> set[uuid.UUID]:
+    """Clear an incident-scoped inbox decision because its scope FIRED AGAIN.
 
     Without this, suppression would be permanent: acknowledging a drop would
-    silence that scope's drops forever. Called for the scopes whose alert state
-    is closed, so their next firing is a new incident and alerts normally.
+    silence that scope's drops forever. Called for the scopes that just OPENED a
+    new incident (a first state, or a closed state reactivated by a new
+    anomaly), so the new firing is not swallowed by the old decision.
+
+    It must NOT be called merely because a scope went quiet: that flipped a
+    resolved incident back to ``open`` with no new firing and no record, and the
+    inbox then read "closed, firing again" with no later delivery. The reset is
+    recorded (``reopened_at`` / ``reopen_reason``) and returns the released
+    group ids so the caller stops suppressing them in the same run.
 
     Per SCOPE, matching ``_correlation_group_id``. The old rule-wide reset needed
     every scope of the rule to be quiet at once, which a suppressed scope could
@@ -327,32 +354,62 @@ def _reopen_closed_incidents(
     A LAPSED mute is still reopened, by ``_suppressed_correlation_group_ids``, so
     mutes have their own lifecycle and this function does not run it.
     """
-    group_ids = [
-        _correlation_group_id(
-            scan_config_id=scan_config_id,
-            rule_id=rule_id,
-            scope_type=scope_type,
-            scope_ref=scope_ref,
-            direction=direction.value,
-        )
-        for scope_type, scope_ref in scope_keys
-        for direction in AnomalyDirection
-    ]
-    if not group_ids:
-        return
+    return _release_incident_decisions(
+        session,
+        project_id=project_id,
+        fired_at_by_group={
+            _correlation_group_id(
+                scan_config_id=scan_config_id,
+                rule_id=rule_id,
+                scope_type=scope_type,
+                scope_ref=scope_ref,
+                direction=direction.value,
+            ): None
+            for scope_type, scope_ref in scope_keys
+            for direction in AnomalyDirection
+        },
+    )
+
+
+def _release_incident_decisions(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    fired_at_by_group: Mapping[uuid.UUID, datetime | None],
+) -> set[uuid.UUID]:
+    """Release the inbox decision on exactly these handles (never a mute in force).
+
+    ``fired_at_by_group`` maps each handle to when the firing that releases it
+    began, or ``None`` to release unconditionally. A decision taken AT OR AFTER
+    that instant belongs to the incident that is still firing, and stays: a
+    person acknowledging an incident that keeps firing is not undone by the
+    next collection. Handles are per direction, so the opposite direction of a
+    scope is never released by this one's firing.
+    """
+    released: set[uuid.UUID] = set()
+    if not fired_at_by_group:
+        return released
     now = datetime.now(UTC)
     for state in session.execute(
         select(AlertCorrelationState).where(
             AlertCorrelationState.project_id == project_id,
-            AlertCorrelationState.correlation_group_id.in_(group_ids),
+            AlertCorrelationState.correlation_group_id.in_(list(fired_at_by_group)),
             AlertCorrelationState.status != "open",
         )
     ).scalars():
+        fired_at = fired_at_by_group.get(state.correlation_group_id)
+        acted_at = optional_to_utc(state.acted_at)
+        if fired_at is not None and acted_at is not None and acted_at >= fired_at:
+            continue
         muted_until = optional_to_utc(state.muted_until)
         if state.status == "muted" and (muted_until is None or muted_until > now):
             continue
         state.status = "open"
         state.muted_until = None
+        state.reopened_at = now
+        state.reopen_reason = REOPEN_REASON_NEW_FIRING
+        released.add(state.correlation_group_id)
+    return released
 
 
 # The two columns of ``uq_alert_correlation_state_project_group``. Spelled out
@@ -925,49 +982,14 @@ def _prepare_alert_deliveries(
                         for direction in AnomalyDirection
                     ],
                 )
-            # A scope's incident is over once that scope stops firing. Clear its
-            # inbox decision now so the NEXT incident on it is not silenced by a
-            # stale acknowledge — suppression would otherwise be permanent.
-            # Every closed scope, every run, so this stays idempotent.
-            #
-            # ``key not in matched_keys`` carries the whole safety of this. A
-            # state is still closed at this point when the scope's previous
-            # anomaly aged out; the loop below is what reopens it. Reading the
-            # flag alone would therefore clear the acknowledgement of a scope
-            # that is firing RIGHT NOW — and that is the common case, not the
-            # rare one, since a scope closes and re-enters on nearly every
-            # collection (see the reactivation branch: 93% of sends arrive
-            # through it). The rule-wide predicate this replaced was accidentally
-            # safe here, because any other live scope of the rule vetoed the
-            # reset; per-scope keys removed that veto and have to say it outright.
-            closed_keys = [
-                key
-                for key, state in existing_states.items()
-                if not state.is_active and key not in matched_keys
-            ]
-            if closed_keys:
-                # TWO calls, because there are two partitions — the same split
-                # the state loads above make, and for the same reason. A metric
-                # scope's incident hashes NO config, so rebuilding its ids under
-                # ``config.id`` would match nothing and an acknowledged
-                # catalog-metric incident would stay suppressed forever, its
-                # scope unable to alert again. Each call returns immediately when
-                # its side of the split is empty; a key is ``(scope_type,
-                # scope_ref)``.
-                _reopen_closed_incidents(
-                    session,
-                    project_id=config.project_id,
-                    scan_config_id=None,
-                    rule_id=rule.id,
-                    scope_keys=[key for key in closed_keys if is_project_global_scope(key[0])],
-                )
-                _reopen_closed_incidents(
-                    session,
-                    project_id=config.project_id,
-                    scan_config_id=config.id,
-                    rule_id=rule.id,
-                    scope_keys=[key for key in closed_keys if not is_project_global_scope(key[0])],
-                )
+            # NOTE: a scope going quiet does NOT release its inbox decision. A
+            # resolved incident stays resolved until the scope fires AGAIN; that
+            # release is made below, where a scope opens a new incident, and is
+            # recorded on the state row.
+            # When each delivered firing's incident began, per anomaly (see
+            # ``_incident_fired_at``). A decision older than that is about a
+            # previous incident.
+            fired_at_by_anomaly: dict[int, datetime] = {}
 
             anomalies_to_send: list[AlertMatchCandidate] = []
             for anomaly in matched_anomalies:
@@ -1076,6 +1098,7 @@ def _prepare_alert_deliveries(
                     )
                 if should_send:
                     anomalies_to_send.append(anomaly)
+                    fired_at_by_anomaly[id(anomaly)] = _incident_fired_at(current_state, anomaly)
 
             if not anomalies_to_send:
                 continue
@@ -1136,6 +1159,21 @@ def _prepare_alert_deliveries(
                     scope_ref=anomaly.scope_ref,
                     direction=anomaly.direction,
                 )
+
+            # Only now is the firing certain to be delivered or buffered (not
+            # swallowed by a muted rule), so only now does it release an older
+            # inbox decision on its own handle (recorded as a new-firing
+            # reopen). For a cadence destination the release is made when the
+            # item is buffered; a flush that later drops it leaves the reopen
+            # without a delivery behind it, which is accepted.
+            suppressed_group_ids = suppressed_group_ids - _release_incident_decisions(
+                session,
+                project_id=config.project_id,
+                fired_at_by_group={
+                    correlation_by_anomaly[id(anomaly)]: fired_at_by_anomaly[id(anomaly)]
+                    for anomaly in anomalies_to_send
+                },
+            )
 
             if suppressed_group_ids:
                 anomalies_to_send = [
