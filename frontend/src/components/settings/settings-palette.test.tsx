@@ -54,6 +54,29 @@ describe('Settings command palette shortcut', () => {
   })
 })
 
+describe('Settings command palette in a field', () => {
+  it('still swallows Ctrl+K, so the browser address bar stays unfocused', async () => {
+    renderPalette()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+    const notPrevented = fireEvent.keyDown(input, { key: 'л', code: 'KeyK', ctrlKey: true })
+    expect(notPrevented).toBe(false)
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    input.remove()
+  })
+
+  it('swallows Ctrl+K in a textarea without opening over the text', () => {
+    renderPalette()
+    const area = document.createElement('textarea')
+    document.body.appendChild(area)
+    const notPrevented = fireEvent.keyDown(area, { key: 'k', code: 'KeyK', ctrlKey: true })
+    expect(notPrevented).toBe(false)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    area.remove()
+  })
+})
+
 describe('Settings command palette destinations', () => {
   it('offers every settings section the rail lists, at its own path', async () => {
     const { onLeave } = renderPalette()

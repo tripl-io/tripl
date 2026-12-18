@@ -102,6 +102,16 @@ describe('shell shortcuts', () => {
 })
 
 describe('go-to sequences', () => {
+  it('works on a Russian layout, matching the physical key', () => {
+    const create = vi.fn()
+    renderPage(<button type="button" onClick={create}>New event</button>)
+    fireEvent.keyDown(document.body, { key: 'с', code: 'KeyC' })
+    expect(create).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(document.body, { key: 'п', code: 'KeyG' })
+    fireEvent.keyDown(document.body, { key: 'у', code: 'KeyE' })
+    expect(path()).toBe('/p/shop/events')
+  })
+
   it('goes to a project page on g then its letter', () => {
     renderPage(<p>Page</p>)
     fireEvent.keyDown(document.body, { key: 'g' })

@@ -33,6 +33,7 @@ import { useDeleteDoc, useDeleteDocFolder, useDocFile, useDocTree, useMoveDoc, t
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { shortcutLabel } from '@/lib/platform'
 import { countOf } from '@/lib/plural'
+import { shortcutLetter } from '@/lib/paletteShortcut'
 
 // The editor carries CodeMirror and its Markdown grammar; readers never load it.
 const DocEditor = lazyWithReload(() => import('./DocEditor').then(m => ({ default: m.DocEditor })))
@@ -153,7 +154,7 @@ export default function DocsPage() {
   // Ctrl/⌘+P: quick open (instead of the browser's print dialog).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'p') {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && shortcutLetter(event) === 'p') {
         event.preventDefault()
         setQuickOpen(true)
       }
