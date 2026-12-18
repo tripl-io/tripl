@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { PRODUCT_PILLARS, type PillarId } from '@/components/workspace-welcome-pillars'
 import { FIRST_WORDS, type Term } from '@/lib/firstWords'
 import { PLAN_COVERAGE_HELP } from '@/lib/coverage'
-import { termAnchor } from '@/lib/glossary'
+import { GLOSSARY_SHORT, termAnchor } from '@/lib/glossary'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 /**
@@ -157,13 +157,13 @@ const AREAS: readonly Area[] = [
       {
         term: 'Fact tables',
         definition:
-          'A saved SQL query over your warehouse that metrics are defined on: one row per fact (an order, a session), with a time column and the columns metrics sum or count.',
+          `${GLOSSARY_SHORT['Fact tables']} A fact is an order or a session, with a time column and the columns metrics sum or count.`,
         path: '/metrics/fact-tables',
       },
       {
         term: 'Scopes',
         definition:
-          'The level at which activity and anomalies are measured: the whole project, a single event type, or one event. Signals and alert rules are always scoped.',
+          `${GLOSSARY_SHORT.Scopes} Signals and alert rules are always scoped.`,
       },
       {
         term: 'Signals',
@@ -224,7 +224,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Reconciliation',
         definition:
-          'The workflow of comparing your plan against observed events and resolving the differences — adopting, ignoring, or archiving them.',
+          `${GLOSSARY_SHORT.Reconciliation} Each difference is adopted, ignored or archived.`,
         path: '/reconciliation',
       },
       {
@@ -258,7 +258,7 @@ const AREAS: readonly Area[] = [
         // scan "scheduled" — which a catalog-only scan is not.
         term: 'Scans',
         definition:
-          'Warehouse queries that add events and fields to your tracking plan. A monitoring scan also records metric points on a schedule, and those points are what anomaly detection and alerts are built on.',
+          `${GLOSSARY_SHORT.Scans} Those points are what anomaly detection and alerts are built on.`,
         path: '/scans',
         // The scans list is the sidebar's Data page.
         surface: 'Data',
