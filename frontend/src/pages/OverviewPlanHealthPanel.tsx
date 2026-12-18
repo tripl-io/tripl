@@ -54,7 +54,8 @@ export function OverviewPlanHealthPanel({
   return (
     <Panel
       title="Plan health"
-      subtitle="Main plan, fixed weights. Open an event for its breakdown."
+      className="h-full"
+      subtitle="Main plan, fixed weights."
       right={
         data && data.scored_events > 0 ? (
           <PanelLink to={sortLink.to} onClick={sortLink.onClick}>
@@ -143,7 +144,12 @@ function PlanHealthBody({
       </div>
       <HealthGradeCounts counts={data} />
       <div>
-        <h3 className="mb-1 micro-label text-fg-tertiary">Least healthy</h3>
+        <h3
+          className="mb-1 micro-label text-fg-tertiary"
+          title="Open an event for its breakdown"
+        >
+          Least healthy
+        </h3>
         <HealthWorstList slug={slug} items={data.worst ?? []} />
       </div>
     </div>

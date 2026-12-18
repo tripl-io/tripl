@@ -108,10 +108,10 @@ export default function NotificationsPanel({
           </TabsTrigger>
         </TabsList>
       </div>
-      <TabsContent value="notifications" className="mt-0">
+      <TabsContent value="notifications" className="mt-0 min-h-[300px]">
         <NotificationsInbox unreadCount={unreadCount} onNavigate={onNavigate} />
       </TabsContent>
-      <TabsContent value="signals" className="mt-0">
+      <TabsContent value="signals" className="mt-0 min-h-[300px]">
         <AlertsPanel
           projectSlug={projectSlug}
           projects={projects}

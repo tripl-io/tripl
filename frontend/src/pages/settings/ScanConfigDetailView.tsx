@@ -238,7 +238,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
                       click only earned the backend's 409. The label says why;
                       Stop is on the run's row (#247). */}
                   <Button
-                    variant="secondary"
+                    variant="outline"
                     size="sm"
                     disabled={runMut.isPending || runActive}
                     onClick={() => runMut.mutate()}

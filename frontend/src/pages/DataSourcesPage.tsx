@@ -969,7 +969,12 @@ function DataSourceCard({
           </Chip>
         )}
         {/* The warehouse by name ("ClickHouse"), not its wire id. */}
-        {isDemoSource(ds) ? <DemoSourceBadge source={ds} /> : <Chip size="xs">{dbTypeLabel(ds.db_type)}</Chip>}
+        {isDemoSource(ds) ? <DemoSourceBadge source={ds} /> : (
+          // Not when the card is already titled with the engine's name.
+          dbTypeLabel(ds.db_type).toLowerCase() !== ds.name.trim().toLowerCase() && (
+            <Chip size="xs">{dbTypeLabel(ds.db_type)}</Chip>
+          )
+        )}
         <DbTypePreviewChip dbType={ds.db_type} />
         {/* A late source or an overdue scan reading it (F16, #269). */}
         <DataSourceFreshnessChip ds={ds} />

@@ -152,7 +152,7 @@ export function OverviewMine({
   // Nothing owned or watched: one line, not a panel of chrome around a hint.
   if (!failed && !pending && entries.length === 0) {
     return (
-      <p className="m-0 px-1 text-body-sm text-fg-tertiary">
+      <p className="py-1 text-body-sm text-fg-tertiary">
         <span className="font-semibold text-fg">Mine</span>
         {' · '}Nothing yet. Watch an event or an event type, or become its owner, and it shows up
         here with its open signals.
@@ -164,7 +164,7 @@ export function OverviewMine({
   // so the page does not jump when it resolves.
   if (!failed && pending) {
     return (
-      <div className="px-1" role="status" aria-label="Loading Mine">
+      <div className="py-1" role="status" aria-label="Loading Mine">
         <Skeleton className="h-5 w-2/3" />
       </div>
     )
