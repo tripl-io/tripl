@@ -313,14 +313,14 @@ describe('ScansTab', () => {
     // noun. This fixture has ONE scan on purpose — the state every project is
     // in the moment it finishes the onboarding checklist's "Run a scan" step —
     // so "1 scans" would fail here.
-    // Named Data, as the sidebar names the page, with no eyebrow.
-    expect(screen.getByRole('heading', { level: 1, name: 'Data' })).toBeInTheDocument()
+    // Named Scans, as the sidebar names the page, with no eyebrow.
+    expect(screen.getByRole('heading', { level: 1, name: 'Scans' })).toBeInTheDocument()
     expect(screen.queryByText('Govern')).toBeNull()
     const listPanel = screen.getByRole('heading', { level: 2, name: 'All scans' })
     expect(listPanel.parentElement?.textContent).toContain('All scans1 scan')
-    // The tile, and nothing else: the page's h1 is Data now, and a second
-    // "Scans" would make the tile assertion above ambiguous again.
-    expect(scansSurfaces).toHaveLength(1)
+    // The page heading and the tile, and nothing else: a third "Scans" would
+    // make the tile assertion above ambiguous again.
+    expect(scansSurfaces).toHaveLength(2)
     // Every scan monitors, so the KPI repeating the Scans count is dropped;
     // only this row's mode badge says it.
     expect(screen.getAllByText('Monitoring')).toHaveLength(1)

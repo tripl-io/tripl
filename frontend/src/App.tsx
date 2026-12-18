@@ -282,6 +282,12 @@ function AuthRoute() {
   )
 }
 
+/** A pre-takeover settings address, sent to its section with the query string and hash kept. */
+function LegacySettingsRedirect({ section }: { section: string }) {
+  const { search, hash } = useLocation()
+  return <Navigate to={`/settings/${section}${search}${hash}`} replace />
+}
+
 function ProjectSettingsRedirect({ tab }: { tab: string }) {
   const { slug } = useParams<{ slug: string }>()
   return <Navigate to={projectPath(currentOrgSlug(), slug, `/settings/${tab}`)} replace />
@@ -670,7 +676,7 @@ export default function App() {
                 <Route
                   key={legacy}
                   path={`/settings/${legacy}`}
-                  element={<Navigate to={`/settings/${section}`} replace />}
+                  element={<LegacySettingsRedirect section={section} />}
                 />
               ))}
               {/* Legacy project addresses: moved under the organization that

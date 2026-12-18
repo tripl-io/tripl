@@ -49,7 +49,7 @@ afterEach(() => {
 
 describe('Organization settings page names', () => {
   it.each([
-    ['storage', 'Photos'],
+    ['storage', 'Photo storage'],
     ['search', 'Semantic search'],
     ['email', 'Email'],
   ] as const)('heads %s with its rail name, %s', async (section, title) => {
@@ -112,7 +112,7 @@ describe('badges on the self-hosted default organization', () => {
   })
 })
 
-describe('Organization › Photos', () => {
+describe('Organization › Photo storage', () => {
   it('says the platform store applies after a restart, as Platform › Storage does', async () => {
     renderSection('storage', orgSettingsFixture({ scope: 'operator' }))
 

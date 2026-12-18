@@ -911,7 +911,7 @@ describe('MetricForm validation', () => {
     expect(document.getElementById('metric-app-version')).toBeNull()
     expect(document.getElementById('metric-platform')).toBeNull()
     // Anomaly detection stays available for every kind.
-    expect(screen.getByRole('switch', { name: 'Anomaly detection' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Anomaly detection' })).toBeInTheDocument()
   })
 
   // Fill the three inputs the SQL preview needs (data source + SQL + time column).

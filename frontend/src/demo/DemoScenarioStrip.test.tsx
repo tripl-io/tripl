@@ -125,7 +125,7 @@ describe('DemoScenarioStrip — the active chapter', () => {
       screen.queryByText('Run a scan to pull fresh volume from the demo warehouse.'),
     ).toBeNull()
     expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
-    expect(cta(/Open Data/)).toHaveAttribute('href', `/p/${SLUG}/scans`)
+    expect(cta(/Open Scans/)).toHaveAttribute('href', `/p/${SLUG}/scans`)
   })
 
   it('marks itself for the banner row it sits in, and keeps its controls named', () => {
@@ -388,11 +388,11 @@ describe('DemoScenarioStrip — hints and the welcome panel', () => {
       `/p/${SLUG}/events`,
       runScanMark,
     )
-    expect(screen.queryByRole('link', { name: /Open Data/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Open Scans/ })).toBeNull()
     withMark.unmount()
 
     renderRoutedStrip(liveLoopState('live-loop/run-scan', { engaged: true }), `/p/${SLUG}/events`)
-    expect(cta(/Open Data/)).toHaveAttribute('href', `/p/${SLUG}/scans`)
+    expect(cta(/Open Scans/)).toHaveAttribute('href', `/p/${SLUG}/scans`)
   })
 
   it("drops the step's link while the way back to it is on screen", () => {

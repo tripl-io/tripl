@@ -152,6 +152,20 @@ export interface ProjectMember {
 
 export type ActivityItemType = 'anomaly' | 'scan' | 'alert' | 'event'
 export type ActivityItemSeverity = 'high' | 'medium' | 'low'
+export type ActivityAction =
+  | 'detected'
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'sent'
+  | 'added'
+  | 'updated'
+  | 'implemented'
+  | 'needs_review'
+  | 'archived'
+  | 'seen_in_data'
 
 export interface ActivityItem {
   id: string
@@ -159,6 +173,12 @@ export interface ActivityItem {
   project_slug: string
   project_name: string
   type: ActivityItemType
+  /** What happened, read together with `type`. */
+  action: ActivityAction
+  /** The item name, without a title stem. */
+  subject: string
+  /** An imperative label, set only when someone owes a step. */
+  next_step: string | null
   severity: ActivityItemSeverity
   title: string
   detail: string

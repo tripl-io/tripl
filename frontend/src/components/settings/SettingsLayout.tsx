@@ -539,17 +539,16 @@ export function SettingsLayout({
                   )
                 })}
                 {group.label === 'Project' && projectSlug && (
-                  // The project's tracking plan and alerting live in the app,
-                  // not in this rail; say so here instead of leaving a
-                  // "Project operations" button on General as the only way
-                  // there (#238). The arrow marks it as leaving the area.
+                  // Detection is the one project setting that lives in the app,
+                  // not in this rail; the back link already returns to the
+                  // project. The arrow marks it as leaving the area.
                   <Link
-                    to={projectPath(currentOrgSlug(), encodeURIComponent(projectSlug), '/event-types')}
+                    to={projectPath(currentOrgSlug(), encodeURIComponent(projectSlug), '/settings/monitoring')}
                     onClick={guardLeave}
                     className="flex items-center gap-2 rounded-md px-[9px] py-2.5 md:py-[7px] text-left text-body-sm font-medium text-fg-muted no-underline transition-colors hover:bg-sidebar-hover focus-visible:bg-sidebar-hover"
                   >
                     <ArrowUpRight className="size-4 shrink-0 text-fg-tertiary" aria-hidden="true" />
-                    <span className="flex-1">Tracking plan &amp; alerting</span>
+                    <span className="flex-1">Detection settings</span>
                   </Link>
                 )}
               </div>

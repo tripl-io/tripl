@@ -71,7 +71,7 @@ export function NotificationsInbox({
       {/* No toolbar over an empty list: "All caught up" and a dead "Mark all
           read" above "Nothing yet" said two things at once. */}
       {(unreadCount > 0 || items.length > 0 || listQuery.isPending) && (
-        <div className="flex items-center gap-2 border-b px-3.5 py-2 border-border-subtle">
+        <div className="flex shrink-0 items-center gap-2 border-b px-3.5 py-2 border-border-subtle">
           <span className="tnum text-micro text-fg-tertiary">
             {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
           </span>
@@ -107,7 +107,7 @@ export function NotificationsInbox({
           description="Watch an event, event type, metric or branch to hear about it here."
         />
       ) : (
-        <ul aria-label="Notifications" className="m-0 flex max-h-[420px] list-none flex-col gap-px overflow-y-auto p-2">
+        <ul aria-label="Notifications" className="m-0 flex min-h-0 flex-1 list-none flex-col gap-px overflow-y-auto p-2">
           {items.map(notification => (
             <li key={notification.id}>
               <NotificationRow notification={notification} onOpen={() => open(notification)} />

@@ -156,7 +156,7 @@ function summarizeRetirement(counts: VariableRetirementCounts, committed: boolea
  * Project · General. Identity (name / slug / description) and the search-index
  * rebuild reuse the real projectsApi + searchApi wiring lifted from GeneralTab.
  * The header has no links out: the settings rail beside it already has
- * "Tracking plan & alerting" and the way back to the project, and two more
+ * "Detection settings" link and the way back to the project, and two more
  * buttons here made four exits to three pages. The danger zone
  * holds the owner-only resets and Delete. Archive and Transfer ownership rows
  * used to sit there as permanently disabled buttons with no backend behind them

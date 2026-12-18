@@ -26,7 +26,7 @@ export const GO_TO_SHORTCUTS: readonly { key: string; path: string; label: strin
   { key: 'm', path: 'metrics', label: 'Metrics' },
   { key: 'n', path: 'anomalies', label: 'Anomalies' },
   { key: 'a', path: 'alerting', label: 'Alerts' },
-  { key: 's', path: 'scans', label: 'Data' },
+  { key: 's', path: 'scans', label: 'Scans' },
   { key: 'b', path: 'branches', label: 'Plan branches' },
 ]
 

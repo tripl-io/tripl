@@ -75,7 +75,7 @@ describe('resolveTitleFromPath: project routes', () => {
   it('keeps redirect-only surfaces on a real label so they never flash not-found', () => {
     expect(resolveTitleFromPath('/p/acme/settings/alerting')).toMatchObject({ label: 'Alerts' })
     expect(resolveTitleFromPath('/p/acme/settings/audit')).toMatchObject({ label: 'Audit log' })
-    expect(resolveTitleFromPath('/p/acme/settings/scans')).toMatchObject({ label: 'Data' })
+    expect(resolveTitleFromPath('/p/acme/settings/scans')).toMatchObject({ label: 'Scans' })
     expect(resolveTitleFromPath('/p/acme/settings/event-types/abc123')).toMatchObject({ label: 'Event types' })
     expect(resolveTitleFromPath('/p/acme/fact-tables')).toMatchObject({ label: 'Fact tables' })
     expect(resolveTitleFromPath('/p/acme/monitors')).toMatchObject({ label: 'Alert rules' })
@@ -177,6 +177,10 @@ describe('resolveTitleFromPath: settings', () => {
   it('titles a pre-takeover address as the section it redirects to', () => {
     expect(resolveTitleFromPath('/settings/runtime')).toEqual({ label: 'Runtime', scope: 'Platform settings' })
     expect(resolveTitleFromPath('/settings/users')).toEqual({ label: 'Members', scope: 'Organization settings' })
+    expect(resolveTitleFromPath('/settings/instance/audit')).toEqual({
+      label: 'Audit log',
+      scope: 'Organization settings',
+    })
     expect(resolveTitleFromPath('/data-sources')).toEqual({ label: 'Data sources', scope: 'Organization settings' })
     expect(resolveTitleFromPath('/account')).toEqual({ label: 'Profile', scope: 'Account settings' })
   })

@@ -762,7 +762,7 @@ export function RuleEditorDialog({
                     }
                     title="Message template"
                     variableOptions={TEMPLATE_VARIABLE_OPTIONS}
-                    helperText="Type ${var} to get variable suggestions. Use ${items_text} to render the full matched alert list generated from the item template."
+                    helperText="Type ${var} to get placeholder suggestions. Use ${items_text} to render the full matched alert list generated from the item template."
                     placeholder={getDefaultMessageTemplate(ruleForm.message_format)}
                     value={ruleForm.message_template}
                     onChange={message_template => setRuleForm(current => ({ ...current, message_template }))}

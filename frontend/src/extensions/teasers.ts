@@ -139,7 +139,7 @@ export const ENTERPRISE_TEASERS: readonly EnterpriseTeaser[] = [
       label: 'Plan governance',
       icon: ShieldCheck,
       path: 'organization/governance',
-      keywords: ['plan rules', 'naming rules', 'policy', 'protected main', 'pii', 'sensitive fields', 'forbidden properties'],
+      keywords: ['plan rules', 'merge policy', 'governance', 'naming rules', 'policy', 'protected main', 'pii', 'sensitive fields', 'forbidden properties'],
     }),
     summary:
       'Rules every project of the organization follows: naming patterns for events and properties, required and forbidden properties, sensitive fields that need a designated group’s approval, and a protected main that takes changes only through branches. tripl check, plan validation and every merge enforce them.',
@@ -151,7 +151,7 @@ export const ENTERPRISE_TEASERS: readonly EnterpriseTeaser[] = [
       id: 'inst-audit',
       label: 'Audit log',
       icon: ScrollText,
-      path: 'instance/audit',
+      path: 'organization/audit',
       keywords: ['activity', 'who changed', 'log', 'export', 'csv', 'download'],
     }),
     summary:

@@ -95,7 +95,7 @@ function TabsTrigger({
       {children}
       {count !== undefined && (
         <>
-          <CountBadge count={count} max={99} urgent={countUrgent && count > 0} />
+          <CountBadge count={count} urgent={countUrgent && count > 0} />
           {/* The space sits outside the span: accessible-name computation trims
               each element's text, so a space inside it would read "Inbox(2)". */}
           {" "}

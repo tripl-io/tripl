@@ -7,7 +7,7 @@ import { sourceFor } from './serviceSettingsHelpers'
 
 /**
  * Platform › Storage: where event photos are written, and what an upload may
- * be. Labels, units and the backend choices are the ones Organization › Photos
+ * be. Labels, units and the backend choices are the ones Organization › Photo storage
  * shows for the same values (fieldCopy.ts), and the upload limits sit on their
  * own "Uploads" card there and here.
  */

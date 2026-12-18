@@ -44,7 +44,7 @@ always had.
 
 | Where | Surfaces |
 |------|----------|
-| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans), **Reconciliation** |
+| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Scans** (`/scans`, briefly named Data), **Reconciliation** |
 | **More › Plan** | Event types, Properties, Meta fields, Relations, Docs, Plan branches, Plan history |
 | **More › Quality** | Anomalies, Duplicates, Coverage, Metrics, Expected windows |
 | **More › Admin** | Audit log (owners only; the heading is hidden with it) |
@@ -71,7 +71,7 @@ not a page, so its crumb stays plain text, and a main page has none. While the p
 plan branch, a **branch strip** under the top bar names the branch and its
 status, offers **New event** on that branch (to editors, until it is merged or
 closed), and the way back to main. The top bar's **Activity** button opens
-and closes the activity rail. The **Search or jump** palette also finds every
+and closes the activity rail, the project's most recent activity, newest first (see [Where things show up](#where-things-show-up)). The **Search or jump** palette also finds every
 settings section by what it holds ("timezone", "api key", "dark mode") and
 offers create actions. Collapsed to an icon rail, the
 sidebar keeps the project and branch switchers, Project settings, Concepts and an
@@ -248,7 +248,7 @@ property's type, **Required** switch, allowed values and presence rate, changed
 in place and saved at once. When the saved field values name properties through
 `${…}` that the list does not carry, the card lists them under **Used in field
 values**, with **Add** for one and **Add all (N)** for every one (optional
-unless that block's **Required** switch is on); a token that names no property
+unless that block's **Required** checkbox is checked); a token that names no property
 is not offered. On the monitoring page the card is read-only and only says how
 many properties the field values use. See
 [An event's property list](./variables-and-templates.md#an-events-property-list).
@@ -1434,20 +1434,20 @@ merge.
 Viewers see **Used by** and the Impact panel; the warnings appear only for the
 editors who can make the change.
 
-### Plan rules
+### Merge policy and merge gates
 
-**Where:** Settings › Project › **Plan rules** (in the full-takeover
-Settings area, route `/settings/project/plan-rules`). The page lists the gates a
-plan change passes in the project, each configured where it lives: approvals
-under **More › Plan › Plan branches → Merge policy** (`min_approvals`,
-`block_self_approval`), event type **owners**, and required fields and contracts,
-which `tripl check` reports. It has no controls of its own. Scan **Event name
-format** is the working naming rule for scan-targeted event types.
+**Where:** More › Plan › **Plan branches → Merge policy**. The old
+`/settings/project/plan-rules` address redirects there. The Merge policy dialog
+sets approvals (`min_approvals`, `block_self_approval`) and lists, read-only,
+what is **also checked on every merge**: event type **owners** (a branch that
+changes an owned event type needs one of its owners' approval), required fields
+and contracts (which `tripl check` reports), and organization rules. Scan
+**Event name format** is the working naming rule for scan-targeted event types.
 
 Rules set once for every project of the organization (naming patterns, required
 and forbidden properties, approval of sensitive fields, a protected main) are
 [plan governance](../enterprise/governance.md), in the Enterprise edition; the
-page says so in Community and links to them in Enterprise.
+dialog says so in Community and links to them in Enterprise.
 
 ### Check runs {#check-runs}
 
@@ -1501,8 +1501,8 @@ creation; later template versions never touch existing projects. See
 ### Project general & danger zone
 
 **Where:** Settings › Project › **General**. The rail's Project group
-also has **Tracking plan & alerting**, which leaves the settings area for the
-project's event types, alerting and the rest of its plan pages; the settings
+also has **Detection settings**, which leaves the settings area for the
+project's detection page (`/p/<slug>/settings/monitoring`); the settings
 search (⌘K inside Settings) finds a section by what it holds, such as
 "timezone" or "delete project". Edit the project name,
 slug, description and timezone (picked from the IANA zones the browser knows,
@@ -1667,7 +1667,7 @@ waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
 show, with a count of the rest. Only reviews asked of you by name appear; being
 able to approve a branch as an editor does not put it there.
 
-Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A single data source that needs attention is named in Start here and gets no separate banner; several keep the banner, which names each. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
+Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A data source that is failing or stale is the first Start here action (named when there is one, counted when there are several); the Source health panel lists every source with its status, the ones that need attention first. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
 
 The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Significant signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
@@ -1688,7 +1688,7 @@ add up to 100%, since unmatched traffic counts in the total),
 scan-generated events named by their values, alert rows opening their
 delivery, and a scan's burst collapsed into one expandable row), and **Source
 health**, beside **Plan health** on a wide screen, whose rows carry a status chip and
-link to the data source. Source health also shows the
+link to the data source, with the sources that need attention first. Source health also shows the
 [freshness](#source-freshness) chip of a late or overdue source, and a **Late or
 overdue scans** list naming each such scan and opening its scan page, so a
 delayed warehouse load reads as **Data late** or **Scan overdue** there rather
@@ -1755,8 +1755,8 @@ the organization's owners and admins to ask, with **Try a demo project** and
 ### Top-bar bell {#top-bar-alerts-bell}
 
 The bell in the top bar opens a popover with two tabs. Its badge counts open
-incidents (or unread notifications) and caps at **99+**; the button's label keeps
-the full count.
+incidents (or unread notifications) and prints the full figure, in the same
+compact format as the sidebar (142, 1.2k); the button's label keeps the full count.
 
 **Notifications** lists your own notifications across every project you are a
 member of, newest first, with the unread count on the tab and a **Mark all
@@ -1764,16 +1764,28 @@ read** action. Each row links to what it is about (an event, a thread, a
 metric, a branch). What produces a notification and who receives it is
 described in [Notifications & watching](./notifications.md).
 
-**Incidents** holds the project's alert state; its badge counts open incidents. It lists **Open
-incidents** first (each links to its Inbox card), then **Active signals**, then
-**Recent alert deliveries**; retrying a Jira or Linear delivery from it asks
-first. On **All projects** (the workspace pages) the tab lists **Projects needing attention**,
+**Incidents** holds what the project owes an answer on; its badge counts open
+incidents. It lists **Open incidents** first (each links to its Inbox card), then
+**Active signals** (Significant signals), then **Failed deliveries**, a section
+that hides when none failed; retrying a Jira or Linear delivery from it asks
+first. Sent and pending deliveries are not here: they appear in the activity
+rail and on Alerting. On **All projects** (the workspace pages) the tab lists **Projects needing attention**,
 worst first ("Checkout app · 1 open incident · 3 signals"): a project with an
 open incident links to its Inbox, one with only signals to its Anomalies list.
 Its footer link, **All projects**, opens the project list. See
 [Alerting](./alerting.md). The destination dialog has no Type
 select on create — the type comes from the **New destination** item that
 opened it — and edit shows it read-only as **Type**.
+
+#### Where things show up {#where-things-show-up}
+
+Three surfaces, one owner each, so the same event is not listed twice.
+
+| Surface | What it is | What it shows |
+|---------|------------|---------------|
+| Bell › **Notifications** | Yours, with read and unread | What happened to things you watch, or that mention you |
+| Bell › **Incidents** | Open work for the project now | Open incidents, Significant signals and failed alert deliveries (with Retry) |
+| Activity rail, and Home's **Recent activity** | The project's most recent activity, newest first, with no read state (anomalies only from the last 7 days) | Anomalies detected, scan runs, alert deliveries and event changes; a few rows carry a next step (**Review**, **Fix scan**, **Check delivery**) that names what is owed, and the row opens the item |
 
 ### Alert rules
 
@@ -2515,9 +2527,8 @@ links the candidate itself. When the event holding the identity is archived, it
 is refused with *An archived event already has this source identity; restore it
 instead*. Two people resolving one row at once cannot both win: the second gets
 *Candidate was resolved by another request*, and a collection's own resolving
-never overrides a person's. The inbox loads 100 rows at a time and says how
-many it is showing ("Showing 100 of 812"); **Show more** loads the next 100, as
-far as the list goes. The `new` tab carries the count of new events. Tick rows
+never overrides a person's. The inbox loads 50 rows at a time and says how
+many it is showing ("Showing 50 of 812"); **Show 50 more** loads the next page. The `new` tab carries the count of new events. Tick rows
 (or the select-all box) to **Accept** or **Dismiss** them in bulk. A row's
 **Show N samples** opens up to five rows the last collection saw for that
 identity, each as its column/value pairs, so you can see what the event looks
@@ -2552,11 +2563,11 @@ events (implemented or live, no data)" line counts the same events. Archiving as
 count and reports how many events it archived. Missing events are computed on the
 project's `main` branch and archiving writes to `main`, so on a working branch
 the panel is labelled "main branch" and does not offer **Archive** — switch to
-`main` to archive. Long lists show 200 rows at a time. Accepting or archiving
+`main` to archive. Long lists show 50 rows at a time, with the same **Show N more**. Accepting or archiving
 refreshes Coverage, the event lists and the data match straight away.
 
 A search box above both panels narrows the undocumented and the missing lists by
-event name (over the rows already loaded). When the missing events span more than
+event name across the whole list (the inbox searches on the server). When the missing events span more than
 one event type, **Group by event type** sorts them under a heading per type.
 
 **Archiving puts an event away for good.** An archived event is inert: scans stop
@@ -3180,7 +3191,7 @@ columns the dispatcher reads:
 | **Catalog only** | No schedule. Adds events and fields to your tracking plan; no metric points, no anomalies, no alerts. |
 | **Needs a time column** | A schedule but **no time column**. The dispatcher never selects it, so the scheduler never runs it and it collects no metric points. Runs you start by hand still add events to your plan. Add a time column to fix it. This is the same finding the CLI reports as `scan_config_not_dispatchable`. |
 
-The **Monitoring** tile at the top of the Data page counts only the first of
+The **Monitoring** tile at the top of the Scans page counts only the first of
 these.
 
 ### Scan runs
@@ -3251,7 +3262,7 @@ queued or running, once the scan has 50 jobs, or when you dismiss it (in that
 browser). A demo project never shows it: its history is generated in full. Replaying is for owners: anyone else gets **Send instructions to the
 owner**, which opens the steps as text to copy and send (tripl sends nothing
 itself). The same action stands in for **Connect a data source** and **New
-scan** on the Data page of a project that has neither yet.
+scan** on the Scans page of a project that has neither yet.
 
 The scan list heads four figures: **Scans**, **Monitoring** (scans that have
 both a time column and a schedule, so the dispatcher actually picks them up),
@@ -3465,7 +3476,7 @@ a member invited or given a role, a workspace API key minted, and a project's ow
 deletion, since a deleted project has no page left to open. Those live in the
 organization-wide audit log, the owner and admin view of every entry in the
 organization with no project filter at all, which is part of the
-[Enterprise edition](../editions.md); in Community, **Settings → Audit log**
+[Enterprise edition](../editions.md); in Community, **Settings → Organization → Audit log**
 shows it with an **Enterprise** tag. It is the same log read at a different
 scope, so an entry appears in both places when it belongs to a project, and only
 there when it does not.

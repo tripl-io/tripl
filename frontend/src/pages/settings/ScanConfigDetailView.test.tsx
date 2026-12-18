@@ -251,7 +251,7 @@ describe('ScanConfigDetail — a scan that does not exist (#237)', () => {
     renderDetail(demoProject({ is_demo: false }))
 
     expect(await screen.findByRole('heading', { name: 'Scan not found' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to Data' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(screen.getByRole('link', { name: 'Back to Scans' })).toHaveAttribute('href', '/p/demo/scans')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
@@ -264,7 +264,7 @@ describe('ScanConfigDetail — the way back', () => {
     renderDetail(demoProject({ is_demo: false }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Main scan' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Data' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(screen.getByRole('link', { name: 'Scans' })).toHaveAttribute('href', '/p/demo/scans')
   })
 })
 

@@ -118,7 +118,7 @@ describe('Property schema editor (F23)', () => {
     fireEvent.change(schemaType, { target: { value: 'integer' } })
     fireEvent.change(screen.getByLabelText('Minimum'), { target: { value: '0' } })
     fireEvent.change(screen.getByLabelText('Maximum'), { target: { value: '100' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
 
     await waitFor(() =>
       expect(variablesApi.update).toHaveBeenCalledWith(
@@ -140,7 +140,7 @@ describe('Property schema editor (F23)', () => {
     fireEvent.change(screen.getByLabelText('Maximum'), { target: { value: '1' } })
 
     expect(screen.getByText('The property: minimum is greater than maximum.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save property' })).toBeDisabled()
     expect(screen.getByText('Fix the schema')).toBeInTheDocument()
   })
 
@@ -154,7 +154,7 @@ describe('Property schema editor (F23)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add nested property' }))
     fireEvent.change(screen.getByLabelText('Schema type of property_3'), { target: { value: 'array' } })
     fireEvent.change(screen.getByLabelText('Schema type of items of property_3'), { target: { value: 'integer' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
 
     await waitFor(() => expect(variablesApi.update).toHaveBeenCalled())
     const [, , body] = vi.mocked(variablesApi.update).mock.calls[0]!
@@ -185,7 +185,7 @@ describe('Property schema editor (F23)', () => {
     renderPage('/p/demo/variables/var-2')
 
     fireEvent.change(await screen.findByLabelText('Schema type of the property'), { target: { value: 'integer' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
 
     const schemaGroup = screen.getByRole('group', { name: 'Schema' })
     expect(await within(schemaGroup).findByText(/minimum' must be a number/)).toBeInTheDocument()
@@ -199,7 +199,7 @@ describe('Property schema editor (F23)', () => {
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'date' } })
     expect(screen.getByLabelText('Format of the property')).toBeDisabled()
     expect(screen.getByLabelText('Format of the property')).toHaveValue('date')
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
 
     await waitFor(() =>
       expect(variablesApi.update).toHaveBeenCalledWith(
@@ -315,7 +315,7 @@ describe('Property catalog: events tab (F23)', () => {
     expect(await within(list).findByText('home:view')).toBeInTheDocument()
     expect(within(list).queryByText('checkout:start')).toBeNull()
     fireEvent.click(within(list).getByRole('checkbox'))
-    fireEvent.click(screen.getByRole('switch', { name: 'Add as required' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Add as required' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add to 1 event' }))
 
     await waitFor(() =>

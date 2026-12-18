@@ -199,7 +199,7 @@ function resolveSettingsTitle(segments: readonly string[], search: string): Rout
   // `/settings` alone resumes the last section.
   if (first === undefined) return { label: 'Settings' }
   // A pre-takeover address is titled as the section it redirects to.
-  const sectionPath = (segments.length === 1 ? LEGACY_SETTINGS_REDIRECTS[first] : undefined) ?? segments.join('/')
+  const sectionPath = LEGACY_SETTINGS_REDIRECTS[segments.join('/')] ?? segments.join('/')
   // The longest rail entry wins: a route can be deeper than the entry it belongs
   // to (`/settings/data-sources/<id>`, where opening a data source lands).
   const section =

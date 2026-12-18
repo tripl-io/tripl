@@ -12,6 +12,9 @@ function implementedEvent(name: string, occurredAt: string) {
     project_name: 'Demo',
     type: 'event',
     severity: 'low',
+    action: 'implemented',
+    subject: name,
+    next_step: null,
     title: `Event implemented: ${name}`,
     detail: 'Signup',
     occurred_at: occurredAt,
@@ -28,6 +31,9 @@ function completedRun(id: string, scanName: string, occurredAt: string) {
     project_name: 'Demo',
     type: 'scan',
     severity: 'low',
+    action: 'completed',
+    subject: scanName,
+    next_step: null,
     title: `Scan completed: ${scanName}`,
     detail: 'no new events discovered · 512 column combinations',
     occurred_at: occurredAt,
@@ -317,7 +323,9 @@ describe('ActivityPanel limits and failures', () => {
 
 describe('ActivityPanel copy and controls (#238)', () => {
   function eventItem(id: string, title: string, occurredAt: string) {
-    return { ...implementedEvent(id, occurredAt), id: `event:${id}`, title }
+    const action = title.includes('needs review') ? 'needs_review' : 'implemented'
+    const subject = title.slice(title.indexOf(': ') + 2)
+    return { ...implementedEvent(id, occurredAt), id: `event:${id}`, action, subject, title }
   }
 
   function renderWith(items: unknown[], props: { slug?: string; onClose?: () => void } = {}) {

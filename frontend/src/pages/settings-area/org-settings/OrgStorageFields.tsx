@@ -15,7 +15,7 @@ import { InheritHint, OrgFieldBadge, OrgTextField, type OrgFieldProps } from './
 import { formatNumber } from '@/lib/format'
 
 /**
- * Organization › Photos (F20 PR11): where the organization's event photos are
+ * Organization › Photo storage (F20 PR11): where the organization's event photos are
  * written, and what an upload may be. Backend, bucket, service-account JSON,
  * public URLs and URL lifetime are one group: an own bucket is only ever
  * written with the organization's own key. The size cap is at most the

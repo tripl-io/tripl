@@ -16,7 +16,7 @@ export interface TourStep {
    * under More — read from `buildNavGroups` itself, never typed here (#251):
    * the typed copy said Govern for Plan branches and Alerting and drifted
    * every time the sidebar moved an item. Null for one of the main pages
-   * (Home, Events, Alerts, Data, Reconciliation), which are in plain sight,
+   * (Home, Events, Alerts, Scans, Reconciliation), which are in plain sight,
    * and for a step with no sidebar item (search lives in the command
    * palette): no chip rather than a wrong one.
    */

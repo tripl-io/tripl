@@ -1113,7 +1113,7 @@ scan-bound rule, check that scan's own **Distribution drift** list before
 concluding the scope can fire. The monitor detail now names that scan for you:
 the **Condition** panel's **Scan** row shows which one to open, so the check is
 no longer a hunt for *which* scan. The row is text, though — opening it is still
-a trip through **Data** (the scans list). The direct link to a scan's own settings appears only
+a trip through **Scans** (the scans list). The direct link to a scan's own settings appears only
 in the notice above, and that notice shows only when *nothing* in the project
 feeds distribution drift, which is the opposite of the case this warning is
 about. The verdict itself is still the project's.
@@ -1457,8 +1457,9 @@ same member, email and SMTP conditions apply, and two more limits:
 
 ## Message templates
 
-Messages are rendered from templates using `${variable}` placeholders (an unknown
-property is rejected, so a typo fails fast rather than sending a broken message).
+Messages are rendered from templates using `${name}` placeholders (an unknown
+placeholder is rejected, so a typo fails fast rather than sending a broken message).
+In the rule editor, **Placeholders** lists the ones each template accepts.
 
 - **Message-level:** `${project_name}`, `${project_slug}`, `${org_slug}`,
   `${channel}`, `${destination_name}`, `${rule_name}`, `${scan_name}`,

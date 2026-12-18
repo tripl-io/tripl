@@ -154,7 +154,7 @@ describe('DetectorDryRunPanel', () => {
     setSigma('3')
     expect(button).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('switch', { name: 'Ignore per-scope overrides' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Ignore per-scope overrides' }))
     expect(button).toBeEnabled()
   })
 

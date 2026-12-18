@@ -24,7 +24,7 @@ describe('first-run step buttons', () => {
         <GoToScansButton slug="demo" />
       </MemoryRouter>,
     )
-    const link = screen.getByRole('link', { name: 'Go to Data' })
+    const link = screen.getByRole('link', { name: 'Go to Scans' })
     expect(link).toHaveAttribute('href', '/p/demo/scans')
     expect(link).toHaveClass('h-7')
   })

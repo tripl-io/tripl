@@ -21,8 +21,8 @@ import {
   Variable,
   type LucideIcon,
 } from 'lucide-react'
-import type { ActivityItemType, ProjectSummary } from '@/types'
-import { currentOrgSlug, projectPath, stripOrgPrefix, withActiveOrg } from '@/lib/activeOrg'
+import type { ProjectSummary } from '@/types'
+import { currentOrgSlug, projectPath, stripOrgPrefix } from '@/lib/activeOrg'
 
 // The project/organization address builders live with the active organization
 // (lib/activeOrg.ts, which the API client and query keys also read); every
@@ -97,7 +97,7 @@ export type NavGroup = {
   more?: boolean
 }
 
-/** The project's main pages: Home, Events, Alerts, Data and Reconciliation, under no heading. */
+/** The project's main pages: Home, Events, Alerts, Scans and Reconciliation, under no heading. */
 export const NAV_MAIN_GROUP_ID = 'main'
 
 /**
@@ -200,8 +200,8 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
           // counts. The backend computes open_incident_count over the same
           // 30-day window and mute-expiry rules as list_alert_inbox precisely so
           // the two cannot disagree. Omitted when the inbox is clear.
-          // Sidebar badges use the compact format ("1.2k"); the bell and the
-          // tab badges, which are narrower, cap at 99+ instead.
+          // One compact format ("142", "1.2k") everywhere: sidebar, bell and
+          // tab badges all print the same figure, with no 99+ cap.
           count: openIncidents > 0 ? formatCompactNumber(openIncidents) : undefined,
           countNoun: 'open incident',
           tone: openIncidents > 0 ? 'danger' : undefined,
@@ -210,8 +210,8 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
         {
           id: 'scans',
           // What tripl reads and how fresh it is: the scans of the warehouse
-          // tables. "Scans" stays a palette keyword.
-          label: 'Data',
+          // tables. "data" stays a palette keyword.
+          label: 'Scans',
           // Not the magnifier: on the collapsed rail Scans and Search were the
           // same icon a few rows apart (#238).
           icon: Database,
@@ -449,7 +449,7 @@ export function projectHomePath(slug: string): string {
  * (#238). The sidebar presents them as first-class pages,
  * and the `settings/` in their address — echoed by the palette and the
  * breadcrumb — framed them as configuration. `/p/:slug/settings` keeps only
- * project settings: general, plan rules and detection (`settings/monitoring`).
+ * project settings: general and detection (`settings/monitoring`).
  */
 export const PROJECT_SURFACES_MOVED_FROM_SETTINGS = [
   'event-types',
@@ -544,7 +544,7 @@ export function switchProjectPath(
 /**
  * Resolve which nav area (group) and item a project-scoped pathname belongs to,
  * for breadcrumbs like "project › Plan › Properties". `area` is null for the
- * main pages (Home, Events, Alerts, Data, Reconciliation), which sit under no heading: their
+ * main pages (Home, Events, Alerts, Scans, Reconciliation), which sit under no heading: their
  * trail is "project › Events". Returns null when no nav item matches (e.g.
  * project general settings).
  *
@@ -645,48 +645,4 @@ export function getAlertingPath(slug: string, anchors: AlertingPathAnchors = {})
   if (anchors.incidentId) params.set(ALERT_INCIDENT_PARAM, anchors.incidentId)
   const query = params.toString()
   return query ? `${path}?${query}` : path
-}
-
-// Activity feed ids are `<source>:<row id>`; alert rows are minted as
-// `alert-delivery:<delivery id>` by `_alert_delivery_items`
-// (backend/src/tripl/services/activity_service.py).
-const ACTIVITY_ALERT_DELIVERY_PREFIX = 'alert-delivery:'
-
-/** The fields {@link resolveActivityTargetPath} reads; `ActivityItem` satisfies
- * it structurally. */
-export interface ActivityTargetInput {
-  id: string
-  type: ActivityItemType
-  project_slug: string
-  target_path: string | null
-}
-
-/**
- * Where an activity row should actually go.
- *
- * The feed's alert rows arrive with `target_path` = the bare
- * `/p/:slug/alerting`, which drops the reader at the top of a page
- * holding every delivery and every incident. That makes the in-app notification
- * strictly worse than the telegram message the same delivery sent, which links
- * to the exact row. The delivery id was never lost — it is
- * inside the row's own id — so rebuild the deep link here rather than land on
- * the page index.
- *
- * The incident anchor is genuinely absent: `ActivityItemResponse` carries no
- * correlation group, so a delivery-only link is the honest best. That is a
- * shape the page already handles — it opens the audit section for a
- * delivery-only link and the inbox for an incident one — and it is what alerts
- * sent before incidents existed still carry.
- *
- * Anything that is not an alert row, or whose id is not shaped as expected,
- * keeps the path the backend sent: guessing is how this defect started.
- */
-export function resolveActivityTargetPath(item: ActivityTargetInput): string | null {
-  // The server writes org-less `/p/…` paths; they open in the active organization.
-  const serverPath = item.target_path === null ? null : withActiveOrg(item.target_path)
-  if (item.type !== 'alert') return serverPath
-  if (!item.id.startsWith(ACTIVITY_ALERT_DELIVERY_PREFIX)) return serverPath
-  const deliveryId = item.id.slice(ACTIVITY_ALERT_DELIVERY_PREFIX.length)
-  if (!deliveryId) return serverPath
-  return getAlertingPath(item.project_slug, { deliveryId })
 }

@@ -23,8 +23,8 @@ describe('resolveCrumbs: one row of a list surface', () => {
 
   it('files a row of a main page under the page alone: no heading above it', () => {
     const route = resolveCrumbs('/p/demo/scans/s-1', 'demo', 'Demo')
-    expect(route.crumbs).toEqual([PROJECT, { label: 'Data', to: '/p/demo/scans' }])
-    expect(topBarHeading(route, null)).toEqual({ crumbs: [PROJECT], title: 'Data' })
+    expect(route.crumbs).toEqual([PROJECT, { label: 'Scans', to: '/p/demo/scans' }])
+    expect(topBarHeading(route, null)).toEqual({ crumbs: [PROJECT], title: 'Scans' })
   })
 
   it('leaves a list and its tabs on the plain nav trail', () => {

@@ -33810,6 +33810,23 @@
               "title": "Offset"
             },
             "description": "How many items to skip, for paging."
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
           }
         ],
         "responses": {
@@ -38511,6 +38528,40 @@
             ],
             "title": "Severity"
           },
+          "action": {
+            "type": "string",
+            "enum": [
+              "detected",
+              "pending",
+              "running",
+              "completed",
+              "failed",
+              "cancelled",
+              "sent",
+              "added",
+              "updated",
+              "implemented",
+              "needs_review",
+              "archived",
+              "seen_in_data"
+            ],
+            "title": "Action"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -38544,6 +38595,8 @@
           "project_name",
           "type",
           "severity",
+          "action",
+          "subject",
           "title",
           "detail",
           "occurred_at"

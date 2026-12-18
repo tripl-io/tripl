@@ -5,7 +5,6 @@ import {
   buildNavGroups,
   getAlertingPath,
   projectHomePath,
-  resolveActivityTargetPath,
   legacySettingsRedirectPath,
   navGroupPlace,
   resolveNavLocation,
@@ -50,7 +49,7 @@ describe('buildNavGroups', () => {
       ['checks', 'Quality', true],
       ['admin', 'Admin', true],
     ])
-    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data', 'Reconciliation'])
+    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Scans', 'Reconciliation'])
     // Reconciliation left Quality for the main menu; Anomalies stayed.
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).not.toContain('reconciliation')
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).toContain('anomalies')
@@ -92,11 +91,11 @@ describe('buildNavGroups', () => {
     })
   })
 
-  it('names Home, Alerts, Data and Meta fields for what they are, at their old addresses', () => {
+  it('names Home, Alerts, Scans and Meta fields for what they are, at their old addresses', () => {
     const items = buildNavGroups('demo', undefined).flatMap((g) => g.items)
     expect(items.find((i) => i.id === 'overview')).toMatchObject({ label: 'Home', href: '/p/demo/overview' })
     expect(items.find((i) => i.id === 'alerting')).toMatchObject({ label: 'Alerts', href: '/p/demo/alerting' })
-    expect(items.find((i) => i.id === 'scans')).toMatchObject({ label: 'Data', href: '/p/demo/scans' })
+    expect(items.find((i) => i.id === 'scans')).toMatchObject({ label: 'Scans', href: '/p/demo/scans' })
     expect(items.find((i) => i.id === 'schema')!.label).toBe('Meta fields')
   })
 
@@ -352,8 +351,8 @@ describe('resolveNavLocation', () => {
     ['/p/demo/reconciliation', null, 'Reconciliation'],
     ['/p/demo/duplicates', 'Quality', 'Duplicates'],
     ['/p/demo/coverage', 'Quality', 'Coverage'],
-    ['/p/demo/scans', null, 'Data'],
-    ['/p/demo/scans/scan-1', null, 'Data'],
+    ['/p/demo/scans', null, 'Scans'],
+    ['/p/demo/scans/scan-1', null, 'Scans'],
     ['/p/demo/audit', 'Admin', 'Audit log'],
   ])('maps %s to %s › %s', (path, area, label) => {
     expect(resolveNavLocation('demo', path)).toEqual({ area, label })
@@ -439,62 +438,6 @@ describe('getAlertingPath', () => {
     expect(
       getAlertingPath('demo', { deliveryId: null, itemAnchor: null, incidentId: null }),
     ).toBe('/p/demo/alerting')
-  })
-})
-
-describe('resolveActivityTargetPath', () => {
-  const alertRow = {
-    id: 'alert-delivery:dlv-1',
-    type: 'alert' as const,
-    project_slug: 'demo',
-    target_path: '/p/demo/alerting',
-  }
-
-  it('rebuilds the delivery deep link for an alert row', () => {
-    // The backend sends the bare page, which drops the reader at the top of a
-    // list of every delivery and every incident — strictly worse than the
-    // telegram message the same delivery sent. The delivery id was never lost:
-    // it is inside the row's own id.
-    expect(resolveActivityTargetPath(alertRow)).toBe('/p/demo/alerting/dlv-1')
-  })
-
-  it('builds the link against the slug carried by the row itself', () => {
-    // The workspace-wide feed mixes projects, so the slug has to come from the row.
-    expect(resolveActivityTargetPath({ ...alertRow, project_slug: 'other' })).toBe(
-      '/p/other/alerting/dlv-1',
-    )
-  })
-
-  it('leaves every non-alert row on the path the backend sent', () => {
-    // Guessing is how this defect started; only the alert rows are known to be
-    // under-specified.
-    for (const type of ['anomaly', 'scan', 'event'] as const) {
-      expect(
-        resolveActivityTargetPath({
-          id: `${type}:1`,
-          type,
-          project_slug: 'demo',
-          target_path: '/p/demo/anomalies',
-        }),
-      ).toBe('/p/demo/anomalies')
-    }
-  })
-
-  it('keeps the backend path when an alert row is not shaped as expected', () => {
-    // A differently-minted id, or a prefix with nothing after it, means we do not
-    // actually know the delivery — fall back rather than build /alerting/.
-    expect(
-      resolveActivityTargetPath({ ...alertRow, id: 'alert:dlv-1' }),
-    ).toBe('/p/demo/alerting')
-    expect(
-      resolveActivityTargetPath({ ...alertRow, id: 'alert-delivery:' }),
-    ).toBe('/p/demo/alerting')
-  })
-
-  it('stays null when the backend sent no path and the row cannot be repaired', () => {
-    expect(
-      resolveActivityTargetPath({ ...alertRow, id: 'alert:dlv-1', target_path: null }),
-    ).toBeNull()
   })
 })
 

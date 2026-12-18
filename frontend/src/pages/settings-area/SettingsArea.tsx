@@ -6,7 +6,7 @@ import { ExternalLink } from 'lucide-react'
 import { projectsQueryOptions } from '@/lib/queryKeys'
 import { usePublicDemoAnswer } from '@/lib/deploymentMode'
 import { QUICK_START_URL } from '@/lib/docsSite'
-import { projectHomePath, workspacePath } from '@/lib/navigation'
+import { currentOrgSlug, projectHomePath, projectPath, workspacePath } from '@/lib/navigation'
 import { OnboardingReturnBar } from '@/components/onboarding-return-bar'
 import { useAuth } from '@/components/auth-context'
 import { ErrorState } from '@/components/error-state'
@@ -29,7 +29,6 @@ import {
 import { EnterpriseFeature } from '@/components/settings/EnterpriseFeature'
 
 const ProjectGeneralSection = lazyWithReload(() => import('./ProjectGeneralSection'))
-const PlanRulesSection = lazyWithReload(() => import('./PlanRulesSection'))
 const CheckRunsSection = lazyWithReload(() => import('./CheckRunsSection'))
 const ProjectMembersSection = lazyWithReload(() => import('./ProjectMembersSection'))
 const MembersSection = lazyWithReload(() => import('./MembersSection'))
@@ -374,7 +373,10 @@ function renderSection({
       </div>
     )
   }
-  if (section === 'project/plan-rules') return <PlanRulesSection slug={slug} />
+  // The old Plan rules page folded into Plan branches › Merge policy.
+  if (section === 'project/plan-rules') {
+    return <Navigate to={`${projectPath(currentOrgSlug(), encodeURIComponent(slug), '/branches')}?policy=1`} replace />
+  }
   if (section === 'project/check-runs') return <CheckRunsSection slug={slug} />
   if (section === 'project/members') return <ProjectMembersSection slug={slug} />
   return <ProjectGeneralSection slug={slug} onSlugChanged={onSlugChanged} />

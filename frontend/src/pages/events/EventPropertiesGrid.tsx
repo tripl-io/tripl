@@ -13,6 +13,7 @@ import { Panel } from '@/components/settings/kit'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -457,7 +458,7 @@ export function EventPropertiesGrid({
               Add all ({referenced.length})
             </Button>
             <label className="flex items-center gap-2 text-body-sm">
-              <Switch checked={usedRequired} onCheckedChange={setUsedRequired} aria-label="Add required" />
+              <Checkbox checked={usedRequired} onCheckedChange={(v) => setUsedRequired(v === true)} aria-label="Add required" />
               Required
             </label>
           </div>
@@ -504,7 +505,7 @@ export function EventPropertiesGrid({
               onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
             />
             <label className="flex items-center gap-2 text-body-sm">
-              <Switch checked={addRequired} onCheckedChange={setAddRequired} aria-label="Add as required" />
+              <Checkbox checked={addRequired} onCheckedChange={(v) => setAddRequired(v === true)} aria-label="Add as required" />
               Required
             </label>
           </div>

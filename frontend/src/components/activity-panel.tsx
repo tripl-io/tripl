@@ -13,6 +13,14 @@ import { countOf } from '@/lib/plural'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { activityKey, projectsQueryOptions } from '@/lib/queryKeys'
 
+/*
+ * The activity rail: a log, not a queue. It lists what happened in the project
+ * (anomalies detected, scan runs, alert deliveries, event changes), newest
+ * first, with no read state and no actions. Nothing here needs an answer by
+ * itself; a row that carries a next step only names it. Open items live in the
+ * bell (Incidents) and personal news in Bell > Notifications. See "Where things
+ * show up" in website/docs/use/feature-reference.md.
+ */
 const ACTIVITY_LIMIT = 20
 
 // The rail earns its full width only when it has something to show. An empty

@@ -23,7 +23,7 @@ export interface StartHereInput {
 }
 
 export interface StartHereAction {
-  id: 'source' | 'delivery' | 'incidents' | 'signals' | 'review'
+  id: 'source' | 'scans' | 'destinations' | 'incidents' | 'signals' | 'review'
   label: string
   why: string
   /** Route key resolved by the caller, so this file knows no URLs. */
@@ -48,20 +48,24 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
       label: many
         ? `Check ${countOf(input.attentionSources.length, 'data source', 'data sources')}`
         : `Check data source ${firstSource.name}`,
-      why: 'It is failing or has not been checked recently, so what Home shows may be out of date.',
+      why: `It is failing or has not been checked recently, so what Home shows may be out of date. ${
+        many
+          ? 'Source health below lists each one, the ones that need attention first.'
+          : 'Source health below shows its status.'
+      }`,
       target: many ? { kind: 'sources' } : { kind: 'source', sourceId: firstSource.id },
     })
   }
   if (input.failingScans > 0) {
     actions.push({
-      id: 'delivery',
+      id: 'scans',
       label: `Fix ${countOf(input.failingScans, 'failing scan', 'failing scans')}`,
       why: 'A scan that fails reads no new events, so nothing after it is monitored.',
       target: { kind: 'scans' },
     })
   } else if (input.failingDestinations > 0) {
     actions.push({
-      id: 'delivery',
+      id: 'destinations',
       label: `Fix ${countOf(input.failingDestinations, 'broken destination', 'broken destinations')}`,
       why: 'Incidents fire but the message does not reach anyone.',
       target: { kind: 'alerting' },

@@ -118,15 +118,6 @@ export const PROJECT_GROUPS: SettingsNavGroup[] = [
         path: 'project/members',
         keywords: ['members', 'people', 'team', 'roles', 'add member', 'permissions', 'who can see'],
       },
-      {
-        id: 'plan-rules',
-        label: 'Plan rules',
-        icon: Shield,
-        path: 'project/plan-rules',
-        // Last in the group: the page lists the gates a plan change passes in
-        // this project, and where the organization's own rules are set.
-        keywords: ['naming rules', 'conventions', 'policy', 'merge policy', 'governance'],
-      },
       // The runs `tripl check --upload` recorded, and the link template that
       // turns "used in code" on an event into links to the repository.
       {
@@ -231,14 +222,15 @@ const CORE_WORKSPACE_GROUPS: SettingsNavGroup[] = [
         keywords: ['embeddings', 'vector'],
       },
       {
-        // "Photos", not "Storage": the Platform group's "Storage" is the
+        // "Photo storage", not "Storage": the Platform group's "Storage" is the
         // operator's store, and two items with one label read as one page.
         id: 'org-storage',
-        label: 'Photos',
+        label: 'Photo storage',
         icon: Archive,
         path: 'organization/storage',
         ownerOnly: true,
         refusedOnPublicDemo: true,
+        keywords: ['photos', 's3', 'gcs', 'bucket'],
       },
       {
         id: 'org-trackers',
@@ -396,8 +388,9 @@ export const SETTINGS_NAV: Record<SettingsContext, SettingsNavGroup[]> = {
 
 /**
  * `/settings/<x>` addresses from before the takeover, each the section path it
- * now redirects to: the instance sections that moved under `instance/`, and two
- * renamed ones. App.tsx routes them from this map, and the browser tab names
+ * now redirects to: the instance sections that moved under `instance/`, two
+ * renamed ones, and sections that moved family (the organization audit log,
+ * once under `instance/`). App.tsx routes them from this map, and the browser tab names
  * the redirect's one frame after where it lands rather than "Page not found".
  */
 export const LEGACY_SETTINGS_REDIRECTS: Readonly<Record<string, string>> = {
@@ -409,6 +402,7 @@ export const LEGACY_SETTINGS_REDIRECTS: Readonly<Record<string, string>> = {
   system: 'instance/system',
   users: 'members',
   account: 'profile',
+  'instance/audit': 'organization/audit',
 }
 
 /**
@@ -448,6 +442,9 @@ export function sectionPathForUrl(pathname: string): string | null {
 export function sectionLabel(path: string): string | undefined {
   // Not a rail item (the switcher links to it), but a page with a title.
   if (path === 'organization/new') return 'New organization'
+  // No longer a rail item: the old Plan rules address redirects to Plan
+  // branches, and the picker shown first is titled for where it leads.
+  if (path === 'project/plan-rules') return 'Plan branches'
   return itemForPath(path)?.label
 }
 

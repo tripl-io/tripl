@@ -1,5 +1,6 @@
 import { Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HINTS_LABEL } from './hintsLabel'
 
 /**
  * The one "mute the demo's on-page hints" control. The strip and the guide
@@ -32,7 +33,7 @@ export function HintsToggle({
       }}
     >
       <Icon className="h-3 w-3" aria-hidden="true" />
-      {muted ? 'Show hints' : 'Hide hints'}
+      {muted ? HINTS_LABEL.show : HINTS_LABEL.hide}
     </Button>
   )
 }

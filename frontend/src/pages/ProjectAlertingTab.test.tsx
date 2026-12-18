@@ -372,7 +372,7 @@ describe('ProjectAlertingTab — guided setup', () => {
     renderTab()
 
     expect(await screen.findByText('Connect a data source and run a scan')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Go to Data' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(screen.getByRole('link', { name: 'Go to Scans' })).toHaveAttribute('href', '/p/demo/scans')
     // Nothing can alert yet, so the one-step card waits for a scan.
     expect(screen.queryByRole('heading', { name: 'Where should alerts go?' })).toBeNull()
   })
