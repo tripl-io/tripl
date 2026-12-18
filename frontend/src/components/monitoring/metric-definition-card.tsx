@@ -13,6 +13,7 @@ import { CodeToken } from '@/components/primitives/code-token'
 import { LazySqlEditor } from '@/components/sql-editor-lazy'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatDateTime } from '@/lib/datetime'
+import { formatDueIn } from '@/pages/settings/scans/scanUtils'
 import { factColumnValueKind } from '@/lib/factColumnValueKind'
 import {
   VALUELESS_CONDITION_OPERATORS,
@@ -551,8 +552,11 @@ function MetricSchedule({ slug, definition }: { slug: string; definition: Metric
   }
   if (definition.next_collection_at) {
     return (
-      <span className="text-body-sm text-fg-tertiary">
-        Next update {formatDateTime(definition.next_collection_at)}
+      <span
+        className="text-body-sm text-fg-tertiary"
+        title={formatDateTime(definition.next_collection_at)}
+      >
+        Next update {formatDueIn(Date.parse(definition.next_collection_at))}
       </span>
     )
   }

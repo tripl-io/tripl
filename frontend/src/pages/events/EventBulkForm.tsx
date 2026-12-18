@@ -418,12 +418,11 @@ export default function EventBulkForm() {
                 value={etId}
                 onChange={setEtId}
                 ariaRequired
-              >
-                <option value="">Select type…</option>
-                {eventTypes.map(et => (
-                  <option key={et.id} value={et.id}>{et.display_name}</option>
-                ))}
-              </SelectControl>
+                options={[
+                  { value: '', label: 'Select type…' },
+                  ...eventTypes.map(et => ({ value: et.id, label: et.display_name })),
+                ]}
+              />
             ) : (
               <NoEventTypesNotice slug={slug} />
             )}
@@ -438,20 +437,20 @@ export default function EventBulkForm() {
               id="bulk-status"
               value={status}
               onChange={value => setStatus(value as EventStatus)}
-            >
-              {EVENT_STATUSES.map(s => (
-                <option key={s} value={s}>{EVENT_STATUS_LABELS[s]}</option>
-              ))}
-            </SelectControl>
+              options={EVENT_STATUSES.map(s => ({ value: s, label: EVENT_STATUS_LABELS[s] }))}
+            />
           </EvField>
 
           <EvField label={EVENT_ATTRIBUTE_LABEL.owner_id} htmlFor="bulk-owner" hint={ownerHint}>
-            <SelectControl id="bulk-owner" value={ownerId} onChange={setOwnerId}>
-              <option value="">No owner</option>
-              {users.map(u => (
-                <option key={u.id} value={u.id}>{u.name || u.email}</option>
-              ))}
-            </SelectControl>
+            <SelectControl
+              id="bulk-owner"
+              value={ownerId}
+              onChange={setOwnerId}
+              options={[
+                { value: '', label: 'No owner' },
+                ...users.map(u => ({ value: u.id, label: u.name || u.email })),
+              ]}
+            />
           </EvField>
 
           <EvField

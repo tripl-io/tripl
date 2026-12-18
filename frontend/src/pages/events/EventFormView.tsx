@@ -995,10 +995,11 @@ export function EventForm({
                     disabled={!isNew}
                     ariaRequired
                     {...invalidAria('form-event-type', shownErrors['form-event-type'])}
-                  >
-                    <option value="">Select type…</option>
-                    {eventTypes.map(et => <option key={et.id} value={et.id}>{et.display_name}</option>)}
-                  </SelectControl>
+                    options={[
+                      { value: '', label: 'Select type…' },
+                      ...eventTypes.map(et => ({ value: et.id, label: et.display_name })),
+                    ]}
+                  />
                   <FieldError inputId="form-event-type" message={shownErrors['form-event-type']} />
                 </>
               )}
@@ -1233,9 +1234,12 @@ export function EventForm({
             </EvField>
 
             <EvField label={EVENT_ATTRIBUTE_LABEL.status} htmlFor="form-status">
-              <SelectControl id="form-status" value={status} onChange={v => setStatus(v as EventStatus)}>
-                {EVENT_STATUSES.map(s => <option key={s} value={s}>{EVENT_STATUS_LABELS[s]}</option>)}
-              </SelectControl>
+              <SelectControl
+                id="form-status"
+                value={status}
+                onChange={v => setStatus(v as EventStatus)}
+                options={EVENT_STATUSES.map(s => ({ value: s, label: EVENT_STATUS_LABELS[s] }))}
+              />
             </EvField>
 
             <EvField
@@ -1244,12 +1248,15 @@ export function EventForm({
               hint={ownerHint}
               last={status !== 'deprecated'}
             >
-              <SelectControl id="form-owner" value={ownerId} onChange={setOwnerId}>
-                <option value="">No owner</option>
-                {users.map(u => (
-                  <option key={u.id} value={u.id}>{u.name || u.email}</option>
-                ))}
-              </SelectControl>
+              <SelectControl
+                id="form-owner"
+                value={ownerId}
+                onChange={setOwnerId}
+                options={[
+                  { value: '', label: 'No owner' },
+                  ...users.map(u => ({ value: u.id, label: u.name || u.email })),
+                ]}
+              />
             </EvField>
 
             {status === 'deprecated' && (

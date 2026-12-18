@@ -33,7 +33,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import { InfoTip } from '@/components/info-tip'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
@@ -1212,14 +1212,14 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
         </SField>
         <SField label="Required" htmlFor={requiredId}>
           <div className="flex items-center gap-2.5">
-            <Switch
+            <Checkbox
               id={requiredId}
               checked={draft.is_required}
-              onCheckedChange={(c) => set('is_required', c)}
+              onCheckedChange={(c) => set('is_required', c === true)}
             />
-            <span className="text-body-sm text-fg-secondary">
+            <label htmlFor={requiredId} className="cursor-pointer text-body-sm text-fg-secondary">
               Must be present on every event
-            </span>
+            </label>
           </div>
         </SField>
         <SField label="Description" optional last={draft.field_type !== 'enum'}>

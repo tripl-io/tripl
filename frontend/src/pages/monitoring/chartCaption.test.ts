@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDateTime } from '@/lib/datetime'
 import { chartCaption } from './chartCaption'
 
 const NOW = Date.parse('2026-09-26T12:00:00Z')
@@ -20,17 +19,20 @@ describe('chartCaption (L4)', () => {
         now: NOW,
       }),
     ).toBe(
-      `Hourly · newest bucket 2h ago · collected 55m ago · next ${formatDateTime('2026-09-26T13:00:00Z')}`,
+      `Hourly · newest bucket 2h ago · collected 55m ago · next collection in 1h`,
     )
   })
 
-  it('says "due now" for a next run inside the scheduler tick or already past', () => {
+  it('words the next run like the scan rows: due now, in Xm, overdue by Xm', () => {
     expect(
       chartCaption({ cadence: 'day', nextCollectionAt: '2026-09-26T12:00:00Z', now: NOW }),
     ).toBe('Daily · next collection due now')
     expect(
       chartCaption({ cadence: 'day', nextCollectionAt: '2026-09-26T12:03:00Z', now: NOW }),
-    ).toBe('Daily · next collection due now')
+    ).toBe('Daily · next collection in 3m')
+    expect(
+      chartCaption({ cadence: 'day', nextCollectionAt: '2026-09-26T10:50:00Z', now: NOW }),
+    ).toBe('Daily · next collection overdue by 1h')
   })
 
   it('drops an unparseable next time instead of printing it', () => {

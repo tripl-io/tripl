@@ -326,12 +326,15 @@ describe('MetricDefinitionCard filters', () => {
   it('shows an explicit next update for active scheduled metrics', () => {
     renderCard(
       factDefinition({
-        next_collection_at: '2026-07-15T12:30:00Z',
+        next_collection_at: '2099-07-15T12:30:00Z',
         collection_due: false,
       }),
     )
 
-    expect(screen.getByText(/Next update/)).toHaveTextContent('2026')
+    // Relative, like the scan rows; the clock time stays in the tooltip.
+    const next = screen.getByText(/Next update/)
+    expect(next).toHaveTextContent(/Next update in \d+d/)
+    expect(next).toHaveAttribute('title', expect.stringContaining('2099'))
   })
 
   it('shows due and unscheduled states explicitly', () => {
