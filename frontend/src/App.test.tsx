@@ -138,6 +138,42 @@ describe('App', () => {
     expect(window.location.hash).toBe('#top')
   })
 
+  it('sends the org-scoped old audit log address to the organization family with the org kept', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      if (urlOf(input).endsWith('/api/v1/auth/me')) {
+        return Promise.resolve(jsonResponse({
+          id: 'user-1',
+          email: 'owner@example.com',
+          name: 'Owner',
+          role: 'owner',
+          created_at: '2026-04-18T10:00:00Z',
+          updated_at: '2026-04-18T10:00:00Z',
+          orgs: [{ slug: 'acme', name: 'Acme', role: 'owner' }],
+        }))
+      }
+      return authenticatedFetch(input)
+    })
+
+    renderApp('/o/acme/settings/instance/audit')
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/settings/organization/audit')
+    })
+    expect(window.location.search).toBe('?org=acme')
+  })
+
+  it('resumes a stored old audit log section at its new address', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(authenticatedFetch)
+    window.localStorage.setItem('tripl.settings', 'instance/audit')
+
+    renderApp('/settings')
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/settings/organization/audit')
+    })
+    window.localStorage.removeItem('tripl.settings')
+  })
+
   it('renders the tripl brand for authenticated users', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(authenticatedFetch)
 
