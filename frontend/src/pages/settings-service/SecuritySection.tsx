@@ -1,5 +1,5 @@
 import type { ServiceSettings } from '@/types'
-import { Field, SCard, NativeSelect, TextArea, TextInput, ToggleRow } from '@/components/settings/kit'
+import { Field, SCard, NativeSelect, TextArea, TextInput, CheckboxRow } from '@/components/settings/kit'
 import { InstanceSignInCard } from './InstanceSignInCard'
 import { InactiveGroup, NumberSettingInput, SourceBadge } from './ServiceSettingsPrimitives'
 import type { EditableSettings, SectionKey } from './serviceSettingsHelpers'
@@ -93,7 +93,7 @@ export function SecuritySection({
             suffix="hours"
           />
         </Field>
-        <ToggleRow
+        <CheckboxRow
           label="Secure cookie"
           labelRight={
             <SourceBadge source={sourceFor(settings, 'security', 'session_cookie_secure')} />
@@ -118,7 +118,7 @@ export function SecuritySection({
             mono
           />
         </Field>
-        <ToggleRow
+        <CheckboxRow
           label="Security headers"
           labelRight={
             <SourceBadge source={sourceFor(settings, 'security', 'security_headers_enabled')} />
@@ -126,7 +126,7 @@ export function SecuritySection({
           value={form.security.security_headers_enabled}
           onChange={value => setField('security', 'security_headers_enabled', value)}
         />
-        <ToggleRow
+        <CheckboxRow
           label="HSTS"
           labelRight={<SourceBadge source={sourceFor(settings, 'security', 'hsts_enabled')} />}
           hint={form.security.hsts_enabled ? undefined : 'Off: the max age below is not sent.'}
@@ -166,7 +166,7 @@ export function SecuritySection({
       </SCard>
 
       <SCard title="Rate limiting">
-        <ToggleRow
+        <CheckboxRow
           label="Rate limiting enabled"
           labelRight={<SourceBadge source={sourceFor(settings, 'security', 'rate_limit_enabled')} />}
           hint={form.security.rate_limit_enabled ? undefined : 'Off: the limits below are not enforced.'}
@@ -204,7 +204,7 @@ export function SecuritySection({
             suffix="/hour"
           />
         </Field>
-        <ToggleRow
+        <CheckboxRow
           label="Trust X-Forwarded-For"
           labelRight={
             <SourceBadge

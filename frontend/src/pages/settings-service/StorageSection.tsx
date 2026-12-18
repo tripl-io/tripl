@@ -1,5 +1,5 @@
 import type { ServiceSettings } from '@/types'
-import { Field, RadioCards, SCard, TextArea, TextInput, ToggleRow } from '@/components/settings/kit'
+import { Field, RadioCards, SCard, TextArea, TextInput, CheckboxRow } from '@/components/settings/kit'
 import { FIELD_COPY, PHOTO_BACKEND_OPTIONS, inactiveBackendNote } from './fieldCopy'
 import { InactiveGroup, NumberSettingInput, OperatorFields, SourceBadge } from './ServiceSettingsPrimitives'
 import type { EditableSettings, SectionKey } from './serviceSettingsHelpers'
@@ -108,7 +108,7 @@ export function StorageSection({
             mono
           />
         </Field>
-        <ToggleRow
+        <CheckboxRow
           label={FIELD_COPY.gcs_photo_public.label}
           labelRight={<SourceBadge source={sourceFor(settings, 'storage', 'gcs_photo_public')} />}
           hint={FIELD_COPY.gcs_photo_public.hint}

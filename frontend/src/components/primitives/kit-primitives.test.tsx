@@ -166,4 +166,19 @@ describe('DialogFormFooter', () => {
     expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
   })
+
+  it('asks before Cancel throws away a dirty dialog, like Escape does', () => {
+    const onCancel = vi.fn()
+    render(
+      <Dialog open dirty>
+        <DialogContent>
+          <DialogTitle>T</DialogTitle>
+          <DialogFormFooter onCancel={onCancel} />
+        </DialogContent>
+      </Dialog>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(screen.getByText(/leave without saving/i)).toBeInTheDocument()
+  })
 })

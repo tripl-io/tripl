@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { INPUT_BASE, INPUT_EDGE } from './input-style'
 import {
+  CheckboxRow,
   Field,
   NativeSelect,
   Panel,
@@ -209,6 +210,17 @@ describe('Kit control contrast', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false')
     fireEvent.click(toggle)
     expect(onChange).toHaveBeenCalledWith(true)
+  })
+
+  it('CheckboxRow is a ui/Checkbox that reports changes, from the box or the label', () => {
+    const onChange = vi.fn()
+    render(<CheckboxRow label="Enabled" value={false} onChange={onChange} />)
+    const box = screen.getByRole('checkbox', { name: 'Enabled' })
+    expect(box).toHaveAttribute('data-slot', 'checkbox')
+    fireEvent.click(box)
+    expect(onChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByText('Enabled'))
+    expect(onChange).toHaveBeenCalledTimes(2)
   })
 })
 

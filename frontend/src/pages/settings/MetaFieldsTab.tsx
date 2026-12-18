@@ -19,7 +19,7 @@ import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from "@/components/f
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -36,6 +36,7 @@ import {
 } from "@/lib/metaFields"
 import { cn, getErrorMessage } from '@/lib/utils'
 import { useCanWriteProject } from '@/lib/permissions'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { ReadOnlyNotice } from '@/components/states'
 import { metaFieldsKey, projectMetaFieldsKey } from '@/lib/queryKeys'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
@@ -406,12 +407,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
               <div className="grid gap-2"><Label htmlFor={createDefaultValueId} optional>Default value</Label><Input id={createDefaultValueId} value={defaultValue} onChange={e => setDefaultValue(e.target.value)} /></div>
               {createMut.isError && <p className="text-body text-destructive">{getErrorMessage(createMut.error)}</p>}
             </DialogBody>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button type="submit" disabled={createMut.isPending}>Create</Button>
-            </DialogFooter>
+            <DialogFormFooter onCancel={() => setShowForm(false)} submitLabel="Create" pendingLabel="Creating…" pending={createMut.isPending} />
           </form>
         </DialogContent>
       </Dialog>
@@ -509,12 +505,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
               </div>
               {updateMut.isError && <p className="text-body text-destructive">{getErrorMessage(updateMut.error)}</p>}
             </DialogBody>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button type="submit" disabled={updateMut.isPending}>Save</Button>
-            </DialogFooter>
+            <DialogFormFooter onCancel={() => setEditingMf(null)} pending={updateMut.isPending} />
           </form>
         </DialogContent>
       </Dialog>

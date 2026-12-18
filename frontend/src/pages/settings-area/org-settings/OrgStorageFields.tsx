@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button'
-import { Field, NativeSelect, SCard, TextArea, ToggleRow } from '@/components/settings/kit'
+import { Field, NativeSelect, SCard, TextArea, CheckboxRow } from '@/components/settings/kit'
 import { FIELD_COPY, PHOTO_BACKEND_OPTIONS } from '@/pages/settings-service/fieldCopy'
 import { InactiveGroup } from '@/pages/settings-service/ServiceSettingsPrimitives'
 import {
@@ -153,7 +153,7 @@ export default function OrgStorageFields({
               <p className="m-0 text-body-sm text-fg-tertiary">Set under Platform › Storage.</p>
             </Field>
           )}
-          <ToggleRow
+          <CheckboxRow
             label={FIELD_COPY.gcs_photo_public.label}
             labelRight={<OrgFieldBadge settings={settings} section={section} field="gcs_photo_public" />}
             hint={FIELD_COPY.gcs_photo_public.hint}

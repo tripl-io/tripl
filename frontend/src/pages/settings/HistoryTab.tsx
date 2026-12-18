@@ -6,6 +6,7 @@ import { Bookmark, ChevronRight, Download, GitBranch, GitMerge, History, Plus } 
 import { planBranchesApi } from '@/api/planBranches'
 import { planExportApi } from '@/api/planExport'
 import { planRevisionsApi } from '@/api/planRevisions'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { Chip } from '@/components/primitives/chip'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
@@ -23,7 +24,6 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -377,7 +377,7 @@ export function HistoryTab({ slug }: { slug: string }) {
       </div>
       )}
 
-      <Dialog open={snapshotOpen} onOpenChange={setSnapshotOpen}>
+      <Dialog open={snapshotOpen} dirty={summaryText.trim() !== ''} onOpenChange={setSnapshotOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Snapshot plan</DialogTitle>
@@ -399,17 +399,13 @@ export function HistoryTab({ slug }: { slug: string }) {
               </p>
             )}
           </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSnapshotOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => createMut.mutate(summaryText)}
-              disabled={createMut.isPending}
-            >
-              {createMut.isPending ? 'Snapshotting…' : 'Create snapshot'}
-            </Button>
-          </DialogFooter>
+          <DialogFormFooter
+            onCancel={() => setSnapshotOpen(false)}
+            onSubmit={() => createMut.mutate(summaryText)}
+            submitLabel="Create snapshot"
+            pendingLabel="Snapshotting…"
+            pending={createMut.isPending}
+          />
         </DialogContent>
       </Dialog>
     </PageContainer>

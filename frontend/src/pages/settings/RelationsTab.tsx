@@ -10,7 +10,7 @@ import type { EventType, EventTypeRelation } from "@/types"
 import { useConfirm } from "@/hooks/useConfirm"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { PageContainer } from "@/components/primitives/page-container"
 import { PageHeader } from "@/components/primitives/page-header"
 import { Label } from "@/components/ui/label"
@@ -23,6 +23,7 @@ import { cn, getErrorMessage } from '@/lib/utils'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { eventTypesKey, relationsKey } from '@/lib/queryKeys'
 import { useCanWriteProject } from '@/lib/permissions'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { DisabledReason, ReadOnlyNotice, disabledReasonAria } from '@/components/states'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { STICKY_ACTIONS_CLASS } from './stickyActions'
@@ -236,14 +237,13 @@ export function RelationsTab({ slug }: { slug: string }) {
               </p>
               {saveMut.isError && <p role="alert" className="text-body text-destructive">{getErrorMessage(saveMut.error)}</p>}
             </DialogBody>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button type="submit" disabled={!srcFieldId || !tgtFieldId || unchanged || saveMut.isPending}>
-                {editing ? 'Save' : 'Create'}
-              </Button>
-            </DialogFooter>
+            <DialogFormFooter
+              onCancel={closeForm}
+              submitLabel={editing ? 'Save' : 'Create'}
+              pendingLabel={editing ? 'Saving…' : 'Creating…'}
+              pending={saveMut.isPending}
+              submitDisabled={!srcFieldId || !tgtFieldId || unchanged}
+            />
           </form>
         </DialogContent>
       </Dialog>
