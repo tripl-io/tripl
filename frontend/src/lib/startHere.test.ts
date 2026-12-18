@@ -46,4 +46,15 @@ describe('buildStartHere', () => {
     expect(a?.label).toBe('Check 2 data sources')
     expect(a?.target).toEqual({ kind: 'sources' })
   })
+
+  it('gives failing scans and broken destinations their own ids', () => {
+    expect(buildStartHere({ ...none, failingScans: 2 }).map((a) => a.id)).toEqual(['scans'])
+    expect(buildStartHere({ ...none, failingDestinations: 1 }).map((a) => a.id)).toEqual([
+      'destinations',
+    ])
+    // One delivery action at a time: scans win over destinations.
+    expect(
+      buildStartHere({ ...none, failingScans: 1, failingDestinations: 1 }).map((a) => a.id),
+    ).toEqual(['scans'])
+  })
 })

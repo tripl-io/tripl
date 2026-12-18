@@ -24,17 +24,21 @@ describe('Chip taxonomy', () => {
 })
 
 describe('CountBadge', () => {
-  it('is neutral unless urgent, and caps at max', () => {
+  it('is neutral unless urgent, and prints the compact figure with no cap', () => {
     render(
       <>
         <CountBadge count={3} data-testid="calm" />
-        <CountBadge count={12} max={9} urgent data-testid="loud" />
+        <CountBadge count={142} urgent data-testid="loud" />
+        <CountBadge count={1234} data-testid="big" />
+        <CountBadge count="3 open" data-testid="text" />
       </>,
     )
     expect(screen.getByTestId('calm')).toHaveTextContent('3')
     expect(screen.getByTestId('calm')).toHaveClass('bg-surface-active')
-    expect(screen.getByTestId('loud')).toHaveTextContent('9+')
+    expect(screen.getByTestId('loud')).toHaveTextContent('142')
     expect(screen.getByTestId('loud')).toHaveClass('bg-destructive')
+    expect(screen.getByTestId('big')).toHaveTextContent('1.2k')
+    expect(screen.getByTestId('text')).toHaveTextContent('3 open')
   })
 })
 

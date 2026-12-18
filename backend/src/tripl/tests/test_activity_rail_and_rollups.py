@@ -268,6 +268,11 @@ async def test_catalog_metric_anomaly_reaches_the_rail(client: AsyncClient) -> N
         assert len(anomalies) == 1, (url, anomalies)
         item = anomalies[0]
         assert item["title"] == "Drop on Checkout rate"
+        assert (item["action"], item["subject"], item["next_step"]) == (
+            "detected",
+            "Checkout rate",
+            None,
+        )
         assert item["project_slug"] == slug
         assert item["detail"].startswith("0.04 actual vs 0.25 expected")
         assert item["target_path"] == f"/o/default/p/{slug}/monitoring/metric/{metric_id}"

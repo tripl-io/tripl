@@ -11,6 +11,9 @@ function item(overrides: Partial<ActivityItem>): ActivityItem {
     project_slug: 'demo',
     project_name: 'Demo',
     type: 'event',
+    action: 'implemented',
+    subject: 'Signup',
+    next_step: null,
     severity: 'low',
     title: 'Event implemented: Signup',
     detail: 'Signup',
@@ -35,7 +38,11 @@ const VARIANTS: ActivityFeedVariant[] = ['rail', 'panel']
 describe.each(VARIANTS)('ActivityFeed (%s)', (variant) => {
   it('names a scan-generated event by its values, not its key=value signature', () => {
     renderFeed(
-      [item({ title: 'Event created: event_name=Home Screen View | screen_name=Home' })],
+      [item({
+          action: 'added',
+          subject: 'event_name=Home Screen View | screen_name=Home',
+          title: 'Event created: event_name=Home Screen View | screen_name=Home',
+        })],
       variant,
     )
 
@@ -49,6 +56,9 @@ describe.each(VARIANTS)('ActivityFeed (%s)', (variant) => {
         item({
           id: 'scan:j1',
           type: 'scan',
+          action: 'failed',
+          subject: 'Nightly metrics',
+          next_step: 'Fix scan',
           severity: 'high',
           title: 'Scan failed: Nightly metrics',
           detail:
@@ -65,16 +75,18 @@ describe.each(VARIANTS)('ActivityFeed (%s)', (variant) => {
     expect(screen.queryByText(/clickhouse\.internal/)).not.toBeInTheDocument()
   })
 
-  it('opens an alert row at its delivery, not the top of Alerting', () => {
+  it('opens a row at the target_path the server sent', () => {
     renderFeed(
       [
         item({
           id: 'alert-delivery:dlv-1',
           type: 'alert',
+          action: 'sent',
+          subject: 'Volume spike',
           severity: 'medium',
           title: 'Alert sent: Volume spike',
           detail: 'Slack · #alerts',
-          target_path: '/p/demo/alerting',
+          target_path: '/p/demo/alerting/dlv-1',
         }),
       ],
       variant,
@@ -88,7 +100,7 @@ describe.each(VARIANTS)('ActivityFeed (%s)', (variant) => {
 
   it("collapses a scan's burst into one row that expands", () => {
     const burst = ['Signup', 'Login', 'Logout'].map((name, index) =>
-      item({ id: `event:${name}`, title: `Event implemented: ${name}`, detail: name, occurred_at: `2026-06-25T10:00:0${index}Z` }),
+      item({ id: `event:${name}`, subject: name, title: `Event implemented: ${name}`, detail: name, occurred_at: `2026-06-25T10:00:0${index}Z` }),
     )
     renderFeed(burst, variant)
 
@@ -101,9 +113,96 @@ describe.each(VARIANTS)('ActivityFeed (%s)', (variant) => {
   })
 })
 
+describe.each(VARIANTS)('ActivityFeed structured fields (%s)', (variant) => {
+  it('tells event kinds apart by action, not by the title text', () => {
+    // Same title stem on purpose: only the action differs.
+    const { container } = renderFeed(
+      [
+        item({ id: 'event:a', action: 'archived', subject: 'A', title: 'x' }),
+        item({ id: 'event:b', action: 'needs_review', subject: 'B', title: 'x', next_step: 'Review' }),
+        item({ id: 'event:c', action: 'implemented', subject: 'C', title: 'x' }),
+      ],
+      variant,
+    )
+    const icons = Array.from(container.querySelectorAll('svg')).map((svg) => svg.getAttribute('class'))
+    expect(new Set(icons).size).toBe(3)
+  })
+
+  it('words a burst from the action, with the plural verb', () => {
+    const burst = ['A', 'B', 'C', 'D', 'E', 'F'].map((name, index) =>
+      item({
+        id: `event:${name}`,
+        action: 'needs_review',
+        subject: name,
+        next_step: 'Review',
+        title: `Event needs review: ${name}`,
+        occurred_at: `2026-06-25T10:00:0${index}Z`,
+      }),
+    )
+    renderFeed(burst, variant)
+
+    expect(screen.getByRole('button', { name: /6 events need review/ })).toBeInTheDocument()
+    expect(screen.getByText('A, B, C +3 more')).toBeInTheDocument()
+  })
+
+  it('names three runs of one scan "runs completed"', () => {
+    const runs = [0, 1, 2].map((index) =>
+      item({
+        id: `scan-job:${index}`,
+        type: 'scan',
+        action: 'completed',
+        subject: 'Nightly',
+        title: 'Scan completed: Nightly',
+        occurred_at: `2026-06-25T10:00:0${index}Z`,
+      }),
+    )
+    renderFeed(runs, variant)
+    expect(screen.getByRole('button', { name: /3 runs completed/ })).toBeInTheDocument()
+  })
+
+  it('shows the next step inside the row link, not as a second link', () => {
+    renderFeed(
+      [
+        item({
+          id: 'scan-job:j1',
+          type: 'scan',
+          action: 'failed',
+          subject: 'Nightly',
+          next_step: 'Fix scan',
+          severity: 'high',
+          title: 'Scan failed: Nightly',
+          target_path: '/p/demo/scans/cfg-1',
+        }),
+      ],
+      variant,
+    )
+
+    const link = screen.getByRole('link', { name: /Scan failed: Nightly/ })
+    expect(link).toHaveAttribute('href', '/p/demo/scans/cfg-1')
+    expect(link).toHaveTextContent('Fix scan →')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('shows no next step when nobody owes one', () => {
+    renderFeed([item({})], variant)
+    expect(screen.queryByText(/→/)).not.toBeInTheDocument()
+  })
+})
+
 describe('ActivityFeed panel rows', () => {
   it('keeps the full title on hover where the row cuts it to one line', () => {
-    renderFeed([item({ title: 'Scan failed: Nightly metrics', type: 'scan', target_path: null })], 'panel')
+    renderFeed(
+      [
+        item({
+          title: 'Scan failed: Nightly metrics',
+          type: 'scan',
+          action: 'failed',
+          subject: 'Nightly metrics',
+          target_path: null,
+        }),
+      ],
+      'panel',
+    )
 
     expect(screen.getByText('Scan failed: Nightly metrics')).toHaveAttribute(
       'title',

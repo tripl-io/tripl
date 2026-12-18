@@ -16,9 +16,14 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useNow } from '@/hooks/useNow'
 import { formatRelativeTime } from '@/lib/datetime'
-import { resolveActivityTargetPath } from '@/lib/navigation'
+import { withActiveOrg } from '@/lib/navigation'
 import { friendlyScanError } from '@/lib/scanError'
-import type { ActivityItem, ActivityItemSeverity, ActivityItemType } from '@/types'
+import type {
+  ActivityAction,
+  ActivityItem,
+  ActivityItemSeverity,
+  ActivityItemType,
+} from '@/types'
 
 /**
  * The activity feed's rows, shared by the activity rail and the Overview's
@@ -63,24 +68,20 @@ const KIND_ICON: Record<ActivityItemType, LucideIcon> = {
 
 type RowIcon = { icon: LucideIcon; tone?: string }  // tone: a text-* class
 
-// Event rows are told apart by what happened to the event. One check mark for
-// every kind made "Event needs review" and "Event archived" read as done
-// (#238). Matched on the action in the title stem ("Event archived").
-const EVENT_ACTION_ICON: ReadonlyArray<[RegExp, RowIcon]> = [
-  [/implemented/i, { icon: CheckCircle2, tone: 'text-success' }],
-  [/review/i, { icon: Eye, tone: 'text-warning' }],
-  [/archived/i, { icon: Archive }],
-  [/updated|changed|edited/i, { icon: Pencil }],
-  [/added|created|new/i, { icon: Plus }],
-]
+// Rows are told apart by what happened. One check mark for every event kind
+// made "Event needs review" and "Event archived" read as done (#238). Types
+// without an entry here use their kind glyph.
+const ACTION_ICON: Partial<Record<ActivityAction, RowIcon>> = {
+  implemented: { icon: CheckCircle2, tone: 'text-success' },
+  needs_review: { icon: Eye, tone: 'text-warning' },
+  archived: { icon: Archive },
+  updated: { icon: Pencil },
+  added: { icon: Plus },
+  seen_in_data: { icon: CircleDot },
+}
 
 function rowIcon(item: ActivityItem): RowIcon {
-  if (item.type === 'event') {
-    const stem = titleStem(item.title)
-    const match = EVENT_ACTION_ICON.find(([pattern]) => pattern.test(stem))
-    if (match) return match[1]
-  }
-  return { icon: KIND_ICON[item.type] }
+  return ACTION_ICON[item.action] ?? { icon: KIND_ICON[item.type] }
 }
 
 // The noun a collapsed burst counts. A `scan` item is one scan RUN, not one
@@ -114,16 +115,8 @@ function severityEdge(sev: ActivityItemSeverity): string {
       : 'border-l-2 border-l-transparent'
 }
 
-// Backend copy is "<Noun> <action>: <name>" (e.g. "Event implemented: Signup").
-// The stem before ": " identifies what happened; the suffix is the item name.
-function titleStem(title: string): string {
-  const sep = title.indexOf(': ')
-  return sep === -1 ? title : title.slice(0, sep)
-}
-
 function itemName(item: ActivityItem): string {
-  const sep = item.title.indexOf(': ')
-  return displayName(sep === -1 ? item.title : item.title.slice(sep + 2))
+  return displayName(item.subject)
 }
 
 /**
@@ -148,14 +141,14 @@ function rowTitle(item: ActivityItem): string {
 // "Scan failed: …" sentence, but older runs and genuinely raw strings carry
 // host/port/ORM internals, so the row shows the friendly form (H3).
 function rowDetail(item: ActivityItem): string {
-  if (item.type === 'scan' && item.title.startsWith('Scan failed')) {
+  if (item.type === 'scan' && item.action === 'failed') {
     return friendlyScanError(item.detail).message
   }
   return item.detail
 }
 
 function burstKey(item: ActivityItem): string {
-  return `${item.type}::${titleStem(item.title)}`
+  return `${item.type}::${item.action}`
 }
 
 function withinWindow(a: string, b: string): boolean {
@@ -168,7 +161,12 @@ function withinWindow(a: string, b: string): boolean {
 // A scan that repeats the same outcome run after run ("Scan completed: nightly"
 // with the same detail) is one row, however far apart the runs are.
 function isRepeatOf(head: ActivityItem, item: ActivityItem): boolean {
-  return item.type === 'scan' && item.title === head.title && item.detail === head.detail
+  return (
+    item.type === 'scan' &&
+    item.action === head.action &&
+    item.subject === head.subject &&
+    item.detail === head.detail
+  )
 }
 
 // A burst always holds at least one item, so its head is always present.
@@ -210,27 +208,27 @@ function buildFeed(items: readonly ActivityItem[]): FeedEntry[] {
   return entries
 }
 
-// "Event implemented" -> "implemented": drop the leading noun so the summary
-// reads "12 events implemented" instead of repeating the noun.
-function burstAction(stem: string): string {
-  const sep = stem.indexOf(' ')
-  return sep === -1 ? '' : stem.slice(sep + 1).toLowerCase()
-}
-
-// The stem is written for one item ("Event needs review"); a count of them
-// takes the plural verb, or the summary read "6 events needs review".
-const PLURAL_VERB: Record<string, string> = { needs: 'need', is: 'are', was: 'were', has: 'have' }
-
-function pluralAction(action: string): string {
-  const [verb, ...rest] = action.split(' ')
-  const plural = verb ? PLURAL_VERB[verb] : undefined
-  return plural ? [plural, ...rest].join(' ') : action
+// What a count of rows did, as the verb phrase after the noun: "6 events need
+// review", "3 runs completed".
+const BURST_PHRASE: Record<ActivityAction, string> = {
+  detected: 'detected',
+  pending: 'pending',
+  running: 'running',
+  completed: 'completed',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  sent: 'sent',
+  added: 'added',
+  updated: 'updated',
+  implemented: 'implemented',
+  needs_review: 'need review',
+  archived: 'archived',
+  seen_in_data: 'seen in data',
 }
 
 function groupSummary(items: Readonly<Burst>): string {
-  const action = pluralAction(burstAction(titleStem(items[0].title)))
-  const noun = TYPE_PLURAL[items[0].type]
-  return action ? `${items.length} ${noun} ${action}` : `${items.length} ${noun}`
+  const { type, action } = items[0]
+  return `${items.length} ${TYPE_PLURAL[type]} ${BURST_PHRASE[action]}`
 }
 
 function groupPreview(items: readonly ActivityItem[]): string {
@@ -351,6 +349,11 @@ function ActivityRow({ item, ...context }: RowContext & { item: ActivityItem }) 
         >
           {detail}
         </div>
+        {item.next_step && (
+          <div className="mt-0.5 text-caption font-medium leading-[1.3] text-accent">
+            {item.next_step} →
+          </div>
+        )}
         {!panel && when}
       </div>
       {panel && when}
@@ -358,14 +361,7 @@ function ActivityRow({ item, ...context }: RowContext & { item: ActivityItem }) 
   )
   const className = panel ? PANEL_ROW_CLASS : `${RAIL_ROW_CLASS} ${severityEdge(item.severity)}`
 
-  // Not `item.target_path` directly: the feed's alert rows arrive with the bare
-  // /p/:slug/alerting, which drops the reader at the top of a page
-  // holding every delivery and every incident — strictly worse than the telegram
-  // message the same delivery sent, which links to the exact row.
-  // `resolveActivityTargetPath` rebuilds the deep link from the delivery id the
-  // row already carries in its own id, and returns `target_path` untouched for
-  // everything else.
-  const targetPath = resolveActivityTargetPath(item)
+  const targetPath = item.target_path ? withActiveOrg(item.target_path) : null
 
   if (targetPath) {
     return (

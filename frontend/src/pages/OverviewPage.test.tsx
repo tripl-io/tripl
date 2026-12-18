@@ -530,6 +530,9 @@ describe('OverviewPage', () => {
           project_name: 'Demo',
           type: 'scan',
           severity: 'high',
+          action: 'failed',
+          subject: 'Nightly metrics',
+          next_step: 'Fix scan',
           title: 'Scan failed: Nightly metrics',
           detail: rawError,
           occurred_at: '2026-06-25T10:00:00Z',
@@ -564,6 +567,9 @@ describe('OverviewPage', () => {
           project_name: 'Demo',
           type: 'event',
           severity: 'low',
+          action: 'added',
+          subject: 'event_name=Home Screen View | screen_name=Home',
+          next_step: null,
           title: 'Event created: event_name=Home Screen View | screen_name=Home',
           detail: 'screen_view',
           occurred_at: '2026-06-25T10:00:00Z',
@@ -1029,7 +1035,7 @@ describe('OverviewPage — design review follow-ups', () => {
     expect(await within(signals).findByText('0')).not.toHaveAttribute('data-tone')
   })
 
-  it('answers "is everything OK?" in one line under the title', async () => {
+  it('leaves out of the status line what Start here already lists', async () => {
     mockFetch({
       signals: [makeEventSignal('ev-1')],
       summary: {
@@ -1040,16 +1046,42 @@ describe('OverviewPage — design review follow-ups', () => {
     })
     renderOverview()
 
-    // The signal count is the stat strip's, not repeated in this line.
+    // Start here carries the failing scan and the incidents, so the line under
+    // the title does not repeat them.
+    expect(await screen.findByRole('link', { name: /Fix 1 failing scan/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '2 open incidents from alert rules' })).toBeNull()
+    expect(screen.queryByRole('link', { name: '1 failing scan' })).toBeNull()
+    // A broken channel has no Start here action while scans fail (one delivery
+    // action at a time), so it stays, linking to Alerting.
+    expect(screen.getByRole('link', { name: '1 broken destination' })).toHaveAttribute(
+      'href',
+      '/p/demo/alerting',
+    )
+  })
+
+  it('keeps every clause in the status line while Start here is hidden', async () => {
+    // Start here waits on the data-sources request; with it failed, nothing
+    // lists the actions, so the line says them.
+    mockFetch({
+      sourcesFail: true,
+      signals: [makeEventSignal('ev-1')],
+      summary: {
+        open_incident_count: 2,
+        failing_scan_config_count: 1,
+        failing_alert_destination_count: 1,
+      },
+    })
+    renderOverview()
+
     expect(await screen.findByRole('link', { name: '2 open incidents from alert rules' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',
     )
+    expect(screen.queryByText('Start here')).toBeNull()
     expect(screen.getByRole('link', { name: '1 failing scan' })).toHaveAttribute(
       'href',
       '/p/demo/scans',
     )
-    // A broken channel is named beside the failing scans, linking to Alerting.
     expect(screen.getByRole('link', { name: '1 broken destination' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',

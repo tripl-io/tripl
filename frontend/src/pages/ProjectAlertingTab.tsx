@@ -76,6 +76,7 @@ import {
   projectKey,
   scansKey,
 } from '@/lib/queryKeys'
+import { formatCompactNumber } from '@/lib/format'
 import { SILENT_ERROR_META, surfaceError } from '@/lib/errorFeedback'
 import { lazyWithReload } from '@/lib/lazyWithReload'
 
@@ -1266,7 +1267,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
                     out-of-pill name the trigger gives its number. */}
                 {countWord && count !== undefined && (
                   <>
-                    <CountBadge count={`${count > 99 ? '99+' : count} ${countWord}`} urgent />
+                    <CountBadge count={`${formatCompactNumber(count)} ${countWord}`} urgent />
                     {' '}
                     <span className="sr-only">{`(${count} ${countWord})`}</span>
                   </>

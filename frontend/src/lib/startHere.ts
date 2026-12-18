@@ -23,7 +23,7 @@ export interface StartHereInput {
 }
 
 export interface StartHereAction {
-  id: 'source' | 'delivery' | 'incidents' | 'signals' | 'review'
+  id: 'source' | 'scans' | 'destinations' | 'incidents' | 'signals' | 'review'
   label: string
   why: string
   /** Route key resolved by the caller, so this file knows no URLs. */
@@ -54,14 +54,14 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
   }
   if (input.failingScans > 0) {
     actions.push({
-      id: 'delivery',
+      id: 'scans',
       label: `Fix ${countOf(input.failingScans, 'failing scan', 'failing scans')}`,
       why: 'A scan that fails reads no new events, so nothing after it is monitored.',
       target: { kind: 'scans' },
     })
   } else if (input.failingDestinations > 0) {
     actions.push({
-      id: 'delivery',
+      id: 'destinations',
       label: `Fix ${countOf(input.failingDestinations, 'broken destination', 'broken destinations')}`,
       why: 'Incidents fire but the message does not reach anyone.',
       target: { kind: 'alerting' },

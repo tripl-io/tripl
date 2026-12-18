@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
-  Bell,
   CheckCircle2,
   ChevronRight,
   Loader2,
@@ -33,7 +32,6 @@ import { getErrorMessage } from '@/lib/utils'
 import { formatSignalEffect, formatSignalEffectDetail, getMonitoringPath } from '@/lib/monitoring'
 import { selectSignificantSignals } from '@/lib/signalMagnitude'
 import { Dot } from '@/components/primitives/dot'
-import { Chip } from '@/components/primitives/chip'
 import { CountBadge } from '@/components/primitives/count-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { AlertDelivery, AlertInboxGroup, MonitoringSignal, Project } from '@/types'
@@ -44,19 +42,30 @@ import { NotificationsInbox } from './notifications-inbox'
 import { formatNumber } from '@/lib/format'
 import { countOf } from '@/lib/plural'
 
-export type BellTab = 'notifications' | 'signals'
+export type BellTab = 'notifications' | 'incidents'
 
 const SIGNAL_PREVIEW_LIMIT = 4
 const INCIDENT_PREVIEW_LIMIT = 4
 const PROJECT_PREVIEW_LIMIT = 6
 
 /**
+ * Where things show up (one owner each):
+ * - Bell > Notifications: personal, with read/unread. What happened to things
+ *   you watch, or that mention you.
+ * - Bell > Incidents (this file's AlertsPanel): current open state that someone
+ *   owes an answer on. Open incidents, Significant signals and FAILED alert
+ *   deliveries (with Retry), nothing else.
+ * - Activity rail and Home "Recent activity" (activity-panel.tsx): a project
+ *   log, newest first, no read state and no actions. Sent and pending
+ *   deliveries appear there and on Alerting only.
+ * See "Where things show up" in website/docs/use/feature-reference.md.
+ *
  * The bell's popover body, in its own chunk: the shell only draws the bell and
  * its badge, and nobody pays for these rows, their icons and the retry flow
  * until the popover opens.
  *
  * In a project it lists the open incidents (what the badge counts), then the
- * Significant signals, then the latest deliveries. On a workspace route it
+ * Significant signals, then failed deliveries (hidden when there are none). On a workspace route it
  * lists the projects that need attention, off the project list the shell
  * already holds, instead of "open a project" beside a workspace page that
  * headlines open signals.
@@ -67,7 +76,7 @@ export default function NotificationsPanel({
   openIncidentCount,
   onConfirmingChange,
   unreadCount = 0,
-  initialTab = 'signals',
+  initialTab = 'incidents',
   onNavigate,
 }: {
   projectSlug?: string
@@ -89,29 +98,29 @@ export default function NotificationsPanel({
   // which is everything this popover held before.
   const [tab, setTab] = useState<BellTab>(initialTab)
   return (
-    <Tabs value={tab} onValueChange={next => setTab(next === 'notifications' ? 'notifications' : 'signals')}>
+    <Tabs value={tab} onValueChange={next => setTab(next === 'notifications' ? 'notifications' : 'incidents')}>
       <div className="border-b px-2.5 pt-1.5 border-border-subtle">
         <TabsList aria-label="Bell sections" size="sm">
           <TabsTrigger value="notifications">
             Notifications
             {unreadCount > 0 && (
               <>
-                <CountBadge count={unreadCount} max={99} className="ml-1.5" />
+                <CountBadge count={unreadCount} className="ml-1.5" />
                 {/* The badge is aria-hidden; the tab's name carries the count. */}
                 <span className="sr-only">, {unreadCount} unread</span>
               </>
             )}
           </TabsTrigger>
-          <TabsTrigger value="signals">
+          <TabsTrigger value="incidents">
             Incidents
-            {openIncidentCount > 0 && <CountBadge count={openIncidentCount} max={99} urgent className="ml-1.5" />}
+            {openIncidentCount > 0 && <CountBadge count={openIncidentCount} urgent className="ml-1.5" />}
           </TabsTrigger>
         </TabsList>
       </div>
-      <TabsContent value="notifications" className="mt-0 min-h-[300px]">
+      <TabsContent value="notifications" className="mt-0 h-[360px] overflow-y-auto">
         <NotificationsInbox unreadCount={unreadCount} onNavigate={onNavigate} />
       </TabsContent>
-      <TabsContent value="signals" className="mt-0 min-h-[300px]">
+      <TabsContent value="incidents" className="mt-0 h-[360px] overflow-y-auto">
         <AlertsPanel
           projectSlug={projectSlug}
           projects={projects}
@@ -123,7 +132,7 @@ export default function NotificationsPanel({
   )
 }
 
-/** The Incidents tab: open incidents, signals and deliveries (the bell before #259). */
+/** The Incidents tab: open incidents, Significant signals and failed deliveries. */
 function AlertsPanel({
   projectSlug,
   projects,
@@ -137,18 +146,6 @@ function AlertsPanel({
 }) {
   return (
     <>
-      <div
-        className="flex items-center gap-2 border-b px-3.5 py-2.5 border-border-subtle"
-      >
-        <Bell className="h-3.5 w-3.5 text-fg-secondary" aria-hidden="true" />
-        <span className="text-body-sm font-semibold">Alerts</span>
-        <div className="flex-1" />
-        {openIncidentCount > 0 && (
-          <span className="tnum text-micro text-fg-tertiary">
-            {openIncidentCount} open
-          </span>
-        )}
-      </div>
       {projectSlug ? (
         <ProjectNotifications
           projectSlug={projectSlug}
@@ -191,7 +188,7 @@ function WorkspaceNotifications({ projects }: { projects: Project[] | undefined 
       {needing.length === 0 ? (
         <EmptyNotifications message="No open incidents, signals or property drifts in any project." />
       ) : (
-        <div className="max-h-[420px] overflow-y-auto py-2">
+        <div className="py-2">
           <NotificationSection title="Projects needing attention" count={needing.length}>
             {shown.map((project) => (
               <ProjectAttentionRow key={project.id} project={project} />
@@ -299,7 +296,7 @@ function ProjectNotifications({
   const signals = selectSignificantSignals(signalsQuery.data)
   const previewSignals = signals.slice(0, SIGNAL_PREVIEW_LIMIT)
   const deliveries = deliveriesQuery.data?.items ?? []
-  const failedDeliveryCount = deliveries.filter(delivery => delivery.status === 'failed').length
+  const failedDeliveries = deliveries.filter(delivery => delivery.status === 'failed')
   const isError = signalsQuery.isError || deliveriesQuery.isError
 
   return (
@@ -319,10 +316,10 @@ function ProjectNotifications({
           />
         </div>
       ) : (
-        <div className="max-h-[420px] overflow-y-auto py-2">
+        <div className="py-2">
           {/* The incidents first: they are what the badge counts and what
               somebody still owes an answer on. */}
-          <NotificationSection title="Open incidents" count={incidentTotal}>
+          <NotificationSection title="Open incidents">
             {incidentsQuery.isPending ? (
               <EmptySectionText>Loading incidents…</EmptySectionText>
             ) : incidentsQuery.isError ? (
@@ -372,35 +369,20 @@ function ProjectNotifications({
             )}
           </NotificationSection>
 
-          <NotificationSection
-            title="Recent alert deliveries"
-            count={deliveries.length}
-            accent={
-              failedDeliveryCount > 0 ? (
-                <Chip
-                  tone="danger"
-                  size="xs"
-                  className="tnum"
-                  icon={<XCircle aria-hidden="true" />}
-                >
-                  {failedDeliveryCount} failed
-                </Chip>
-              ) : null
-            }
-          >
-            {deliveries.length === 0 ? (
-              <EmptySectionText>No alert deliveries yet.</EmptySectionText>
-            ) : (
-              deliveries.map(delivery => (
+          {/* Only what failed: sent and pending deliveries are history, and live
+              in the activity rail and on Alerting. */}
+          {failedDeliveries.length > 0 && (
+            <NotificationSection title="Failed deliveries" count={failedDeliveries.length}>
+              {failedDeliveries.map(delivery => (
                 <DeliveryNotification
                   key={delivery.id}
                   slug={projectSlug}
                   delivery={delivery}
                   confirm={confirmRetry}
                 />
-              ))
-            )}
-          </NotificationSection>
+              ))}
+            </NotificationSection>
+          )}
         </div>
       )}
 
@@ -431,12 +413,10 @@ function ProjectNotifications({
 function NotificationSection({
   title,
   count,
-  accent,
   children,
 }: {
   title: string
-  count: number
-  accent?: ReactNode
+  count?: number
   children: ReactNode
 }) {
   return (
@@ -448,14 +428,10 @@ function NotificationSection({
         >
           {title}
         </span>
-        <span className="tnum text-micro text-fg-tertiary">
-          {count}
-        </span>
-        {accent && (
-          <>
-            <div className="flex-1" />
-            {accent}
-          </>
+        {count !== undefined && (
+          <span className="tnum text-micro text-fg-tertiary">
+            {count}
+          </span>
         )}
       </div>
       <div className="flex flex-col gap-px">{children}</div>

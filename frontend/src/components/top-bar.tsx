@@ -22,6 +22,7 @@ import {
   useTopbarDeliveries,
 } from '@/components/shell/notifications-queries'
 import type { Crumb } from '@/components/shell/crumbs'
+import type { BellTab } from '@/components/shell/notifications-panel'
 import { SectionSkeleton } from '@/components/states/skeletons'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -264,9 +265,9 @@ function NotificationsMenu({ projectSlug }: { projectSlug?: string }) {
   const unreadCount = useUnreadNotificationCount().data ?? 0
   // The tab the popover opens on, chosen as it opens: the reader's own news
   // when there is some, else the signals it has always shown.
-  const [initialTab, setInitialTab] = useState<'notifications' | 'signals'>('signals')
+  const [initialTab, setInitialTab] = useState<BellTab>('incidents')
   const onOpenChange = (next: boolean) => {
-    if (next) setInitialTab(unreadCount > 0 ? 'notifications' : 'signals')
+    if (next) setInitialTab(unreadCount > 0 ? 'notifications' : 'incidents')
     setOpen(next)
   }
   // Expanded, then gated on the shared Significant threshold — the same set the
@@ -328,14 +329,12 @@ function NotificationsMenu({ projectSlug }: { projectSlug?: string }) {
           {openIncidentCount > 0 ? (
             <CountBadge
               count={openIncidentCount}
-              max={99}
               urgent
               className="absolute -right-2 -top-1.5"
             />
           ) : unreadCount > 0 ? (
             <CountBadge
               count={unreadCount}
-              max={99}
               className="absolute -right-2 -top-1.5 text-fg"
               data-testid="notifications-unread-badge"
             />

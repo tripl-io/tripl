@@ -71,7 +71,8 @@ not a page, so its crumb stays plain text, and a main page has none. While the p
 plan branch, a **branch strip** under the top bar names the branch and its
 status, offers **New event** on that branch (to editors, until it is merged or
 closed), and the way back to main. The top bar's **Activity** button opens
-and closes the activity rail. The **Search or jump** palette also finds every
+and closes the activity rail, the project's log of what happened in the last
+7 days (see [Where things show up](#where-things-show-up)). The **Search or jump** palette also finds every
 settings section by what it holds ("timezone", "api key", "dark mode") and
 offers create actions. Collapsed to an icon rail, the
 sidebar keeps the project and branch switchers, Project settings, Concepts and an
@@ -1755,8 +1756,8 @@ the organization's owners and admins to ask, with **Try a demo project** and
 ### Top-bar bell {#top-bar-alerts-bell}
 
 The bell in the top bar opens a popover with two tabs. Its badge counts open
-incidents (or unread notifications) and caps at **99+**; the button's label keeps
-the full count.
+incidents (or unread notifications) and prints the full figure, in the same
+compact format as the sidebar (142, 1.2k); the button's label keeps the full count.
 
 **Notifications** lists your own notifications across every project you are a
 member of, newest first, with the unread count on the tab and a **Mark all
@@ -1764,16 +1765,28 @@ read** action. Each row links to what it is about (an event, a thread, a
 metric, a branch). What produces a notification and who receives it is
 described in [Notifications & watching](./notifications.md).
 
-**Incidents** holds the project's alert state; its badge counts open incidents. It lists **Open
-incidents** first (each links to its Inbox card), then **Active signals**, then
-**Recent alert deliveries**; retrying a Jira or Linear delivery from it asks
-first. On **All projects** (the workspace pages) the tab lists **Projects needing attention**,
+**Incidents** holds what the project owes an answer on; its badge counts open
+incidents. It lists **Open incidents** first (each links to its Inbox card), then
+**Active signals** (Significant signals), then **Failed deliveries**, a section
+that hides when none failed; retrying a Jira or Linear delivery from it asks
+first. Sent and pending deliveries are not here: they appear in the activity
+rail and on Alerting. On **All projects** (the workspace pages) the tab lists **Projects needing attention**,
 worst first ("Checkout app · 1 open incident · 3 signals"): a project with an
 open incident links to its Inbox, one with only signals to its Anomalies list.
 Its footer link, **All projects**, opens the project list. See
 [Alerting](./alerting.md). The destination dialog has no Type
 select on create — the type comes from the **New destination** item that
 opened it — and edit shows it read-only as **Type**.
+
+#### Where things show up {#where-things-show-up}
+
+Three surfaces, one owner each, so the same event is not listed twice.
+
+| Surface | What it is | What it shows |
+|---------|------------|---------------|
+| Bell › **Notifications** | Yours, with read and unread | What happened to things you watch, or that mention you |
+| Bell › **Incidents** | Open work for the project now | Open incidents, Significant signals and failed alert deliveries (with Retry) |
+| Activity rail, and Home's **Recent activity** | A log of everything that happened in the last 7 days, newest first, with no read state | Anomalies detected, scan runs, alert deliveries and event changes; a few rows carry a next step (**Review**, **Fix scan**, **Check delivery**) that names what is owed, and the row opens the item |
 
 ### Alert rules
 

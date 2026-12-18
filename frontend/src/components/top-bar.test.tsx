@@ -276,7 +276,8 @@ describe('TopBar notifications', () => {
       expect(screen.getByText('Spike on Event type · Page View')).toBeInTheDocument()
     })
     expect(screen.getByText('Active signals')).toBeInTheDocument()
-    expect(screen.getByText('Recent alert deliveries')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Failed deliveries' })).toBeInTheDocument()
+    expect(screen.queryByText('Recent alert deliveries')).toBeNull()
     expect(screen.getByText('Spike alerts')).toBeInTheDocument()
     // Words, not wire values, and the row opens its own delivery.
     expect(screen.getByText(/^Failed · Slack · 1 matched · /)).toBeInTheDocument()
@@ -335,14 +336,15 @@ describe('TopBar notifications', () => {
     expect(screen.queryByText(/z=-20/)).toBeNull()
   })
 
-  it('caps the bell badge at 99+ while its label keeps the full count', async () => {
+  it('shows the full bell count, the same figure as the sidebar', async () => {
     // "9+" beside a label reading 142 open incidents hid the real number.
     mockNotificationsFetch([], [], { openIncidentCount: 142, incidents: [mockIncident()] })
 
     renderTopBar()
 
     const bell = await screen.findByRole('button', { name: 'Alerts — 142 open incidents' })
-    expect(within(bell).getByText('99+')).toBeInTheDocument()
+    expect(within(bell).getByText('142')).toBeInTheDocument()
+    expect(within(bell).queryByText('99+')).toBeNull()
   })
 
   it('badges open incidents, the count the sidebar Alerting item shows', async () => {
@@ -369,9 +371,13 @@ describe('TopBar notifications', () => {
       'href',
       '/p/demo/alerting?incident=incident-1',
     )
-    expect(screen.getByText('1 open')).toBeInTheDocument()
+    // The tab badge carries the count: no "Alerts / N open" header row, and
+    // no count on the section title.
+    expect(screen.queryByText('1 open')).toBeNull()
+    expect(screen.queryByText('Alerts', { selector: 'span' })).toBeNull()
+    expect(within(incidents).queryByText('1')).toBeNull()
     const sections = screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))
-    expect(sections).toEqual(['Open incidents', 'Active signals', 'Recent alert deliveries'])
+    expect(sections).toEqual(['Open incidents', 'Active signals', 'Failed deliveries'])
     // Signals keep their own count, in their own section.
     expect(within(screen.getByRole('region', { name: 'Active signals' })).getByText('3')).toBeInTheDocument()
   })
@@ -384,11 +390,10 @@ describe('TopBar notifications', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Alerts' }))
 
-    // The delivery is still listed as history once it loads.
-    await waitFor(() => {
-      expect(screen.getByText('Spike alerts')).toBeInTheDocument()
-    })
+    // A pending delivery is history: it lives in the rail, not in the bell.
     expect(await screen.findByText('No open incidents.')).toBeInTheDocument()
+    expect(screen.queryByText('Spike alerts')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Failed deliveries' })).toBeNull()
     expect(screen.queryByText(/\d+ open$/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Alerts' })).toBeInTheDocument()
   })
@@ -432,17 +437,16 @@ describe('TopBar notifications', () => {
     expect(await within(section).findByText('1')).toBeInTheDocument()
   })
 
-  it('surfaces a failed-delivery count badge distinct from the active count', async () => {
+  it('titles the failed deliveries section with its own count, apart from open incidents', async () => {
     mockNotificationsFetch([], [mockDelivery({ status: 'failed' })])
 
     renderTopBar()
 
     fireEvent.click(screen.getByRole('button', { name: 'Alerts' }))
 
-    // Failed deliveries are visibly distinguished without being counted as open.
-    await waitFor(() => {
-      expect(screen.getByText('1 failed')).toBeInTheDocument()
-    })
+    // Failed deliveries are listed on their own, without being counted as open.
+    const section = await screen.findByRole('region', { name: 'Failed deliveries' })
+    expect(within(section).getByText('1')).toBeInTheDocument()
     expect(screen.queryByText(/\d+ open$/)).toBeNull()
   })
 
@@ -464,6 +468,18 @@ describe('TopBar notifications', () => {
     })
     // The healthy (sent) delivery exposes no retry affordance.
     expect(screen.queryByRole('button', { name: 'Retry delivery for Healthy rule' })).toBeNull()
+  })
+
+  it('lists only failed deliveries in the bell, not sent ones', async () => {
+    mockNotificationsFetch([], [mockDelivery({ id: 'd-sent', rule_name: 'Healthy rule', status: 'sent', error_message: null })])
+
+    renderTopBar()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Alerts' }))
+
+    expect(await screen.findByText('No open incidents.')).toBeInTheDocument()
+    expect(screen.queryByText('Healthy rule')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Failed deliveries' })).toBeNull()
   })
 
   it('retries a failed delivery from the notifications menu', async () => {
@@ -761,7 +777,7 @@ describe('TopBar bell notifications tab (#259)', () => {
     }
   }
 
-  it('caps the unread badge at 99+ while its label keeps the full count', async () => {
+  it('shows the full unread count with no cap', async () => {
     mockNotificationsFetch([], [], {
       notifications: Array.from({ length: 120 }, (_, i) => mockNotification({ id: `n-${i}` })),
     })
@@ -769,7 +785,7 @@ describe('TopBar bell notifications tab (#259)', () => {
     renderTopBar()
 
     await screen.findByRole('button', { name: 'Alerts — 120 unread notifications' })
-    expect(screen.getByTestId('notifications-unread-badge')).toHaveTextContent('99+')
+    expect(screen.getByTestId('notifications-unread-badge')).toHaveTextContent('120')
   })
 
   it('badges unread notifications and opens on them when there are some', async () => {

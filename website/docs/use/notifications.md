@@ -11,6 +11,10 @@ signal fires on a metric you watch, or a branch needs your review. Notifications
 land in the **Notifications** tab of the bell in the top bar, and can also reach
 you by email, one at a time or as a daily or weekly digest.
 
+The bell holds two more things besides your notifications, and the activity
+rail is a third, separate surface. Which one shows what is in the table
+[Where things show up](./feature-reference.md#where-things-show-up).
+
 This page covers what you watch and why, what notifies you, how to quiet a
 thread, how @mentions work and how email delivery is set. Alert rules are a
 separate mechanism for routing signals to team channels; see
@@ -118,7 +122,7 @@ Open the bell in the top bar. The **Notifications** tab lists your
 notifications across all your projects, newest first, with the unread count on
 the tab. Click a notification to go to what it is about. **Mark all read**
 clears the unread count. The **Incidents** tab shows the open incidents, active
-signals and recent alert deliveries described in
+signals and failed alert deliveries described in
 [Feature reference › Top-bar bell](./feature-reference.md#top-bar-alerts-bell).
 
 ## Email

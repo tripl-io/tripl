@@ -160,7 +160,30 @@ async def test_project_activity_feed_uses_real_backend_records(client: AsyncClie
     # legacy path and has to be bounced through a redirect.
     scan_items = [item for item in items if item["type"] == "scan"]
     assert scan_items, "expected a scan activity item"
-    assert all(item["target_path"] == f"/o/default/p/{slug}/scans" for item in scan_items)
+    assert all(
+        item["target_path"] == f"/o/default/p/{slug}/scans/{scan_config_id}" for item in scan_items
+    )
+    assert scan_items[0]["action"] == "completed"
+    assert scan_items[0]["subject"] == "Production scan"
+    assert scan_items[0]["next_step"] is None
+
+    anomaly = next(item for item in items if item["type"] == "anomaly")
+    assert (anomaly["action"], anomaly["subject"], anomaly["next_step"]) == (
+        "detected",
+        "Page View",
+        None,
+    )
+    alert = next(item for item in items if item["type"] == "alert")
+    assert (alert["action"], alert["subject"], alert["next_step"]) == (
+        "sent",
+        "Spike alerts",
+        None,
+    )
+    assert alert["target_path"].startswith(f"/o/default/p/{slug}/alerting/")
+    assert alert["id"] == f"alert-delivery:{alert['target_path'].rsplit('/', 1)[-1]}"
+    review = next(item for item in event_items if item["action"] == "needs_review")
+    assert review["subject"] == "Landing Viewed"
+    assert review["next_step"] == "Review"
     assert not any("/settings/scans" in (item["target_path"] or "") for item in items)
 
 
@@ -645,3 +668,22 @@ class TestScanJobDetail:
         )
         assert detail == "Run finished with no counts to report"
         assert "Metrics collection" not in detail
+
+
+def test_event_copy_returns_the_action_for_each_status():
+    from tripl.services.activity_service import _event_copy
+
+    created = datetime(2026, 4, 18, 10, tzinfo=UTC)
+    later = datetime(2026, 4, 18, 11, tzinfo=UTC)
+
+    def action(status: str, updated=later) -> str:
+        return _event_copy(
+            name="E", event_type_name="T", status=status, created_at=created, updated_at=updated
+        )[0]
+
+    assert action("archived") == "archived"
+    assert action("in_review") == "needs_review"
+    assert action("implemented") == "implemented"
+    assert action("live") == "implemented"
+    assert action("planned") == "updated"
+    assert action("planned", updated=created) == "added"
