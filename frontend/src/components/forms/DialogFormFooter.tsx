@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
+import { useDialogLeave } from '@/components/ui/dialog-guard'
 
 /**
  * The footer of a form dialog: Cancel (outline) on the left of the primary
@@ -23,6 +24,7 @@ export function DialogFormFooter({
   formId,
   onSubmit,
   leading,
+  wrapSubmit,
   className,
 }: {
   onCancel: () => void
@@ -34,24 +36,31 @@ export function DialogFormFooter({
   formId?: string
   /** For a footer outside a form: runs instead of a native submit. */
   onSubmit?: () => void
-  /** Extra content on the left (a status line, a secondary link). */
+  /** Extra content on the left (secondary buttons, a status line). Stretches below sm; style a status line yourself. */
   leading?: ReactNode
+  /** Wraps the submit button (a demo coach mark, say). */
+  wrapSubmit?: (submit: ReactNode) => ReactNode
   className?: string
 }) {
+  // Cancel asks first when the enclosing Dialog holds unsaved input.
+  const leave = useDialogLeave()
+  const submit = (
+    <Button
+      type={onSubmit ? 'button' : 'submit'}
+      form={formId}
+      onClick={onSubmit}
+      disabled={pending || submitDisabled}
+    >
+      {pending ? pendingLabel : submitLabel}
+    </Button>
+  )
   return (
     <DialogFooter className={className}>
-      {leading && <div className="min-w-0 flex-1 self-center text-body-sm text-fg-tertiary">{leading}</div>}
-      <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
+      {leading && <div className="flex min-w-0 flex-1 flex-col gap-2 text-body-sm sm:flex-row sm:flex-wrap sm:items-center">{leading}</div>}
+      <Button type="button" variant="outline" onClick={() => leave(onCancel)} disabled={pending}>
         {cancelLabel}
       </Button>
-      <Button
-        type={onSubmit ? 'button' : 'submit'}
-        form={formId}
-        onClick={onSubmit}
-        disabled={pending || submitDisabled}
-      >
-        {pending ? pendingLabel : submitLabel}
-      </Button>
+      {wrapSubmit ? wrapSubmit(submit) : submit}
     </DialogFooter>
   )
 }

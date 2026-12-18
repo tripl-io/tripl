@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { MoreHorizontal, X } from 'lucide-react'
 
 import { MAX_BULK_INBOX_ACTION_GROUPS, MAX_INBOX_NOTE_LENGTH } from '@/api/alerting'
+import { SelectionBar } from '@/components/primitives/selection-bar'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -104,10 +105,10 @@ interface InboxBulkActionBarProps {
 /**
  * The floating bar that acts on every selected incident in one request.
  *
- * Chrome, position and the "<N> selected" phrasing are copied from
- * `pages/events/BulkActionBar` on purpose: this is the second bulk surface in
- * the app, and an operator who has met the first one should not have to learn
- * that this one is the same idea. What differs is only the verbs.
+ * Chrome and position come from the shared `SelectionBar` (as on
+ * `pages/events/BulkActionBar`): this is the second bulk surface in the app,
+ * and an operator who has met the first one should not have to learn that
+ * this one is the same idea. What differs is only the verbs.
  *
  * WHAT IS NOT HERE, and must not be added:
  *
@@ -233,20 +234,13 @@ export function InboxBulkActionBar({
         scroll the list's end clear of the bar: its height, its 18px offset
         from the viewport edge, and a little air. */}
     <div aria-hidden="true" data-bulk-bar-spacer="" style={{ height: barHeight + 18 + 12 }} />
-    <div
-      ref={measureBar}
-      // Below `sm` the bar is a full-width strip pinned to the bottom edge,
-      // clear of the home indicator, with one row of actions: as a
-      // floating card it wrapped into a ~190px box in mid-screen.
-      className="fixed inset-x-0 bottom-0 z-(--z-bar) flex flex-col gap-1.5 border-t px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:bottom-[18px] sm:left-1/2 sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:rounded-card sm:border sm:py-1.5 sm:pl-3.5 sm:pr-2 bg-bg-elevated border-border-strong"
-      style={{
-        boxShadow: 'var(--shadow-lg)',
-      }}
-      // Named as a group so the bar is findable as one thing, and so its
-      // presence is assertable without depending on which verbs it currently
-      // offers.
-      role="group"
-      aria-label="Bulk incident actions"
+    <SelectionBar
+      barRef={measureBar}
+      selectedCount={selectedCount}
+      label="Bulk incident actions"
+      // Wraps to a note row above the actions, so the bar stacks instead of
+      // centring one long row.
+      className="justify-start gap-x-2 gap-y-1.5 sm:gap-x-2.5"
     >
       {/* The note comes FIRST in the DOM, which is the same rule the incident
           card follows and for the same reason: its text is sent BY the action
@@ -260,7 +254,7 @@ export function InboxBulkActionBar({
           above the buttons that send it is the arrangement every other one of
           these has. */}
       {noteOpen && (
-        <div className="flex flex-col gap-1 pr-1.5 pt-0.5">
+        <div className="order-first flex w-full basis-full flex-col gap-1 pr-1.5 pt-0.5">
           {/* Focus is moved imperatively, not with `autoFocus` — the same call
               the incident card makes, for the same two reasons (jsx-a11y rejects
               the prop, and focus a user asked for is not focus seized at load).
@@ -313,10 +307,6 @@ export function InboxBulkActionBar({
           </div>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-      <span className="text-body-sm text-fg-secondary">
-        <span className="tnum font-semibold text-fg">{selectedCount}</span> selected
-      </span>
       {isOverCap && (
         // `role="status"`, so it is ANNOUNCED and not merely visible: every
         // button beside it — Note included — goes disabled in the same render,
@@ -486,8 +476,7 @@ export function InboxBulkActionBar({
       >
         <X aria-hidden="true" className="size-3.5" />
       </button>
-      </div>
-    </div>
+    </SelectionBar>
     </>
   )
 }

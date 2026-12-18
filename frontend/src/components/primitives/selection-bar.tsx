@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { cn } from '@/lib/utils'
 
 /**
@@ -14,16 +14,20 @@ export function SelectionBar({
   label = 'Bulk actions',
   children,
   className,
+  barRef,
 }: {
   selectedCount: number
   /** Accessible name of the region. */
   label?: string
   children: ReactNode
   className?: string
+  /** For a page that measures the bar to reserve room under its list. */
+  barRef?: Ref<HTMLDivElement>
 }) {
   if (selectedCount <= 0) return null
   return (
     <div
+      ref={barRef}
       role="region"
       aria-label={label}
       data-slot="selection-bar"

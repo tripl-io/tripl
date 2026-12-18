@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { formatDateTime } from '@/lib/datetime'
 import { cn } from '@/lib/utils'
 
+import { INBOX_INLINE_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
 import { useIncidentSummary } from './useIncidentSummary'
 
 const SMALL_BUTTON = 'h-9 px-3 text-body-sm sm:h-7 sm:px-2 sm:text-caption'
@@ -45,17 +46,15 @@ export function IncidentSummary({
 
   return (
     <div className={cn('mt-2', className)} data-testid="incident-summary">
-      <button
-        type="button"
+      <InboxLinkButton
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(value => !value)}
-        className="inline-flex min-h-9 items-center text-body-sm underline underline-offset-2 text-fg-tertiary hover:text-foreground sm:min-h-0"
       >
         {open ? 'Hide summary' : 'Summary'}
-      </button>
+      </InboxLinkButton>
       {open && (
-        <div id={panelId} className="mt-2 rounded-sm border px-3 py-2">
+        <div id={panelId} className={cn(INBOX_INLINE_PANEL_CLASS, 'mt-2 rounded-sm border px-3 py-2')}>
           <SummaryContent
             correlationGroupId={correlationGroupId}
             canWrite={canWrite}
