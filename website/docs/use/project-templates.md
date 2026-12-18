@@ -16,7 +16,7 @@ four industry templates next to **Blank project**:
 | **B2B SaaS** | Workspace activation, invitations, feature use and billing | `workspace_created`, `user_invited`, `plan_upgraded` |
 
 A template is a starting point written with common analytics conventions:
-snake_case names, `${variable}` placeholders, and one name and type for a field
+snake_case names, `${property}` placeholders, and one name and type for a field
 that several templates share (`billing_period`, `failure_reason`, `placement`).
 The consumer templates (E-commerce, Subscriptions, Mobile games) put a required
 `platform` field on every event type; B2B SaaS keys its events by
@@ -33,7 +33,7 @@ Everything lands on a **draft branch** named after the template (for example
 - **Example events**, every one with the status **draft**, each with a title, a
   description, tags and field values that reference those properties. Field
   values count as authored, as if you had typed them, so a later scan never
-  rewrites a documented `${variable}`.
+  rewrites a documented `${property}`.
 
 The project's **main plan stays empty** until you merge the branch. The
 Home's counters read zero until then, and nothing is compared against your

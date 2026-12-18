@@ -367,7 +367,7 @@ suggested queries (try `purchase funnel` or `money back` in the command palette)
 so smart search ranks by meaning and marks semantic matches even on an instance
 with **no embedding provider configured**. Each vector is indexed both by its
 exact text and by the entity it describes, so a scan that rewrites a document's
-details (observed values replacing a `${variable}` template, say) keeps its
+details (observed values replacing a `${property}` template, say) keeps its
 vector. No API key is used and no text leaves the instance; the vectors ship
 with the release. An instance that does configure a provider embeds the demo
 like any other project, so any query ranks by meaning, not only the suggested

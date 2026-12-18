@@ -112,7 +112,7 @@ async def plan_project_retirement(
     # context (that model is keyed by ``field_definition_id``). Reading field
     # values alone would therefore retire a variable referenced solely from a
     # meta value — and the event naming it would immediately start rendering
-    # "Unknown variable token", the exact failure this predicate exists to
+    # "Unknown property token", the exact failure this predicate exists to
     # avoid. ``event_service._attach_template_warnings`` reads both; so does
     # this.
     field_values = (

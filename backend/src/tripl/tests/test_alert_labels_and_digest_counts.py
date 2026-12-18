@@ -109,7 +109,7 @@ def _message(session: Session, project: Project) -> str:
     ("scope", "label"),
     [
         (MetricScopeType.metric.value, "Metric"),
-        (MetricScopeType.variable_value_drift.value, "Variable value drift"),
+        (MetricScopeType.variable_value_drift.value, "Property value drift"),
     ],
 )
 def test_reader_facing_scope_labels(scope: str, label: str) -> None:

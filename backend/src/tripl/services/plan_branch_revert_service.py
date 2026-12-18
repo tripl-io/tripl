@@ -1292,7 +1292,7 @@ async def _apply_revert(
                 # name while every field and meta value on the branch still
                 # names a token NO variable answers to — which
                 # ``event_service._attach_template_warnings`` renders as
-                # "Unknown variable token" on each affected event, and which a
+                # "Unknown property token" on each affected event, and which a
                 # merge then carries to main. The same helper run in the
                 # opposite direction, and run BEFORE the assignment below,
                 # because it reads the branch name off the row.

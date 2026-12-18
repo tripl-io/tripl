@@ -734,7 +734,7 @@ Event responses include:
 - field values and meta values;
 - tags;
 - metric breakdown columns;
-- property value contexts on field values that contain real `${variable}` placeholders.
+- property value contexts on field values that contain real `${property}` placeholders.
 
 `/properties` is paginated and returns `{"items": [...], "total": <int>}`.
 `offset` defaults to `0` (minimum `0`) and `limit` defaults to `200` (`1` to
@@ -2473,7 +2473,7 @@ How an item is resolved:
   too.
 
 A hole matches whatever the plan has in that place, and the plan's own
-`${variable}` placeholders match the item's literal text (which is then checked
+`${property}` placeholders match the item's literal text (which is then checked
 against the property's documented values). The fields an item carries are
 checked against the type whether or not the identity matched. When the identity
 matches no planned event:
@@ -2775,14 +2775,14 @@ How a field becomes a property:
 | Field type | `string`, `enum` → `type: string`; `url` → `type: string, format: uri`; `number` → `type: number`; `boolean` → `type: boolean`; `json` → no `type` (anything). |
 | Required field | Listed in `required`. |
 | The event's value is a literal (`checkout`, `9.99`) | `const`, typed by the field type: a number field's `"9.99"` is the number `9.99`. |
-| The event's value is a whole `${variable}` | `enum` of the property's allowed values (the event's own override list when it has one). No allowed values: no constraint. |
+| The event's value is a whole `${property}` | `enum` of the property's allowed values (the event's own override list when it has one). No allowed values: no constraint. |
 | The event's value is a template (`item_${kind}`) on a string field | An anchored `pattern`, each hole an alternation of the allowed values, or `.*`. |
 | Enum field | `enum` of its options. |
 | Contract regex | `pattern`. Unanchored: the same partial match `tripl check` and the drift job apply. |
 | Contract min, max | `minimum`, `maximum`, on number fields only. |
 
 When the event's value and a contract both set the same keyword (for example a
-`${variable}` `enum` on an enum field), the contract's copy goes into `allOf`,
+`${property}` `enum` on an enum field), the contract's copy goes into `allOf`,
 so both hold. A field's
 display name and description become its `title` and `description`, an event's
 description becomes the schema's `description`, and a deprecated event has

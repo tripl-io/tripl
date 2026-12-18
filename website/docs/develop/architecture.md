@@ -182,7 +182,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **Schema drift** — detects fields appearing, disappearing, or carrying new
   values; keeps sample values; and prunes old drift records on a retention
   schedule.
-- **Variable value drift** — compares scan-observed values with a variable's
+- **Property value drift** — compares scan-observed values with a property's
   effective documented list (per-event override, otherwise global) and keeps
   the review state independent from later evidence refreshes. Accepted rows are
   frozen: their stored values are the accepted set, and a scan reopens the row

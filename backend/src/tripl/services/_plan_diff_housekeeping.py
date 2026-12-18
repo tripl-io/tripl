@@ -117,7 +117,7 @@ def _tokens_named_by_events(payload: dict[str, Any]) -> set[str]:
     """Every ``${token}`` the events in ``payload`` carry in a field or meta value.
 
     Both, for the reason ``variable_retirement_service`` reads both: a token in
-    a meta value renders "Unknown variable token" just the same once its
+    a meta value renders "Unknown property token" just the same once its
     variable is gone.
     """
     values: list[str] = []

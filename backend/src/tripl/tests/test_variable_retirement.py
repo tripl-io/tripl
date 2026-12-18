@@ -446,7 +446,7 @@ async def test_a_variable_named_only_from_a_meta_value_is_kept(client: AsyncClie
     referenced only from an event's META value has zero contexts by
     construction. The first cut of this predicate read ``event_field_values``
     alone and would have deleted it — after which the event naming it would
-    start rendering "Unknown variable token", which is precisely the outcome
+    start rendering "Unknown property token", which is precisely the outcome
     retirement is supposed to prevent.
     ``event_service._attach_template_warnings`` reads both tables; so must this.
     """

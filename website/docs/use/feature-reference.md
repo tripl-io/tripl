@@ -185,8 +185,8 @@ configured breakdown column — plus any other warehouse column typed in by hand
 JSON fields are excluded); **Field values**
 (per the event type's schema — boolean/enum selects, a JSON editor for `json`
 fields that validates and saves canonical JSON while preserving complete
-`${variable}` values, property-aware text inputs; a `number` field takes a
-number or a `${variable}` token, and Save stays disabled while it holds
+`${property}` values, property-aware text inputs; a `number` field takes a
+number or a `${property}` token, and Save stays disabled while it holds
 anything else); and **Meta fields** values. A tag or breakdown column still
 sitting in its input when you leave the box or save is added, as if you had
 pressed Enter. The **Sunset date** is entered and shown in your local time and
@@ -533,7 +533,7 @@ label. Tags already stored keep the spelling they were given; nothing rewrites
 them. The tag filter and the tag list case-fold, so `Checkout` answers to
 `checkout` and the two show as one entry whichever way they were written.
 Field and meta values accept property
-references (`${variable}`), and `url`/`date`/`json` field types render
+references (`${property}`), and `url`/`date`/`json` field types render
 type-appropriate inputs. A **meta** value is capped at 2,000 bytes once stored —
 for a field with a link template, that is only the part the template wraps, not
 the whole address you paste. The value itself is part of the uniqueness key that
@@ -583,11 +583,11 @@ pasting into your warehouse's console.
 The identity filters follow the scan's naming: with an event name format, only
 the columns the format uses (so `{category}:{action}` filters on those two and
 not on `label`); without one, every field. The event name column is filtered
-when the scan groups types by it. A value that is a single `${variable}` is
+when the scan groups types by it. A value that is a single `${property}` is
 left out, because the event takes every value of that column. What cannot be
 written as an exact filter is left out and named above the query, with a note
 that it may return rows of other events too, never fewer than the event's:
-a value mixing text and a `${variable}`, a JSON column or path, and an event
+a value mixing text and a `${property}`, a JSON column or path, and an event
 made by a scan group rule, whose regular-expression conditions are listed
 instead. With no scan reading the event type, the block says so. On BigQuery
 the time window assumes a `TIMESTAMP` column. A scan's **Parse as JSON**
@@ -2588,7 +2588,7 @@ like they should join them up, and neither does:
 - **Scan identity is derived, never authored.** The server stamps it from the
   governing scan rule. There is no box to type a second name into, so leaving one
   "empty" is not a choice you have.
-- **A `${variable}` in a name-forming field is stored literally.** The event form
+- **A `${property}` in a name-forming field is stored literally.** The event form
   validates the token and offers its documented values, but the naming rule
   substitutes `{column}` only — so `profile_click_${forecast_profile}` becomes an
   identity that matches nothing at all. The form now says so next to the field.

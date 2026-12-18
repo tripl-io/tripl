@@ -208,7 +208,7 @@ async def test_event_mutations_warn_for_unknown_template_tokens(client: AsyncCli
         },
     )
     assert create_response.status_code == 201
-    assert create_response.json()["warnings"] == ["Unknown variable token: ${missing}"]
+    assert create_response.json()["warnings"] == ["Unknown property token: ${missing}"]
 
     event_id = create_response.json()["id"]
     update_response = await client.patch(
@@ -219,7 +219,7 @@ async def test_event_mutations_warn_for_unknown_template_tokens(client: AsyncCli
         },
     )
     assert update_response.status_code == 200
-    assert update_response.json()["warnings"] == ["Unknown variable token: ${unknown_after_update}"]
+    assert update_response.json()["warnings"] == ["Unknown property token: ${unknown_after_update}"]
 
 
 @pytest.mark.asyncio
