@@ -823,7 +823,7 @@ function DeliveryRow({
         {delivery.matched_count > 0 ? (
           <button
             type="button"
-            className="tnum inline-flex items-center gap-0.5 rounded-sm text-caption hover:underline text-fg-tertiary"
+            className="tnum inline-flex w-24 shrink-0 items-center justify-start gap-0.5 rounded-sm text-caption hover:underline text-fg-tertiary"
             aria-expanded={expanded}
             aria-controls={expanded ? scopesId : undefined}
             onClick={() => setExpanded((current) => !current)}
@@ -834,12 +834,12 @@ function DeliveryRow({
             {formatNumber(delivery.matched_count)} matched
           </button>
         ) : (
-          <span className="tnum text-caption text-fg-tertiary">
+          <span className="tnum w-24 shrink-0 pl-3.5 text-caption text-fg-tertiary">
             0 matched
           </span>
         )}
         <span
-          className="tnum text-micro text-fg-tertiary"
+          className="tnum w-16 shrink-0 text-right text-micro text-fg-tertiary"
           title={formatDateTime(delivery.created_at)}
         >
           {formatRelativeTime(delivery.created_at)}

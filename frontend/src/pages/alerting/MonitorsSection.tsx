@@ -896,7 +896,7 @@ function RuleRow({
           <span className="text-caption text-fg-tertiary">—</span>
         )}
       </span>
-      <span role="cell" className="tnum pl-6 text-caption md:pl-0 text-fg-tertiary">
+      <span role="cell" className="tnum truncate pl-6 text-caption max-md:min-w-0 max-md:flex-1 md:pl-0 text-fg-tertiary">
         {state?.last_anomaly_at
           ? <><span className="md:hidden">Last fired </span>{formatRelativeTime(state.last_anomaly_at)}</>
           : '—'}

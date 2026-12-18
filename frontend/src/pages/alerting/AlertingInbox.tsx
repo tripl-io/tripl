@@ -921,8 +921,10 @@ const IncidentCard = memo(function IncidentCard({
             {!scopePath && navLink && (
               <>
                 {' '}
-                <span className="text-body-sm font-normal text-fg-tertiary">
-                  {'· '}
+                {/* Below sm the link takes its own line and drops the dot, so
+                    a wrapped title never strands a leading "·". */}
+                <span className="text-body-sm font-normal text-fg-tertiary max-sm:block">
+                  <span className="max-sm:hidden">{'· '}</span>
                   <Link
                     to={navLink.path}
                     aria-label={navLink.announce}
@@ -957,8 +959,8 @@ const IncidentCard = memo(function IncidentCard({
             but the first, as on Reconciliation: a wrapped line then starts with
             "·" and never ends on one. A dot of its own was a flex item that
             wrapped alone, leaving "· 8 items … ·" and "33m ago ·" on a phone.
-            Below `sm` the facts stack one per line with no dots at all. */}
-        <div className="mt-1 flex flex-col items-start gap-y-0.5 text-body-sm text-fg-secondary sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1.5 sm:[&>*+*]:before:mr-1.5 sm:[&>*+*]:before:content-['·']">
+            They wrap at every width so a phone card stays compact. */}
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-body-sm text-fg-secondary [&>*+*]:before:mr-1.5 [&>*+*]:before:content-['·']">
           {/* Allowed to wrap: a multi-kind incident's reason reads "↑ spike ·
               volume + event-type volume + metric + project volume", which as
               one nowrap line ran past the card at 375px. */}

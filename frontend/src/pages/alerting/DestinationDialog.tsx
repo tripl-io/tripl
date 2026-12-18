@@ -444,7 +444,7 @@ export function DestinationDialog({
             )}
 
             {form.type === 'telegram' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 {secretField('bot_token', 'dest-bot-token', 'Bot token', {
                   placeholder: existing?.bot_token_set ? 'Leave empty to keep current token' : examplePlaceholder('123456:ABC...'),
                 })}
@@ -656,7 +656,7 @@ export function DestinationDialog({
                 Destination enabled
               </label>
               <p className="m-0 text-body-sm text-fg-tertiary">
-                Off means nothing is sent here: not alerts, not the messages below.
+                Off means nothing is sent here: no alerts and no test messages.
               </p>
             </SettingsGroup>
 
