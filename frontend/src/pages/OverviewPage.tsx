@@ -202,6 +202,14 @@ export default function OverviewPage() {
     return tone === 'danger' || tone === 'warning'
   })
 
+  // Source health lists attention sources first (danger, then warning), stable by name.
+  const toneRank: Record<string, number> = { danger: 0, warning: 1 }
+  const sortedSources = [...sources].sort(
+    (a, b) =>
+      (toneRank[sourceHealth(a).tone] ?? 2) - (toneRank[sourceHealth(b).tone] ?? 2) ||
+      a.name.localeCompare(b.name),
+  )
+
   // "Open signals" comes from the SAME array the "Changed sharply" bucket renders —
   // now the significant, all-scope signals — so the headline equals the sidebar
   // badge (monitoring_signal_count) and the Anomalies page.
@@ -291,12 +299,12 @@ export default function OverviewPage() {
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
   const showStartHere = Boolean(
-    slug && !isBlankProject && summary && signalsQuery.data && sourcesQuery.isSuccess,
+    slug &&
+      !isBlankProject &&
+      summary &&
+      (signalsQuery.data || signalsQuery.isError) &&
+      sourcesQuery.isSuccess,
   )
-  // One source needing attention is already named by the first Start here row;
-  // the banner would say the same thing twice. Several sources keep it, since
-  // it names each one and the row only counts them.
-  const startHereNamesSource = showStartHere && attentionSources.length === 1
 
   // A nonexistent slug is a 404 on the project query itself: replace the whole
   // widget grid with the app's full-page not-found. Non-404 project
@@ -485,12 +493,6 @@ export default function OverviewPage() {
             </>
           )}
         </MiniStatStrip>
-      )}
-
-      {/* A source that is stale or failing, said before the lists: its health
-          sat at the very bottom of the page, under eight other panels. */}
-      {projectQuery.isSuccess && !sourcesQuery.isError && attentionSources.length > 0 && !startHereNamesSource && (
-        <SourceAttentionBanner sources={attentionSources} />
       )}
 
       {/* Where the plan and the warehouse disagree, first: undocumented,
@@ -797,7 +799,7 @@ export default function OverviewPage() {
         )}
         {sources.length > 0 && (
           <div className="divide-y border-border-subtle">
-            {sources.map((source) => (
+            {sortedSources.map((source) => (
               <SourceRow
                 key={source.id}
                 source={source}
@@ -952,43 +954,6 @@ function OverviewStatus({
         </Fragment>
       ))}
     </span>
-  )
-}
-
-/**
- * Sources that are failing or whose last good check is stale, as a warning
- * ahead of the lists. Each row opens the source.
- */
-function SourceAttentionBanner({ sources }: { sources: DataSource[] }) {
-  return (
-    <Panel
-      tone={sources.some((source) => sourceHealth(source).tone === 'danger') ? 'danger' : 'warning'}
-      title={sources.length === 1 ? 'A data source needs attention' : 'Data sources need attention'}
-    >
-      <ul className="m-0 list-none divide-y p-0 border-border-subtle">
-        {sources.map((source) => {
-          const { label } = sourceHealth(source)
-          return (
-            <li key={source.id}>
-              <Link
-                to={settingsPath(`/settings/data-sources/${source.id}`)}
-                className="flex min-h-(--row-h) flex-wrap items-center gap-x-2 px-4 py-2 text-body-sm no-underline hover:bg-[var(--surface-hover)] text-inherit"
-              >
-                <span className="min-w-0 flex-1 basis-32 truncate font-medium" title={source.name}>
-                  {source.name}
-                </span>
-                <span className="text-caption text-fg-tertiary">
-                  {label} ·{' '}
-                  {source.last_test_at
-                    ? `last tested ${formatRelativeTime(source.last_test_at)}`
-                    : 'never tested'}
-                </span>
-              </Link>
-            </li>
-          )
-        })}
-      </ul>
-    </Panel>
   )
 }
 
