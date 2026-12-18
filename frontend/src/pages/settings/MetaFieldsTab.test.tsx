@@ -76,7 +76,7 @@ describe('MetaFieldsTab — Allow multiple', () => {
     })
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Jira keys' } })
     fireEvent.click(screen.getByLabelText('Multiple values'))
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create meta field' }))
 
     await waitFor(() =>
       expect(metaFieldsApi.create).toHaveBeenCalledWith(
@@ -108,7 +108,7 @@ describe('MetaFieldsTab — Allow multiple', () => {
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Shipped' } })
     fireEvent.click(screen.getByLabelText('Multiple values'))
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'boolean' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create meta field' }))
 
     await waitFor(() =>
       expect(metaFieldsApi.create).toHaveBeenCalledWith(
@@ -227,7 +227,7 @@ describe('MetaFieldsTab — inline validation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /New meta field/i }))
     expect(screen.getByRole('dialog', { name: 'New meta field' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create meta field' }))
 
     for (const label of ['Name', 'Display name']) {
       const input = screen.getByLabelText(label)
@@ -278,7 +278,7 @@ describe('MetaFieldsTab — link template (#244)', () => {
   it('refuses a template with no ${value} and says where the key goes', async () => {
     renderTab()
     openCreateWithLink('https://jira.example.com/browse/')
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create meta field' }))
 
     expect(await screen.findByText(/where the key goes/)).toBeInTheDocument()
     expect(screen.getByLabelText('Link template')).toHaveAttribute('aria-invalid', 'true')
@@ -291,7 +291,7 @@ describe('MetaFieldsTab — link template (#244)', () => {
     openCreateWithLink('https://jira.example.com/{value}')
 
     expect(screen.getByText('https://jira.example.com/PROJ-1234')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create meta field' }))
 
     await waitFor(() =>
       expect(metaFieldsApi.create).toHaveBeenCalledWith(

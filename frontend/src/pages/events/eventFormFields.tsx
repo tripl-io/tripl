@@ -245,11 +245,18 @@ function ChoiceSelect({
 }) {
   const unlisted = value !== '' && !choices.includes(value)
   return (
-    <SelectControl id={id} value={value} onChange={onChange} ariaRequired={ariaRequired} aria-invalid={invalid}>
-      <option value="">—</option>
-      {unlisted && <option value={value}>{value}</option>}
-      {choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
-    </SelectControl>
+    <SelectControl
+      id={id}
+      value={value}
+      onChange={onChange}
+      ariaRequired={ariaRequired}
+      aria-invalid={invalid}
+      options={[
+        { value: '', label: '—' },
+        ...(unlisted ? [value] : []),
+        ...choices,
+      ]}
+    />
   )
 }
 

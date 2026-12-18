@@ -88,12 +88,15 @@ export function SuccessorPicker({
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
-        <SelectControl id="form-superseded" value={value} onChange={onChange}>
-          <option value="">Nothing replaces it</option>
-          {options.map(option => (
-            <option key={option.id} value={option.id}>{option.name}</option>
-          ))}
-        </SelectControl>
+        <SelectControl
+          id="form-superseded"
+          value={value}
+          onChange={onChange}
+          options={[
+            { value: '', label: 'Nothing replaces it' },
+            ...options.map(option => ({ value: option.id, label: option.name })),
+          ]}
+        />
         {hiddenCount > 0 && (
           <p className="text-caption text-fg-tertiary">
             {hiddenCount} more not shown — narrow the search.

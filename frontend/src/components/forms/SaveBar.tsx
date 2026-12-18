@@ -64,7 +64,7 @@ export function SaveBar({
         'bg-[color-mix(in_oklab,var(--bg)_95%,transparent)]',
         'max-sm:[&_[data-slot=button]]:h-10',
         placement === 'bottom'
-          ? 'bottom-0 border-t border-(--border) pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+          ? 'bottom-0 mt-4 border-t border-(--border) pb-[max(0.75rem,env(safe-area-inset-bottom))]'
           : 'top-[52px] border-b border-(--border-subtle) md:top-0',
         className,
       )}

@@ -407,7 +407,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
               <div className="grid gap-2"><Label htmlFor={createDefaultValueId} optional>Default value</Label><Input id={createDefaultValueId} value={defaultValue} onChange={e => setDefaultValue(e.target.value)} /></div>
               {createMut.isError && <p className="text-body text-destructive">{getErrorMessage(createMut.error)}</p>}
             </DialogBody>
-            <DialogFormFooter onCancel={() => setShowForm(false)} submitLabel="Create" pendingLabel="Creating…" pending={createMut.isPending} />
+            <DialogFormFooter onCancel={() => setShowForm(false)} submitLabel="Create meta field" pendingLabel="Creating…" pending={createMut.isPending} />
           </form>
         </DialogContent>
       </Dialog>

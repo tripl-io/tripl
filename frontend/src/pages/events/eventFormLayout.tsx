@@ -6,13 +6,12 @@
  * one, and two copies of a card and a labelled row is how two surfaces that are
  * meant to be the same screen quietly stop being it.
  */
-import { useId, type ComponentProps, type ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { useContext, useId, type ComponentProps, type ReactNode } from 'react'
 import { PageBackLink } from '@/components/primitives/page-header'
-import { Field } from '@/components/settings/kit'
+import { Field, NativeSelect, type SelectOption } from '@/components/settings/kit'
 import { INPUT_CLASS } from '@/components/settings/input-style'
 import { cn } from '@/lib/utils'
-import { EvFieldContext, useEvDescribedBy } from './evFieldContext'
+import { EvFieldContext, EvFormDisabledContext, useEvDescribedBy } from './evFieldContext'
 
 // One control style for every section of the form. Details used this class while
 // Field values and Meta fields rendered the shared `Input` (a different height
@@ -27,7 +26,6 @@ export const EV_INPUT_CLASS = cn(
   'w-full rounded-control border bg-[var(--bg)] px-[11px] text-base md:text-body-sm text-[var(--fg)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:bg-[var(--surface-hover)] disabled:text-[var(--fg-muted)]',
   INPUT_CLASS,
 )
-export const SELECT_CLASS = `${EV_INPUT_CLASS} h-8 cursor-pointer appearance-none pr-[30px]`
 export const TEXT_INPUT_CLASS = `${EV_INPUT_CLASS} h-8`
 
 /**
@@ -154,50 +152,47 @@ export function EvTextarea({ className, ...props }: ComponentProps<'textarea'>) 
   )
 }
 
+/**
+ * A select in the form's style: the kit's NativeSelect (same height, edge, 16px
+ * text on a phone and chevron as every other select in the app), capped to half
+ * a desktop row unless `width="full"`.
+ */
 export function SelectControl({
   id,
   value,
   onChange,
+  options,
   disabled,
-  required,
   ariaRequired,
   width = 'half',
-  children,
   ...aria
 }: {
   id?: string
   value: string
   onChange: (value: string) => void
+  options: readonly SelectOption[]
   disabled?: boolean
-  required?: boolean
   /** Announced as required without the browser enforcing it. */
   ariaRequired?: boolean
   width?: EvControlWidth
-  children: ReactNode
   /** From `invalidAria(id, error)`: the danger outline and the message id. */
   'aria-invalid'?: boolean
   'aria-describedby'?: string
 }) {
   const describedBy = useEvDescribedBy(aria['aria-describedby'])
+  const formDisabled = useContext(EvFormDisabledContext)
   return (
-    <div className="relative" style={{ maxWidth: width === 'half' ? HALF_WIDTH_PX : undefined }}>
-      <select
+    <div style={{ maxWidth: width === 'half' ? HALF_WIDTH_PX : undefined }}>
+      <NativeSelect
         id={id}
+        width="fill"
         value={value}
-        onChange={e => onChange(e.target.value)}
-        disabled={disabled}
-        required={required}
-        aria-required={ariaRequired && !required ? true : undefined}
+        onChange={onChange}
+        options={options}
+        disabled={disabled || formDisabled}
+        aria-required={ariaRequired || undefined}
         aria-invalid={aria['aria-invalid'] || undefined}
         aria-describedby={describedBy}
-        className={SELECT_CLASS}
-      >
-        {children}
-      </select>
-      <ChevronDown
-        className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 text-fg-tertiary"
-        size={14}
-        aria-hidden="true"
       />
     </div>
   )
