@@ -10,7 +10,7 @@ import { useDialogLeave } from '@/components/ui/dialog-guard'
  *
  * `submitLabel` defaults to "Save"; pass "Create rule" for a create dialog.
  * While `pending` the submit shows `pendingLabel` ("Saving…") and both buttons
- * are disabled. Submits its form (type="submit"); pass `formId` when the
+ * are disabled (Escape and an overlay click still close the dialog). Submits its form (type="submit"); pass `formId` when the
  * footer sits outside the `<form>` element. A destructive confirm belongs to
  * ConfirmDialog, not here.
  */
@@ -35,7 +35,8 @@ export function DialogFormFooter({
   formId?: string
   /** For a footer outside a form: runs instead of a native submit. */
   onSubmit?: () => void
-  /** Extra content on the left (a status line, a secondary link). */
+  /** Extra content on the left (a status line, a secondary link). A button here sets its own
+   * text colour, since the wrapper is tertiary text. On phones it stretches like the others. */
   leading?: ReactNode
   className?: string
 }) {
@@ -43,7 +44,7 @@ export function DialogFormFooter({
   const leave = useDialogLeave()
   return (
     <DialogFooter className={className}>
-      {leading && <div className="min-w-0 flex-1 self-center text-body-sm text-fg-tertiary">{leading}</div>}
+      {leading && <div className="min-w-0 text-body-sm text-fg-tertiary max-sm:flex max-sm:[&>button]:w-full sm:flex-1 sm:self-center">{leading}</div>}
       <Button type="button" variant="outline" onClick={() => leave(onCancel)} disabled={pending}>
         {cancelLabel}
       </Button>

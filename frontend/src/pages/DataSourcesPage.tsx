@@ -550,7 +550,8 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
   // One stray overlay click or Escape used to throw away a pasted service-account
   // key or PEM certificate. Both dialogs now ask first while they hold
   // anything the user typed (<Dialog dirty>); Cancel goes through DialogFormFooter, so it
-  // asks too, since it is the same loss.
+  // asks too, since it is the same loss. Cancel is disabled while a save is
+  // pending (kit behaviour); Escape and an overlay click still close the dialog.
   const createDirty = useDirtySinceOpen(showForm, { name, dbType, core, settings })
   const editDirty = useDirtySinceOpen(!!editingDs, { editName, editCore, editSettings })
   // The edit dialog has a URL of its own, so browser Back closes it without
@@ -711,7 +712,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
               pendingLabel="Creating…"
               pending={createMut.isPending}
               leading={
-                <Button type="button" variant="outline" onClick={testDraft} disabled={draftTestMut.isPending}>
+                <Button type="button" variant="outline" className="text-foreground" onClick={testDraft} disabled={draftTestMut.isPending}>
                   {draftTestMut.isPending ? 'Testing…' : 'Test connection'}
                 </Button>
               }
