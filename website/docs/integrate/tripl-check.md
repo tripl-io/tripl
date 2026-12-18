@@ -2439,4 +2439,4 @@ are in the API ([Check runs](./agent-api-guide.md#check-runs)).
 - [Agent API guide: plan validation](./agent-api-guide.md#plan-validation): the
   endpoint behind the check, for your own tools.
 - [Properties & templates](../use/variables-and-templates.md): documented values
-  and `${variable}` placeholders.
+  and `${property}` placeholders.

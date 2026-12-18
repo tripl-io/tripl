@@ -783,7 +783,7 @@ ALERT_SCOPE_LABELS: dict[str, str] = {
     MetricScopeType.metric.value: "Metric",
     MetricScopeType.schema.value: "Schema drift",
     MetricScopeType.distribution.value: "Distribution drift",
-    _SCOPE_VARIABLE_VALUE_DRIFT: "Variable value drift",
+    _SCOPE_VARIABLE_VALUE_DRIFT: "Property value drift",
     _SCOPE_RELEASE_REGRESSION: "Release regression",
     _SCOPE_SOURCE_FRESHNESS: "Source freshness",
     _SCOPE_LIFECYCLE: "Event lifecycle",

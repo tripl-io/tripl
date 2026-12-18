@@ -1939,7 +1939,7 @@ the app if you need the names.
 
 The event catalog says *what is tracked*. The plan says **what shape it is
 declared to have**: which event types exist, what fields they require, which
-`${variable}` placeholders are documented, and which branches carry unreviewed
+`${property}` placeholders are documented, and which branches carry unreviewed
 changes.
 
 ```

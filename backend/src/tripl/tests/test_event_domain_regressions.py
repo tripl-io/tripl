@@ -1288,7 +1288,7 @@ async def test_template_warnings_read_three_columns_not_the_variable_graph(
 
     # Cheaper and still right: the name, the source name and the binding are all
     # still known tokens, so only the one nothing answers to is reported.
-    assert warnings == ["Unknown variable token: ${mystery}"]
+    assert warnings == ["Unknown property token: ${mystery}"]
 
 
 @pytest.mark.asyncio

@@ -62,7 +62,7 @@ In every style:
 
 - The **raw value is always the exact plan string**. Only the identifier is
   derived from it (see [Identifier naming](#identifier-naming)).
-- A value that is a `${variable}` placeholder contributes the property's
+- A value that is a `${property}` placeholder contributes the property's
   **allowed values**. An event can override them for itself, and then its own
   list is used. A property with no allowed values (or an empty override) is
   free text, so the field stays a `String`.
@@ -2109,4 +2109,4 @@ written into the JSON unquoted: `{"amount": 3}`, not `{"amount": "3"}`.
 - [Agent API guide: plan export](./agent-api-guide.md#plan-export): the endpoint
   behind both commands, including the `codegen_model` format.
 - [Properties & templates](../use/variables-and-templates.md): documented values
-  and `${variable}` placeholders, which become enums in generated code.
+  and `${property}` placeholders, which become enums in generated code.

@@ -371,7 +371,7 @@ async def test_a_value_drift_the_pipeline_delivers_now_reaches_the_replay(
     assert firing["rendered_item"] == (
         "- Property ${tier} received values the tracking plan does not list: "
         "platinum, diamond.\n"
-        f"  Variable value drift {_EVENT_NAME}.{_VARIABLE_NAME}\n"
+        f"  Property value drift {_EVENT_NAME}.{_VARIABLE_NAME}\n"
         "  value drift: ${tier} observed platinum, diamond"
     )
     # Only release regressions carry a window; this family leaves it null and
