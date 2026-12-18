@@ -204,11 +204,11 @@ export default function OverviewPage() {
 
   // Source health lists attention sources first (danger, then warning), stable by name.
   const toneRank: Record<string, number> = { danger: 0, warning: 1 }
-  const sortedSources = [...sources].sort(
-    (a, b) =>
-      (toneRank[sourceHealth(a).tone] ?? 2) - (toneRank[sourceHealth(b).tone] ?? 2) ||
-      a.name.localeCompare(b.name),
-  )
+  // Each source's tone is read once, not twice per comparison.
+  const sortedSources = sources
+    .map((source) => ({ source, rank: toneRank[sourceHealth(source).tone] ?? 2 }))
+    .sort((a, b) => a.rank - b.rank || a.source.name.localeCompare(b.source.name))
+    .map((entry) => entry.source)
 
   // "Open signals" comes from the SAME array the "Changed sharply" bucket renders —
   // now the significant, all-scope signals — so the headline equals the sidebar
@@ -298,12 +298,17 @@ export default function OverviewPage() {
   const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown && !(checklistVisible && !newcomerRole)
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
+  // When the project summary failed, the source row still shows (the other
+  // counts default to 0): a failing source must not lose its warning because
+  // another request failed. The signals query is gated on the project, so it
+  // never settles in that case and is not waited on.
   const showStartHere = Boolean(
     slug &&
       !isBlankProject &&
-      summary &&
-      (signalsQuery.data || signalsQuery.isError) &&
-      sourcesQuery.isSuccess,
+      sourcesQuery.isSuccess &&
+      (summary
+        ? signalsQuery.data || signalsQuery.isError
+        : projectQuery.isError && attentionSources.length > 0),
   )
 
   // A nonexistent slug is a 404 on the project query itself: replace the whole

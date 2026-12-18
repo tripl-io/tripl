@@ -48,7 +48,11 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
       label: many
         ? `Check ${countOf(input.attentionSources.length, 'data source', 'data sources')}`
         : `Check data source ${firstSource.name}`,
-      why: 'It is failing or has not been checked recently, so what Home shows may be out of date. Source health below lists each one.',
+      why: `It is failing or has not been checked recently, so what Home shows may be out of date. ${
+        many
+          ? 'Source health below lists each one, the ones that need attention first.'
+          : 'Source health below shows its status.'
+      }`,
       target: many ? { kind: 'sources' } : { kind: 'source', sourceId: firstSource.id },
     })
   }

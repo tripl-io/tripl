@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { HintsToggle } from './HintsToggle'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -389,7 +390,7 @@ describe('DemoBanner — hints control placement', () => {
     renderBanner({
       scenario: (
         <section aria-label="Demo scenario" data-demo-scenario="">
-          <button type="button">Hide hints</button>
+          <HintsToggle muted={false} onMute={() => {}} onUnmute={() => {}} />
         </section>
       ),
     })

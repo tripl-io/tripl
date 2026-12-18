@@ -271,4 +271,18 @@ describe('DemoGuide — telling the strip its card is open', () => {
 
     expect(screen.getByTestId('card-open')).toHaveTextContent('false')
   })
+
+  it('names the muted face "Show hints" with the step and its title', () => {
+    stubMedia()
+    render(
+      <>
+        <EventsPage />
+        {guide({ onUnmute: () => {} })}
+      </>,
+    )
+
+    expect(
+      screen.getByRole('button', { name: /^Show hints — step \d+ of \d+: Run a scan$/ }),
+    ).toBeInTheDocument()
+  })
 })

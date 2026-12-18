@@ -81,6 +81,8 @@ interface MockOpts {
   /** The data-sources request answers 500. */
   sourcesFail?: boolean
   signalsFail?: boolean
+  /** The project request (and its summary) answers 500. */
+  projectFail?: boolean
   drifts?: { items: unknown[]; total: number }
   ownedEvents?: Array<{ id: string; name: string }>
   watchedEvents?: Array<{ id: string; name: string }>
@@ -180,6 +182,7 @@ function mockFetch(opts?: MockOpts) {
     }
     // A working branch asks for the project with its branch in the query.
     if (url.endsWith('/projects/demo') || url.includes('/projects/demo?')) {
+      if (opts?.projectFail) return new Response('{"detail":"boom"}', { status: 500 })
       return jsonResponse({
         ...PROJECT,
         ...opts?.project,
@@ -1595,6 +1598,18 @@ describe('OverviewPage — layout', () => {
   it('keeps the Start here source row when the signals query fails', async () => {
     mockFetch({
       signalsFail: true,
+      sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
+    })
+    renderOverview()
+
+    expect(
+      await screen.findByRole('link', { name: /Check data source Old warehouse/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the Start here source row when the project summary fails', async () => {
+    mockFetch({
+      projectFail: true,
       sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
     })
     renderOverview()

@@ -5,7 +5,7 @@ import { TERM_HINTS } from '@/lib/termHints'
 import { Fragment, useState } from 'react'
 import { NativeSelect, Panel } from '@/components/settings/kit'
 import { Link, useParams } from 'react-router-dom'
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, ChevronDown, GitCompare, Inbox } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
 import { GoToScansButton } from '@/components/first-scan-actions'
@@ -59,6 +59,7 @@ import {
   projectQueryOptions,
   projectShadowEventsKey,
   reconciliationCoverageKey,
+  shadowEventsKey,
   shadowEventsPagesKey,
 } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -221,7 +222,15 @@ export default function ReconciliationPage() {
       const loaded = pages.reduce((sum, page) => sum + page.items.length, 0)
       return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined
     },
-    placeholderData: keepPreviousData,
+    // Keep the rows on screen while a new search loads, but only within the
+    // same status tab and branch: another tab's rows must never stand in.
+    placeholderData: (previous, previousQuery) => {
+      const prefix = shadowEventsKey(slug, branchId, shadowStatus)
+      const sameTab =
+        !!previousQuery &&
+        prefix.every((part, index) => previousQuery.queryKey[index] === part)
+      return sameTab ? previous : undefined
+    },
     enabled: !!slug,
   })
 
@@ -390,6 +399,9 @@ export default function ReconciliationPage() {
   const shadowPages = shadowQuery.data?.pages
   const lastShadowPage = shadowPages?.[shadowPages.length - 1]
   const needle = search.trim().toLowerCase()
+  // The Missing list matches the label shown ('(unnamed event)' for a blank
+  // name); the inbox matches the raw name on the server, so a blank name is
+  // found only by the Missing list. Accepted: a blank name has nothing to search.
   const matchesSearch = (name: string) => !needle || eventNameLabel(name).toLowerCase().includes(needle)
   const shadow = shadowPages && lastShadowPage
     ? {
@@ -652,6 +664,8 @@ export default function ReconciliationPage() {
             <FilterSearch things="events" value={search} onValueChange={(value) => {
                 setSearch(value)
                 setDeadShown(PAGE_SIZE)
+                setSelectedShadow(new Set())
+                setSelectedDead(new Set())
               }} />
           </FilterBar>
 
@@ -730,7 +744,7 @@ export default function ReconciliationPage() {
                   <EmptyState size="sm" headingLevel={3} title={`No ${shadowStatus} events`} />
                 ))}
               {shadowNoMatch && (
-                <EmptyState size="sm" headingLevel={3} title={`No undocumented event matches “${search.trim()}”`} />
+                <EmptyState size="sm" headingLevel={3} title={`No undocumented event matches “${debouncedSearch}”`} />
               )}
               {shadowSelectable && newShadowItems.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2.5 px-4 py-2">
@@ -840,7 +854,7 @@ export default function ReconciliationPage() {
                   total={shadow.total}
                   pageSize={PAGE_SIZE}
                   loading={shadowQuery.isFetchingNextPage}
-                  disabled={bulkRunning || shadowQuery.isFetching}
+                  disabled={bulkRunning || shadowQuery.isFetching || !shadowQuery.hasNextPage}
                   onMore={() => {
                     void shadowQuery.fetchNextPage()
                   }}

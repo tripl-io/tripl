@@ -309,6 +309,29 @@ describe('ReconciliationPage', () => {
     expect(await screen.findAllByText('100%')).not.toHaveLength(0)
   })
 
+  it('does not show the previous tab\'s rows while another status tab loads', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
+      if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
+      if (url.includes('/reconciliation/shadow-events')) {
+        if (statusFromUrl(url) === 'dismissed') return new Promise<Response>(() => {})
+        return jsonResponse(shadowNew)
+      }
+      if (url.includes('/event-types')) return jsonResponse([])
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    renderPage()
+
+    expect(await screen.findByText('variant_color_selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismissed' }))
+
+    await waitFor(() => {
+      expect(screen.queryByText('variant_color_selected')).not.toBeInTheDocument()
+    })
+  })
+
   it('renders shadow inbox rows with accept/dismiss actions', async () => {
     mockFetch()
     renderPage()
