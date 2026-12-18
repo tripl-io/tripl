@@ -14,11 +14,32 @@ import {
 import { liveLoopState } from '@/demo/scenarioTestState'
 import { ActiveProjectContext } from '@/components/active-project-context'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
+import type { useSectionAnchor } from './monitoring/useSectionAnchor'
 import { stopAllMetricCollectionWatches } from '@/hooks/useMetricCollectionWatcher'
 import MonitoringDetailPage from './MonitoringDetailPage'
 import { at } from '@/test/at'
 import { personaAuth } from '@/test/persona'
 import { SessionProject } from '@/test/PersonaProject'
+
+const { anchorCalls } = vi.hoisted(() => ({
+  anchorCalls: [] as Array<[unknown, { smooth?: boolean; isPending?: () => boolean } | undefined]>,
+}))
+// Records every anchor call and runs the real hook underneath.
+vi.mock('./monitoring/useSectionAnchor', async importOriginal => {
+  const actual = await importOriginal<{ useSectionAnchor: typeof useSectionAnchor }>()
+  const { useCallback } = await import('react')
+  return {
+    useSectionAnchor: () => {
+      const real = actual.useSectionAnchor()
+      const realAnchor = real.anchor
+      const anchor = useCallback<typeof realAnchor>((getTarget, options) => {
+        anchorCalls.push([getTarget, options])
+        return realAnchor(getTarget, options)
+      }, [realAnchor])
+      return { ...real, anchor }
+    },
+  }
+})
 
 const { toastSuccess, toastError } = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
@@ -348,6 +369,7 @@ describe('MonitoringDetailPage app-version view', () => {
     fireEvent.click(byVersionTab)
 
     expect(await screen.findByText('latest 2.10.0')).toBeInTheDocument()
+    expect(screen.getAllByText(/of scan/).length).toBeGreaterThan(0)
     await waitFor(() => {
       const charts = screen.getAllByTestId('multi-chart')
       expect(charts[0]).toHaveAttribute('data-labels', '2.10.0 · latest|2.9.0|Other')
@@ -413,6 +435,7 @@ describe('MonitoringDetailPage app-version view', () => {
 
     // Header badge reads "pre-release 2.10.0", NOT the primary "latest 2.10.0".
     expect(await screen.findByText('pre-release 2.10.0')).toBeInTheDocument()
+    expect(screen.getAllByText(/of scan/).length).toBeGreaterThan(0)
     expect(screen.queryByText('latest 2.10.0')).not.toBeInTheDocument()
 
     // The chart series labels the newest release "· pre-release" rather than "· latest".
@@ -1369,6 +1392,50 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(within(nav).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'location')
     fireEvent.click(screen.getByRole('button', { name: 'Spec' }))
     expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'location')
+  })
+
+  it('hands the section and URL to a chart tab opened after a Specification jump', async () => {
+    installEventDetailFetch({ metricsData: [] })
+    renderEventDetail('?section=spec')
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    const nav = screen.getByRole('navigation', { name: 'Event sections' })
+    expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'location')
+
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /Distribution/i }), { button: 0 })
+    fireEvent.click(screen.getByRole('tab', { name: /Distribution/i }))
+
+    await waitFor(() =>
+      expect(within(nav).getByRole('button', { name: 'Monitoring' })).toHaveAttribute('aria-current', 'location'))
+    const params = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '')
+    expect(params.get('section')).toBe('monitoring')
+    expect(params.get('tab')).toBe('distribution')
+  })
+
+  it('holds a deep-linked section while the late queries are still loading', async () => {
+    anchorCalls.length = 0
+    const fetchSpy = installEventDetailFetch({ metricsData: [] })
+    const base = fetchSpy.getMockImplementation()!
+    let releaseMetrics!: () => void
+    const gate = new Promise<void>(resolve => { releaseMetrics = resolve })
+    fetchSpy.mockImplementation(async (input, init) => {
+      if (String(input).includes('/events/event-1/metrics')) await gate
+      return base(input, init)
+    })
+    renderEventDetail('?section=spec')
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    await waitFor(() => expect(anchorCalls.length).toBeGreaterThan(0))
+    const isPending = anchorCalls[0]![1]?.isPending
+    // The anchor is told the series is still on its way, so it outlives its quiet period.
+    expect(isPending?.()).toBe(true)
+    releaseMetrics()
+    await waitFor(() => expect(isPending?.()).toBe(false))
+  })
+
+  it('pins the section switch under the top bar', async () => {
+    installEventDetailFetch({ metricsData: [] })
+    renderEventDetail()
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    expect(screen.getByRole('navigation', { name: 'Event sections' }).className).toContain('sticky')
   })
 
   it('does not claim "no events" before the series arrives', async () => {

@@ -165,6 +165,9 @@ export function VersionsTab({
   // The share's base, said once: a share over the whole window differs from the
   // newest bucket's mix, and an unlabelled % read as a contradiction.
   const shareBase = `of ${formatNumber(adoptionTotal)} events in ${rangeDays}d`
+  // The adoption share is over every event the scan collects, not this
+  // event's own traffic, so the header chip says "of scan" beside it.
+  const shareScopeLabel = 'of scan'
   const shareBaseTitle = `${formatNumber(latestAdoptionTotal)} of ${formatNumber(adoptionTotal)} events in the last ${rangeDays} days carry this version.`
 
   // The header/tab "latest" is the backend's activation-gated release: Wave 1
@@ -237,18 +240,18 @@ export function VersionsTab({
                   <Chip
                     tone="warning"
                     icon={<AlertTriangle aria-hidden="true" />}
-                    title="Newest release by version, but it hasn't taken a real share of traffic yet — treat it as a pre-release / not-yet-rolled-out build."
+                    title={`Newest release by version, but it hasn't taken a real share of traffic yet — treat it as a pre-release / not-yet-rolled-out build. ${shareBaseTitle}`}
                   >
                     <span>pre-release {latestVersion}</span>
                     {latestAdoptionShare !== null && (
-                      <span className="opacity-80">· {formatPercent(latestAdoptionShare)}</span>
+                      <span className="opacity-80">· {formatPercent(latestAdoptionShare)} {shareScopeLabel}</span>
                     )}
                   </Chip>
                 ) : (
-                  <Chip variant="outline">
+                  <Chip variant="outline" title={shareBaseTitle}>
                     <span>latest {latestVersion}</span>
                     {latestAdoptionShare !== null && (
-                      <span className="text-fg-tertiary">· {formatPercent(latestAdoptionShare)}</span>
+                      <span className="text-fg-tertiary">· {formatPercent(latestAdoptionShare)} {shareScopeLabel}</span>
                     )}
                   </Chip>
                 )
@@ -307,7 +310,7 @@ export function VersionsTab({
                 // signal's own bucket (the collection interval), not the chart's
                 // granularity: an hourly comparison must not read "one day".
                 <p data-testid="versions-signal-hour" className="mb-2 text-caption text-fg-tertiary">
-                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, nativeGranularity ?? 'hour')}</span>
+                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, nativeGranularity ?? 'hour', rangeDays > 1)}</span>
                 </p>
               )}
               <MetricsMultiSeriesChart
