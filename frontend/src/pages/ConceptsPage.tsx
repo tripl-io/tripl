@@ -262,6 +262,7 @@ const AREAS: readonly Area[] = [
         path: '/scans',
         // The scans list is the sidebar's Scans page, under its old name too.
         formerly: ['Data'],
+        showFormerly: true,
       },
       {
         term: 'Catalog and monitoring scans',
@@ -383,7 +384,7 @@ function TermRow({
       <p className="mt-1 text-body-sm leading-relaxed text-fg-tertiary">
         {term.definition}
       </p>
-      {term.formerly && term.formerly.length > 0 && (
+      {term.showFormerly && term.formerly && term.formerly.length > 0 && (
         <p className="mt-1 text-caption text-fg-muted">Formerly {term.formerly.join(', ')}</p>
       )}
     </div>

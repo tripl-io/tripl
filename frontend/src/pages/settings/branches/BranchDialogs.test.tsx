@@ -9,6 +9,11 @@ import { MergePolicyDialog } from './BranchDialogs'
 vi.mock('@/api/branchSettings', () => ({
   branchSettingsApi: { get: vi.fn(), update: vi.fn() },
 }))
+const perms = vi.hoisted(() => ({ owner: true }))
+vi.mock('@/lib/permissions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/permissions')>()),
+  useIsOwner: () => perms.owner,
+}))
 vi.mock('@/extensions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/extensions')>()),
   extensionSettingsSection: vi.fn(),
@@ -21,6 +26,7 @@ vi.mock('@/extensions', async (importOriginal) => ({
  */
 describe('MergePolicyDialog gates', () => {
   beforeEach(() => {
+    perms.owner = true
     vi.mocked(extensionSettingsSection).mockReturnValue(undefined)
     vi.mocked(branchSettingsApi.get).mockResolvedValue({
       min_approvals: 1,
@@ -62,5 +68,15 @@ describe('MergePolicyDialog gates', () => {
     const link = await screen.findByRole('link', { name: 'Organization › Plan governance' })
     expect(link).toHaveAttribute('href', '/settings/organization/governance')
     expect(screen.queryByText('Organization rules are part of tripl Enterprise.')).toBeNull()
+  })
+
+  it('names the governance section without a link for a non-owner', async () => {
+    perms.owner = false
+    vi.mocked(extensionSettingsSection).mockReturnValue({
+      item: { label: 'Plan governance' },
+    } as unknown as ReturnType<typeof extensionSettingsSection>)
+    renderDialog()
+    expect(await screen.findByText('Organization › Plan governance')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Organization › Plan governance' })).toBeNull()
   })
 })

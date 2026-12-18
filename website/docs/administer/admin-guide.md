@@ -991,7 +991,7 @@ curated subset of the server configuration as overrides stored in the database.
 These values are the operator's: the public URL, security, observability, the
 storage server paths and the platform's own photo store, the mail relay that
 carries every account's password-reset and invitation mail, and the defaults
-every organization inherits for its Email, AI, Semantic search, Photos and
+every organization inherits for its Email, AI, Semantic search, Photo storage and
 Limits. An organization's own values are under **Settings → Organization**
 (see [Organizations in the app](#organizations-in-the-app)). On a self-hosted
 instance the default organization's settings **are** these values, so its

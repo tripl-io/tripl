@@ -3180,7 +3180,7 @@ columns the dispatcher reads:
 | **Catalog only** | No schedule. Adds events and fields to your tracking plan; no metric points, no anomalies, no alerts. |
 | **Needs a time column** | A schedule but **no time column**. The dispatcher never selects it, so the scheduler never runs it and it collects no metric points. Runs you start by hand still add events to your plan. Add a time column to fix it. This is the same finding the CLI reports as `scan_config_not_dispatchable`. |
 
-The **Monitoring** tile at the top of the Data page counts only the first of
+The **Monitoring** tile at the top of the Scans page counts only the first of
 these.
 
 ### Scan runs
@@ -3251,7 +3251,7 @@ queued or running, once the scan has 50 jobs, or when you dismiss it (in that
 browser). A demo project never shows it: its history is generated in full. Replaying is for owners: anyone else gets **Send instructions to the
 owner**, which opens the steps as text to copy and send (tripl sends nothing
 itself). The same action stands in for **Connect a data source** and **New
-scan** on the Data page of a project that has neither yet.
+scan** on the Scans page of a project that has neither yet.
 
 The scan list heads four figures: **Scans**, **Monitoring** (scans that have
 both a time column and a schedule, so the dispatcher actually picks them up),

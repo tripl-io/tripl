@@ -103,6 +103,8 @@ const GOVERNANCE_SECTION_PATH = 'organization/governance'
  */
 function AlsoChecked() {
   const governance = extensionSettingsSection(GOVERNANCE_SECTION_PATH)
+  // The section is owner-only: anyone else gets the name, not a refusal page.
+  const isOwner = useIsOwner()
   return (
     <section aria-labelledby="merge-also-checked" className="grid gap-1.5 border-t border-border pt-4">
       <h3 id="merge-also-checked" className="text-body-sm font-semibold text-fg">
@@ -120,12 +122,16 @@ function AlsoChecked() {
           {governance ? (
             <>
               Organization rules apply here too, set in{' '}
-              <Link
-                to={settingsPath(`/settings/${GOVERNANCE_SECTION_PATH}`)}
-                className="font-medium underline underline-offset-2 text-accent"
-              >
-                Organization › {governance.item.label}
-              </Link>
+              {isOwner ? (
+                <Link
+                  to={settingsPath(`/settings/${GOVERNANCE_SECTION_PATH}`)}
+                  className="font-medium underline underline-offset-2 text-accent"
+                >
+                  Organization › {governance.item.label}
+                </Link>
+              ) : (
+                <span className="font-medium">Organization › {governance.item.label}</span>
+              )}
               .
             </>
           ) : (

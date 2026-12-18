@@ -158,7 +158,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     return (
       <EntityNotFound
         title="Scan not found"
-        back={{ to: scansListPath, label: 'Back to Data' }}
+        back={{ to: scansListPath, label: 'Back to Scans' }}
       />
     )
   }
@@ -184,10 +184,10 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     <PageContainer className="space-y-4">
       {unsaved.dialog}
       {/* The shared page header: the scan's name is the page's h1 under
-          the "Data · Scan" eyebrow, with its run status beside it. */}
+          the "Scans · Scan" eyebrow, with its run status beside it. */}
       <PageHeader
         back={backLink}
-        eyebrow="Data · Scan"
+        eyebrow="Scans · Scan"
         title={sc.name}
         titleAddon={
           <span className="inline-flex items-center gap-1.5">
