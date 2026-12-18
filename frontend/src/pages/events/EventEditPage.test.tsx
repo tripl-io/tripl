@@ -265,6 +265,31 @@ describe('EventEditPage layout and exits', () => {
       '/p/demo/events?branch=b-1&tag=checkout',
     )
   })
+
+  it('Cancel on New event returns to the tab in the URL, not one step back in history', async () => {
+    function ListLocation({ name }: { name: string }) {
+      const location = useLocation()
+      return <div data-testid="list-location">{`${name}:${location.pathname}${location.search}`}</div>
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        {/* Archived -> Review queue -> New event: the form replaced the Review
+            entry, so history holds Archived right below it. */}
+        <MemoryRouter
+          initialEntries={['/p/demo/events/archived?q=x', '/p/demo/events/review/new?q=x']}
+          initialIndex={1}
+        >
+          <Routes>
+            <Route path="/p/:slug/events/:tab/new" element={<EventEditPage />} />
+            <Route path="/p/:slug/events/:tab" element={<ListLocation name="tab" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByTestId('list-location')).toHaveTextContent('tab:/p/demo/events/review?q=x')
+  })
 })
 
 describe('EventEditPage branch banner', () => {

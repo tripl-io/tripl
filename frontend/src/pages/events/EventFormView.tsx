@@ -1021,7 +1021,9 @@ export function EventForm({
                         one click away. */}
                     {namingFields.length > 0 && (
                       <span className="mt-[2px] block">
-                        Change it in{' '}
+                        {/* Until every part is filled the box is empty: say which
+                            rows write it, not how to change what is not there. */}
+                        {generatedName.missing.length > 0 ? 'Filled in from' : 'Change it in'}{' '}
                         {namingFields.map((field, i) => (
                           <Fragment key={field.id}>
                             {i > 0 && ', '}

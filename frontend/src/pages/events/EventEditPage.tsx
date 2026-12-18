@@ -79,8 +79,14 @@ export default function EventEditPage() {
   // — react-router gives the initial history entry the key 'default', so this
   // only steps back when there is somewhere in-app to step back to, and the
   // list stays the answer for a cold-opened URL.
+  //
+  // The create form is the exception. EventsPage reaches it with a `replace`
+  // redirect, so the history entry below it is not the list the author came
+  // from but whatever they viewed before (Archived -> Review queue -> New event
+  // went back to Archived). Its URL already names the tab and carries the
+  // filters, so the list is derived from the URL, not from history.
   const goBack = () => {
-    if (location.key !== 'default') {
+    if (location.key !== 'default' && !isNew) {
       navigate(-1)
       return
     }

@@ -395,10 +395,10 @@ export function EventsToolbar({
             of its own and not a third option inside either of them. */}
         {onFilterNeedsOwnerChange && (
           <FilterSelect
-            label="Ready"
+            label="Traffic without owner"
             value={filterNeedsOwner ? 'needs-owner' : ANY}
             onValueChange={value => onFilterNeedsOwnerChange(value === 'needs-owner')}
-            options={[{ value: 'needs-owner', label: 'Has traffic, no owner' }]}
+            options={[{ value: 'needs-owner', label: 'Show' }]}
             anyValue={ANY}
           />
         )}
