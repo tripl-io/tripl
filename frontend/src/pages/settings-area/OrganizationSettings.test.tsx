@@ -166,7 +166,7 @@ describe('Organization › Details', () => {
     expect(screen.getByText(/\/o\/acme\/…\), so it cannot be changed/)).toBeInTheDocument()
 
     fireEvent.change(name, { target: { value: 'Acme Labs' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => {
       expect(calls.find((c) => c.method === 'PATCH')).toEqual(
@@ -184,7 +184,7 @@ describe('Organization › Details', () => {
     fireEvent.change(screen.getByLabelText('Default access'), { target: { value: 'editor' } })
     // One bar for the page, not a footer Save per card.
     expect(screen.getAllByRole('button', { name: /^Save/ })).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => {
       expect(calls.filter((c) => c.method === 'PATCH')).toEqual([
@@ -203,7 +203,7 @@ describe('Organization › Details', () => {
 
     const name = await screen.findByLabelText('Name')
     fireEvent.change(name, { target: { value: '   ' } })
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('Default access'), { target: { value: 'viewer' } })
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
@@ -253,7 +253,7 @@ describe('Organization › Details', () => {
     mockApi('acme', 'member')
     renderSection(<OrganizationGeneralSection />, { role: 'member' })
     expect(await screen.findByText('Acme')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   it('sets the default access to projects, with what it means (F20 PR15)', async () => {
@@ -268,7 +268,7 @@ describe('Organization › Details', () => {
       'Editor',
     ])
     expect(screen.getByText(/Projects are invite-only/)).toBeInTheDocument()
-    const save = screen.getByRole('button', { name: 'Save changes' })
+    const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
 
     fireEvent.change(select, { target: { value: 'viewer' } })
@@ -291,7 +291,7 @@ describe('Organization › Details', () => {
     mockApi('acme', 'admin')
     const { unmount } = renderSection(<OrganizationGeneralSection />, { role: 'admin' })
     expect(await screen.findByLabelText('Default access')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
     unmount()
     vi.restoreAllMocks()
 
@@ -300,7 +300,7 @@ describe('Organization › Details', () => {
     expect(await screen.findByText('Default access')).toBeInTheDocument()
     expect(screen.getByText('No access')).toBeInTheDocument()
     expect(screen.queryByLabelText('Default access')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   /** The instance answers `/auth/status` with `fields` (multi_org: an Enterprise edition). */

@@ -455,14 +455,14 @@ describe('SettingsSaveBar', () => {
     render(<SettingsSaveBar note="Applies on save." dirty={false} onDiscard={() => {}} onSave={() => {}} />)
     expect(screen.getByText('Applies on save.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
   it('gives disabled Save the same neutral surface as disabled Discard', () => {
     // Save used to opt out of the shared disabled style, so with nothing to save
     // it was faint text while Discard beside it still looked like a button.
     render(<SettingsSaveBar dirty={false} onDiscard={() => {}} onSave={() => {}} />)
-    for (const name of ['Discard', 'Save changes']) {
+    for (const name of ['Discard', 'Save']) {
       const button = screen.getByRole('button', { name })
       expect(button).toHaveClass('disabled:bg-[var(--surface-hover)]', 'disabled:text-[var(--fg-muted)]')
       expect(button).not.toHaveClass('disabled:bg-[var(--bg-sunken)]')
@@ -473,7 +473,7 @@ describe('SettingsSaveBar', () => {
     const onSave = vi.fn()
     const onDiscard = vi.fn()
     render(<SettingsSaveBar dirty onDiscard={onDiscard} onSave={onSave} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(onDiscard).toHaveBeenCalledTimes(1)
@@ -481,7 +481,7 @@ describe('SettingsSaveBar', () => {
 
   it('blocks Save on an invalid draft and says why', () => {
     render(<SettingsSaveBar dirty invalid onDiscard={() => {}} onSave={() => {}} />)
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled()
     expect(screen.getByText('Fix the highlighted fields to save.')).toBeInTheDocument()
   })

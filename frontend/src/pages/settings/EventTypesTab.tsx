@@ -34,6 +34,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
+import { InfoTip } from '@/components/info-tip'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import {
@@ -333,8 +334,12 @@ export function EventTypesTab({ slug }: { slug: string }) {
                         const health = healthByType?.get(et.id)
                         if (!health) {
                           return (
-                            <span className="text-fg-tertiary" title="No scored events on the main plan">
+                            <span className="inline-flex items-center gap-1 text-fg-tertiary">
                               —
+                              <InfoTip
+                                help="No scored events on the main plan."
+                                label={`About health for ${et.display_name}`}
+                              />
                             </span>
                           )
                         }
@@ -812,7 +817,7 @@ export function FieldsEditor({
         canWrite && (
           <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
             <Plus className="size-3" />
-            Add field
+            New field
           </Button>
         )
       }
@@ -1339,7 +1344,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
         </Button>
         <Button type="submit" size="sm" disabled={pending}>
           {isEdit ? <Save className="size-3.5" /> : <Plus className="size-3.5" />}
-          {isEdit ? 'Save field' : 'Add field'}
+          {isEdit ? 'Save' : 'Create field'}
         </Button>
       </SaveBar>
     </form>

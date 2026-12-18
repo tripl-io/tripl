@@ -94,7 +94,7 @@ Then fill in the IdP's values. The simplest way is to download the IdP's
 **metadata XML**, paste it under **Import IdP metadata** and press
 **Import**: tripl reads the entity ID, the HTTP-Redirect single sign-on URL
 and the signing certificates from it and fills the fields in. Nothing is saved
-until you press **Save changes**, and tripl never fetches a metadata URL; it
+until you press **Save**, and tripl never fetches a metadata URL; it
 reads only what you paste. Or type them in:
 
 | Field | Value |

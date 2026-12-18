@@ -53,7 +53,7 @@ describe('Organization › Trackers', () => {
 
     fireEvent.change(screen.getByLabelText('Default project key'), { target: { value: 'OPS' } })
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_api_new' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('acme', {
@@ -69,7 +69,7 @@ describe('Organization › Trackers', () => {
 
     fireEvent.click(at(screen.getAllByRole('button', { name: 'Remove it' }), 0))
     expect(screen.getByText(/go together/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(update).toHaveBeenCalledWith('acme', { jira: { api_token: null } }))
   })
@@ -81,7 +81,7 @@ describe('Organization › Trackers', () => {
     fireEvent.change(screen.getByLabelText('Site URL'), { target: { value: 'http://jira.internal' } })
 
     expect(screen.getByText(/Enter an https URL/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(update).not.toHaveBeenCalled()
   })
 
@@ -93,7 +93,7 @@ describe('Organization › Trackers', () => {
     fireEvent.change(screen.getByLabelText('Site URL'), { target: { value: 'https://jira.acme.example' } })
     // A new site needs the stored token again before the request can go out.
     fireEvent.change(screen.getByLabelText('API token'), { target: { value: 'new-token' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText(/private address/)).toBeInTheDocument()
   })
@@ -107,12 +107,12 @@ describe('Organization › Trackers', () => {
     const token = screen.getByLabelText('API token')
     expect(token).toHaveAttribute('aria-required', 'true')
     expect(token).toHaveAccessibleDescription(/only sent to the Jira site it was saved for/)
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
 
     // Another spelling of the saved site is the same site: blank keeps the token.
     fireEvent.change(screen.getByLabelText('Site URL'), { target: { value: 'https://ACME.atlassian.net:443/' } })
     expect(screen.getByLabelText('API token')).not.toHaveAttribute('aria-required')
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     expect(update).not.toHaveBeenCalled()
   })
 })
