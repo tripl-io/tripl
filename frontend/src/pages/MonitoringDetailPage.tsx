@@ -68,6 +68,7 @@ import { EventSideColumn } from './monitoring/event/EventSideColumn'
 import { EventLifecyclePanel } from './monitoring/event/EventLifecyclePanel'
 import { EventWarehouseSql } from './monitoring/event/EventWarehouseSql'
 import { MonitoringDetailHeader } from './monitoring/MonitoringDetailHeader'
+import { useSectionAnchor } from './monitoring/useSectionAnchor'
 import { useAnnotateHandoff } from './monitoring/useAnnotateHandoff'
 import { useCommentDraftHandoff } from './monitoring/useCommentDraftHandoff'
 import { SignalVerdictCard } from './monitoring/SignalVerdictCard'
@@ -353,16 +354,25 @@ export default function MonitoringDetailPage() {
   // The header's section switch: the choice goes to the URL, and the section
   // scrolls into view. A link carrying `?section=` scrolls once the page has
   // painted the section (the event and its cards arrive after first render).
-  const scrollToSection = (section: EventSection) => {
-    const target = section === 'monitoring' ? chartsRef.current : document.getElementById(`event-section-${section}`)
-    target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  }
+  const { anchor } = useSectionAnchor()
+  const sectionTarget = (section: EventSection) =>
+    section === 'monitoring' ? chartsRef.current : document.getElementById(`event-section-${section}`)
   const deepLinkedSection = useRef<EventSection | null>(null)
   const selectSection = (section: EventSection) => {
     // Recorded so the deep-link effect does not scroll a second time.
     deepLinkedSection.current = section
     searchActions.setSection(section)
-    scrollToSection(section)
+    anchor(() => sectionTarget(section), { smooth: true })
+  }
+  // A chart tab is an explicit act on the Monitoring section: the section nav
+  // and `?section=` follow it, and the page stays put (the tabs are on screen).
+  const selectTab = (tab: MonitoringDetailTab) => {
+    if (isEventScope) {
+      deepLinkedSection.current = 'monitoring'
+      searchActions.setTab(tab, 'monitoring')
+    } else {
+      searchActions.setTab(tab)
+    }
   }
   const jumpToDiscussion = () => {
     document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
@@ -377,10 +387,10 @@ export default function MonitoringDetailPage() {
     deepLinkedSection.current = search.section
     // After the paint, so cards that mounted with the event are laid out.
     const section = search.section
-    const frame = requestAnimationFrame(() => scrollToSection(section))
+    const frame = requestAnimationFrame(() => anchor(() => sectionTarget(section)))
     return () => cancelAnimationFrame(frame)
     // Once per landing on a section; the click path scrolls for itself.
-  }, [sectionReady, search.section])
+  }, [sectionReady, search.section, anchor])
 
   // The Events list's bulk "Mark as verified", for this one event.
   const queryClient = useQueryClient()
@@ -618,7 +628,6 @@ export default function MonitoringDetailPage() {
         />
       )}
       {isEventScope && event ? (
-        <div id="event-section-overview" className="scroll-mt-4">
         <EventDetailHero
           event={event}
           eventType={eventType}
@@ -634,8 +643,8 @@ export default function MonitoringDetailPage() {
             navigate(link.to)
           } : undefined}
           onOpenCharts={() => {
-            searchActions.setTab('volume')
-            chartsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            selectSection('monitoring')
+            searchActions.setTab('volume', 'monitoring')
           }}
           onOpenSpec={() => selectSection('spec')}
           section={search.section}
@@ -647,7 +656,6 @@ export default function MonitoringDetailPage() {
             : undefined}
           slug={slug}
         />
-        </div>
       ) : (
         <MonitoringDetailHeader
           slug={slug}
@@ -719,11 +727,11 @@ export default function MonitoringDetailPage() {
       {/* The hero's "Charts" action scrolls here. The anchor used to be a
           separate span with -mt-5, which cancelled the page gap and glued the
           tab strip to the card above it. */}
-      <div ref={chartsRef} className="min-w-0 scroll-mt-4">
+      <div ref={chartsRef} className="min-w-0 scroll-mt-16">
         {/* Inside the anchor, so the hero's "Charts" jump lands on why a demo's
             chart is still short, not just below it. */}
         <DemoHistoryFillNotice className="mb-3" />
-        <Tabs value={selectedTab} onValueChange={value => searchActions.setTab(value as MonitoringDetailTab)}>
+        <Tabs value={selectedTab} onValueChange={value => selectTab(value as MonitoringDetailTab)}>
           {/* The strip scrolls on its own on a phone instead of widening the
               page: five triggers do not fit 375px. */}
           <div
@@ -929,7 +937,7 @@ export default function MonitoringDetailPage() {
       )}
 
       {isEventScope && event && slug && (
-        <div id="event-section-spec" className="scroll-mt-4">
+        <div id="event-section-spec" className="scroll-mt-16">
           <EventSpecCard slug={slug} event={event} eventType={eventType} />
         </div>
       )}
@@ -978,7 +986,7 @@ export default function MonitoringDetailPage() {
       )}
       {scope === 'event' && scopeId && (
         // The hero's "Discussion" chip scrolls here.
-        <div id="event-discussion" className="scroll-mt-4">
+        <div id="event-discussion" className="scroll-mt-16">
           <EventDiscussion
             // Remounted per hand-over: the composer reads its draft once.
             key={commentDraft?.seq ?? 0}

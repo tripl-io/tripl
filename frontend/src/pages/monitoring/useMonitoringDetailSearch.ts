@@ -36,7 +36,12 @@ export interface MonitoringDetailSearch {
 }
 
 export interface MonitoringDetailSearchActions {
-  setTab: (tab: MonitoringDetailTab) => void
+  /**
+   * `section` is written in the same update: opening a chart tab is an explicit
+   * act on the Monitoring section, so the URL and the section nav follow it
+   * instead of keeping the section a link or an earlier click had set.
+   */
+  setTab: (tab: MonitoringDetailTab, section?: EventSection) => void
   setSection: (section: EventSection) => void
   setRangeDays: (days: number) => void
   /** A pick equal to the scope's current `fallback` default leaves the URL. */
@@ -117,7 +122,10 @@ export function useMonitoringDetailSearch(): [MonitoringDetailSearch, Monitoring
   }
 
   const actions: MonitoringDetailSearchActions = {
-    setTab: tab => update(params => setOrDelete(params, 'tab', tab, 'volume')),
+    setTab: (tab, section) => update(params => {
+      setOrDelete(params, 'tab', tab, 'volume')
+      if (section) setOrDelete(params, 'section', section, 'overview')
+    }),
     setSection: section => update(params => setOrDelete(params, 'section', section, 'overview')),
     setRangeDays: days => update(params => setOrDelete(params, 'range', String(days), String(DEFAULT_RANGE_DAYS))),
     setGranularity: (granularity, fallback) =>

@@ -1371,6 +1371,30 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'location')
   })
 
+  it('hands the section and URL to a chart tab opened after a Specification jump', async () => {
+    installEventDetailFetch({ metricsData: [] })
+    renderEventDetail('?section=spec')
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    const nav = screen.getByRole('navigation', { name: 'Event sections' })
+    expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'location')
+
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /Distribution/i }), { button: 0 })
+    fireEvent.click(screen.getByRole('tab', { name: /Distribution/i }))
+
+    await waitFor(() =>
+      expect(within(nav).getByRole('button', { name: 'Monitoring' })).toHaveAttribute('aria-current', 'location'))
+    const params = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '')
+    expect(params.get('section')).toBe('monitoring')
+    expect(params.get('tab')).toBe('distribution')
+  })
+
+  it('pins the section switch under the top bar', async () => {
+    installEventDetailFetch({ metricsData: [] })
+    renderEventDetail()
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    expect(screen.getByRole('navigation', { name: 'Event sections' }).className).toContain('sticky')
+  })
+
   it('does not claim "no events" before the series arrives', async () => {
     const fetchSpy = installEventDetailFetch({ metricsData: [] })
     const base = fetchSpy.getMockImplementation()!

@@ -71,8 +71,11 @@ export function EventDetailHero({
 }) {
   const stats = computeEventStats(metrics?.data)
   const signal = metrics?.latest_signal ?? null
+  // A fragment, not a wrapper: the section nav sticks to the scroll container
+  // for the whole page, and a sticky element only travels inside its parent.
   return (
-    <div className="space-y-[18px]">
+    <>
+      <div id="event-section-overview" className="scroll-mt-16">
       <EventDetailHeader
         event={event}
         eventType={eventType}
@@ -86,6 +89,7 @@ export function EventDetailHero({
         slug={slug}
         stats={<EventStatStrip event={event} stats={stats} pending={metrics === undefined} />}
       />
+      </div>
       {onSelectSection && (
         <EventSectionSwitch section={section ?? 'overview'} onSelect={onSelectSection} />
       )}
@@ -99,7 +103,7 @@ export function EventDetailHero({
           onOpenFullChart={onOpenCharts}
         />
       )}
-    </div>
+    </>
   )
 }
 
@@ -247,7 +251,13 @@ function EventSectionSwitch({
   onSelect: (section: EventSection) => void
 }) {
   return (
-    <nav aria-label="Event sections" className="flex flex-wrap gap-1 border-b border-border-subtle">
+    // Pinned under the top bar, over a solid ground so the page scrolls beneath
+    // it; the page gutter is bled out so the bar spans the content column. The
+    // jump targets carry `scroll-mt-16`, which clears it.
+    <nav
+      aria-label="Event sections"
+      className="sticky top-0 z-(--z-sticky) -mx-3 flex flex-wrap gap-1 border-b bg-background px-3 border-border-subtle sm:-mx-5 sm:px-5 lg:-mx-8 lg:px-8"
+    >
       {EVENT_SECTIONS.map(value => (
         <button
           key={value}
@@ -360,6 +370,10 @@ function EventSignalMiniChart({
   const phone = useMediaQuery('(max-width: 639px)')
   if (data.length === 0) return null
   const granularity = granularityForInterval(interval) ?? 'hour'
+  // A week of hourly buckets: the headline's "6:00 PM" alone does not say which day.
+  const first = Date.parse(data[0]?.bucket ?? '')
+  const last = Date.parse(data[data.length - 1]?.bucket ?? '')
+  const spansDays = Number.isFinite(first) && Number.isFinite(last) && last - first >= 86_400_000
   return (
     <div
       data-testid="signal-volume-chart"
@@ -371,7 +385,7 @@ function EventSignalMiniChart({
         {/* The flagged bucket leads, with its own period; the KPI strip's
             24h change is a different comparison and says so. */}
         <span data-testid="signal-headline" className="font-medium text-fg">
-          {formatSignalHeadline(signal, granularity)}
+          {formatSignalHeadline(signal, granularity, spansDays)}
         </span>
         {/* Same `expected > 0` gate the banner uses, so the two cannot disagree
             about whether this signal had a baseline at all — and the SAME

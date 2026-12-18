@@ -122,6 +122,12 @@ describe('EventSpecCard', () => {
     expect(screen.getByText(/"how": "\$\{property\.how\}"/).tagName).toBe('PRE')
   })
 
+  it('labels the example payload as synthetic, not an observed combination', () => {
+    renderCard()
+    expect(screen.getByTestId('spec-payload-synthetic')).toHaveTextContent(/synthetic example/i)
+    expect(screen.getByTestId('spec-payload-synthetic')).toHaveTextContent(/not an observed combination/i)
+  })
+
   it('renders an example payload with documented values filled in and copies it as JSON', async () => {
     const writeText = vi.fn((text: string) => Promise.resolve(text).then(() => undefined))
     Object.assign(navigator, { clipboard: { writeText } })

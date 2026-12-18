@@ -20,4 +20,13 @@ describe('formatSignalHeadline', () => {
     expect(line).toContain('no baseline')
     expect(line).toContain('one day')
   })
+
+  it('names the date next to the hour when the chart spans days', () => {
+    const signal = { bucket: '2026-01-01T18:00:00', actual_count: 45, expected_count: 93 }
+    const bare = formatSignalHeadline(signal, 'hour')
+    const dated = formatSignalHeadline(signal, 'hour', true)
+    expect(dated).not.toBe(bare)
+    expect(dated).toMatch(/Jan 1/)
+    expect(bare).not.toMatch(/Jan 1/)
+  })
 })

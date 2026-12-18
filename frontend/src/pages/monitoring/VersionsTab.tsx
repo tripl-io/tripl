@@ -165,6 +165,9 @@ export function VersionsTab({
   // The share's base, said once: a share over the whole window differs from the
   // newest bucket's mix, and an unlabelled % read as a contradiction.
   const shareBase = `of ${formatNumber(adoptionTotal)} events in ${rangeDays}d`
+  // The adoption share is over every event the scan collects, not this
+  // event's own traffic, so the header chip says "of scan" beside it.
+  const shareScopeLabel = 'of scan'
   const shareBaseTitle = `${formatNumber(latestAdoptionTotal)} of ${formatNumber(adoptionTotal)} events in the last ${rangeDays} days carry this version.`
 
   // The header/tab "latest" is the backend's activation-gated release: Wave 1
@@ -241,14 +244,14 @@ export function VersionsTab({
                   >
                     <span>pre-release {latestVersion}</span>
                     {latestAdoptionShare !== null && (
-                      <span className="opacity-80">· {formatPercent(latestAdoptionShare)}</span>
+                      <span className="opacity-80">· {formatPercent(latestAdoptionShare)} {shareScopeLabel}</span>
                     )}
                   </Chip>
                 ) : (
                   <Chip variant="outline">
                     <span>latest {latestVersion}</span>
                     {latestAdoptionShare !== null && (
-                      <span className="text-fg-tertiary">· {formatPercent(latestAdoptionShare)}</span>
+                      <span className="text-fg-tertiary">· {formatPercent(latestAdoptionShare)} {shareScopeLabel}</span>
                     )}
                   </Chip>
                 )

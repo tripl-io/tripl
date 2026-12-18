@@ -293,8 +293,17 @@ export function EventSpecCard({
       )}
 
       <div className="border-t px-4 py-3 border-border-subtle">
-        <div className="mb-1 micro-label text-fg-tertiary">
-          Example payload
+        <div className="mb-1 flex flex-wrap items-baseline gap-x-2 micro-label text-fg-tertiary">
+          <span>Example payload</span>
+          {/* Each field takes its own sample: the values need not occur
+              together in real traffic. */}
+          <span
+            data-testid="spec-payload-synthetic"
+            className="normal-case tracking-normal"
+            title="Built from each field's sample value, one per field. The combination is not an observed event."
+          >
+            Synthetic example, not an observed combination
+          </span>
         </div>
         <pre className="mono overflow-x-auto rounded-md p-3 text-caption bg-bg-sunken" data-testid="spec-payload">
           {payloadJson}
