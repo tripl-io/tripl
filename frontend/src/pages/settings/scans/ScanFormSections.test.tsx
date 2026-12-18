@@ -330,6 +330,9 @@ describe('ScanFormSections — the mode choice', () => {
 
     await waitFor(() => expect(screen.queryByLabelText('Schedule')).toBeNull())
     expect(screen.getByLabelText('Time column')).toBeInTheDocument()
+    // The Optional tag is the Field mark, not hint text.
+    expect(screen.getByText('Optional')).toBeInTheDocument()
+    expect(screen.queryByText(/^Optional\./)).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/needs a time column/)).toBeNull()
     expect(screen.queryByText(/needs one to record metric points/)).toBeNull()

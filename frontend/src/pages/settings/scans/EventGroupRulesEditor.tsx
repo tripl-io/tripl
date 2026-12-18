@@ -140,7 +140,7 @@ export function EventGroupRulesEditor({
           placeholder="Filter group rules…"
           value={filter}
           onChange={event => setFilter(event.target.value)}
-          className="max-w-[280px]"
+          className="max-w-field"
         />
       )}
       {rules.length === 0 && (

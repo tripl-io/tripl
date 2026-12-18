@@ -165,6 +165,8 @@
 /* ── Base Theme ────────────────────────────────────────────────────────── */
 
 @theme inline {
+  /* Width of a compact single-value control (a code-ish input, a filter box): max-w-field. */
+  --container-field: 17.5rem;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
