@@ -415,7 +415,7 @@ A few more things about the Events page:
 - An event leaves the **Review queue** when its status moves on from
   **In review** (bulk **Set status**). **Mark as verified** only sets the
   **Verified** flag and keeps it there; a note above the queue says so, also for read-only members.
-  **Ready: Has traffic, no owner** in the filter row narrows any view to events
+  **Traffic without owner** in the filter row narrows any view to events
   seen in the last 7 days that nobody owns yet; it replaces the **Owner** and
   **Activity** filters (picking either one clears it).
 - **Chart signals** in the header counts open signals on the series the chart

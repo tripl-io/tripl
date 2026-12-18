@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from 'sonner'
@@ -264,6 +264,67 @@ describe('EventEditPage layout and exits', () => {
     expect(await screen.findByTestId('list-location')).toHaveTextContent(
       '/p/demo/events?branch=b-1&tag=checkout',
     )
+  })
+
+  it('Cancel on New event returns to the tab in the URL, not one step back in history', async () => {
+    function ListLocation({ name }: { name: string }) {
+      const location = useLocation()
+      const nav = useNavigate()
+      return (
+        <div>
+          <div data-testid="list-location">{`${name}:${location.pathname}${location.search}`}</div>
+          <button type="button" onClick={() => nav(-1)}>history-back</button>
+        </div>
+      )
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        {/* Archived -> Review queue -> New event: the form replaced the Review
+            entry, so history holds Archived right below it. */}
+        <MemoryRouter
+          initialEntries={[
+            '/p/demo/events/archived?q=x',
+            { pathname: '/p/demo/events/review/new', search: '?q=x', state: { viaEventsList: true } },
+          ]}
+          initialIndex={1}
+        >
+          <Routes>
+            <Route path="/p/:slug/events/:tab/new" element={<EventEditPage />} />
+            <Route path="/p/:slug/events/:tab" element={<ListLocation name="tab" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByTestId('list-location')).toHaveTextContent('tab:/p/demo/events/review?q=x')
+    // The list replaced the form entry: Back goes to what was before the form,
+    // it does not reopen the blank form.
+    fireEvent.click(screen.getByRole('button', { name: 'history-back' }))
+    expect(await screen.findByTestId('list-location')).toHaveTextContent('tab:/p/demo/events/archived?q=x')
+  })
+
+  it('Cancel on a pushed create form (Duplicate, branch entry) steps back to where it was opened', async () => {
+    function Here({ name }: { name: string }) {
+      const location = useLocation()
+      return <div data-testid="list-location">{`${name}:${location.pathname}${location.search}`}</div>
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={['/p/demo/branches/br-1', '/p/demo/events/all/new?branch=br-1']}
+          initialIndex={1}
+        >
+          <Routes>
+            <Route path="/p/:slug/events/:tab/new" element={<EventEditPage />} />
+            <Route path="/p/:slug/branches/:id" element={<Here name="branch" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByTestId('list-location')).toHaveTextContent('branch:/p/demo/branches/br-1')
   })
 })
 

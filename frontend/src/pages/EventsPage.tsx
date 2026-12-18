@@ -700,7 +700,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   // The query string travels too, for the `?branch=` reason given above.
   const eventsBase = projectPath(currentOrgSlug(), slug, `/events/${activeTab}`)
   if (slug && showForm) {
-    return <Navigate to={`${eventsBase}/new${locationSearch}`} replace />
+    return <Navigate to={`${eventsBase}/new${locationSearch}`} replace state={{ viaEventsList: true }} />
   }
   if (slug && showBulk) {
     return <Navigate to={`${eventsBase}/bulk${locationSearch}`} replace />
