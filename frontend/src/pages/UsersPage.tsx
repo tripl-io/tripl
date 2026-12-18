@@ -759,7 +759,7 @@ export default function UsersPage() {
               key={u.id}
               className="border-b px-4 py-2.5 last:border-0 border-border-subtle"
             >
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:flex-nowrap">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 lg:flex-nowrap">
                 {/* One avatar colour, the same token the shell and the settings
                     sidebar use. The hue used to be hashed from the user id, so
                     the person reading this page saw their own initials in pink
@@ -817,7 +817,7 @@ export default function UsersPage() {
                 </div>
                 {/* Same line as the person from `sm` up; under them on a phone. */}
               {org && isOwner && u.id !== currentUser?.id && (actorIsOrgOwner || u.role !== 'owner') && (
-                <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto sm:shrink-0 sm:flex-nowrap">
+                <div className="flex w-full flex-wrap justify-end gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap">
                   {!publicDemo && (
                     <Button
                       type="button"
