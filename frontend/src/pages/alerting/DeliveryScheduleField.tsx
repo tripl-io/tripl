@@ -115,7 +115,7 @@ export function DeliveryScheduleField({
       />
 
       {(draft.mode === "daily" || draft.mode === "weekly") && (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className={draft.mode === "weekly" ? "grid gap-2 sm:grid-cols-2" : "grid gap-2"}>
           {draft.mode === "weekly" && (
             <NativeSelect
               id="destination-cadence-weekday"
