@@ -118,13 +118,14 @@ export interface CoverageResponse {
 export const reconciliationApi = {
   shadowEvents: (
     slug: string,
-    params: { status?: ShadowEventStatus; limit?: number; offset?: number },
+    params: { status?: ShadowEventStatus; limit?: number; offset?: number; search?: string },
     branchId?: string | null,
   ) => {
     const qs = new URLSearchParams()
     if (params.status) qs.set('status', params.status)
     if (params.limit !== undefined) qs.set('limit', String(params.limit))
     if (params.offset) qs.set('offset', String(params.offset))
+    if (params.search) qs.set('search', params.search)
     const base = `/projects/${slug}/reconciliation/shadow-events`
     const path = qs.toString() ? `${base}?${qs}` : base
     return api.get<ShadowEventsResponse>(withBranch(path, branchId))

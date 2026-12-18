@@ -1,8 +1,6 @@
 import { Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-
-/** The two labels of the hints control; the guide's muted face reuses `show`. */
-export const HINTS_LABEL = { hide: 'Hide hints', show: 'Show hints' } as const
+import { HINTS_LABEL } from './hintsLabel'
 
 /**
  * The one "mute the demo's on-page hints" control. The strip and the guide

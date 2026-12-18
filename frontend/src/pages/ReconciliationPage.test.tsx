@@ -581,6 +581,75 @@ describe('ReconciliationPage', () => {
     expect(screen.getByText('promo_code_invalid')).toBeInTheDocument()
   })
 
+  it('searches the whole inbox on the server and starts again at offset 0', async () => {
+    const shadowUrls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
+      if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
+      if (url.includes('/reconciliation/shadow-events')) {
+        shadowUrls.push(url)
+        const params = new URL(url, 'http://test').searchParams
+        const search = params.get('search')
+        const offset = params.get('offset') ?? '0'
+        const items = search
+          ? []
+          : [{ ...at(shadowNew.items, 0), id: `sh-${offset}`, event_name: `event_${offset}` }]
+        return jsonResponse({ total: search ? 0 : 120, new_count: 120, items })
+      }
+      if (url.includes('/event-types')) return jsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    renderPage()
+
+    expect(await screen.findByText('Showing 1 of 120')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 50 more' }))
+    await screen.findByText('Showing 2 of 120')
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search events' }), {
+      target: { value: 'zzz' },
+    })
+
+    expect(await screen.findByText('No undocumented event matches “zzz”')).toBeInTheDocument()
+    const last = shadowUrls[shadowUrls.length - 1] ?? ''
+    expect(last).toContain('search=zzz')
+    expect(last).not.toContain('offset=')
+  })
+
+  it('hides the footer when every row is shown', async () => {
+    mockFetch()
+    renderPage()
+
+    await screen.findByText('variant_color_selected')
+    expect(screen.queryByText(/^Showing \d+ of/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Show \d+ more/ })).not.toBeInTheDocument()
+  })
+
+  it('pages the missing list by 50 with the same footer', async () => {
+    const many: DeadEventsResponse = {
+      days: 30,
+      total: 60,
+      items: Array.from({ length: 60 }, (_, i) => ({
+        ...at(dead.items, 0),
+        event_id: `d-${i}`,
+        name: `missing_${i}`,
+      })),
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
+      if (url.includes('/reconciliation/dead-events')) return jsonResponse(many)
+      if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
+      if (url.includes('/event-types')) return jsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    renderPage()
+
+    expect(await screen.findByText('Showing 50 of 60')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 10 more' }))
+    expect(screen.queryByText(/^Showing \d+ of/)).not.toBeInTheDocument()
+  })
+
   it('groups missing events under their event type on demand', async () => {
     mockFetch()
     renderPage()
@@ -655,7 +724,7 @@ describe('ReconciliationPage', () => {
     // With nothing selected the bulk action is present but disabled.
     expect(screen.getByRole('button', { name: 'Archive selected' })).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all missing events' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown missing events' }))
 
     const archiveBtn = screen.getByRole('button', { name: 'Archive 2 selected' })
     expect(archiveBtn).toBeEnabled()
@@ -668,7 +737,7 @@ describe('ReconciliationPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select legacy_banner_shown' }))
-    const selectAll = screen.getByRole('checkbox', { name: 'Select all missing events' })
+    const selectAll = screen.getByRole('checkbox', { name: 'Select all shown missing events' })
     expect(selectAll).toHaveAttribute('aria-checked', 'mixed')
 
     // A click from "some" clears the selection instead of selecting every row.
@@ -776,7 +845,7 @@ describe('ReconciliationPage', () => {
     })
     renderPage()
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all missing events' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all shown missing events' }))
     fireEvent.click(screen.getByRole('button', { name: 'Archive 2 selected' }))
 
     const confirmDialog = await screen.findByRole('alertdialog')
@@ -870,7 +939,7 @@ describe('ReconciliationPage', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     renderPage(null, { queryClient })
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all missing events' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all shown missing events' }))
     expect(screen.getByRole('button', { name: 'Archive 2 selected' })).toBeEnabled()
 
     deadPayload = { ...dead, total: 1, items: dead.items.slice(1) }
@@ -940,12 +1009,12 @@ describe('ReconciliationPage', () => {
     expect(await screen.findByText('Showing 1 of 250')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'New 250' })).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    fireEvent.click(screen.getByRole('button', { name: /Show \d+ more/ }))
 
     // The next page by offset, not a longer first page: every row is reachable.
     expect(await screen.findByText('Showing 2 of 250')).toBeInTheDocument()
     expect(shadowUrls.some((url) => url.includes('offset=1'))).toBe(true)
-    expect(shadowUrls.every((url) => url.includes('limit=100'))).toBe(true)
+    expect(shadowUrls.every((url) => url.includes('limit=50'))).toBe(true)
   })
 
   it('dismisses selected shadow events in bulk, in one request', async () => {
@@ -987,7 +1056,7 @@ describe('ReconciliationPage', () => {
     renderPage()
 
     fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select all new undocumented events' }),
+      await screen.findByRole('checkbox', { name: 'Select all shown undocumented events' }),
     )
     // Only the typed row can be accepted without choosing a type first.
     expect(screen.getByRole('button', { name: 'Accept 1 selected' })).toBeEnabled()
@@ -1070,7 +1139,7 @@ describe('ReconciliationPage', () => {
     renderPage()
 
     fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Select all new undocumented events' }),
+      await screen.findByRole('checkbox', { name: 'Select all shown undocumented events' }),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss 2 selected' }))
 

@@ -1667,7 +1667,7 @@ waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
 show, with a count of the rest. Only reviews asked of you by name appear; being
 able to approve a branch as an editor does not put it there.
 
-Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A single data source that needs attention is named in Start here and gets no separate banner; several keep the banner, which names each. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
+Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A data source that is failing or stale is the first Start here action (named when there is one, counted when there are several); the Source health panel lists every source with its status, the ones that need attention first. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
 
 The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Significant signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
@@ -1688,7 +1688,7 @@ add up to 100%, since unmatched traffic counts in the total),
 scan-generated events named by their values, alert rows opening their
 delivery, and a scan's burst collapsed into one expandable row), and **Source
 health**, beside **Plan health** on a wide screen, whose rows carry a status chip and
-link to the data source. Source health also shows the
+link to the data source, with the sources that need attention first. Source health also shows the
 [freshness](#source-freshness) chip of a late or overdue source, and a **Late or
 overdue scans** list naming each such scan and opening its scan page, so a
 delayed warehouse load reads as **Data late** or **Scan overdue** there rather
@@ -2515,9 +2515,8 @@ links the candidate itself. When the event holding the identity is archived, it
 is refused with *An archived event already has this source identity; restore it
 instead*. Two people resolving one row at once cannot both win: the second gets
 *Candidate was resolved by another request*, and a collection's own resolving
-never overrides a person's. The inbox loads 100 rows at a time and says how
-many it is showing ("Showing 100 of 812"); **Show more** loads the next 100, as
-far as the list goes. The `new` tab carries the count of new events. Tick rows
+never overrides a person's. The inbox loads 50 rows at a time and says how
+many it is showing ("Showing 50 of 812"); **Show 50 more** loads the next page. The `new` tab carries the count of new events. Tick rows
 (or the select-all box) to **Accept** or **Dismiss** them in bulk. A row's
 **Show N samples** opens up to five rows the last collection saw for that
 identity, each as its column/value pairs, so you can see what the event looks
@@ -2552,11 +2551,11 @@ events (implemented or live, no data)" line counts the same events. Archiving as
 count and reports how many events it archived. Missing events are computed on the
 project's `main` branch and archiving writes to `main`, so on a working branch
 the panel is labelled "main branch" and does not offer **Archive** — switch to
-`main` to archive. Long lists show 200 rows at a time. Accepting or archiving
+`main` to archive. Long lists show 50 rows at a time, with the same **Show N more**. Accepting or archiving
 refreshes Coverage, the event lists and the data match straight away.
 
 A search box above both panels narrows the undocumented and the missing lists by
-event name (over the rows already loaded). When the missing events span more than
+event name across the whole list (the inbox searches on the server). When the missing events span more than
 one event type, **Group by event type** sorts them under a heading per type.
 
 **Archiving puts an event away for good.** An archived event is inert: scans stop

@@ -1004,7 +1004,8 @@ export const shadowEventsPagesKey = (
   slug: string | undefined,
   branchId: string | null | undefined,
   status: string,
-) => [...shadowEventsKey(slug, branchId, status), 'pages'] as const
+  search = '',
+) => [...shadowEventsKey(slug, branchId, status), 'pages', search] as const
 /** Home's preview of the newest undocumented events: one short page. */
 export const shadowEventsPreviewKey = (
   slug: string | undefined,

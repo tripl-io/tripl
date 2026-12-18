@@ -1613,16 +1613,10 @@ describe('OverviewPage — layout', () => {
     expect(screen.getByText('· any scope')).toBeInTheDocument()
   })
 
-  it('lists a failing source before a healthy one in Source health', async () => {
+  it('lists a failing source before a stale one in Source health', async () => {
     mockFetch({
       sources: [
-        makeSource({
-          id: 's-ok',
-          name: 'Aaa healthy',
-          project_id: null,
-          last_test_status: 'ok',
-          last_test_at: new Date().toISOString(),
-        }),
+        makeSource({ id: 's-ok', name: 'Aaa stale', project_id: null }),
         makeSource({ id: 's-bad', name: 'Zzz broken', project_id: null, last_test_status: 'failed' }),
       ],
     })
@@ -1631,7 +1625,7 @@ describe('OverviewPage — layout', () => {
     const panel = await screen.findByRole('region', { name: 'Source health' })
     await within(panel).findByText('Zzz broken')
     const text = panel.textContent ?? ''
-    expect(text.indexOf('Zzz broken')).toBeLessThan(text.indexOf('Aaa healthy'))
+    expect(text.indexOf('Zzz broken')).toBeLessThan(text.indexOf('Aaa stale'))
     expect(within(panel).getByText('Failing')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
   })
