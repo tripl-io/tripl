@@ -114,7 +114,7 @@ export default function VerifyEmailPage() {
 
           {needsSignIn && (
             <div className="space-y-4">
-              <p role="alert" className="text-body text-fg-muted">
+              <p role="status" className="text-body text-fg-muted">
                 Sign in as the account this link was sent to. You come straight back here
                 afterwards.
               </p>

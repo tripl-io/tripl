@@ -200,6 +200,8 @@ describe('resolveTitleFromPath: pages outside projects and settings', () => {
     expect(resolveTitleFromPath('/invite/abc123')).toEqual({ label: 'Invitation' })
     expect(resolveTitleFromPath('/verify-email')).toEqual({ label: 'Verify email' })
     expect(resolveTitleFromPath('/auth')).toEqual({ label: 'Sign in' })
+    expect(resolveTitleFromPath('/auth', '?mode=forgot')).toEqual({ label: 'Reset password' })
+    expect(resolveTitleFromPath('/auth', '?reset_token=abc')).toEqual({ label: 'Reset password' })
   })
 
   it('labels the workspace and the root, and names unmatched paths not-found', () => {

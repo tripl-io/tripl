@@ -1,8 +1,9 @@
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, LockKeyhole, LogIn, UserPlus } from 'lucide-react'
 import { authApi } from '@/api/auth'
+import { AUTH_RESET_TITLE_LABEL, buildDocumentTitle } from '@/hooks/useDocumentTitle'
 import { googleStartUrl, oidcStartUrl, signInErrorMessage } from '@/api/signIn'
 import { FieldError } from '@/components/forms/FieldError'
 import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from '@/components/forms/validation'
@@ -36,6 +37,14 @@ import { extensionAuthPanels } from '@/extensions'
 type CoreMode = 'login' | 'register' | 'forgot' | 'reset'
 /** A core form, or an extension's sign-in panel by id (single sign-on). */
 type AuthMode = CoreMode | `panel:${string}`
+
+/** The browser-tab label of each core form (an extension's panel keeps the route's). */
+const AUTH_TAB_TITLES: Partial<Record<AuthMode, string>> = {
+  login: 'Sign in',
+  register: 'Create account',
+  forgot: AUTH_RESET_TITLE_LABEL,
+  reset: AUTH_RESET_TITLE_LABEL,
+}
 
 const CARD_COPY: Record<CoreMode, { title: string; description: string }> = {
   login: {
@@ -231,6 +240,12 @@ export default function AuthPage() {
     : registrationClosed && chosenMode === 'register'
       ? 'login'
       : chosenMode
+  // The tab title follows the form on show: the tabs switch it without a
+  // navigation, so the route-based title alone stayed "Sign in".
+  useEffect(() => {
+    const label = AUTH_TAB_TITLES[mode]
+    if (label) document.title = buildDocumentTitle(label)
+  }, [mode])
   // Until the probe answers (retries included) the sign-in tabs cannot know
   // whether the password form or the public demo's Google button belongs on
   // the card, and showing the form first is what a demo visitor was left with
@@ -341,7 +356,7 @@ export default function AuthPage() {
             tells it: the same eyebrow, headline and three pillars. This page
             used to carry a third version (Catalog / Monitoring / Alerting)
             that had drifted from both the welcome screen and the docs. */}
-        <section className="order-last space-y-8 lg:order-none">
+        <section className="order-last mx-auto w-full max-w-md space-y-8 sm:max-w-xl lg:order-none lg:mx-0 lg:max-w-none">
           <div>
             <Chip tone="accent" size="sm">
               {PRODUCT_STORY.eyebrow}
@@ -372,7 +387,7 @@ export default function AuthPage() {
           </ul>
         </section>
 
-        <Card className="order-first border-border bg-bg-elevated shadow-lg lg:order-none">
+        <Card className="order-first mx-auto w-full max-w-md lg:mx-0 lg:max-w-none border-border bg-bg-elevated shadow-lg lg:order-none">
           <CardHeader className="border-b border-border px-6 py-6">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -579,9 +594,9 @@ export default function AuthPage() {
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     value={password}
                     onChange={event => setPassword(event.target.value)}
-                    // The rule is the hint under the field; as the placeholder
-                    // too, it was said twice.
-                    placeholder={mode === 'register' ? undefined : 'Enter your password'}
+                    // The rule is the hint under the field, so the placeholder
+                    // only names the action (saying the rule twice was noise).
+                    placeholder={mode === 'register' ? 'Create a password' : 'Enter your password'}
                     aria-required
                     // Kept for password managers; the form checks it itself.
                     minLength={mode === 'register' ? PASSWORD_MIN_LENGTH : 1}

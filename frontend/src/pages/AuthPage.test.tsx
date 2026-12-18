@@ -432,7 +432,11 @@ describe('AuthPage', () => {
     expect(screen.getByLabelText('Password')).toHaveAttribute('placeholder', 'Enter your password')
 
     fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
-    expect(screen.getByLabelText('Password')).not.toHaveAttribute('placeholder')
+    expect(screen.getByLabelText('Password')).toHaveAttribute('placeholder', 'Create a password')
+    expect(document.title).toBe('Create account · tripl')
+    fireEvent.click(screen.getByRole('tab', { name: 'Sign in' }))
+    expect(document.title).toBe('Sign in · tripl')
+    fireEvent.click(screen.getByRole('tab', { name: 'Create account' }))
     expect(screen.getByText('At least 12 characters, with a number and symbol.')).toBeInTheDocument()
   })
 

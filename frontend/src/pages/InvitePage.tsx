@@ -259,14 +259,13 @@ export default function InvitePage({ signedIn }: { signedIn?: InviteSignedInAcco
 
           {linkIsDead && (
             <div className="space-y-4">
-              <div className="space-y-1">
-                <InlineAlert>
-                  {getErrorMessage(previewQuery.error)}
-                </InlineAlert>
-                <p className="text-body-sm text-fg-tertiary">
-                  Ask whoever invited you to send a new link.
-                </p>
-              </div>
+              {/* The heading already says it no longer works; this says why
+                  (the API's neutral answer: invalid, expired or used) and what
+                  to do, as one note rather than an alert repeating the title. */}
+              <p role="status" className="text-body text-fg-muted">
+                This link is invalid, expired or already used. Ask whoever invited you to send a
+                new one.
+              </p>
               <Button
                 type="button"
                 variant="outline"

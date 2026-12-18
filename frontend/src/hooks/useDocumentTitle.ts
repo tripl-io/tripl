@@ -67,6 +67,9 @@ export const NOT_FOUND_TITLE_LABEL = 'Page not found'
 /** What the shell's unknown-project screen is headed, and so its tab. */
 export const PROJECT_NOT_FOUND_TITLE_LABEL = 'Project not found'
 
+/** The tab title of /auth's password-reset forms; the page keeps it for its own modes. */
+export const AUTH_RESET_TITLE_LABEL = 'Reset password'
+
 // Pages outside any project and outside Settings, by their first segment.
 // `/invite/:token` and `/verify-email` are the first (often only) tripl page an
 // invited member or a hosted sign-up opens; titled "Page not found", they
@@ -249,6 +252,10 @@ export function resolveTitleFromPath(pathname: string, search = ''): RouteTitle 
   if (head === undefined) return { label: 'All projects' } // "/"
   if (head === 'settings') return resolveSettingsTitle(segments.slice(1), search)
   if (head === 'p' && second) return resolveProjectTitle(path, second, segments.slice(2))
+  if (head === 'auth' && segments.length === 1) {
+    const params = new URLSearchParams(search)
+    if (params.has('reset_token') || params.get('mode') === 'forgot') return { label: AUTH_RESET_TITLE_LABEL }
+  }
   const page = TOP_LEVEL_LABELS[head]
   if (page) return { label: page }
   const legacySection = LEGACY_TOP_LEVEL_SECTIONS[head]
