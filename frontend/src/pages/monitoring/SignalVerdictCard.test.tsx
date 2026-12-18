@@ -182,6 +182,16 @@ describe('SignalVerdictCard (#254)', () => {
   })
 })
 
+describe('SignalVerdictCard fact line', () => {
+  it('states the move by default and omits it with showFact=false', () => {
+    const { unmount } = renderCard()
+    expect(screen.getByTestId('signal-verdict-card')).toHaveTextContent(/Spike|Drop/)
+    unmount()
+    renderCard({ showFact: false })
+    expect(screen.getByTestId('signal-verdict-card')).not.toHaveTextContent(/Spike|Drop/)
+  })
+})
+
 describe('SignalVerdictCard owners (F07, #260)', () => {
   const owners = [{ user_id: 'u-1', name: 'anna' }]
 

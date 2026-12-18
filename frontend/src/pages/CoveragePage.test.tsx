@@ -100,7 +100,7 @@ describe('CoveragePage', () => {
     // than as a cross-page footnote.
     expect(
       screen.getByRole('button', {
-        name: 'About the gap basis',
+        name: 'About missing events',
       }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Silent > 30d/)).not.toBeInTheDocument()
@@ -202,9 +202,11 @@ describe('CoveragePage', () => {
 
     renderPage()
 
+    // Same wording as Reconciliation's Missing events empty state.
     expect(
-      await screen.findByText(/Every implemented event has recent data/),
+      await screen.findByText('No missing events in the last 30 days'),
     ).toBeInTheDocument()
+    expect(screen.getByText(/Every implemented event has recent data/)).toBeInTheDocument()
   })
 
   // 322 of 323 is a partial plan. The headline already said "99.7%", but the

@@ -6,7 +6,7 @@ import { Fragment, useState } from 'react'
 import { NativeSelect, Panel } from '@/components/settings/kit'
 import { Link, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, GitCompare, Inbox } from 'lucide-react'
+import { ArrowRight, ChevronDown, GitCompare, Inbox } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
 import { GoToScansButton } from '@/components/first-scan-actions'
 import { InfoTip } from '@/components/info-tip'
@@ -69,7 +69,7 @@ import { currentOrgSlug, projectPath } from '@/lib/navigation'
 const COVERAGE_DAYS = 14 as const
 // Deliberately NOT COVERAGE_DAYS. Dead events answer a different question than
 // the data-match card ("has this implemented event gone silent?" vs "what share
-// of occurrences matched the plan?"), and Coverage's "Instrumentation gaps"
+// of occurrences matched the plan?"), and Coverage's "Missing events"
 // panel links straight into this one. While that panel used 30 days and this
 // one 14, the hand-off silently widened the population — 14 days is a weaker
 // silence test, so this list showed MORE events than the count the user clicked.
@@ -567,6 +567,16 @@ export default function ReconciliationPage() {
         title="Reconciliation"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.reconciliation} />}
         description="Compare what your plan defines against what your data sources actually send."
+        actions={
+          slug ? (
+            <Button asChild variant="outline" size="sm">
+              <Link to={projectPath(currentOrgSlug(), slug, '/coverage')} className="no-underline">
+                <ArrowRight aria-hidden="true" />
+                Coverage
+              </Link>
+            </Button>
+          ) : undefined
+        }
       />
 
       {!canWrite && <ReadOnlyNotice />}
@@ -644,7 +654,9 @@ export default function ReconciliationPage() {
             // items-start: a one-line panel no longer stretches to its
             // neighbour's height.
             className={`grid grid-cols-1 items-start gap-3 ${
-              shadowIsEmpty ? 'lg:grid-cols-[auto_1fr]' : 'lg:grid-cols-[1.5fr_1fr]'
+              shadowIsEmpty
+                ? 'lg:grid-cols-[auto_minmax(0,1fr)]'
+                : 'lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]'
             }`}
           >
             {/* Undocumented events (the API calls them shadow events) */}
@@ -846,7 +858,7 @@ export default function ReconciliationPage() {
             <Panel
               title="Missing events"
               // Name the window and the population. Coverage links here from its
-              // "Instrumentation gaps" panel, so leaving this as "not seen recently"
+              // "Missing events" panel, so leaving this as "not seen recently"
               // made two adjacent surfaces look like they disagreed about the same
               // question. Both now compute over DEAD_EVENT_DAYS, so
               // this subtitle and Coverage's report the same number.

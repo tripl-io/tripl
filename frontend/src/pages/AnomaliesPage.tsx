@@ -728,7 +728,11 @@ export default function AnomaliesPage() {
                         slug={slug}
                         signal={signal}
                         series={seriesQuery.byKey.get(signalSeriesLookupKey(signal))}
-                        seriesPending={seriesQuery.isPending}
+                        seriesPending={
+                          seriesQuery.isPending ||
+                          (seriesQuery.isPlaceholderData &&
+                            !seriesQuery.byKey.has(signalSeriesLookupKey(signal)))
+                        }
                         coached={signal === coachedSignal}
                         coachStep={anomalyCoachStep}
                       />

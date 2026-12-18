@@ -111,7 +111,9 @@ export function TopMoversPanel({
         <CardHeader>
           <CardTitle as="h2">Top movers</CardTitle>
         </CardHeader>
-        <CardContent>
+        {/* p-0: the compact EmptyState brings its own padding, and inside the
+            default body padding it stacked into a double gutter. */}
+        <CardContent className="p-0">
           <EmptyState
             headingLevel={3}
             size="sm"
