@@ -404,6 +404,9 @@ export const alertInboxKey = (slug: string | undefined) => [...orgRoot(), 'alert
  * inbox invalidation refreshes it too. */
 export const topbarInboxKey = (slug: string | undefined) =>
   [...alertInboxKey(slug), 'topbar'] as const
+/** The Home "Start here" slice: the newest open incidents it picks one from. */
+export const startHereIncidentsKey = (slug: string | undefined) =>
+  [...alertInboxKey(slug), 'start-here'] as const
 export const alertInboxGroupKey = (slug: string | undefined) => [...orgRoot(), 'alertInboxGroup', slug] as const
 export const alertDeliveriesAnyKey = (slug: string | undefined) =>
   [...orgRoot(), 'alertDeliveriesAny', slug] as const

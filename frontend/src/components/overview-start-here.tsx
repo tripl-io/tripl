@@ -15,6 +15,8 @@ function hrefFor(slug: string, target: StartHereAction['target']): string {
       return projectPath(currentOrgSlug(), slug, '/scans')
     case 'alerting':
       return getAlertingPath(slug)
+    case 'incident':
+      return getAlertingPath(slug, { incidentId: target.incidentId })
     case 'anomalies':
       return projectPath(currentOrgSlug(), slug, '/anomalies')
     case 'review':
@@ -29,10 +31,10 @@ export function OverviewStartHere({ slug, actions }: { slug: string; actions: St
     <Panel title="Start here" subtitle="What needs you first, most urgent at the top.">
       <ol className="m-0 list-none divide-y border-border-subtle p-0">
         {actions.map((action, index) => (
-          <li key={action.id}>
+          <li key={action.id} className="flex items-center hover:bg-[var(--surface-hover)]">
             <Link
               to={hrefFor(slug, action.target)}
-              className="flex items-center gap-3 px-4 py-2.5 text-inherit no-underline hover:bg-[var(--surface-hover)]"
+              className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-inherit no-underline"
             >
               <span className="w-4 shrink-0 text-caption font-medium text-fg-tertiary">{index + 1}</span>
               <span className="min-w-0 flex-1">
@@ -41,6 +43,14 @@ export function OverviewStartHere({ slug, actions }: { slug: string; actions: St
               </span>
               <ArrowRight className="size-3.5 shrink-0 text-fg-tertiary" aria-hidden="true" />
             </Link>
+            {action.secondary && (
+              <Link
+                to={hrefFor(slug, action.secondary.target)}
+                className="shrink-0 whitespace-nowrap px-4 py-2.5 text-caption text-fg-secondary underline-offset-2 hover:underline"
+              >
+                {action.secondary.label}
+              </Link>
+            )}
           </li>
         ))}
       </ol>
