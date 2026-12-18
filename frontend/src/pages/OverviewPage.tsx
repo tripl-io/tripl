@@ -14,7 +14,9 @@ import { AuthContext } from '@/components/auth-context'
 import { NewcomerCard, type NewcomerRole } from '@/components/newcomer-card'
 import { FirstWordsCard } from '@/components/first-words-card'
 import { OverviewStartHere } from '@/components/overview-start-here'
-import { buildStartHere, type StartHereAction } from '@/lib/startHere'
+import { alertingApi } from '@/api/alerting'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { buildStartHere, pickTopIncident, type StartHereAction } from '@/lib/startHere'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
 import { useOnboardingChecklistVisible } from '@/components/onboarding-visibility'
 import {
@@ -85,6 +87,7 @@ import {
   overviewTopEventsKey,
   overviewVolumeKey,
   projectQueryOptions,
+  startHereIncidentsKey,
 } from '@/lib/queryKeys'
 
 const ACTIVITY_LIMIT = 8
@@ -166,6 +169,18 @@ export default function OverviewPage() {
     staleTime: 30_000,
     refetchInterval,
   })
+  // The newest open incidents, so Start here can name the one to open first.
+  // Under the inbox prefix: every inbox invalidation refreshes it. A failure
+  // leaves the generic "Triage N" action in place.
+  const openIncidentCount = projectQuery.data?.summary?.open_incident_count ?? 0
+  const topIncidentsQuery = useQuery({
+    meta: SILENT_ERROR_META,
+    queryKey: startHereIncidentsKey(slug),
+    queryFn: () => alertingApi.listInbox(slug!, { status: 'open', limit: 50 }),
+    enabled: !!slug && projectQuery.isSuccess && openIncidentCount > 0,
+    staleTime: 30_000,
+    refetchInterval,
+  })
   const sourcesQuery = useQuery({
     queryKey: dataSourcesKey(),
     queryFn: dataSourcesApi.list,
@@ -219,6 +234,9 @@ export default function OverviewPage() {
     failingScans: summary?.failing_scan_config_count ?? 0,
     failingDestinations: summary?.failing_alert_destination_count ?? 0,
     openIncidents: summary?.open_incident_count ?? 0,
+    topIncident: pickTopIncident(topIncidentsQuery.data?.items),
+    incidentsChecked: topIncidentsQuery.data?.items.length,
+    incidentsLoading: topIncidentsQuery.isPending && topIncidentsQuery.fetchStatus !== 'idle',
     significantSignals: signalCount,
     reviewCount: summary?.review_pending_event_count ?? 0,
   })

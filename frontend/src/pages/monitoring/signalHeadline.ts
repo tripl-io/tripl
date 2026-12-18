@@ -25,9 +25,11 @@ const BUCKET_SPAN: Partial<Record<MetricsGranularity, string>> = {
 export function formatSignalHeadline(
   signal: Pick<MonitoringSignal, 'bucket' | 'actual_count' | 'expected_count'>,
   granularity: MetricsGranularity,
+  /** The chart beside the line covers more than one day: a bare time of day would not say which. */
+  spansDays = false,
 ): string {
   const sub = granularity === 'hour' || granularity === '15min'
-  const when = sub ? formatTimeOfDay(signal.bucket) : formatShortTimestamp(signal.bucket)
+  const when = sub && !spansDays ? formatTimeOfDay(signal.bucket) : formatShortTimestamp(signal.bucket)
   const parts = [
     when,
     `${formatIncidentCount(signal.actual_count)} vs ${formatIncidentCount(signal.expected_count)}`,

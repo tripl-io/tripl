@@ -168,14 +168,14 @@ describe('EventsToolbar More menu', () => {
     expect(onFilterOwnedByMeChange).toHaveBeenCalledWith(true)
   })
 
-  it('offers "Ready: Has traffic, no owner" as one chip', async () => {
+  it('offers "Traffic without owner" as one chip', async () => {
     const onFilterNeedsOwnerChange = vi.fn()
     renderToolbar({ onFilterNeedsOwnerChange })
 
-    fireEvent.keyDown(screen.getByRole('combobox', { name: /^Ready filter/ }), {
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /^Traffic without owner filter/ }), {
       key: 'Enter',
     })
-    fireEvent.click(await screen.findByRole('option', { name: 'Has traffic, no owner' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Show' }))
 
     expect(onFilterNeedsOwnerChange).toHaveBeenCalledWith(true)
   })

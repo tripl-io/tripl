@@ -17,7 +17,7 @@ import {
 } from '@/components/command-palette-context'
 import { useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import { lazyWithReload } from '@/lib/lazyWithReload'
-import { isPaletteToggle } from '@/lib/paletteShortcut'
+import { isPaletteToggle, paletteBelongsToField } from '@/lib/paletteShortcut'
 
 const CommandPalette = lazyWithReload(loadCommandPalette)
 
@@ -110,15 +110,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     const onKey = (event: KeyboardEvent) => {
       const isToggle = isPaletteToggle(event)
       if (!isToggle) return
-      const target = event.target
-      if (
-        !open &&
-        target instanceof HTMLElement &&
-        target.closest('input, textarea, [contenteditable="true"]')
-      ) {
-        return
-      }
+      // Always swallowed: left to the browser it focuses the address bar.
       event.preventDefault()
+      if (!open && paletteBelongsToField(event.target)) return
       setOpen(!open)
     }
     window.addEventListener('keydown', onKey)

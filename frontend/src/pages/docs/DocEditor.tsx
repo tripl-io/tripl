@@ -25,6 +25,7 @@ import { languageName, ORIGINAL_LANG } from '@/lib/docLanguages'
 import { formatBytes } from '@/lib/docTree'
 import { cn, getErrorMessage } from '@/lib/utils'
 import type { DocFileResponse, DocLinkResolution, DocLinkSuggestion, DocWriteResponse } from '@/types/docs'
+import { shortcutLetter } from '@/lib/paletteShortcut'
 import { DocLinkPickerPopup, type PickerPosition } from './DocLinkPicker'
 import { docLinkPickerExtension, insertPick, LinkPickerBridgeBox, measureTrigger } from './docLinkEditorExtension'
 import { DocMarkdown } from './DocMarkdown'
@@ -194,7 +195,7 @@ export function DocEditor({
   }, [save, baseRevision, conflict])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if ((event.ctrlKey || event.metaKey) && shortcutLetter(event) === 's') {
         event.preventDefault()
         saveRef.current()
       }

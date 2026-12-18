@@ -16,7 +16,7 @@ import {
   isDriftOnly,
   isHandledInboxStatus,
   muteConfirmMessage,
-  priorDecisionLabel,
+  incidentTimeline,
   scopeHasDirection,
 } from './alertStatus'
 
@@ -246,23 +246,62 @@ describe('what fired, on the card', () => {
     expect(incidentMagnitudeLabel(group)).toBe('12,328 vs 7,602 expected · 62.2%')
   })
 
-  it('surfaces a decision that the auto-reopen has undone', () => {
-    // `_reopen_closed_incidents` resets a closed incident to open once the
-    // scope goes quiet and never touches `acted_at` — so an incident somebody
-    // closed last week was pixel-identical to one nobody had ever seen.
-    const line = priorDecisionLabel(
-      makeGroup({ acted_at: '2026-07-30T12:00:00Z', acted_by_name: 'V. Denisov' }),
+  it('shows detected, closed, reopened with the reason, and last delivery separately', () => {
+    const lines = incidentTimeline(
+      makeGroup({
+        acted_at: '2026-07-30T12:00:00Z',
+        acted_by_name: 'V. Denisov',
+        reopened_at: '2026-07-31T08:00:00Z',
+        reopen_reason: 'new_firing',
+      }),
     )
-    expect(line).toMatch(/^Closed .* by V\. Denisov · firing again, latest /)
+    expect(lines.map(line => line.key)).toEqual(['detected', 'closed', 'reopened', 'last_delivery'])
+    expect(lines[1]?.text).toMatch(/^Closed .* by V\. Denisov$/)
+    expect(lines[2]?.text).toMatch(/^Reopened .* · it fired again after it was closed$/)
   })
 
-  it('says nothing about a decision on a card that is still closed', () => {
-    // A resolved card already says "Resolved"; the line exists for the case
-    // where the status no longer shows that anything happened.
-    expect(
-      priorDecisionLabel(makeGroup({ status: 'resolved', acted_at: '2026-07-30T12:00:00Z' })),
-    ).toBeNull()
-    expect(priorDecisionLabel(makeGroup({ acted_at: null }))).toBeNull()
+  it('calls the stamp of a lapsed mute "Muted", not "Closed"', () => {
+    const lines = incidentTimeline(
+      makeGroup({
+        acted_at: '2026-07-30T12:00:00Z',
+        acted_by_name: 'V. Denisov',
+        reopened_at: '2026-07-31T08:00:00Z',
+        reopen_reason: 'mute_expired',
+      }),
+    )
+    expect(lines[0]?.text).toMatch(/^First delivery in view /)
+    expect(lines[1]?.text).toMatch(/^Muted .* by V\. Denisov$/)
+    expect(lines[2]?.text).toMatch(/· the mute ended$/)
+  })
+
+  it('names a person as the one who reopened and does not invent a close time', () => {
+    const lines = incidentTimeline(
+      makeGroup({
+        acted_at: '2026-07-31T08:00:00Z',
+        acted_by_name: 'V. Denisov',
+        reopened_at: '2026-07-31T08:00:00Z',
+        reopen_reason: 'manual',
+      }),
+    )
+    expect(lines.map(line => line.key)).toEqual(['detected', 'reopened', 'last_delivery'])
+    expect(lines[1]?.text).toMatch(/· reopened by V\. Denisov$/)
+  })
+
+  it('says the reason is not recorded for an open incident that predates the record', () => {
+    const lines = incidentTimeline(makeGroup({ acted_at: '2026-07-30T12:00:00Z' }))
+    expect(lines.find(line => line.key === 'reopened')?.text).toMatch(/not recorded/)
+  })
+
+  it('shows no reopen on an incident that is still closed or never acted on', () => {
+    const resolved = incidentTimeline(
+      makeGroup({ status: 'resolved', acted_at: '2026-07-30T12:00:00Z' }),
+    )
+    expect(resolved.map(line => line.key)).toEqual(['detected', 'closed', 'last_delivery'])
+    expect(resolved[1]?.text).toMatch(/^Resolved /)
+    expect(incidentTimeline(makeGroup({ acted_at: null })).map(line => line.key)).toEqual([
+      'detected',
+      'last_delivery',
+    ])
   })
 })
 

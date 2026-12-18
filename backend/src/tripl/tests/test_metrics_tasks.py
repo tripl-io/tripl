@@ -17,6 +17,7 @@ from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.bucketing import to_utc
 from tripl.core.intervals import get_interval
 from tripl.models import Base
+from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -3813,8 +3814,12 @@ def _seed_acknowledged_group(
     rule: AlertRule,
     config: ScanConfig,
     event: Event,
+    *,
+    acted_ago: timedelta = timedelta(hours=1),
+    status: str = "acknowledged",
+    direction: str = "drop",
 ) -> uuid.UUID:
-    """Acknowledge the inbox group this scope's drops belong to."""
+    """Decide the inbox group a scope's ``direction`` firings belong to, ``acted_ago`` ago."""
     from tripl.models.alert_correlation_state import AlertCorrelationState
 
     group_id = metrics_dispatch._correlation_group_id(
@@ -3822,35 +3827,36 @@ def _seed_acknowledged_group(
         rule_id=rule.id,
         scope_type="event",
         scope_ref=str(event.id),
-        direction="drop",
+        direction=direction,
     )
     session.add(
         AlertCorrelationState(
             project_id=config.project_id,
             correlation_group_id=group_id,
-            status="acknowledged",
+            status=status,
+            acted_at=datetime.now(UTC) - acted_ago,
         )
     )
     return group_id
 
 
-def test_ack_survives_a_reactivating_scope(
+def _correlation_state(session: Session, group_id: uuid.UUID) -> AlertCorrelationState:
+    session.expire_all()
+    return session.execute(
+        select(AlertCorrelationState).where(AlertCorrelationState.correlation_group_id == group_id)
+    ).scalar_one()
+
+
+def test_ack_survives_a_closed_scope_that_re_enters_on_the_acknowledged_reading(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """Acknowledging a scope that keeps firing must not un-acknowledge it.
+    """The common case: the state is CLOSED while the scope fires in this run.
 
-    A scope's AlertRuleState closes as soon as its anomaly ages past the settled
-    head and reopens on the next one, so at the point inbox decisions are
-    released the state of a scope firing RIGHT NOW reads closed — on live data
-    that is 93% of sends, not an edge case. Releasing on the flag alone would
-    clear the acknowledgement the operator just made and page them again on the
-    very next collection. Only a scope absent from this run's matches is over.
-
-    Rule-wide release used to make this safe by accident: any other live scope
-    of the rule vetoed the reset. Per-scope groups removed that veto.
+    A volume scope closes and re-enters on nearly every collection (93% of sends
+    come through reactivation). Acknowledging while the state happens to be closed
+    must hold: the reading that fires is OLDER than the acknowledgement, so it is
+    the incident the person already took, not a new one.
     """
-    from tripl.models.alert_correlation_state import AlertCorrelationState
-
     with sync_session_factory() as session:
         config, _event_type, event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
         rule = _seed_alert_rule(session, config)
@@ -3871,6 +3877,46 @@ def test_ack_survives_a_reactivating_scope(
         session.commit()
 
         delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        state = _correlation_state(session, group_id)
+
+        assert state.status == "acknowledged"
+        assert state.reopened_at is None
+        assert delivery_ids == []
+        assert session.execute(select(AlertDeliveryItem)).scalars().all() == []
+
+
+def test_ack_survives_a_scope_that_keeps_firing(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Acknowledging a scope that keeps firing must not un-acknowledge it.
+
+    The state is ACTIVE: the scope never went quiet, so a newer bucket is the
+    same incident continuing and the acknowledgement holds. Per-scope groups
+    have no other live scope of the rule to veto a reset, so the release has to
+    say outright that only a scope opening a NEW incident lets go.
+    """
+    from tripl.models.alert_correlation_state import AlertCorrelationState
+
+    with sync_session_factory() as session:
+        config, _event_type, event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
+        rule = _seed_alert_rule(session, config)
+        session.flush()
+        head = _ANOMALY_BASE + timedelta(hours=9)
+        _seed_drop_anomaly(session, config, event, bucket=head - timedelta(hours=2))
+        alert_state = _seed_closed_alert_state(
+            session,
+            rule,
+            config,
+            event,
+            last_notified_at=datetime.now(UTC) - timedelta(days=3),
+            last_anomaly_bucket=head - timedelta(days=3),
+        )
+        alert_state.is_active = True
+        group_id = _seed_acknowledged_group(session, rule, config, event)
+        session.commit()
+
+        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.flush()
         state = session.execute(
             select(AlertCorrelationState).where(
@@ -3879,18 +3925,20 @@ def test_ack_survives_a_reactivating_scope(
         ).scalar_one()
 
         assert state.status == "acknowledged"
+        assert state.reopened_at is None
         assert delivery_ids == []
         assert session.execute(select(AlertDeliveryItem)).scalars().all() == []
 
 
-def test_ack_is_released_once_the_scope_stops_firing(
+def test_ack_is_kept_while_the_scope_is_quiet_and_released_by_its_next_firing(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """The other half: suppression dies with the incident, or it is permanent.
+    """A quiet scope changes nothing; the NEW firing releases the decision, recorded.
 
-    Holding the decision for a firing scope must not become never releasing it —
-    a scope with nothing to match this run is over, and its next drop is a new
-    incident that has to alert.
+    Releasing on the quiet collection flipped a resolved incident back to open
+    with no new firing and no record. Suppression still must not be permanent:
+    the scope's next firing, after the state closed, is a new incident, so it
+    alerts and says so on the row.
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
 
@@ -3908,19 +3956,163 @@ def test_ack_is_released_once_the_scope_stops_firing(
             last_notified_at=datetime.now(UTC) - timedelta(days=3),
             last_anomaly_bucket=head - timedelta(days=3),
         )
-        group_id = _seed_acknowledged_group(session, rule, config, event)
+        group_id = _seed_acknowledged_group(
+            session, rule, config, event, acted_ago=timedelta(hours=6)
+        )
         session.commit()
 
         delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
-        session.flush()
+        session.commit()
         state = session.execute(
             select(AlertCorrelationState).where(
                 AlertCorrelationState.correlation_group_id == group_id
             )
         ).scalar_one()
-
-        assert state.status == "open"
+        assert state.status == "acknowledged"
+        assert state.reopened_at is None
         assert delivery_ids == []
+
+        # The scope fires again: a new incident, delivered, with the reason on the row.
+        _seed_drop_anomaly(session, config, event, bucket=head - timedelta(hours=2))
+        session.commit()
+        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        session.expire_all()
+        state = session.execute(
+            select(AlertCorrelationState).where(
+                AlertCorrelationState.correlation_group_id == group_id
+            )
+        ).scalar_one()
+        assert len(delivery_ids) == 1
+        assert state.status == "open"
+        assert state.reopen_reason == "new_firing"
+        assert state.reopened_at is not None
+
+
+def test_a_firing_in_the_other_direction_does_not_release_a_resolved_incident(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """The release is per HANDLE (scope and direction), not per scope.
+
+    A resolved ``spike`` incident stays resolved while the same scope opens a new
+    ``drop``; otherwise the card says "reopened, it fired again" with no delivery
+    on its own handle behind it.
+    """
+    with sync_session_factory() as session:
+        config, _event_type, event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
+        rule = _seed_alert_rule(session, config)
+        session.flush()
+        head = _ANOMALY_BASE + timedelta(hours=9)
+        _seed_drop_anomaly(session, config, event, bucket=head - timedelta(hours=2))
+        _seed_closed_alert_state(
+            session,
+            rule,
+            config,
+            event,
+            last_notified_at=datetime.now(UTC) - timedelta(days=3),
+            last_anomaly_bucket=head - timedelta(days=3),
+        )
+        spike_group = _seed_acknowledged_group(
+            session,
+            rule,
+            config,
+            event,
+            acted_ago=timedelta(hours=8),
+            status="resolved",
+            direction="spike",
+        )
+        session.commit()
+
+        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+
+        assert len(delivery_ids) == 1
+        spike = _correlation_state(session, spike_group)
+        assert spike.status == "resolved"
+        assert spike.reopened_at is None and spike.reopen_reason is None
+
+
+def test_a_muted_rule_does_not_reopen_the_incident_it_does_not_deliver(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Reopen only when the new firing is actually delivered or buffered."""
+    with sync_session_factory() as session:
+        config, _event_type, event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
+        rule = _seed_alert_rule(session, config)
+        rule.muted_until = datetime.now(UTC) + timedelta(days=1)
+        session.flush()
+        head = _ANOMALY_BASE + timedelta(hours=9)
+        _seed_drop_anomaly(session, config, event, bucket=head - timedelta(hours=2))
+        _seed_closed_alert_state(
+            session,
+            rule,
+            config,
+            event,
+            last_notified_at=datetime.now(UTC) - timedelta(days=3),
+            last_anomaly_bucket=head - timedelta(days=3),
+        )
+        group_id = _seed_acknowledged_group(
+            session, rule, config, event, acted_ago=timedelta(hours=8), status="resolved"
+        )
+        session.commit()
+
+        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+
+        assert delivery_ids == []
+        state = _correlation_state(session, group_id)
+        assert state.status == "resolved"
+        assert state.reopened_at is None
+
+
+def test_a_firing_swallowed_by_the_cooldown_still_releases_when_it_later_delivers(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Reactivated inside the cooldown, then firing past it -> delivered and reopened.
+
+    The reactivation (a new incident) is swallowed by the cooldown, so nothing is
+    released then. The later run has an ACTIVE state and no "opened" transition,
+    but its incident began after the decision, so the decision must not keep
+    silencing a scope that keeps firing.
+    """
+    with sync_session_factory() as session:
+        config, _event_type, event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
+        rule = _seed_alert_rule(session, config)
+        session.flush()
+        head = _ANOMALY_BASE + timedelta(hours=9)
+        _seed_drop_anomaly(session, config, event, bucket=head - timedelta(hours=2))
+        alert_state = _seed_closed_alert_state(
+            session,
+            rule,
+            config,
+            event,
+            last_notified_at=datetime.now(UTC) - timedelta(hours=10),
+            last_anomaly_bucket=head - timedelta(days=3),
+        )
+        group_id = _seed_acknowledged_group(
+            session, rule, config, event, acted_ago=timedelta(hours=6), status="resolved"
+        )
+        session.commit()
+
+        assert metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
+        session.commit()
+        state = _correlation_state(session, group_id)
+        assert state.status == "resolved" and state.reopened_at is None
+
+        # The cooldown has elapsed and the scope, still firing, reads as a newer
+        # bucket than the one the state last saw.
+        alert_state = session.get(AlertRuleState, alert_state.id)
+        assert alert_state is not None and alert_state.is_active is True
+        alert_state.last_notified_at = datetime.now(UTC) - timedelta(days=3)
+        alert_state.last_anomaly_bucket = head - timedelta(days=3)
+        session.commit()
+
+        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        assert len(delivery_ids) == 1
+        state = _correlation_state(session, group_id)
+        assert state.status == "open"
+        assert state.reopen_reason == "new_firing"
 
 
 def test_telegram_deliveries_are_chunked_below_the_message_ceiling(

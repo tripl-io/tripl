@@ -782,6 +782,16 @@ a collaborator (`requested_reviewers` returns 422) and this schema has no
 opening the PR, or re-request the review from the PR page and say in the thread
 what the later commits changed.
 
+## Working Rules
+
+Rules that fix recurring friction in agent sessions:
+- **Cap review loops at 2-3 rounds per change.** Six rounds on one detector PR each patched a new case, and the result fit the data instead of being a good rule. If a round only adds another special case, stop and ask the owner whether this is the right rule at all.
+- **Validate a detector or rule change on a holdout** that was not used while tuning it, and report the holdout result separately, or the fit looks like quality.
+- **Handle open PRs in one pass, never just watch them.** Green and approved: merge, but only if the owner asked to merge that batch. Red: read the failed job logs (`gh run view <id> --log-failed`) and fix. A watched PR blocks the owner without progressing.
+- **For a UI/UX task, list every page or screen the request covers** before starting, then verify each in a browser and mark it in the final report. The owner's example is one instance of the request, not its whole scope.
+- **Give a status command for any background run that may exceed ~5 minutes**, right after starting it: done N/M, ETA, and a stall sign. Otherwise the owner has to ask whether it hung.
+- **When comparing, say which side you compared:** the branch shows only the change, `main` shows everything, and the two give different numbers.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:7510c1e2 -->
 ## Beads Issue Tracker
 

@@ -104,7 +104,7 @@ import inspect
 import re
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -2232,20 +2232,21 @@ def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan
         )
 
 
-def test_closing_a_metric_scope_releases_the_acknowledgement_it_was_carrying(
+def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
     fk_session_factory: sessionmaker[Session],
 ) -> None:
-    """The release path needs the same partition, or suppression becomes permanent.
+    """The release path needs the same partition, and runs on a NEW firing only.
 
     ``_reopen_closed_incidents`` rebuilds the ids itself from ONE partition per
-    call, while ``closed_keys`` can hold metric and non-metric scopes together —
-    which is why the call site splits it in two. Collapse it back into a single
-    ``scan_config_id=config.id`` call and the metric ids rebuild under a config
-    that never appeared in the hash: they match no stored row, the
-    acknowledgement is never cleared, and since ``_correlation_group_id`` carries
-    no bucket there is nothing downstream that will ever mint a fresh handle for
-    that scope. The result is a catalog metric that can never alert again,
-    silently, with nothing in the Inbox to explain it.
+    call, while the new-incident keys can hold metric and non-metric scopes
+    together — which is why the call site splits it in two. Collapse it back into
+    a single ``scan_config_id=config.id`` call and the metric ids rebuild under a
+    config that never appeared in the hash: they match no stored row, the
+    acknowledgement is never cleared, and the catalog metric can never alert
+    again, silently.
+
+    The scope merely going quiet must NOT release it (a resolved incident used to
+    flip back to open with no new firing); the next firing does, and says why.
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.models.metric_anomaly import MetricAnomaly
@@ -2264,6 +2265,11 @@ def test_closing_a_metric_scope_releases_the_acknowledgement_it_was_carrying(
         session.commit()
         group_id = acknowledged.correlation_group_id
 
+        columns = [c.key for c in MetricAnomaly.__table__.columns if c.key != "id"]
+        saved = [
+            {key: getattr(row, key) for key in columns}
+            for row in session.execute(select(MetricAnomaly)).scalars()
+        ]
         # The incident ends. ``_recalculate_metric_anomalies`` deletes and
         # rewrites these rows on every collection, so a scope that stops firing
         # simply stops having one — which is what closes its AlertRuleState.
@@ -2274,16 +2280,25 @@ def test_closing_a_metric_scope_releases_the_acknowledgement_it_was_carrying(
         session.commit()
         session.expire_all()
 
-        # Proof the run really reached the release branch, rather than the test
-        # asserting a status nothing was asked to change.
         assert _metric_states(session)[0].is_active is False
+        quiet = session.execute(select(AlertCorrelationState)).scalars().one()
+        assert quiet.correlation_group_id == group_id
+        assert quiet.status == "acknowledged", "going quiet is not a new firing"
+        assert quiet.reopened_at is None
+
+        for row in saved:
+            session.add(MetricAnomaly(**row))
+        session.commit()
+        metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        session.expire_all()
 
         released = session.execute(select(AlertCorrelationState)).scalars().one()
-        assert released.correlation_group_id == group_id
         assert released.status == "open", (
-            "the incident is over, so the scope's next firing is a new one and "
-            "must not inherit the decision taken about the old one"
+            "the scope fired again, so the new firing must not inherit the old decision"
         )
+        assert released.reopen_reason == "new_firing"
+        assert released.reopened_at is not None
 
 
 def test_the_digest_buffer_carries_the_handle_the_immediate_path_would_mint(
@@ -2866,3 +2881,66 @@ def test_the_four_collapse_claims_all_say_per_direction() -> None:
             f"{label} promises a collapse without saying it is PER DIRECTION — "
             "which is the false sentence that was reported"
         )
+
+
+def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is_recorded(
+    fk_session_factory: sessionmaker[Session],
+) -> None:
+    """Resolve after the last item -> still resolved; a new item -> reopened, recorded.
+
+    The regression: a person resolved an incident, the scope then went quiet, and
+    the dispatcher flipped it to ``open`` on that quiet collection — no new
+    firing, no reopen record — so the card read "closed, firing again" beside a
+    latest delivery older than the close.
+    """
+    from tripl.models.alert_correlation_state import AlertCorrelationState
+    from tripl.models.metric_anomaly import MetricAnomaly
+    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
+
+    with fk_session_factory() as session:
+        config, _metric = _seed_spiked_metric(session)
+        _add_rule(session, config, include_metrics=True)
+        assert (
+            len(metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)) == 1
+        )
+        session.commit()
+
+        columns = [c.key for c in MetricAnomaly.__table__.columns if c.key != "id"]
+        saved = [
+            {key: getattr(row, key) for key in columns}
+            for row in session.execute(select(MetricAnomaly)).scalars()
+        ]
+        # Closed BEFORE the reading that fires again: only a reading newer than
+        # the close is a new incident (one older than it is the one closed).
+        closed_at = min(to_utc(row["bucket"]) for row in saved) - timedelta(hours=1)
+        state = session.execute(select(AlertCorrelationState)).scalars().one()
+        state.status = "resolved"
+        state.acted_at = closed_at
+        session.commit()
+        session.execute(delete(MetricAnomaly))
+        session.commit()
+        # Several quiet collections: none of them is a firing.
+        for _ in range(3):
+            assert (
+                metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
+            )
+            session.commit()
+        session.expire_all()
+        state = session.execute(select(AlertCorrelationState)).scalars().one()
+        assert state.status == "resolved"
+        assert state.reopened_at is None and state.reopen_reason is None
+
+        # A new firing after the close: reopened, with the reason on the row, and
+        # the person's close stamp untouched.
+        for row in saved:
+            session.add(MetricAnomaly(**row))
+        session.commit()
+        metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        session.commit()
+        session.expire_all()
+        state = session.execute(select(AlertCorrelationState)).scalars().one()
+        assert state.status == "open"
+        assert state.reopen_reason == "new_firing"
+        assert state.reopened_at is not None
+        assert state.acted_at is not None
+        assert abs((state.acted_at.replace(tzinfo=UTC) - closed_at).total_seconds()) < 1
