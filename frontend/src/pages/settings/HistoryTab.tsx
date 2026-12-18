@@ -1,3 +1,4 @@
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -23,7 +24,6 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -399,17 +399,13 @@ export function HistoryTab({ slug }: { slug: string }) {
               </p>
             )}
           </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSnapshotOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => createMut.mutate(summaryText)}
-              disabled={createMut.isPending}
-            >
-              {createMut.isPending ? 'Snapshotting…' : 'Create snapshot'}
-            </Button>
-          </DialogFooter>
+          <DialogFormFooter
+            onCancel={() => setSnapshotOpen(false)}
+            onSubmit={() => createMut.mutate(summaryText)}
+            submitLabel="Create snapshot"
+            pendingLabel="Snapshotting…"
+            pending={createMut.isPending}
+          />
         </DialogContent>
       </Dialog>
     </PageContainer>

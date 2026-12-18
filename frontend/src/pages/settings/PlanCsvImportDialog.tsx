@@ -1,3 +1,4 @@
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
@@ -10,7 +11,6 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -199,18 +199,14 @@ export function PlanCsvImportDialog({
           )}
         </DialogBody>
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            disabled={!preview?.can_apply || !file || applyMutation.isPending}
-            onClick={() => file && applyMutation.mutate(file.text)}
-          >
-            {applyMutation.isPending ? 'Importing…' : 'Apply import'}
-          </Button>
-        </DialogFooter>
+        <DialogFormFooter
+          onCancel={close}
+          onSubmit={() => file && applyMutation.mutate(file.text)}
+          submitLabel="Apply import"
+          pendingLabel="Importing…"
+          pending={applyMutation.isPending}
+          submitDisabled={!preview?.can_apply || !file}
+        />
       </DialogContent>
     </Dialog>
   )

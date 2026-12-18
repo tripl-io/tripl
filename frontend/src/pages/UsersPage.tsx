@@ -817,7 +817,7 @@ export default function UsersPage() {
                 </div>
                 {/* Same line as the person from `sm` up; under them on a phone. */}
               {org && isOwner && u.id !== currentUser?.id && (actorIsOrgOwner || u.role !== 'owner') && (
-                <div className="flex w-full flex-wrap justify-end gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap">
+                <div className="flex w-full flex-wrap justify-end gap-2 lg:w-[26rem] lg:shrink-0 lg:flex-nowrap">
                   {!publicDemo && (
                     <Button
                       type="button"
@@ -855,6 +855,12 @@ export default function UsersPage() {
                     {removeMut.isPending && removeMut.variables?.id === u.id ? 'Removing…' : 'Remove'}
                   </Button>
                 </div>
+              )}
+              {/* Rows with no actions (you, an owner you cannot touch) keep the
+                  column's width on wide screens, so every role chip sits on
+                  the same line. */}
+              {org && isOwner && !(u.id !== currentUser?.id && (actorIsOrgOwner || u.role !== 'owner')) && (
+                <div aria-hidden="true" className="hidden lg:block lg:w-[26rem] lg:shrink-0" />
               )}
               </div>
               {/* On the row it belongs to, naming the person: it used to sit

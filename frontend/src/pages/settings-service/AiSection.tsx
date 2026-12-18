@@ -8,7 +8,7 @@ import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { getErrorMessage } from '@/lib/utils'
 import type { ServiceSettings } from '@/types'
 import { Button } from '@/components/ui/button'
-import { Field, SCard, TextArea, TextInput, ToggleRow } from '@/components/settings/kit'
+import { Field, SCard, TextArea, TextInput, CheckboxRow } from '@/components/settings/kit'
 import { DisabledReason, disabledReasonAria } from '@/components/states'
 import { FIELD_COPY, PROMPT_FIELDS, embeddingProviderText } from './fieldCopy'
 import {
@@ -87,7 +87,7 @@ export function AiSection({
   return (
     <>
       <SCard title="Provider">
-        <ToggleRow
+        <CheckboxRow
           label={FIELD_COPY.ai_enabled.label}
           labelRight={<SourceBadge source={sourceFor(settings, 'ai', 'ai_enabled')} />}
           hint={form.ai.ai_enabled ? undefined : 'Off: the provider settings below are not used.'}
@@ -254,7 +254,7 @@ export function AiSection({
       </SCard>
 
       <SCard title="Search embeddings">
-        <ToggleRow
+        <CheckboxRow
           label={FIELD_COPY.search_embeddings_enabled.label}
           labelRight={
             <SourceBadge source={sourceFor(settings, 'ai', 'search_embeddings_enabled')} />

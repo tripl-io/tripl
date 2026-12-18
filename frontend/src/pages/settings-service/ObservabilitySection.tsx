@@ -1,5 +1,5 @@
 import type { ServiceSettings } from '@/types'
-import { Field, SCard, NativeSelect, TextInput, ToggleRow } from '@/components/settings/kit'
+import { Field, SCard, NativeSelect, TextInput, CheckboxRow } from '@/components/settings/kit'
 import { SourceBadge } from './ServiceSettingsPrimitives'
 import type { EditableSettings, SectionKey } from './serviceSettingsHelpers'
 import { sourceFor } from './serviceSettingsHelpers'
@@ -35,7 +35,7 @@ export function ObservabilitySection({
             width="fill"
           />
         </Field>
-        <ToggleRow
+        <CheckboxRow
           label="JSON logs"
           labelRight={<SourceBadge source={sourceFor(settings, 'observability', 'log_json')} />}
           value={form.observability.log_json}
@@ -57,7 +57,7 @@ export function ObservabilitySection({
       </SCard>
 
       <SCard title="Metrics & tracing">
-        <ToggleRow
+        <CheckboxRow
           label="Prometheus metrics"
           labelRight={
             <SourceBadge

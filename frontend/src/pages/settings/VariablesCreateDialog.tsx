@@ -1,9 +1,9 @@
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { variablesApi } from '@/api/variables'
 import type { VariableType } from '@/types'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ChipListInput } from '@/components/chip-list-input'
@@ -172,12 +172,7 @@ export function VariablesCreateDialog({
             </div>
             {createMut.isError && <p className="text-body text-destructive">{getErrorMessage(createMut.error)}</p>}
           </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">Cancel</Button>
-            </DialogClose>
-            <Button type="submit" disabled={createMut.isPending || invalidValues.length > 0}>Create</Button>
-          </DialogFooter>
+          <DialogFormFooter onCancel={onClose} submitLabel="Create" pendingLabel="Creating…" pending={createMut.isPending} submitDisabled={invalidValues.length > 0} />
         </form>
       </DialogContent>
     </Dialog>

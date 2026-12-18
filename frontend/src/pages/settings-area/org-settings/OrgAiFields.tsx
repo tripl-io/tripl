@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { orgSettingsApi } from '@/api/orgSettings'
 import { AiProviderPicker } from '@/components/settings/AiProviderPicker'
 import { Button } from '@/components/ui/button'
-import { Field, SCard, TextArea, TextInput, ToggleRow } from '@/components/settings/kit'
+import { Field, SCard, TextArea, TextInput, CheckboxRow } from '@/components/settings/kit'
 import { DisabledReason, disabledReasonAria } from '@/components/states'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { getErrorMessage } from '@/lib/utils'
@@ -78,7 +78,7 @@ export function OrgAiFields({
           ) : undefined
         }
       >
-        <ToggleRow
+        <CheckboxRow
           label={FIELD_COPY.ai_enabled.label}
           labelRight={<OrgFieldBadge settings={settings} section={section} field="ai_enabled" />}
           hint={<InheritHint {...props} field="ai_enabled" />}

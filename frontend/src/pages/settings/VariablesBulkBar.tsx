@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { ChevronDown, Trash2, X } from 'lucide-react'
 
 import type { VariableType } from '@/types'
+import { SelectionBar } from '@/components/primitives/selection-bar'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
@@ -125,24 +126,7 @@ export function VariablesBulkBar({
   }
 
   return (
-    <div
-      role="region"
-      aria-label="Bulk actions"
-      // Centred with both insets and a capped width. `left-1/2 -translate-x-1/2`
-      // sized the bar to the half of the viewport right of centre, so ~700px of
-      // controls wrapped into two or three rows below ~1400px and into a 187px
-      // column on a phone.
-      className="fixed inset-x-4 bottom-[18px] z-(--z-bar) mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-col gap-1.5 rounded-card border py-1.5 pl-3.5 pr-2"
-      style={{
-        background: 'var(--bg-elevated)',
-        borderColor: 'var(--border-strong)',
-        boxShadow: 'var(--shadow-lg)',
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-body-sm text-fg-secondary">
-          <span className="tnum font-semibold text-fg">{selectedCount}</span> selected
-        </span>
+    <SelectionBar selectedCount={selectedCount}>
         {/* Staged, then applied with a confirm. Changing the select used to
             retype the whole selection at once, and arrowing through a closed
             select fires a change per option. */}
@@ -200,12 +184,11 @@ export function VariablesBulkBar({
         <IconButton type="button" variant="ghost" size="icon-sm" label="Clear selection" disabled={isPending} onClick={onClear}>
           <X aria-hidden="true" />
         </IconButton>
-      </div>
       {error != null && (
-        <p role="alert" className="text-body-sm text-destructive">
+        <p role="alert" className="basis-full text-center text-body-sm text-destructive">
           The bulk change failed: {getErrorMessage(error)}
         </p>
       )}
-    </div>
+    </SelectionBar>
   )
 }

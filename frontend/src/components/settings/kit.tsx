@@ -7,6 +7,7 @@ import {
   useRef,
 } from 'react'
 import { ChevronDown, Save } from 'lucide-react'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import {
   FieldControlIdContext,
@@ -40,8 +41,8 @@ import { cn } from '@/lib/utils'
  * Rules for picking a control (apply them in new code and when touching old):
  *
  * - On/off: `Switch` (`Toggle` / `ToggleRow` here wrap `ui/Switch`, the one
- *   implementation) APPLIES IMMEDIATELY on change. `ui/Checkbox` is a value
- *   that is part of a form saved with a Save button, and the row-select box in
+ *   implementation) APPLIES IMMEDIATELY on change. `ui/Checkbox` (`CheckboxRow`
+ *   here) is a value that is part of a form saved with a Save button, and the row-select box in
  *   tables. Never a raw `<input type="checkbox">`.
  * - Select: `NativeSelect` (here) is the default for every form field; a raw
  *   `<select>` is lint-forbidden in pages. The Radix `ui/Select` is allowed
@@ -384,6 +385,59 @@ export function ToggleRow({
         )}
       </div>
       <Toggle value={value} onChange={onChange} disabled={disabled} aria-labelledby={labelId} />
+    </div>
+  )
+}
+
+// ───────── Checkbox row ─────────
+/**
+ * ToggleRow's twin for a value that is part of a form saved with a Save
+ * button: the same card row, with a `ui/Checkbox` in front of the label. Use
+ * `ToggleRow` only for a switch that applies the moment it is flipped.
+ */
+export function CheckboxRow({
+  label,
+  labelRight,
+  hint,
+  value,
+  onChange,
+  last,
+  disabled,
+}: {
+  label: string
+  labelRight?: ReactNode
+  hint?: ReactNode
+  value: boolean
+  onChange?: (value: boolean) => void
+  last?: boolean
+  disabled?: boolean
+}) {
+  const labelId = useId()
+  const boxId = useId()
+  return (
+    <div
+      className="flex items-start gap-3 px-4 py-[14px]"
+      style={{ borderBottom: last ? 'none' : '1px solid var(--border-subtle)' }}
+    >
+      <Checkbox
+        id={boxId}
+        className="mt-[3px]"
+        checked={value}
+        onCheckedChange={(next) => onChange?.(next === true)}
+        disabled={disabled}
+        aria-labelledby={labelId}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 text-body font-medium">
+          <label id={labelId} htmlFor={boxId} className={disabled ? undefined : 'cursor-pointer'}>{label}</label>
+          {labelRight}
+        </div>
+        {hint && (
+          <div className="mt-[3px] text-body-sm leading-[1.45] text-fg-tertiary">
+            {hint}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

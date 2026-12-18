@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
+import { useDialogLeave } from '@/components/ui/dialog-guard'
 
 /**
  * The footer of a form dialog: Cancel (outline) on the left of the primary
@@ -38,10 +39,12 @@ export function DialogFormFooter({
   leading?: ReactNode
   className?: string
 }) {
+  // Cancel asks "Leave without saving?" like Escape does when the dialog is dirty.
+  const leave = useDialogLeave()
   return (
     <DialogFooter className={className}>
       {leading && <div className="min-w-0 flex-1 self-center text-body-sm text-fg-tertiary">{leading}</div>}
-      <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
+      <Button type="button" variant="outline" onClick={() => leave(onCancel)} disabled={pending}>
         {cancelLabel}
       </Button>
       <Button

@@ -13,7 +13,7 @@ import { numberFieldError, resetCardDescription, type SectionKey } from './servi
  * Small shared bits for the Platform settings sections. The card chrome,
  * fields and controls come from the settings kit (`@/components/settings/kit`):
  * each section is composed of titled `SCard` sub-cards with `Field` /
- * `ToggleRow` / `TextInput` / `Select` / `RadioCards`. What stays here is the
+ * `CheckboxRow` / `TextInput` / `Select` / `RadioCards`. What stays here is the
  * setting-source badge, the connection-test status badge, the read-only value,
  * and the section-level "reset to defaults" card. The Organization settings
  * pages reuse the source badge, the status badge, the read-only value and
