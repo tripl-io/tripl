@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import ConceptsPage from './ConceptsPage'
@@ -111,6 +111,13 @@ describe('ConceptsPage', () => {
       'href',
       '/p/demo/annotations',
     )
+  })
+
+  it('has no separate Data term: the page is Scans, formerly Data', () => {
+    renderConcepts()
+    expect(screen.queryByRole('heading', { name: 'Data', level: 4 })).toBeNull()
+    const scans = screen.getByRole('heading', { name: 'Scans', level: 4 }).parentElement!.parentElement!
+    expect(within(scans).getByText('Formerly Data')).toBeInTheDocument()
   })
 
   it('defines every item the project sidebar shows, so the two cannot drift', () => {

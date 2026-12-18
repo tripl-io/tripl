@@ -50,7 +50,7 @@ describe('buildNavGroups', () => {
       ['checks', 'Quality', true],
       ['admin', 'Admin', true],
     ])
-    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data', 'Reconciliation'])
+    expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Scans', 'Reconciliation'])
     // Reconciliation left Quality for the main menu; Anomalies stayed.
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).not.toContain('reconciliation')
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).toContain('anomalies')
@@ -92,11 +92,11 @@ describe('buildNavGroups', () => {
     })
   })
 
-  it('names Home, Alerts, Data and Meta fields for what they are, at their old addresses', () => {
+  it('names Home, Alerts, Scans and Meta fields for what they are, at their old addresses', () => {
     const items = buildNavGroups('demo', undefined).flatMap((g) => g.items)
     expect(items.find((i) => i.id === 'overview')).toMatchObject({ label: 'Home', href: '/p/demo/overview' })
     expect(items.find((i) => i.id === 'alerting')).toMatchObject({ label: 'Alerts', href: '/p/demo/alerting' })
-    expect(items.find((i) => i.id === 'scans')).toMatchObject({ label: 'Data', href: '/p/demo/scans' })
+    expect(items.find((i) => i.id === 'scans')).toMatchObject({ label: 'Scans', href: '/p/demo/scans' })
     expect(items.find((i) => i.id === 'schema')!.label).toBe('Meta fields')
   })
 
@@ -352,8 +352,8 @@ describe('resolveNavLocation', () => {
     ['/p/demo/reconciliation', null, 'Reconciliation'],
     ['/p/demo/duplicates', 'Quality', 'Duplicates'],
     ['/p/demo/coverage', 'Quality', 'Coverage'],
-    ['/p/demo/scans', null, 'Data'],
-    ['/p/demo/scans/scan-1', null, 'Data'],
+    ['/p/demo/scans', null, 'Scans'],
+    ['/p/demo/scans/scan-1', null, 'Scans'],
     ['/p/demo/audit', 'Admin', 'Audit log'],
   ])('maps %s to %s › %s', (path, area, label) => {
     expect(resolveNavLocation('demo', path)).toEqual({ area, label })

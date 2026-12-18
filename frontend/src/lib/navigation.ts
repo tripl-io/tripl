@@ -97,7 +97,7 @@ export type NavGroup = {
   more?: boolean
 }
 
-/** The project's main pages: Home, Events, Alerts, Data and Reconciliation, under no heading. */
+/** The project's main pages: Home, Events, Alerts, Scans and Reconciliation, under no heading. */
 export const NAV_MAIN_GROUP_ID = 'main'
 
 /**
@@ -210,8 +210,8 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
         {
           id: 'scans',
           // What tripl reads and how fresh it is: the scans of the warehouse
-          // tables. "Scans" stays a palette keyword.
-          label: 'Data',
+          // tables. "data" stays a palette keyword.
+          label: 'Scans',
           // Not the magnifier: on the collapsed rail Scans and Search were the
           // same icon a few rows apart (#238).
           icon: Database,
@@ -449,7 +449,7 @@ export function projectHomePath(slug: string): string {
  * (#238). The sidebar presents them as first-class pages,
  * and the `settings/` in their address — echoed by the palette and the
  * breadcrumb — framed them as configuration. `/p/:slug/settings` keeps only
- * project settings: general, plan rules and detection (`settings/monitoring`).
+ * project settings: general and detection (`settings/monitoring`).
  */
 export const PROJECT_SURFACES_MOVED_FROM_SETTINGS = [
   'event-types',
@@ -544,7 +544,7 @@ export function switchProjectPath(
 /**
  * Resolve which nav area (group) and item a project-scoped pathname belongs to,
  * for breadcrumbs like "project › Plan › Properties". `area` is null for the
- * main pages (Home, Events, Alerts, Data, Reconciliation), which sit under no heading: their
+ * main pages (Home, Events, Alerts, Scans, Reconciliation), which sit under no heading: their
  * trail is "project › Events". Returns null when no nav item matches (e.g.
  * project general settings).
  *

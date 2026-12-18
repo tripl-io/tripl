@@ -326,7 +326,7 @@ export function ScanCreatePage({
         eyebrow="Data · Scan"
         title="New scan"
         description="Point a warehouse query at tripl, and choose what it does with the rows."
-        back={<PageBackLink label="Data" onClick={onBack} />}
+        back={<PageBackLink label="Scans" onClick={onBack} />}
       />
 
       <ScanEssentialsSection {...sectionProps} />

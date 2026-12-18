@@ -114,7 +114,7 @@ monitoring charts stay empty and no anomalies or alerts ever show up.
 
 **Fix.**
 
-- Open **Data** and look at the badge on the scan's row. **Catalog
+- Open **Scans** and look at the badge on the scan's row. **Catalog
   only** or **Needs a time column** means this scan was never going to produce a
   metric point, and the fix is in the form, not in the infrastructure.
 - Open the scan and check **What this scan does** at the top of the form. Choose
@@ -532,7 +532,7 @@ to every curated message rather than leaving each raise site to remember it:
   longer lets one be created or saved — **Event type** and **Event name column**
   are asked for together in the always-visible block, and **Create scan** stays
   disabled until one of them is answered — so a config in this state was made
-  through the API or predates that gate. Open it under **Data**, answer
+  through the API or predates that gate. Open it under **Scans**, answer
   the question, and save.
 - **Event name format references a column that is gone.** *"Scan failed: the
   event name format references unknown keys: `action`. Available keys: …"* The
@@ -839,8 +839,9 @@ anchors and any other query string — redirects to the new one, so alerts sent
 before the move still open the exact delivery and incident. Meta fields,
 Relations, History and Audit have no per-item page, so an item id after them is
 dropped and the page itself opens.
-`/p/<slug>/settings` itself holds only project settings: General, Plan rules and
-Detection settings (`/p/<slug>/settings/monitoring`).
+`/p/<slug>/settings` itself holds only project settings: General and
+Detection settings (`/p/<slug>/settings/monitoring`). Plan rules moved into
+**Plan branches › Merge policy**.
 
 **How do I read a scan run?**
 Open the scan, expand the run, and read **What this run did** — plain sentences

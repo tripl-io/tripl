@@ -246,9 +246,9 @@ function authAs(role: Role): AuthContextValue {
 
 /** Rendered as an owner unless a test says otherwise: the merge policy form is
  * owner-only, and most tests here exercise the full set of actions. */
-function renderTab(branchId?: string, role: Persona = 'owner') {
+function renderTab(branchId?: string, role: Persona = 'owner', search = '') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const path = `/p/demo/branches${branchId ? `/${branchId}` : ''}`
+  const path = `/p/demo/branches${branchId ? `/${branchId}` : ''}${search}`
   return render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={personaAuth(role)}>
@@ -2968,5 +2968,16 @@ describe('BranchesTab "Update from main" header', () => {
     expect(await screen.findByText(/Copy your changes to a new branch/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Update from main/ })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Merge to main/ })).toBeInTheDocument()
+  })
+})
+
+describe('BranchesTab ?policy=1', () => {
+  it('opens the Merge policy dialog on arrival and drops the param on close', async () => {
+    renderTab(undefined, 'owner', '?policy=1')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Merge policy')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Also checked on every merge')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

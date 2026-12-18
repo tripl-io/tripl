@@ -1113,7 +1113,7 @@ scan-bound rule, check that scan's own **Distribution drift** list before
 concluding the scope can fire. The monitor detail now names that scan for you:
 the **Condition** panel's **Scan** row shows which one to open, so the check is
 no longer a hunt for *which* scan. The row is text, though — opening it is still
-a trip through **Data** (the scans list). The direct link to a scan's own settings appears only
+a trip through **Scans** (the scans list). The direct link to a scan's own settings appears only
 in the notice above, and that notice shows only when *nothing* in the project
 feeds distribution drift, which is the opposite of the case this warning is
 about. The verdict itself is still the project's.

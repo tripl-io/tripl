@@ -15,13 +15,14 @@ contexts:
 
 - **Organization** — Details, Members, Invitations, Data sources and API keys of
   the organization you are working in, and its own Email, AI, Semantic search,
-  Photos, Trackers and Limits (owners and admins).
+  Photo storage, Trackers and Limits (owners and admins).
 - **Account** — your own Profile and Password & sessions.
 - **Platform** — the server's own settings (Runtime, Mail relay, AI & search,
   Security & access, Storage, Observability, System), shown to **platform
   admins only**.
-- **Project** — per-project configuration (General, Access, Plan rules, Check
-  runs), covered in the user guide rather than here.
+- **Project** — per-project configuration (General, Access, Check runs, and a
+  **Detection settings** link out to the project's detection page), covered in
+  the user guide rather than here.
 
 :::note Settings vs. environment variables
 The **Platform** sections in the UI let a platform admin override a subset of
@@ -501,7 +502,7 @@ The organization's own settings are in **Settings → Organization**:
   projects; other organizations are not touched. With
   `ORG_SETTINGS_OPERATOR_FALLBACK=none` and no endpoint of its own, semantic
   search is off for the organization and search is lexical.
-- **Photos** — where the organization's event photos go, and what it takes:
+- **Photo storage** — where the organization's event photos go, and what it takes:
   the backend, its own GCS bucket, a service-account JSON key pasted into the
   page (write-only: once saved the page only shows **Configured**), public URLs
   and the signed-URL lifetime — one group, so an own bucket is never written
@@ -1262,7 +1263,7 @@ These are the platform's own store and ceilings: organizations without storage
 of their own use it (their files under `orgs/{organization id}/`), the size cap
 is every organization's maximum, and the MIME list is the most any organization
 may allow. An organization's own bucket is set under **Settings → Organization
-→ Photos**.
+→ Photo storage**.
 
 A branch merge that removes an uploaded screenshot from main deletes its file
 once no attachment row on any branch uses it. A file stored under a backend

@@ -1,9 +1,12 @@
 import { useId, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ExternalLink } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { branchSettingsApi } from '@/api/branchSettings'
 import { ErrorState } from '@/components/error-state'
 import { ReadOnlyDefinition, ReadOnlyNotice } from '@/components/states'
+import { Chip } from '@/components/primitives/chip'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -22,7 +25,10 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { extensionSettingsSection } from '@/extensions'
+import { EDITIONS_DOCS_URL } from '@/extensions/teasers'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { settingsPath } from '@/lib/navigation'
 import { ownerOnlyReason, useIsOwner } from '@/lib/permissions'
 import { getErrorMessage } from '@/lib/utils'
 import type { ProjectBranchSettings } from '@/types'
@@ -88,6 +94,63 @@ export function MergePolicyDialog({ slug, open, onOpenChange }: MergePolicyDialo
   )
 }
 
+/** Where an installed extension keeps the organization's plan rules. */
+const GOVERNANCE_SECTION_PATH = 'organization/governance'
+
+/**
+ * The gates beyond the two settings above, read-only: each is configured where
+ * it lives, and listing them here leaves one place for a project's merge rules.
+ */
+function AlsoChecked() {
+  const governance = extensionSettingsSection(GOVERNANCE_SECTION_PATH)
+  return (
+    <section aria-labelledby="merge-also-checked" className="grid gap-1.5 border-t border-border pt-4">
+      <h3 id="merge-also-checked" className="text-body-sm font-semibold text-fg">
+        Also checked on every merge
+      </h3>
+      <ul className="m-0 list-disc space-y-1 pl-5 text-body-sm text-fg-tertiary">
+        <li>
+          Owners: a branch that changes an owned event type needs one of its owners’ approval.
+        </li>
+        <li>
+          Required fields and contracts: <code>tripl check</code> reports a call that misses a
+          required field or sends a value its contract forbids.
+        </li>
+        <li>
+          {governance ? (
+            <>
+              Organization rules apply here too, set in{' '}
+              <Link
+                to={settingsPath(`/settings/${GOVERNANCE_SECTION_PATH}`)}
+                className="font-medium underline underline-offset-2 text-accent"
+              >
+                Organization › {governance.item.label}
+              </Link>
+              .
+            </>
+          ) : (
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Chip tone="accent" size="sm">
+                Enterprise
+              </Chip>
+              <span>Organization rules are part of tripl Enterprise.</span>
+              <a
+                href={EDITIONS_DOCS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-accent no-underline hover:underline"
+              >
+                Compare editions
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            </span>
+          )}
+        </li>
+      </ul>
+    </section>
+  )
+}
+
 interface MergePolicyFormProps {
   slug: string
   settings: ProjectBranchSettings
@@ -144,6 +207,7 @@ function MergePolicyForm({ slug, settings, onClose }: MergePolicyFormProps) {
             },
           ]}
         />
+        <AlsoChecked />
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             Close
@@ -200,6 +264,7 @@ function MergePolicyForm({ slug, settings, onClose }: MergePolicyFormProps) {
             onCheckedChange={setBlockSelf}
           />
         </div>
+        <AlsoChecked />
         {saveMut.isError && (
           <p className="text-body text-danger">
             {getErrorMessage(saveMut.error)}

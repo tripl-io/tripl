@@ -915,7 +915,7 @@ export function RadioCards({
       className="grid gap-2"
       // `repeat(N, 1fr)` reads like N equal tracks but is not: 1fr is
       // minmax(auto, 1fr), and that `auto` floor is the item's min-content
-      // width. On Plan rules the three Case style cards each kept their longest
+      // width. On Plan branches the three Case style cards each kept their longest
       // unbreakable token ("order_completed", "orderCompleted", "Completed") and
       // came out 145 / 141 / 111px inside a 393px control column — 413px of
       // tracks, so the row spilled 19px past the panel padding every other

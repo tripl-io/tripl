@@ -260,22 +260,15 @@ const AREAS: readonly Area[] = [
         definition:
           `${GLOSSARY_SHORT.Scans} A monitoring scan records them on a schedule, and anomaly detection works from the same points.`,
         path: '/scans',
-        // The scans list is the sidebar's Data page.
-        surface: 'Data',
-      },
-      {
-        // The sidebar's name for the scans list: what tripl reads.
-        term: 'Data',
-        definition:
-          'The page that lists what tripl reads from your warehouse: every scan, when it last ran, what it found and whether it failed. Start here when a number looks stale.',
-        path: '/scans',
+        // The scans list is the sidebar's Scans page, under its old name too.
+        formerly: ['Data'],
       },
       {
         term: 'Catalog and monitoring scans',
         definition:
           'A catalog scan only adds events and fields to the tracking plan. A monitoring scan does that and also records metric points on a schedule, which is what anomaly detection reads.',
         path: '/scans',
-        surface: 'Data',
+        surface: 'Scans',
       },
       {
         term: 'Data sources',
@@ -390,6 +383,9 @@ function TermRow({
       <p className="mt-1 text-body-sm leading-relaxed text-fg-tertiary">
         {term.definition}
       </p>
+      {term.formerly && term.formerly.length > 0 && (
+        <p className="mt-1 text-caption text-fg-muted">Formerly {term.formerly.join(', ')}</p>
+      )}
     </div>
   )
 }

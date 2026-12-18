@@ -54,7 +54,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Organization › Photos', () => {
+describe('Organization › Photo storage', () => {
   it("shows the platform's storage and limits while the organization has none", async () => {
     renderStorage()
     expect(await screen.findByText('Where photos are stored')).toBeInTheDocument()

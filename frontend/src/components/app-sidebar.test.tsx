@@ -201,14 +201,14 @@ describe('AppSidebar', () => {
     for (const heading of ['Plan', 'Quality', 'Admin']) {
       expect(screen.getByText(heading)).toBeInTheDocument()
     }
-    for (const retired of ['Observe', 'Govern', 'Overview', 'Alerting', 'Scans']) {
+    for (const retired of ['Observe', 'Govern', 'Overview', 'Alerting']) {
       expect(screen.queryByText(retired)).toBeNull()
     }
     for (const item of [
       'Home',
       'Events',
       'Alerts',
-      'Data',
+      'Scans',
       'Event types',
       'Page view',
       'Track click',
@@ -241,7 +241,7 @@ describe('AppSidebar', () => {
       Alerts: '/p/demo/alerting',
       Reconciliation: '/p/demo/reconciliation',
       Coverage: '/p/demo/coverage',
-      '^Data': '/p/demo/scans',
+      '^Scans': '/p/demo/scans',
       'Audit log': '/p/demo/audit',
     }
     for (const [label, href] of Object.entries(expected)) {
@@ -278,7 +278,7 @@ describe('AppSidebar', () => {
     expect(screen.getByText('Quality')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Reconciliation/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Coverage/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^Data/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Scans/ })).toBeInTheDocument()
   })
 
   it('reads owner-only items by the role in the organization on screen, not the default one', async () => {
@@ -508,7 +508,7 @@ describe('AppSidebar More', () => {
     renderSidebar('/p/demo/events')
     await screen.findByText('10')
 
-    for (const name of [/^Home/, /^Events/, /^Alerts/, /^Data/, /^Reconciliation/]) {
+    for (const name of [/^Home/, /^Events/, /^Alerts/, /^Scans/, /^Reconciliation/]) {
       expect(screen.getByRole('link', { name })).toBeInTheDocument()
     }
     expect(moreButton()).toHaveAttribute('aria-expanded', 'false')

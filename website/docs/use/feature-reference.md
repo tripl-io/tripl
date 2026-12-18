@@ -44,7 +44,7 @@ always had.
 
 | Where | Surfaces |
 |------|----------|
-| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Data** (`/scans`, was Scans), **Reconciliation** |
+| Main pages | **Home** (`/overview`, was Overview), **Events** (with one entry per event type under it), **Alerts** (`/alerting`, was Alerting), **Scans** (`/scans`, briefly named Data), **Reconciliation** |
 | **More › Plan** | Event types, Properties, Meta fields, Relations, Docs, Plan branches, Plan history |
 | **More › Quality** | Anomalies, Duplicates, Coverage, Metrics, Expected windows |
 | **More › Admin** | Audit log (owners only; the heading is hidden with it) |
@@ -1434,20 +1434,20 @@ merge.
 Viewers see **Used by** and the Impact panel; the warnings appear only for the
 editors who can make the change.
 
-### Plan rules
+### Merge policy and merge gates
 
-**Where:** Settings › Project › **Plan rules** (in the full-takeover
-Settings area, route `/settings/project/plan-rules`). The page lists the gates a
-plan change passes in the project, each configured where it lives: approvals
-under **More › Plan › Plan branches → Merge policy** (`min_approvals`,
-`block_self_approval`), event type **owners**, and required fields and contracts,
-which `tripl check` reports. It has no controls of its own. Scan **Event name
-format** is the working naming rule for scan-targeted event types.
+**Where:** More › Plan › **Plan branches → Merge policy**. The old
+`/settings/project/plan-rules` address redirects there. The Merge policy dialog
+sets approvals (`min_approvals`, `block_self_approval`) and lists, read-only,
+what is **also checked on every merge**: event type **owners** (a branch that
+changes an owned event type needs one of its owners' approval), required fields
+and contracts (which `tripl check` reports), and organization rules. Scan
+**Event name format** is the working naming rule for scan-targeted event types.
 
 Rules set once for every project of the organization (naming patterns, required
 and forbidden properties, approval of sensitive fields, a protected main) are
 [plan governance](../enterprise/governance.md), in the Enterprise edition; the
-page says so in Community and links to them in Enterprise.
+dialog says so in Community and links to them in Enterprise.
 
 ### Check runs {#check-runs}
 
@@ -1501,8 +1501,8 @@ creation; later template versions never touch existing projects. See
 ### Project general & danger zone
 
 **Where:** Settings › Project › **General**. The rail's Project group
-also has **Tracking plan & alerting**, which leaves the settings area for the
-project's event types, alerting and the rest of its plan pages; the settings
+also has **Detection settings**, which leaves the settings area for the
+project's detection page (`/p/<slug>/settings/monitoring`); the settings
 search (⌘K inside Settings) finds a section by what it holds, such as
 "timezone" or "delete project". Edit the project name,
 slug, description and timezone (picked from the IANA zones the browser knows,

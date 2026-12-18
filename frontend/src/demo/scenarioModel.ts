@@ -690,7 +690,7 @@ export function buildChapterSteps(
           instruction: 'Run a scan to pull fresh volume from the demo warehouse.',
           cue: 'Click Run now.',
           to: scans,
-          ctaLabel: 'Open Data',
+          ctaLabel: 'Open Scans',
           // Read only by the scan header (ScanConfigDetailView), where Run now is
           // right-aligned and the header's own causal note runs 620px out to its
           // left. `align: 'end'` opened the card back across that note and cut it

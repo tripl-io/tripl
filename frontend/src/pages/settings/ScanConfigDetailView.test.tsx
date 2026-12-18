@@ -264,7 +264,7 @@ describe('ScanConfigDetail — the way back', () => {
     renderDetail(demoProject({ is_demo: false }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Main scan' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Data' })).toHaveAttribute('href', '/p/demo/scans')
+    expect(screen.getByRole('link', { name: 'Scans' })).toHaveAttribute('href', '/p/demo/scans')
   })
 })
 

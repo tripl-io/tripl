@@ -31,7 +31,7 @@ validated ([`tripl check`](../integrate/tripl-check.md) and `POST
 directly.
 
 Open **Settings → Organization → Plan governance**. Owners and admins of the
-organization manage policies. **Settings → Project → Plan rules** in each
+organization manage policies. **Plan branches → Merge policy** in each
 project links here.
 
 ## Policies {#policies}
