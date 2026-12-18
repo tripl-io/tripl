@@ -31,7 +31,7 @@ import { useAdaptiveRefetchIntervalFn } from "@/realtime/streamContext"
 import { friendlyScanError } from "@/lib/scanError"
 import { formatRelativeTime } from "@/lib/datetime"
 import { countOf } from "@/lib/plural"
-import { getErrorMessage } from '@/lib/utils'
+import { cn, getErrorMessage } from '@/lib/utils'
 import { projectEventTypesKey, scanActivityKey, scanJobsKey, scanJobsLimitedKey, scansKey } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
@@ -245,6 +245,7 @@ export function ScansTab({ slug }: { slug: string }) {
       .sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''))
       .slice(0, RECENT_RUNS_SHOWN)
   }, [scanConfigs, jobsByScan, failingStreakById])
+  const anyRunPill = recentRuns.some(run => run.status !== 'completed')
 
   // Null until the activity has arrived: "0" while loading contradicted the
   // completed runs already listed in the activity rail, so the tile reads "—"
@@ -526,7 +527,13 @@ export function ScansTab({ slug }: { slug: string }) {
                             ("Succeeded"), so the name, time and figures start
                             at the same x on every row: a narrower "Failed"
                             pulled its row's columns left of the rows above. */}
-                        <span data-slot="run-status" className="shrink-0 sm:w-24">
+                        <span
+                          data-slot="run-status"
+                          // Only as wide as the widest label when some row has
+                          // one: a list of bare checks left ~100px of dead space
+                          // between the icon and the name.
+                          className={cn('shrink-0', anyRunPill ? 'sm:w-24' : 'sm:w-4')}
+                        >
                           {run.status === 'completed' ? (
                             // Six identical "Succeeded" pills made the one
                             // that differs hard to spot: success is a check,

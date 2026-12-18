@@ -215,7 +215,12 @@ export function MiniStatStrip({
           )}
         >
           {items.map((item, index) => (
-            <div key={index} className="relative flex min-w-0 items-center">
+            <div
+              key={index}
+              // In the phone grid a stat whose delta wraps is taller than its
+              // neighbour; top-aligned, the captions share one line.
+              className={cn('relative flex min-w-0 items-center', phoneGrid && 'max-sm:items-start')}
+            >
               {index > 0 && (
                 <span
                   aria-hidden="true"

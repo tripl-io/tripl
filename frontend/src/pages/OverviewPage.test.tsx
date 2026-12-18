@@ -797,6 +797,21 @@ describe('OverviewPage', () => {
     // A source owned by a different project must not leak into this rail.
     expect(within(health).queryByText('Other project source')).not.toBeInTheDocument()
   })
+
+  it('names the engine beside a source only when the name does not already say it', async () => {
+    mockFetch({
+      sources: [
+        makeSource({ id: 's-a', name: 'ClickHouse', project_id: 'project-1' }),
+        makeSource({ id: 's-b', name: 'Warehouse EU', project_id: 'project-1' }),
+      ],
+    })
+    renderOverview()
+
+    const health = await screen.findByRole('region', { name: 'Source health' })
+    await within(health).findByText('Warehouse EU')
+    // The title of the first row and the engine beside the second, not a third.
+    expect(within(health).getAllByText('ClickHouse')).toHaveLength(2)
+  })
 })
 
 describe('OverviewPage — active signals panel', () => {

@@ -68,6 +68,9 @@ export function NotificationsInbox({
 
   return (
     <>
+      {/* No toolbar over an empty list: "All caught up" and a dead "Mark all
+          read" above "Nothing yet" said two things at once. */}
+      {(unreadCount > 0 || items.length > 0 || listQuery.isPending) && (
       <div className="flex items-center gap-2 border-b px-3.5 py-2 border-border-subtle">
         <span className="tnum text-micro text-fg-tertiary">
           {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
@@ -83,6 +86,7 @@ export function NotificationsInbox({
           Mark all read
         </button>
       </div>
+      )}
       {listQuery.isPending ? (
         <p className="px-4 py-8 text-center text-caption text-fg-tertiary">Loading notifications…</p>
       ) : listQuery.isError ? (
