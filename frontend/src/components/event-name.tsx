@@ -3,6 +3,18 @@ import type { ReactNode } from 'react'
 import { UNNAMED_EVENT_LABEL } from '@/lib/eventName'
 import { NAME_SEGMENT_SEPARATOR, splitEventName } from '@/lib/eventNameSegments'
 
+/** Text with a line-break opportunity after each natural separator, so a long identifier wraps there and not mid-word. */
+function BreakableText({ text }: { text: string }): ReactNode {
+  const parts = text.split(/(?<=[_:/.-])/)
+  if (parts.length < 2) return text
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
+}
+
 function EmptySegment(): ReactNode {
   return (
     <span title="empty segment" className="text-fg-tertiary">
@@ -35,7 +47,7 @@ export function EventName({ name }: { name: string }): ReactNode {
     )
   }
   const segments = splitEventName(name)
-  if (!segments) return name
+  if (!segments) return <BreakableText text={name} />
   return segments.map((seg, i) => (
     <Fragment key={i}>
       {i > 0 && (
@@ -43,7 +55,7 @@ export function EventName({ name }: { name: string }): ReactNode {
           {NAME_SEGMENT_SEPARATOR}
         </span>
       )}
-      {seg.empty ? <EmptySegment /> : <span>{seg.text}</span>}
+      {seg.empty ? <EmptySegment /> : <span><BreakableText text={seg.text} /></span>}
     </Fragment>
   ))
 }

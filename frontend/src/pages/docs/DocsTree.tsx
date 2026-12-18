@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { Link } from 'react-router-dom'
 import {
   DndContext,
@@ -330,9 +331,9 @@ function ScopeRoot({
       </div>
       {visible.length === 0 ? (
         filtering || !treeEmpty ? (
-          <p className="m-0 px-2 py-1 text-caption text-fg-tertiary">
+          <DashedNote className="mx-2 my-1 p-2 text-caption text-fg-tertiary">
             {filtering ? 'No match.' : 'No notes yet.'}
-          </p>
+          </DashedNote>
         ) : null
       ) : (
         <FolderList
