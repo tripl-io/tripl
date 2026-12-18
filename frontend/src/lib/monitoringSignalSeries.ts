@@ -99,5 +99,11 @@ export function useSignalSeries(
   })
   const byKey = new Map<string, SignalSeries>()
   for (const series of query.data ?? []) byKey.set(signalSeriesLookupKey(series), series)
-  return { byKey, isPending: query.isPending && scopes.length > 0 }
+  return {
+    byKey,
+    isPending: query.isPending && scopes.length > 0,
+    // True while the rows shown come from the previous batch: a row missing
+    // from `byKey` is then still loading, not seriesless.
+    isPlaceholderData: query.isPlaceholderData,
+  }
 }

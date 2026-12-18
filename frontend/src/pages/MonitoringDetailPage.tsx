@@ -680,8 +680,9 @@ export default function MonitoringDetailPage() {
           signal={latestSignal}
           canWrite={canWrite}
           onOpenComment={isEventScope ? startDraft : undefined}
-          // The hero headline already states the move on an event page.
-          showFact={!isEventScope}
+          // The hero headline states the move on an event page, but only when
+          // its mini chart has data to draw.
+          showFact={!isEventScope || !metrics?.data?.length}
         />
       )}
 

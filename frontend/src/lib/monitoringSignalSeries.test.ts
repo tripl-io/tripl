@@ -126,5 +126,9 @@ describe('useSignalSeries', () => {
     await waitFor(() => expect(getSignalSeries).toHaveBeenCalledTimes(2))
     expect(result.current.isPending).toBe(false)
     expect(result.current.byKey.size).toBe(1)
+    // The row that just appeared has no series yet: it must read as loading.
+    expect(result.current.isPlaceholderData).toBe(true)
+    expect(result.current.byKey.has(signalSeriesLookupKey(signal({ scope_ref: 'ev-2' })))).toBe(false)
+    expect(result.current.byKey.has(signalSeriesLookupKey(signal({})))).toBe(true)
   })
 })

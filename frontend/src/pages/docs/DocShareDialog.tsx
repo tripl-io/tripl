@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
+import { Radio } from '@/components/ui/radio'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useDialogDirty } from '@/components/ui/dialog-guard'
 import { useDirtySinceOpen } from '@/hooks/useUnsavedChangesGuard'
@@ -258,8 +259,7 @@ function SharingForm({
                 key={option.value}
                 className="flex cursor-pointer items-start gap-2 rounded-control border border-border px-3 py-2 has-[:checked]:border-[var(--accent)] has-[:disabled]:cursor-default"
               >
-                <input
-                  type="radio"
+                <Radio
                   name="doc-visibility"
                   value={option.value}
                   checked={visibility === option.value}
