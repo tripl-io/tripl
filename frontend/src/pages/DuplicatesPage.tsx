@@ -433,7 +433,7 @@ function ClusterPanel({
                   </DropdownMenu>
                 )}
                 {canWrite && isKept && cluster.events.length > 1 && (
-                  <span className="inline-flex min-w-8 justify-center text-caption text-fg-tertiary">Kept</span>
+                  <span className="inline-flex w-7.5 shrink-0 justify-center text-caption text-fg-tertiary">Kept</span>
                 )}
               </div>
             </li>
