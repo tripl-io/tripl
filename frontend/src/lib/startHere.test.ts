@@ -89,11 +89,30 @@ describe('pickTopIncident', () => {
 
 describe('buildStartHere with a chosen incident', () => {
   it('names the incident, says why and keeps the queue link', () => {
-    const [a] = buildStartHere({ ...none, openIncidents: 158, topIncident: inc('page_view', 12000, 0, 1) })
+    const [a] = buildStartHere({ ...none, openIncidents: 158, topIncident: inc('page_view', 12000, 0, 1), now: NOW })
     expect(a?.label).toBe('Look into page_view: dropped to zero')
     expect(a?.why).toContain('158 open incidents')
     expect(a?.why).toContain('expected 12,000, saw 0')
     expect(a?.target).toEqual({ kind: 'incident', incidentId: 'page_view' })
     expect(a?.secondary).toEqual({ label: 'All 158 open incidents', target: { kind: 'alerting' } })
+  })
+
+  it('rounds fractional and sub-one counts like the rest of the app', () => {
+    const [a] = buildStartHere({ ...none, openIncidents: 2, topIncident: inc('ratio', 12345.678, 0.000123, 1) })
+    expect(a?.why).toContain('expected 12,346')
+    expect(a?.why).toContain('saw 0.000123')
+  })
+
+  it('says how many incidents were checked and drops "recent" for the fallback pool', () => {
+    const [a] = buildStartHere({ ...none, openIncidents: 158, incidentsChecked: 50, topIncident: inc('a', 10, 0, 1), now: NOW })
+    expect(a?.why).toContain('largest recent change among the 50 newest of 158 open incidents')
+    const [b] = buildStartHere({ ...none, openIncidents: 3, incidentsChecked: 3, topIncident: inc('a', 10, 0, 24 * 10), now: NOW })
+    expect(b?.why).toContain('largest change among 3 open incidents')
+  })
+
+  it('marks the incident row pending while the list loads', () => {
+    const [a] = buildStartHere({ ...none, openIncidents: 4, incidentsLoading: true })
+    expect(a?.pending).toBe(true)
+    expect(a?.label).toBe('Triage 4 open incidents')
   })
 })

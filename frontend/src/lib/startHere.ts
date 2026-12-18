@@ -9,7 +9,7 @@
  * sharp deviations, then the review queue.
  */
 
-import { formatNumber } from '@/lib/format'
+import { formatIncidentCount } from '@/lib/alertStatus'
 import { countOf } from '@/lib/plural'
 
 /** The slice of an inbox incident the picker reads (structurally an `AlertInboxGroup`). */
@@ -54,6 +54,12 @@ export interface StartHereInput {
   openIncidents: number
   /** The incident to open first (see `pickTopIncident`); null while unknown. */
   topIncident?: IncidentCandidate | null
+  /** How many incidents `topIncident` was picked from (the page fetches a window, not all). */
+  incidentsChecked?: number
+  /** True while the incident list is still loading: the row shows a placeholder, not a guess. */
+  incidentsLoading?: boolean
+  /** Clock for the "recent" test; tests pin it. */
+  now?: number
   /** Significant deviations, the figure the "Significant signals" tile shows. */
   significantSignals: number
   reviewCount: number
@@ -63,9 +69,11 @@ export interface StartHereAction {
   id: 'source' | 'scans' | 'destinations' | 'incidents' | 'signals' | 'review'
   label: string
   why: string
-  /** Route key resolved by the caller, so this file knows no URLs. */
   /** A second, wider link shown beside the action (the whole queue). */
   secondary?: { label: string; target: StartHereAction['target'] }
+  /** The row's text is still loading; render a placeholder and no link. */
+  pending?: boolean
+  /** Route key resolved by the caller, so this file knows no URLs. */
   target:
     | { kind: 'source'; sourceId: string }
     | { kind: 'sources' }
@@ -112,7 +120,15 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
     })
   }
   const top = input.topIncident
-  if (input.openIncidents > 0 && top) {
+  if (input.openIncidents > 0 && input.incidentsLoading && !top) {
+    actions.push({
+      id: 'incidents',
+      label: `Triage ${countOf(input.openIncidents, 'open incident', 'open incidents')}`,
+      why: '',
+      pending: true,
+      target: { kind: 'alerting' },
+    })
+  } else if (input.openIncidents > 0 && top) {
     const name = top.scope_names[0] ?? top.scope_ref
     const change =
       top.direction === 'drop'
@@ -120,10 +136,17 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
           ? 'dropped to zero'
           : 'dropped'
         : 'spiked'
+    const checked = input.incidentsChecked ?? input.openIncidents
+    const recent =
+      (input.now ?? Date.now()) - (Date.parse(top.latest_delivery_at) || 0) <= TOP_INCIDENT_WINDOW_MS
+    const among =
+      checked >= input.openIncidents
+        ? countOf(input.openIncidents, 'open incident', 'open incidents')
+        : `the ${checked} newest of ${countOf(input.openIncidents, 'open incident', 'open incidents')}`
     actions.push({
       id: 'incidents',
       label: `Look into ${name}: ${change}`,
-      why: `The largest recent change among ${countOf(input.openIncidents, 'open incident', 'open incidents')}: expected ${formatNumber(top.expected_count)}, saw ${formatNumber(top.actual_count)}.`,
+      why: `The largest ${recent ? 'recent ' : ''}change among ${among}: expected ${formatIncidentCount(top.expected_count)}, saw ${formatIncidentCount(top.actual_count)}.`,
       target: { kind: 'incident', incidentId: top.correlation_group_id },
       secondary: {
         label: `All ${countOf(input.openIncidents, 'open incident', 'open incidents')}`,

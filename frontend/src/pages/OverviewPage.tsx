@@ -179,6 +179,7 @@ export default function OverviewPage() {
     queryFn: () => alertingApi.listInbox(slug!, { status: 'open', limit: 50 }),
     enabled: !!slug && projectQuery.isSuccess && openIncidentCount > 0,
     staleTime: 30_000,
+    refetchInterval,
   })
   const sourcesQuery = useQuery({
     queryKey: dataSourcesKey(),
@@ -234,6 +235,8 @@ export default function OverviewPage() {
     failingDestinations: summary?.failing_alert_destination_count ?? 0,
     openIncidents: summary?.open_incident_count ?? 0,
     topIncident: pickTopIncident(topIncidentsQuery.data?.items),
+    incidentsChecked: topIncidentsQuery.data?.items.length,
+    incidentsLoading: topIncidentsQuery.isPending && topIncidentsQuery.fetchStatus !== 'idle',
     significantSignals: signalCount,
     reviewCount: summary?.review_pending_event_count ?? 0,
   })
