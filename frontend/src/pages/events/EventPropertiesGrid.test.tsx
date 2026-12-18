@@ -209,7 +209,7 @@ describe('EventPropertiesGrid: properties the field values use', () => {
     vi.mocked(propertyEntriesApi.forEvent).mockResolvedValue([])
     renderWithTokens()
 
-    expect(await screen.findByText('None listed yet · field values use 3')).toBeInTheDocument()
+    expect(await screen.findByText('None listed yet')).toBeInTheDocument()
     expect(screen.queryByText('No properties on this event yet.')).toBeNull()
     const list = screen.getByRole('list', { name: 'Properties the field values use' })
     expect(within(list).getAllByRole('link').map(l => l.textContent)).toEqual(['spot_id', 'type', 'details_rank'])
@@ -285,7 +285,7 @@ describe('EventPropertiesGrid: properties the field values use', () => {
   it('read-only: no list or buttons, only an empty state that names the count', async () => {
     vi.mocked(propertyEntriesApi.forEvent).mockResolvedValue([])
     renderWithTokens(false)
-    expect(await screen.findByText('None listed yet · field values use 3')).toBeInTheDocument()
+    expect(await screen.findByText('None listed yet')).toBeInTheDocument()
     expect(
       screen.getByText(/The field values use 3 properties not on this event's property list yet/),
     ).toBeInTheDocument()

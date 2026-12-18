@@ -21,6 +21,7 @@ import {
   incidentReasonLabel,
   priorDecisionLabel,
 } from '@/lib/alertStatus'
+import { breakable } from '@/lib/breakable'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import {
   getScopeMonitoringPath,
@@ -1371,21 +1372,6 @@ const IncidentCard = memo(function IncidentCard({
     </div>
   )
 })
-
-/**
- * A scope name with a line-break opportunity after each separator, so a long
- * identifier wraps at `_`, `:`, `/` or `.` instead of mid-word at 390px
- * ("forecast_par / ameters").
- */
-function breakable(name: string): ReactNode {
-  const parts = name.split(/(?<=[_:/.])/)
-  return parts.map((part, index) => (
-    <Fragment key={index}>
-      {index > 0 && <wbr />}
-      {part}
-    </Fragment>
-  ))
-}
 
 /**
  * One fixed-width action slot: the button, and under it what it does.

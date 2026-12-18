@@ -72,7 +72,7 @@ export function MonitoringDetailHeader({
   // (a scan total, a distribution) have nobody to notify about.
   const watchType = scope === 'metric' ? 'metric' : scope === 'event_type' ? 'event_type' : null
   const watch = watchType && slug && scopeId
-    ? <WatchButton slug={slug} entityType={watchType} entityId={scopeId} />
+    ? <WatchButton slug={slug} entityType={watchType} entityId={scopeId} size={scope === 'metric' && canWrite ? 'sm' : 'default'} />
     : null
   return (
     <PageHeader

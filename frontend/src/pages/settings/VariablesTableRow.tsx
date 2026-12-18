@@ -1,4 +1,5 @@
-import { Fragment, memo, type ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
+import { breakable } from '@/lib/breakable'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { Ban, Pencil, Trash2 } from 'lucide-react'
 import { IconButton } from '@/components/ui/icon-button'
@@ -36,22 +37,6 @@ function phoneObservedLine(eventCount: number, observedValues: readonly string[]
     return values ? `${seen} · values: ${values}` : seen
   }
   return values ? `Values: ${values}` : null
-}
-
-/** An event or property name with a break opportunity after each separator, so
- * a narrow column wraps at "onboarding:" and "save_" rather than mid-word. */
-function BreakableName({ name }: { name: string }) {
-  const parts = name.split(/(?<=[:_/.-])/)
-  return (
-    <>
-      {parts.map((part, index) => (
-        <Fragment key={index}>
-          {part}
-          {index < parts.length - 1 && <wbr />}
-        </Fragment>
-      ))}
-    </>
-  )
 }
 
 export interface VariablesTableRowProps {
@@ -104,10 +89,10 @@ function VariablesTableRowImpl({
   const eventLabel = (ref: { id: string | null; name: string }): ReactNode =>
     ref.id && eventHref && inRouter ? (
       <Link to={eventHref(ref.id)} className="text-accent no-underline hover:underline">
-        <BreakableName name={ref.name} />
+        {breakable(ref.name)}
       </Link>
     ) : (
-      <BreakableName name={ref.name} />
+      breakable(ref.name)
     )
   const hiddenEvents = Math.max(0, eventCount - eventNames.length)
   const observedValues = variable.sample_values ?? []
