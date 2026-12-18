@@ -6,12 +6,12 @@
  * one, and two copies of a card and a labelled row is how two surfaces that are
  * meant to be the same screen quietly stop being it.
  */
-import { useId, type ComponentProps, type ReactNode } from 'react'
+import { useContext, useId, type ComponentProps, type ReactNode } from 'react'
 import { PageBackLink } from '@/components/primitives/page-header'
 import { Field, NativeSelect, type SelectOption } from '@/components/settings/kit'
 import { INPUT_CLASS } from '@/components/settings/input-style'
 import { cn } from '@/lib/utils'
-import { EvFieldContext, useEvDescribedBy } from './evFieldContext'
+import { EvFieldContext, EvFormDisabledContext, useEvDescribedBy } from './evFieldContext'
 
 // One control style for every section of the form. Details used this class while
 // Field values and Meta fields rendered the shared `Input` (a different height
@@ -180,6 +180,7 @@ export function SelectControl({
   'aria-describedby'?: string
 }) {
   const describedBy = useEvDescribedBy(aria['aria-describedby'])
+  const formDisabled = useContext(EvFormDisabledContext)
   return (
     <div style={{ maxWidth: width === 'half' ? HALF_WIDTH_PX : undefined }}>
       <NativeSelect
@@ -188,7 +189,7 @@ export function SelectControl({
         value={value}
         onChange={onChange}
         options={options}
-        disabled={disabled}
+        disabled={disabled || formDisabled}
         aria-required={ariaRequired || undefined}
         aria-invalid={aria['aria-invalid'] || undefined}
         aria-describedby={describedBy}

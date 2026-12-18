@@ -12,8 +12,7 @@ import { Chip } from '@/components/primitives/chip'
 import { CodeToken } from '@/components/primitives/code-token'
 import { LazySqlEditor } from '@/components/sql-editor-lazy'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { formatDateTime } from '@/lib/datetime'
-import { formatDueIn } from '@/pages/settings/scans/scanUtils'
+import { formatDateTime, formatDueIn } from '@/lib/datetime'
 import { factColumnValueKind } from '@/lib/factColumnValueKind'
 import {
   VALUELESS_CONDITION_OPERATORS,
@@ -550,13 +549,17 @@ function MetricSchedule({ slug, definition }: { slug: string; definition: Metric
   if (definition.collection_due) {
     return <span className="text-body-sm font-medium text-warning">Due now</span>
   }
-  if (definition.next_collection_at) {
+  const nextAt = definition.next_collection_at ? Date.parse(definition.next_collection_at) : NaN
+  if (!Number.isNaN(nextAt)) {
+    const due = formatDueIn(nextAt)
+    // Late is late: same warning weight as the collection_due branch.
+    const late = due === 'due now' || due.startsWith('overdue')
     return (
       <span
-        className="text-body-sm text-fg-tertiary"
-        title={formatDateTime(definition.next_collection_at)}
+        className={late ? 'text-body-sm font-medium text-warning' : 'text-body-sm text-fg-tertiary'}
+        title={formatDateTime(definition.next_collection_at!)}
       >
-        Next update {formatDueIn(Date.parse(definition.next_collection_at))}
+        {late ? `Update ${due}` : `Next update ${due}`}
       </span>
     )
   }

@@ -337,6 +337,19 @@ describe('MetricDefinitionCard filters', () => {
     expect(next).toHaveAttribute('title', expect.stringContaining('2099'))
   })
 
+  it('words a lagging schedule with the due state\'s warning weight', () => {
+    renderCard(
+      factDefinition({ next_collection_at: '2020-01-01T00:00:00Z', collection_due: false }),
+    )
+    expect(screen.getByText(/Update overdue by/)).toHaveClass('text-warning')
+  })
+
+  it('falls back to Not scheduled on an unparseable next update', () => {
+    renderCard(factDefinition({ next_collection_at: 'not-a-date', collection_due: false }))
+    expect(screen.getByText('Not scheduled')).toBeInTheDocument()
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
+  })
+
   it('shows due and unscheduled states explicitly', () => {
     const { rerender } = renderCard(
       factDefinition({ next_collection_at: null, collection_due: true }),

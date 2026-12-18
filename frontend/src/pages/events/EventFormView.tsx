@@ -47,6 +47,7 @@ import { validateJsonWithVars } from './jsonTemplate'
 import { fieldRequirement } from '@/lib/eventSpec'
 import { applyEventNameFormat, nameFormatBaseColumns } from './utils'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
+import { EvFormDisabledContext } from './evFieldContext'
 import { EvField, EvInput, EvTextarea, EventsBackButton, SelectControl, SurfCard } from './eventFormLayout'
 import { NoEventTypesNotice } from './NoEventTypesNotice'
 import { CheckCircle2, Copy, Loader2, Plus, Save, Sparkles } from 'lucide-react'
@@ -972,6 +973,7 @@ export function EventForm({
             the read-only view needs no per-field flag. `contents` keeps it out
             of the layout. */}
         <fieldset disabled={!editable} className="contents">
+        <EvFormDisabledContext.Provider value={!editable}>
 
           <SurfCard title="Details">
             <EvField
@@ -1342,6 +1344,7 @@ export function EventForm({
             onMetaValuesChange={(id, next) => setMetaValues(current => ({ ...current, [id]: next }))}
             variables={projectVariables}
           />
+        </EvFormDisabledContext.Provider>
         </fieldset>
 
         {/* Read-only, outside the fieldset: where CI's check runs find the
