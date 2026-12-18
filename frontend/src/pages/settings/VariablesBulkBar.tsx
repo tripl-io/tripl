@@ -127,68 +127,68 @@ export function VariablesBulkBar({
 
   return (
     <SelectionBar selectedCount={selectedCount}>
-        {/* Staged, then applied with a confirm. Changing the select used to
-            retype the whole selection at once, and arrowing through a closed
-            select fires a change per option. */}
-        <BulkPopover label="Set type…" {...menuProps('type')}>
-          <NativeSelect
-            aria-label="Bulk set type"
-            value={typeDraft}
-            disabled={isPending}
-            onChange={value => setTypeDraft(value as VariableType | '')}
-            options={[
-              { value: '', label: 'Choose a type…' },
-              ...(Object.keys(typeLabels) as VariableType[]).map(t => ({ value: t, label: typeLabels[t] })),
-            ]}
-          />
-          <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={isPending || !typeDraft} onClick={applyType}>
-              Set type
-            </Button>
-          </div>
-        </BulkPopover>
-        <BulkPopover label="Set description…" {...menuProps('description')}>
-          <Input
-            aria-label="Bulk description"
-            placeholder="Description for every selected property"
-            value={description}
-            onChange={e => setDescription(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyDescription() } }}
-          />
-          <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={isPending || !description.trim()} onClick={applyDescription}>
-              Apply
-            </Button>
-          </div>
-        </BulkPopover>
-        <BulkPopover label="Add values…" {...menuProps('values')}>
-          <Input
-            aria-label="Bulk add values"
-            placeholder="Values, comma-separated"
-            aria-describedby={valuesHintId}
-            value={valuesDraft}
-            onChange={e => setValuesDraft(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addValues() } }}
-          />
-          <p id={valuesHintId} className="text-caption text-fg-tertiary">{VALUE_LIST_HINT}</p>
-          <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={isPending || !valuesDraft.trim()} onClick={addValues}>
-              Add values
-            </Button>
-          </div>
-        </BulkPopover>
-        <Button type="button" size="sm" variant="danger" disabled={isPending} onClick={onDelete}>
-          <Trash2 aria-hidden="true" />
-          Delete
-        </Button>
-        <IconButton type="button" variant="ghost" size="icon-sm" label="Clear selection" disabled={isPending} onClick={onClear}>
-          <X aria-hidden="true" />
-        </IconButton>
-      {error != null && (
-        <p role="alert" className="basis-full text-center text-body-sm text-destructive">
-          The bulk change failed: {getErrorMessage(error)}
-        </p>
-      )}
+      {/* Staged, then applied with a confirm. Changing the select used to
+          retype the whole selection at once, and arrowing through a closed
+          select fires a change per option. */}
+      <BulkPopover label="Set type…" {...menuProps('type')}>
+        <NativeSelect
+          aria-label="Bulk set type"
+          value={typeDraft}
+          disabled={isPending}
+          onChange={value => setTypeDraft(value as VariableType | '')}
+          options={[
+            { value: '', label: 'Choose a type…' },
+            ...(Object.keys(typeLabels) as VariableType[]).map(t => ({ value: t, label: typeLabels[t] })),
+          ]}
+        />
+        <div className="flex justify-end">
+          <Button type="button" size="sm" disabled={isPending || !typeDraft} onClick={applyType}>
+            Set type
+          </Button>
+        </div>
+      </BulkPopover>
+      <BulkPopover label="Set description…" {...menuProps('description')}>
+        <Input
+          aria-label="Bulk description"
+          placeholder="Description for every selected property"
+          value={description}
+          onChange={e => setDescription(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyDescription() } }}
+        />
+        <div className="flex justify-end">
+          <Button type="button" size="sm" disabled={isPending || !description.trim()} onClick={applyDescription}>
+            Apply
+          </Button>
+        </div>
+      </BulkPopover>
+      <BulkPopover label="Add values…" {...menuProps('values')}>
+        <Input
+          aria-label="Bulk add values"
+          placeholder="Values, comma-separated"
+          aria-describedby={valuesHintId}
+          value={valuesDraft}
+          onChange={e => setValuesDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addValues() } }}
+        />
+        <p id={valuesHintId} className="text-caption text-fg-tertiary">{VALUE_LIST_HINT}</p>
+        <div className="flex justify-end">
+          <Button type="button" size="sm" disabled={isPending || !valuesDraft.trim()} onClick={addValues}>
+            Add values
+          </Button>
+        </div>
+      </BulkPopover>
+      <Button type="button" size="sm" variant="danger" disabled={isPending} onClick={onDelete}>
+        <Trash2 aria-hidden="true" />
+        Delete
+      </Button>
+      <IconButton type="button" variant="ghost" size="icon-sm" label="Clear selection" disabled={isPending} onClick={onClear}>
+        <X aria-hidden="true" />
+      </IconButton>
+    {error != null && (
+      <p role="alert" className="basis-full text-center text-body-sm text-destructive">
+        The bulk change failed: {getErrorMessage(error)}
+      </p>
+    )}
     </SelectionBar>
   )
 }

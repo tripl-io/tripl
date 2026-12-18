@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react'
-import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import {
   Dialog,
   DialogBody,
@@ -8,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented-control'

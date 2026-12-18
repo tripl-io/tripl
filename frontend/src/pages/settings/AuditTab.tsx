@@ -379,14 +379,14 @@ export function AuditLog({ source }: { source: AuditSource }) {
           />
           {/* A native select: the action vocabulary is grouped, which the
               filter chip's Radix select cannot show, and the kit NativeSelect
-              has a form field's look, not a chip's. Styled as the bar's chip: dashed while unset, accent once
-              set. Options read as the row chips do; the code is the value.
+              takes the bar's accent chip look through `active` once set. Options read as the row chips do; the code is the value.
               It and the dates fold into the phone "Filters (n)" sheet. */}
           <FilterBarItem active={!!action}>
             <NativeSelect
               id="audit-action"
               aria-label="Action"
               size="sm"
+              active={!!action}
               value={action}
               onChange={applyAction}
               options={[{ value: '', label: 'Action: Any' }]}

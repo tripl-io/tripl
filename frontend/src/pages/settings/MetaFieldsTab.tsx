@@ -1,4 +1,3 @@
-import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { useId, useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -37,6 +36,7 @@ import {
 } from "@/lib/metaFields"
 import { cn, getErrorMessage } from '@/lib/utils'
 import { useCanWriteProject } from '@/lib/permissions'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { ReadOnlyNotice } from '@/components/states'
 import { metaFieldsKey, projectMetaFieldsKey } from '@/lib/queryKeys'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'

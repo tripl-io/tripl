@@ -368,6 +368,7 @@ export function ToggleRow({
   disabled?: boolean
 }) {
   const labelId = useId()
+  const hintId = useId()
   return (
     <div
       className="flex items-center gap-[18px] px-4 py-[14px]"
@@ -379,12 +380,18 @@ export function ToggleRow({
           {labelRight}
         </div>
         {hint && (
-          <div className="mt-[3px] text-body-sm leading-[1.45] text-fg-tertiary">
+          <div id={hintId} className="mt-[3px] text-body-sm leading-[1.45] text-fg-tertiary">
             {hint}
           </div>
         )}
       </div>
-      <Toggle value={value} onChange={onChange} disabled={disabled} aria-labelledby={labelId} />
+      <Toggle
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}
+      />
     </div>
   )
 }
@@ -414,6 +421,7 @@ export function CheckboxRow({
 }) {
   const labelId = useId()
   const boxId = useId()
+  const hintId = useId()
   return (
     <div
       className="flex items-start gap-3 px-4 py-[14px]"
@@ -426,6 +434,7 @@ export function CheckboxRow({
         onCheckedChange={(next) => onChange?.(next === true)}
         disabled={disabled}
         aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-body font-medium">
@@ -433,7 +442,7 @@ export function CheckboxRow({
           {labelRight}
         </div>
         {hint && (
-          <div className="mt-[3px] text-body-sm leading-[1.45] text-fg-tertiary">
+          <div id={hintId} className="mt-[3px] text-body-sm leading-[1.45] text-fg-tertiary">
             {hint}
           </div>
         )}
@@ -485,12 +494,14 @@ export function Toggle({
   disabled,
   'aria-labelledby': ariaLabelledby,
   'aria-label': ariaLabel,
+  'aria-describedby': ariaDescribedby,
 }: {
   value: boolean
   onChange?: (value: boolean) => void
   disabled?: boolean
   'aria-labelledby'?: string
   'aria-label'?: string
+  'aria-describedby'?: string
 }) {
   // The one switch: ui/Switch, which owns the track colours (off is the 3:1
   // `--input` token, on the bright `--accent`; see theme-contrast.test.ts).
@@ -501,6 +512,7 @@ export function Toggle({
       disabled={disabled}
       aria-labelledby={ariaLabelledby}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedby}
     />
   )
 }
@@ -761,6 +773,7 @@ export function NativeSelect({
   ref,
   width = 'compact',
   size = 'default',
+  active,
   'aria-required': ariaRequired,
   'aria-label': ariaLabel,
   'aria-invalid': ariaInvalid,
@@ -780,6 +793,8 @@ export function NativeSelect({
   width?: 'compact' | 'fill'
   /** `sm` is 28px with caption text from `md` up, to sit beside `size="sm"` buttons. */
   size?: 'default' | 'sm'
+  /** A filter is set: the accent border and soft fill the filter-bar chips use. */
+  active?: boolean
   id?: string
   ref?: Ref<HTMLSelectElement>
   'aria-required'?: boolean
@@ -811,6 +826,9 @@ export function NativeSelect({
             ? { height: 28, fontSize: 'clamp(var(--text-caption), calc((768px - 100vw) * 1000), 16px)', padding: '0 8px' }
             : {}),
           paddingRight: small ? 26 : 30,
+          ...(active && !disabled
+            ? { borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)', color: 'var(--fg)' }
+            : {}),
           ...(disabled ? INPUT_DISABLED : {}),
         }}
       >

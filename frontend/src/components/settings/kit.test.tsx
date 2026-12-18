@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { INPUT_BASE, INPUT_EDGE } from './input-style'
 import {
+  CheckboxRow,
   Field,
   NativeSelect,
   Panel,
@@ -13,7 +14,6 @@ import {
   TextArea,
   TextInput,
   ToggleRow,
-  CheckboxRow,
 } from './kit'
 
 describe('Panel header', () => {
