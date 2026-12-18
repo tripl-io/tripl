@@ -80,19 +80,24 @@ export default function EventEditPage() {
   // only steps back when there is somewhere in-app to step back to, and the
   // list stays the answer for a cold-opened URL.
   //
-  // The create form is the exception. EventsPage reaches it with a `replace`
+  // The create form reached through EventsPage is the exception (the redirect
+  // is marked with `state.viaEventsList`; Duplicate and branch entries are
+  // plain pushes and step back). EventsPage reaches it with a `replace`
   // redirect, so the history entry below it is not the list the author came
   // from but whatever they viewed before (Archived -> Review queue -> New event
   // went back to Archived). Its URL already names the tab and carries the
   // filters, so the list is derived from the URL, not from history.
+  const viaEventsList = (location.state as { viaEventsList?: boolean } | null)?.viaEventsList === true
   const goBack = () => {
-    if (location.key !== 'default' && !isNew) {
+    if (location.key !== 'default' && !(isNew && viaEventsList)) {
       navigate(-1)
       return
     }
     // With the query string: the list's filters and the `?branch=` EventsPage
     // carries here on purpose, which a cold-opened link otherwise lost.
-    navigate(`${listPath}${searchWithoutFrom}`)
+    // `replace` on the create route: the form entry becomes the list, so Back
+    // after Cancel or Create does not reopen a blank form.
+    navigate(`${listPath}${searchWithoutFrom}`, { replace: isNew })
   }
 
   // A question raised while the event is being authored. It cannot be a comment

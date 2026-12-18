@@ -3,8 +3,9 @@
  * scroll to them and mark them.
  *
  * Session storage, not router state: the single-event form closes with
- * `navigate(-1)` when there is somewhere in-app to go back to, and a history
- * step carries no new state. The list takes the ids once and forgets them, so a
+ * `navigate(-1)` when there is somewhere in-app to go back to (on the create
+ * route reached from the list it replaces itself with the list instead), and a
+ * history step carries no new state. The list takes the ids once and forgets them, so a
  * later visit does not flash rows created long ago. Scoped by project: a list
  * of another project has no use for them.
  */

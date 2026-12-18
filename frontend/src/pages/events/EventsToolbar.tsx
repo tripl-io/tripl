@@ -400,6 +400,7 @@ export function EventsToolbar({
             onValueChange={value => onFilterNeedsOwnerChange(value === 'needs-owner')}
             options={[{ value: 'needs-owner', label: 'Show' }]}
             anyValue={ANY}
+            anyLabel="Off"
           />
         )}
         {/* Sort orders the rows, it filters nothing, so it does not wear the

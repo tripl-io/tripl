@@ -1041,6 +1041,13 @@ export function EventForm({
                     )}
                     {/* The rule owns this box, so the analyst's wording has to go
                         somewhere the scan never reads. */}
+                    {/* The rule names columns this type has no row for: say
+                        which, as plain text, rather than saying nothing. */}
+                    {namingFields.length === 0 && namingColumns.size > 0 && (
+                      <span className="mt-[2px] block">
+                        Built from {[...namingColumns].join(', ')}, which have no row on this event to edit here.
+                      </span>
+                    )}
                     <span className="mt-[2px] block">Your own wording goes in Title.</span>
                   </>
                 ) : undefined
