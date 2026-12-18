@@ -379,7 +379,7 @@ function SettingsTab({ slug, eventType, branchId, onDeleted }: SettingsTabProps)
   // While a field is being added or edited, the other cards step aside, so the
   // page holds one form with one Save instead of the field page wedged between
   // General's and the Danger zone. `hidden`, not unmounted: a General
-  // draft typed before "Add field" is still there on the way back.
+  // draft typed before "New field" is still there on the way back.
   const [editingField, setEditingField] = useState(false)
   const onEditingChange = useCallback((editing: boolean) => setEditingField(editing), [])
   return (

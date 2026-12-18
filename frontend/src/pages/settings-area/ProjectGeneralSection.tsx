@@ -460,7 +460,7 @@ function ProjectGeneralBody({
           )}
           {canEdit && (
             // The one save model for a settings page, the bar the
-            // instance pages use: Discard and Save changes for both cards.
+            // instance pages use: Discard and Save for both cards.
             // A failed save is red and announced; a 403 or a 409 for a taken
             // slug used to render in hint grey, where it read like advice.
             // An edited form says so in amber, so the lit Save is

@@ -268,7 +268,7 @@ export function ResetSectionCard({
             Reset to defaults
           </Button>
           <span className="text-caption text-fg-tertiary">
-            Applies immediately — it does not wait for Save changes.
+            Applies immediately — it does not wait for Save.
           </span>
         </>
       }

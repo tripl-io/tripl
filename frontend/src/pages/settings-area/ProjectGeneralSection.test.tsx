@@ -112,7 +112,7 @@ describe('ProjectGeneralSection', () => {
     expect(input).toHaveValue(3)
     fireEvent.change(input, { target: { value: '4' } })
     // One Save for the page; it sends only the part that changed.
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => {
       expect(patchBody).toEqual({ app_version_keep_releases: 4 })
@@ -131,7 +131,7 @@ describe('ProjectGeneralSection', () => {
     await waitFor(() => expect(nameInput).toHaveValue('Demo'))
     // No per-card Save buttons any more.
     expect(screen.getAllByRole('button', { name: /Save/ })).toHaveLength(1)
-    const save = screen.getByRole('button', { name: /Save changes/ })
+    const save = screen.getByRole('button', { name: 'Save' })
     const discard = screen.getByRole('button', { name: 'Discard' })
     expect(save).toBeDisabled()
     expect(discard).toBeDisabled()
@@ -164,7 +164,7 @@ describe('ProjectGeneralSection', () => {
     fireEvent.change(releases, { target: { value: '0' } })
     expect(releases).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText(/Enter a whole number from 1 to/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
   it('rebuilds the search index', async () => {
@@ -329,7 +329,7 @@ describe('ProjectGeneralSection', () => {
     expect(await screen.findByText('Demo')).toBeInTheDocument()
     expect(screen.queryByLabelText('Name')).toBeNull()
     expect(screen.queryByLabelText('Releases to keep')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Save changes/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     expect(screen.getByRole('note')).toHaveTextContent(/creator or an owner/)
     // Reindex is a plain project mutation, which shared projects allow editors.
     expect(screen.getByRole('button', { name: 'Rebuild index' })).toBeEnabled()
@@ -366,7 +366,7 @@ describe('ProjectGeneralSection', () => {
     // No dead controls under a notice that says nothing can change.
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Rebuild index' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Save changes/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   it('resets anomalies with the chosen period after confirmation', async () => {

@@ -1,5 +1,6 @@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { chipVariants } from '@/components/primitives/chip-variants'
+import { InfoTip } from '@/components/info-tip'
 import { cn } from '@/lib/utils'
 import {
   HEALTH_COMPONENT_LABELS,
@@ -106,8 +107,9 @@ export function AggregateHealthPopover({
 }) {
   if (health.score === null) {
     return (
-      <span className="text-caption text-fg-tertiary" title="No scored events on the main plan">
+      <span className="inline-flex items-center gap-1 text-caption text-fg-tertiary">
         —
+        <InfoTip help="No scored events on the main plan." label={`About health for ${name}`} />
       </span>
     )
   }

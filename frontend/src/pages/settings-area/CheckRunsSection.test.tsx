@@ -185,7 +185,7 @@ describe('Project · Check runs', () => {
         'https://github.com/org/app/blob/0123456789abcdef0123456789abcdef01234567/src/checkout/Cart.ts#L42',
       ),
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(checkRunsApi.updateSettings).toHaveBeenCalledWith('demo', { code_url_template: template }),
@@ -202,7 +202,7 @@ describe('Project · Check runs', () => {
     fireEvent.change(await screen.findByLabelText('Repository URL template'), {
       target: { value: 'git.example.com/{path}' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText(/must start with http:\/\/ or https:\/\//)).toBeInTheDocument()
   })
@@ -216,7 +216,7 @@ describe('Project · Check runs', () => {
     const input = await screen.findByLabelText('Repository URL template')
     await waitFor(() => expect(input).toHaveValue('https://git.example.com/{path}'))
     await waitFor(() => expect(input).toHaveAttribute('readonly'))
-    expect(screen.queryByRole('button', { name: /Save changes/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   it('starts afresh on another project: no draft template and no filters carry over', async () => {

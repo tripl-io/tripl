@@ -240,7 +240,7 @@ function OrgSettingsForm({ org, section }: { org: string; section: OrgSection })
         note={saveNote(settings, section)}
         warning={
           otherDirty.length > 0
-            ? `Also unsaved: ${otherDirty.map(sectionTitle).join(', ')}. Save changes here saves ${sectionTitle(section)} only.`
+            ? `Also unsaved: ${otherDirty.map(sectionTitle).join(', ')}. Save here saves ${sectionTitle(section)} only.`
             : undefined
         }
         error={

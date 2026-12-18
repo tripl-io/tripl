@@ -7,9 +7,9 @@ import { PageBackLink, PageHeader } from './page-header'
 // dozen hand-rolled h1s.
 describe('PageHeader', () => {
   it('renders the title as the page heading under its eyebrow', () => {
-    render(<PageHeader eyebrow="Checks" title="Anomalies" />)
+    render(<PageHeader eyebrow="Quality" title="Anomalies" />)
     expect(screen.getByRole('heading', { level: 1, name: 'Anomalies' })).toBeInTheDocument()
-    expect(screen.getByText('Checks')).toBeInTheDocument()
+    expect(screen.getByText('Quality')).toBeInTheDocument()
   })
 
   it('renders the back link, addon, description and actions', () => {

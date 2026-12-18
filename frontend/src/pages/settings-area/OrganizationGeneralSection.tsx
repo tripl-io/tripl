@@ -204,7 +204,7 @@ function OrganizationCards({ org }: { org: string }) {
       {dialog}
       {canEdit && (
         // The one save model for a settings page, the bar Project › General
-        // and the Platform pages use: Discard and Save changes for both cards.
+        // and the Platform pages use: Discard and Save for both cards.
         <SettingsSaveBar
           className="mb-4"
           note={
