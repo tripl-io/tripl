@@ -656,7 +656,7 @@ export function DestinationDialog({
                 Destination enabled
               </label>
               <p className="m-0 text-body-sm text-fg-tertiary">
-                Off means nothing is sent here: no alerts and no test messages.
+                Off means nothing is sent here: no alerts, no weekly digest and no plan changes. Send test still works.
               </p>
             </SettingsGroup>
 
