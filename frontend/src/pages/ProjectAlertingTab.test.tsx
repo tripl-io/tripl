@@ -1244,10 +1244,10 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
     await screen.findByText('Showing 2 of 2 · last 30 days + still silenced')
     // A fixed bar over an untouched list is chrome charging rent on the queue
     // it sits on top of.
-    expect(screen.queryByRole('group', { name: BULK_BAR })).toBeNull()
+    expect(screen.queryByRole('region', { name: BULK_BAR })).toBeNull()
 
     fireEvent.click(screen.getByRole('checkbox', { name: SELECT_FIRST }))
-    const bar = screen.getByRole('group', { name: BULK_BAR })
+    const bar = screen.getByRole('region', { name: BULK_BAR })
     // The events bar's phrasing, unchanged: this is the second bulk surface in
     // the app and an operator who has met the first should not have to learn
     // that it is the same idea.
@@ -1292,7 +1292,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
 
     // The decision has been spent, so the selection that expressed it is gone —
     // otherwise the same batch is one stray click away from being applied twice.
-    await waitFor(() => expect(screen.queryByRole('group', { name: BULK_BAR })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: BULK_BAR })).toBeNull())
     // Counted from what was ASKED FOR. The response may legitimately carry
     // fewer cards (an incident whose deliveries were deleted concurrently has
     // none left to render from) while every one of them was still mutated and
@@ -1365,7 +1365,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
     expect(bulkBodies).toHaveLength(0)
     // Backing out is not the same as changing your mind about the selection:
     // the boxes stay ticked so a different duration is one click away.
-    expect(screen.getByRole('group', { name: BULK_BAR })).toHaveTextContent('1 selected')
+    expect(screen.getByRole('region', { name: BULK_BAR })).toHaveTextContent('1 selected')
   })
 
   it('drops a selection the list has stopped showing, and does not resurrect it', async () => {
@@ -1382,20 +1382,20 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
 
     await screen.findByText('Showing 2 of 2 · last 30 days + still silenced')
     fireEvent.click(screen.getByRole('checkbox', { name: SELECT_FIRST }))
-    expect(screen.getByRole('group', { name: BULK_BAR })).toHaveTextContent('1 selected')
+    expect(screen.getByRole('region', { name: BULK_BAR })).toHaveTextContent('1 selected')
 
     // The open incident is not in the Muted list. Keeping its id would leave a
     // bar reading "1 selected" over a list that does not contain it — and the
     // cheapest button on that bar silences alerting for a whole scope.
     await pickInboxStatus('Muted')
-    await waitFor(() => expect(screen.queryByRole('group', { name: BULK_BAR })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: BULK_BAR })).toBeNull())
 
     // …and it does not come back when the row does. A selection that survives a
     // round trip through a filter is a selection the operator has forgotten
     // making.
     await pickInboxStatus('Any')
     expect(await screen.findByText('Showing 2 of 2 · last 30 days + still silenced')).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: BULK_BAR })).toBeNull()
+    expect(screen.queryByRole('region', { name: BULK_BAR })).toBeNull()
     expect(screen.getByRole('checkbox', { name: SELECT_FIRST })).not.toBeChecked()
   })
 
@@ -1413,7 +1413,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
     // is wrapped in `canWrite &&`. The test below is the one that holds the
     // wrapper itself.
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
-    expect(screen.queryByRole('group', { name: BULK_BAR })).toBeNull()
+    expect(screen.queryByRole('region', { name: BULK_BAR })).toBeNull()
   })
 
   it('takes the bar away from a session demoted while a selection is live', async () => {
@@ -1422,7 +1422,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
 
     await screen.findByText('Showing 2 of 2 · last 30 days + still silenced')
     fireEvent.click(screen.getByRole('checkbox', { name: SELECT_FIRST }))
-    expect(screen.getByRole('group', { name: BULK_BAR })).toHaveTextContent('1 selected')
+    expect(screen.getByRole('region', { name: BULK_BAR })).toHaveTextContent('1 selected')
 
     // `refresh()` can rewrite the session mid-visit, and the selection is page
     // state that knows nothing about roles: it is still one incident long after
@@ -1433,7 +1433,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
     // every button round-trips to a 403.
     setRole('viewer')
 
-    expect(screen.queryByRole('group', { name: BULK_BAR })).toBeNull()
+    expect(screen.queryByRole('region', { name: BULK_BAR })).toBeNull()
     // The checkboxes go with it, so the selection cannot be rebuilt either.
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     // …and the queue itself is still on screen: this is a write gate, not a

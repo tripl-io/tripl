@@ -126,6 +126,13 @@ export function DestinationsSection({
       right={addDestinationMenu || undefined}
     >
       <div className="min-w-0 space-y-3 p-4">
+        {/* The demo caveat leads, above the cards, so nobody reads a green
+            "delivered" card before learning nothing leaves the sandbox. The
+            empty demo says it inside the empty state instead. */}
+        {hasDestinations && isDemo && (
+          <DashedNote>{demoChannelNotice}</DashedNote>
+        )}
+
         {!hasDestinations && (
           <EmptyState
             size="sm"
@@ -165,11 +172,6 @@ export function DestinationsSection({
             isDeleting={deletingDestinationId === destination.id}
           />
         ))}
-
-        {/* A populated demo still says why there is no add menu. */}
-        {hasDestinations && isDemo && (
-          <DashedNote>{demoChannelNotice}</DashedNote>
-        )}
       </div>
     </Panel>
     </>

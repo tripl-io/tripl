@@ -60,6 +60,7 @@ import {
   hasActiveInboxFilters,
   type InboxFilterState,
 } from './inboxFilters'
+import { INBOX_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
 import { IncidentDeliveries } from './IncidentDeliveries'
 import { IncidentReproduction } from './IncidentReproduction'
 import { IncidentSummary } from './IncidentSummary'
@@ -1065,12 +1066,21 @@ const IncidentCard = memo(function IncidentCard({
         notify={() => alertingApi.notifyIncidentOwners(slug, id)}
         target={target}
       />
+      {/* ONE link row under the card — Summary, Reproduce, Add note, Show what
+          was sent — and what each opens. Every link is an InboxLinkButton, so
+          they read as one set; a panel (summary, reproduction form, note box,
+          deliveries) is `order-2 basis-full`, which drops it to its own line
+          under the action buttons (`order-1`) however many links are drawn.
+          DOM order keeps the note box ahead of the action buttons, so a
+          keyboard user still meets it before the actions that send it. */}
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
       {/* A cited summary of the incident (F14, #267). Collapsed and fetched
           only when opened; renders nothing while AI is off. */}
-      <IncidentSummary slug={slug} correlationGroupId={id} canWrite={canWrite} />
+      <IncidentSummary slug={slug} correlationGroupId={id} canWrite={canWrite} className="contents" />
 
       {canWrite && group.scope_types.some(scope => scope === 'release_regression' || scope === 'event') && (
         <IncidentReproduction
+          className="contents"
           initialEvent={group.scope_names.length === 1 ? group.scope_names[0]! : ''}
           append={evidence => {
             const existing = noteDraftStore.get(id) || group.note || ''
@@ -1081,6 +1091,15 @@ const IncidentCard = memo(function IncidentCard({
           }}
         />
       )}
+
+      {canWrite && !noteOpen && (
+        <InboxLinkButton onClick={openNote}>{group.note ? 'Edit note' : 'Add note'}</InboxLinkButton>
+      )}
+
+      <InboxLinkButton aria-expanded={isExpanded} onClick={() => toggleIncident(id)}>
+        {isExpanded ? 'Hide' : 'Show'} what was sent (
+        {countOf(group.delivery_count, 'delivery', 'deliveries')})
+      </InboxLinkButton>
 
       {/* Omitted, not disabled, for a viewer: five buttons and a note box per
           card, greyed out and unexplained, is a worse page than one that does
@@ -1095,10 +1114,8 @@ const IncidentCard = memo(function IncidentCard({
           promised the text would be "sent with the next action", so a keyboard
           user reached the action first and the note was never sent.
           */}
-      <div className="mt-2 flex flex-col gap-2">
-        <div className="order-2">
-          {noteOpen ? (
-            <div className="flex flex-col gap-1">
+        {noteOpen && (
+            <div className={cn(INBOX_PANEL_CLASS, 'flex flex-col gap-1')}>
               {/* A textarea and not the one-line Input this used to be: the cap
                   is MAX_INBOX_NOTE_LENGTH, and two thousand characters through a
                   28px slot shows about one line of them at a time, so the reader
@@ -1150,18 +1167,9 @@ const IncidentCard = memo(function IncidentCard({
                 )}
               </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={openNote}
-              className="inline-flex min-h-9 items-center text-body-sm text-fg-tertiary underline underline-offset-2 hover:text-foreground sm:min-h-0"
-            >
-              {group.note ? 'Edit note' : 'Add note'}
-            </button>
           )}
-        </div>
 
-        <div className="order-1 flex flex-wrap items-start gap-1">
+        <div className="order-1 flex basis-full flex-wrap items-start gap-1">
           {/* FIXED SLOTS. Ack and Reopen used to be conditional, so open rows
               read [Ack][Resolve][Mute][False positive] and muted rows read
               [Resolve][Mute][False positive][Reopen] — row 1's Mute overlapped
@@ -1301,10 +1309,9 @@ const IncidentCard = memo(function IncidentCard({
             </ActionSlot>
           </span>
         </div>
-      </div>
 
       {muteOpen && (
-        <div className="mt-2 flex flex-wrap items-center gap-1 text-body-sm text-fg-tertiary">
+        <div className="order-1 flex basis-full flex-wrap items-center gap-1 text-body-sm text-fg-tertiary">
           {/* Durations on the buttons, not a silent constant in the mutation:
               every mute was 7 days and nothing said so.
 
@@ -1344,7 +1351,7 @@ const IncidentCard = memo(function IncidentCard({
 
       {/* Inside the failing card, not once below all twenty of them. */}
       {errorMessage && (
-        <p role="alert" className="mt-2 text-body-sm text-destructive">
+        <p role="alert" className="order-1 basis-full text-body-sm text-destructive">
           {errorMessage}
         </p>
       )}
@@ -1352,23 +1359,17 @@ const IncidentCard = memo(function IncidentCard({
       {/* "What was sent" belongs to the incident, not to a
           second list: the message a reader is holding and the
           buttons that act on it are now the same card. */}
-      <button
-        type="button"
-        aria-expanded={isExpanded}
-        onClick={() => toggleIncident(id)}
-        className="mt-2 inline-flex min-h-9 items-center text-body-sm underline underline-offset-2 text-fg-tertiary hover:text-foreground sm:min-h-0"
-      >
-        {isExpanded ? 'Hide' : 'Show'} what was sent (
-        {countOf(group.delivery_count, 'delivery', 'deliveries')})
-      </button>
       {isExpanded && (
-        <IncidentDeliveries
-          slug={slug}
-          correlationGroupId={id}
-          focusDeliveryId={focusDeliveryId}
-          focusItemKey={focusItemKey}
-        />
+        <div className={INBOX_PANEL_CLASS}>
+          <IncidentDeliveries
+            slug={slug}
+            correlationGroupId={id}
+            focusDeliveryId={focusDeliveryId}
+            focusItemKey={focusItemKey}
+          />
+        </div>
       )}
+      </div>
     </div>
   )
 })

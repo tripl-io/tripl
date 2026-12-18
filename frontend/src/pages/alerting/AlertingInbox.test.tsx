@@ -722,6 +722,31 @@ describe('AlertingInbox — a row error retires once the incident moves on', () 
   })
 })
 
+describe('AlertingInbox — one link row per card', () => {
+  it('draws Add note and Show what was sent as siblings of one row', () => {
+    renderInbox()
+
+    const note = screen.getByRole('button', { name: 'Add note' })
+    const sent = screen.getByRole('button', { name: /what was sent/ })
+    expect(note.parentElement).toBe(sent.parentElement)
+    // Same link styling on both; the action buttons are not link siblings.
+    expect(note.className).toBe(sent.className)
+    expect(screen.getByRole('button', { name: /^Acknowledge/ }).parentElement).not.toBe(note.parentElement)
+  })
+
+  it('drops the note box to its own line, still ahead of the actions in the DOM', () => {
+    renderInbox()
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+
+    const box = screen.getByRole('textbox', { name: /^Note on onboarding/ })
+    const panel = box.closest('.basis-full')
+    expect(panel).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add note' })).toBeNull()
+    const ack = screen.getByRole('button', { name: /^Acknowledge/ })
+    expect(box.compareDocumentPosition(ack) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
 describe('AlertingInbox — the note is reachable without taking an action', () => {
   it('collapses behind "Add note" on a card nobody has written on', () => {
     renderInbox()

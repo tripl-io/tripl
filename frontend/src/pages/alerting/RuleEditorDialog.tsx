@@ -9,11 +9,12 @@ import type { AlertDestination, AlertScopeReadiness, EventType, ScanConfig } fro
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ScenarioCoachMark } from "@/demo/ScenarioCoachMark"
 import { useDirtySinceOpen } from "@/hooks/useUnsavedChangesGuard"
+import { DialogFormFooter } from "@/components/forms/DialogFormFooter"
 import { FieldError } from "@/components/forms/FieldError"
 import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from "@/components/forms/validation"
 import { splitApiFieldErrors } from "@/lib/apiFieldErrors"
@@ -831,11 +832,15 @@ export function RuleEditorDialog({
               {summary}
             </p>
           )}
-          <DialogFooter>
-            {/* Replay sits with the other actions on the rule as a whole, not
-                under the destination picker it has nothing to do with. */}
-            {isEditing && (onReplaySaved || (onReplayDraft && dirty)) && (
-              <div className="flex flex-wrap gap-2 sm:mr-auto">
+          <DialogFormFooter
+            onCancel={onClose}
+            submitLabel={isEditing ? 'Save' : 'Create rule'}
+            pending={isPending}
+            // Replay sits with the other actions on the rule as a whole, not
+            // under the destination picker it has nothing to do with.
+            leading={
+            isEditing && (onReplaySaved || (onReplayDraft && dirty)) && (
+              <div className="flex flex-wrap gap-2">
                 {onReplaySaved && (
                   <Button
                     type="button"
@@ -867,26 +872,24 @@ export function RuleEditorDialog({
                   </span>
                 )}
               </div>
+            )
+            }
+            // The demo's create-rule step goes on in here: its ring was on
+            // New rule, under this dialog now. The tag hangs below the
+            // footer: on the step's own side, the left, it covered Cancel.
+            wrapSubmit={submit => (
+              <ScenarioCoachMark
+                step="alerting/create-rule"
+                followUp
+                when={!isEditing}
+                tag="Name it, then click here"
+                side="bottom"
+                align="end"
+              >
+                {submit}
+              </ScenarioCoachMark>
             )}
-            <DialogClose asChild>
-              <Button type="button" variant="outline">Cancel</Button>
-            </DialogClose>
-            {/* The demo's create-rule step goes on in here: its ring was on
-                New rule, under this dialog now. The tag hangs below the
-                footer: on the step's own side, the left, it covered Cancel. */}
-            <ScenarioCoachMark
-              step="alerting/create-rule"
-              followUp
-              when={!isEditing}
-              tag="Name it, then click here"
-              side="bottom"
-              align="end"
-            >
-              <Button type="submit" disabled={isPending}>
-                {isEditing ? 'Save' : 'Create rule'}
-              </Button>
-            </ScenarioCoachMark>
-          </DialogFooter>
+          />
         </form>
       </DialogContent>
     </Dialog>
