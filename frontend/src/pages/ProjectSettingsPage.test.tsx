@@ -1210,7 +1210,7 @@ describe('ProjectSettingsPage', () => {
     fireEvent.change(within(dialog).getByLabelText('Link template'), {
       target: { value: 'https://tracker.example.com/issues/${value}' },
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create meta field' }))
 
     await waitFor(() => {
       expect(postBodies).toContainEqual({
