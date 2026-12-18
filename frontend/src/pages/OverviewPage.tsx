@@ -392,7 +392,7 @@ export default function OverviewPage() {
           compact
         />
       ) : (
-        <MiniStatStrip boxed>
+        <MiniStatStrip boxed balanced>
           {/* Neutral figures by default; only the exceptions carry a colour.
               A pending value is a skeleton, never a "0". */}
           <MiniStat

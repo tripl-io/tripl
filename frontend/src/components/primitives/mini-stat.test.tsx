@@ -191,3 +191,25 @@ describe('MiniStat pressable', () => {
     expect(screen.getByRole('button', { name: 'Healthy 7' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
+
+describe('MiniStatStrip balanced', () => {
+  const stats = (n: number) =>
+    Array.from({ length: n }, (_, i) => <MiniStat key={i} label={`S${i}`} value={`${i}`} />)
+
+  it('picks columns from the stat count so no stat is orphaned, and drops dividers', () => {
+    const four = render(<MiniStatStrip balanced>{stats(4)}</MiniStatStrip>)
+    expect(four.container.querySelector('[data-balanced]')).toHaveClass('grid', 'grid-cols-2', 'sm:grid-cols-4')
+    expect(four.container.querySelector('[data-slot="mini-stat-divider"]')).toHaveClass('hidden')
+    four.unmount()
+    const five = render(<MiniStatStrip balanced>{stats(5)}</MiniStatStrip>)
+    expect(five.container.querySelector('[data-balanced]')).toHaveClass('sm:grid-cols-3', '2xl:grid-cols-5')
+    five.unmount()
+    const six = render(<MiniStatStrip balanced>{stats(6)}</MiniStatStrip>)
+    expect(six.container.querySelector('[data-balanced]')).toHaveClass('grid-cols-2', 'sm:grid-cols-3')
+  })
+
+  it('keeps the wrapping row for fewer than four stats', () => {
+    const { container } = render(<MiniStatStrip balanced>{stats(2)}</MiniStatStrip>)
+    expect(container.querySelector('[data-balanced]')).toBeNull()
+  })
+})
