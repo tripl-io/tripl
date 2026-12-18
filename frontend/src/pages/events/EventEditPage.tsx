@@ -378,7 +378,7 @@ export default function EventEditPage() {
     : undefined
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full">
       <EventForm
         key={formKey}
         slug={slug}

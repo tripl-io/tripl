@@ -84,7 +84,7 @@ export function MiniStat({
 }: MiniStatProps) {
   const figureTone = valueTone ?? (delta == null ? tone : undefined)
   const tint = figureTone && figureTone !== 'neutral' ? figureTone : undefined
-  const captionClass = 'inline-flex items-center gap-1 micro-label'
+  const captionClass = 'inline-flex flex-wrap items-center gap-x-1 micro-label'
   const captionStyle = { color: 'var(--fg-faint)' }
   const figure = (
     <>

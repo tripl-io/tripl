@@ -240,7 +240,7 @@ export function InboxBulkActionBar({
       label="Bulk incident actions"
       // Wraps to a note row above the actions, so the bar stacks instead of
       // centring one long row.
-      className="justify-start gap-x-2 gap-y-1.5 sm:gap-x-2.5"
+      className="justify-start gap-x-1.5 gap-y-1.5 sm:gap-x-2.5"
     >
       {/* The note comes FIRST in the DOM, which is the same rule the incident
           card follows and for the same reason: its text is sent BY the action
@@ -422,7 +422,9 @@ export function InboxBulkActionBar({
             disabled={actionsDisabled}
           >
             <MoreHorizontal aria-hidden="true" />
-            More
+            {/* Icon-only on the narrowest phones so the clear button stays on
+                the count's row instead of wrapping to a row of its own. */}
+            <span className="max-[400px]:sr-only">More</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent

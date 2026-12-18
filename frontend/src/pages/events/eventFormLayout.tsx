@@ -23,7 +23,7 @@ import { EvFieldContext, EvFormDisabledContext, useEvDescribedBy } from './evFie
 // zooming into every field it focuses.
 // eslint-disable-next-line react-refresh/only-export-components -- a class string, not state
 export const EV_INPUT_CLASS = cn(
-  'w-full rounded-control border bg-[var(--bg)] px-[11px] text-base md:text-body-sm text-[var(--fg)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:bg-[var(--surface-hover)] disabled:text-[var(--fg-muted)]',
+  'w-full rounded-control border border-[var(--input)] bg-[var(--bg)] px-2.5 text-base md:text-body-sm text-[var(--fg)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:bg-[var(--surface-hover)] disabled:text-[var(--fg-muted)]',
   INPUT_CLASS,
 )
 export const TEXT_INPUT_CLASS = `${EV_INPUT_CLASS} h-8`

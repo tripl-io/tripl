@@ -401,7 +401,7 @@ export function AuditLog({ source }: { source: AuditSource }) {
               unlike every other date in the app. */}
           <FilterBarItem active={!!sinceDate}>
             <div className="flex items-center gap-1.5">
-              <Label htmlFor="audit-since" className="text-caption font-normal text-fg-muted">
+              <Label htmlFor="audit-since" className="text-caption font-normal text-fg-muted max-sm:w-9 max-sm:shrink-0">
                 From
               </Label>
               <DatePicker
@@ -419,7 +419,7 @@ export function AuditLog({ source }: { source: AuditSource }) {
           </FilterBarItem>
           <FilterBarItem active={!!untilDate}>
             <div className="flex items-center gap-1.5">
-              <Label htmlFor="audit-until" className="text-caption font-normal text-fg-muted">
+              <Label htmlFor="audit-until" className="text-caption font-normal text-fg-muted max-sm:w-9 max-sm:shrink-0">
                 To
               </Label>
               <DatePicker

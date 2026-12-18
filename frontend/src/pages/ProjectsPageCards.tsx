@@ -319,7 +319,7 @@ function ProjectFacts({
       // on every card, so a stack of cards reads down as well as across. Keep
       // exactly five direct children (the lg template depends on it); every
       // branch below renders one cell, with a fallback span when empty.
-      className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 sm:[&>:last-child:nth-child(odd)]:col-span-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] lg:[&>:last-child]:col-span-1"
+      className="grid items-center gap-x-5 gap-y-2 border-t px-4 py-2.5 text-caption border-border-subtle text-fg-tertiary sm:grid-cols-2 sm:[&>:last-child:nth-child(odd)]:col-span-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] lg:[&>:last-child:nth-child(odd)]:col-span-1"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium text-fg">
