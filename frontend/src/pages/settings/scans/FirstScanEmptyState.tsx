@@ -25,8 +25,7 @@ function SetupSteps({ from }: { from: number }) {
       {SETUP_STEPS.map((step, index) => (
         <li
           key={step}
-          className="flex items-baseline gap-2"
-          style={{ color: index + 1 < from ? 'var(--fg-faint)' : 'var(--fg-muted)' }}
+          className={`flex items-baseline gap-2 ${index + 1 < from ? 'text-fg-faint' : 'text-fg-muted'}`}
         >
           <span className="tnum w-3 shrink-0 text-right font-semibold text-fg">
             {index + 1}
@@ -85,7 +84,7 @@ export function FirstScanEmptyState({
       <EmptyState
         icon={Database}
         // The glossary's noun and the other empty states' button: this one said
-        // "warehouse", "connection" and "Add connection" for the same step.
+        // "warehouse", "connection" and "New data source" for the same step.
         title="Connect a data source to start scanning"
         description={
           isOwner

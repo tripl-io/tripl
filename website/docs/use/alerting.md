@@ -12,7 +12,7 @@ editing, retrying, or muting requires the **editor** or **owner** role.
 
 The model has three layers:
 
-**Destination** (a channel) → **Rule** (routes matching signals to one
+**Destination** (its type is the channel: Slack, email, …) → **Rule** (routes matching signals to one
 destination) → **Delivery** (a single send attempt, carrying the matched items).
 
 A rule lives under a destination, and a destination belongs to a project, so by
@@ -98,14 +98,14 @@ A destination is where alerts go. Each has its own connection settings and the
 message formats it supports.
 
 The **Destinations** panel is a flat list, one card per destination with its
-channel's icon, and an **Add destination** menu that picks the channel. The
-destination dialog has no channel select of its own: on create the channel is
-the one the menu item named, and on edit it is shown read-only. A stored
+channel's icon, and a **New destination** menu that picks the type. The
+destination dialog has no type select of its own: on create the type is
+the one the menu item named, and on edit it is shown read-only as **Type**. A stored
 secret shows as **Configured** rather than its value, and **Delete** is an icon
 button inside each card (named *Delete destination &lt;name&gt;* for screen
 readers).
 
-| Channel | Key settings | Formats |
+| Destination type | Key settings | Formats |
 |---------|--------------|---------|
 | **Slack** | Incoming webhook URL (must be a `hooks.slack.com` HTTPS hook) | plain, Slack `mrkdwn` |
 | **Telegram** | Bot token + chat ID (numeric, or `@channel`) | plain, HTML, MarkdownV2 |
@@ -435,7 +435,7 @@ Disabling a destination also starts the clock fresh and discards what it was
 holding, the same way it already clears the rest of its alerting state.
 
 Muting or acknowledging an incident during the window still works: the
-[Inbox](#the-inbox) keeps tracking it while it waits, and a monitor you mute
+[Inbox](#the-inbox) keeps tracking it while it waits, and a rule you mute (**Mute rule**)
 before the digest goes out is left out of it.
 
 ### Testing a destination
@@ -481,7 +481,7 @@ The reply is `{ "ok": …, "error": …, "sent_at": … }`, and:
 #### Send test — before the destination is saved
 
 The destination dialog has its own **Send test**, so a channel can be checked
-while it is being set up or edited, not only after **Create**:
+while it is being set up or edited, not only after **Create destination**:
 `POST /api/v1/projects/{slug}/alert-destinations/test`, editor or owner only.
 The result shows inside the dialog, and it reads the same way as a card's.
 
@@ -1846,7 +1846,7 @@ are what the scan compared. The bell titles it the same way, e.g.
 *Distribution drift on Screen View.platform*.
 
 A project with no alert rules shows **No alert rules yet** in place of the
-list, and its **Create a rule** button opens the rule form on the Rules
+list, and its **New rule** button opens the rule form on the Rules
 tab (`?section=monitors&new=rule`).
 
 The top bar's bell, titled **Alerts**, previews the same queue. Its badge counts

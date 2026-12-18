@@ -169,7 +169,7 @@ describe('ApiKeysSection', () => {
     renderSection()
 
     expect(await screen.findByText("Couldn't load API keys")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(screen.queryByText(/No API keys yet/)).not.toBeInTheDocument()
     expect(screen.queryByText(/0 active/)).not.toBeInTheDocument()
   })
@@ -301,7 +301,7 @@ describe('ApiKeysSection', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create key/i }))
 
     expect(await screen.findByRole('combobox', { name: 'Scope' })).toHaveValue('read')
-    expect(screen.getByRole('combobox', { name: 'Project (optional)' })).toHaveValue('')
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('')
   })
 
   // The CI key is bound to one project: the backend refuses one without.
@@ -326,8 +326,6 @@ describe('ApiKeysSection', () => {
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
 
     await screen.findByRole('option', { name: 'Shop' })
-    // Required for this scope, so not labelled optional.
-    expect(screen.queryByRole('combobox', { name: 'Project (optional)' })).toBeNull()
     fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), {
       target: { value: 'shop' },
     })
@@ -357,7 +355,7 @@ describe('ApiKeysSection', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create key/i }))
     await screen.findByLabelText('Name')
     await screen.findByRole('option', { name: 'Blog' })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Project (optional)' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), {
       target: { value: 'blog' },
     })
     fireEvent.change(screen.getByRole('combobox', { name: 'Scope' }), {

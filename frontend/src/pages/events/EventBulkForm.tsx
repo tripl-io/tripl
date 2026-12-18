@@ -570,8 +570,7 @@ export default function EventBulkForm() {
                       {rows.map(row => (
                         <TableRow key={row.line}>
                           <TableCell
-                            className="hidden px-4 py-[6px] tabular-nums md:table-cell"
-                            style={{ color: 'var(--fg-subtle)' }}
+                            className="hidden px-4 py-[6px] tabular-nums text-fg-subtle md:table-cell"
                           >
                             {row.line}
                           </TableCell>

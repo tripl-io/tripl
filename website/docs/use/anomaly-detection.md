@@ -175,7 +175,7 @@ These live in the project's **Detection settings** (route `/p/<slug>/settings/mo
 On the page the dials are grouped into **Sensitivity** (`sigma_threshold`,
 `min_expected_count` and the fallback baseline's window and history) and
 **Timing** (`recent_signal_window_hours`, `anomaly_ingestion_settling_minutes`),
-one **How detection works** disclosure explains them all. Edits are drafted on the card and written together by **Save changes** (**Discard** drops them; a **Saved** note confirms). A value outside its allowed
+one **How detection works** disclosure explains them all. Edits are drafted on the card and written together by **Save** (**Discard** drops them; a **Saved** note confirms). A value outside its allowed
 range stays in the box, marked **Not saved**, until it is corrected; nothing
 out of range is written. Where scopes carry a false-positive override of the sigma threshold or min expected count, the field says how many, linking to **Scope overrides** below the preview. Turning `anomaly_detection_enabled` off asks for
 confirmation first, and while detection is off a banner says so on Detection
@@ -935,7 +935,7 @@ its country. Holidays are UTC days, since buckets are UTC.
 
 ### Preview the impact of a change {#preview-impact}
 
-Before you save a different sigma threshold or window, **Detection settings › Preview impact** shows what it would do. Edit the values in the **Detection** card above it (sigma threshold, min expected count, baseline window, min history, and which scopes are scored) without saving, pick the last 1, 2 or 4 weeks (2 by default), and press **Preview impact**: the preview scores what the card shows, saved or not, so there is one set of inputs. Nothing is saved, written to the detection tables or sent: the preview is a background job, and **Save changes** on the Detection card is a separate step that never needs a preview first.
+Before you save a different sigma threshold or window, **Detection settings › Preview impact** shows what it would do. Edit the values in the **Detection** card above it (sigma threshold, min expected count, baseline window, min history, and which scopes are scored) without saving, pick the last 1, 2 or 4 weeks (2 by default), and press **Preview impact**: the preview scores what the card shows, saved or not, so there is one set of inputs. Nothing is saved, written to the detection tables or sent: the preview is a background job, and **Save** on the Detection card is a separate step that never needs a preview first.
 
 **What it promises.** It scores that period once, as of now, under the saved settings and again under the draft, and lists the signals that differ. It answers "what would the Anomalies page show for this period". It does **not** answer "what would have alerted at the time": the live detector judges each bucket many times as data arrives, with settling and late-data holds, and a preview sees the finished period in hindsight. The panel says so: *As of now, for this period; not a count of alerts that were sent.* Both sides are scored fresh, so the counts never mix in rows stored under older settings; the stored count appears only as a reference line. Stored per-scope overrides apply to both sides, and one **Ignore per-scope overrides** switch drops them from both.
 

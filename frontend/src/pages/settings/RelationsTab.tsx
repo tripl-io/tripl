@@ -276,7 +276,6 @@ export function RelationsTab({ slug }: { slug: string }) {
               title="Couldn't load relations"
               error={relationsQuery.error}
               onRetry={() => { void relationsQuery.refetch() }}
-              retryLabel="Retry"
             />
           </div>
         ) : relations.length > 0 ? (

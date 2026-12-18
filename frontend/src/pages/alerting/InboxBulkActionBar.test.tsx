@@ -70,7 +70,7 @@ describe('InboxBulkActionBar — a selection the server would refuse', () => {
 
   it('stops the actions one incident over, and says exactly how many to untick', () => {
     // Reachable, not hypothetical: the inbox is an accumulating infinite list at
-    // 50 rows per page, so "Load more" walks the selection past 200 and the only
+    // 50 rows per page, so "Show more" walks the selection past 200 and the only
     // feedback used to be a raw 422 about a list length — AFTER the operator had
     // committed to the decision.
     const { onAction } = renderBar(MAX_BULK_INBOX_ACTION_GROUPS + 1)
@@ -251,7 +251,7 @@ describe('InboxBulkActionBar — the note the batch shares', () => {
 })
 
 // The bar is fixed to the viewport and wraps to several rows on a phone, so it
-// covered the last cards' actions and "Load more" with nothing reserving room
+// covered the last cards' actions and "Show more" with nothing reserving room
 // to scroll them out from under it.
 describe('InboxBulkActionBar — room for the end of the list', () => {
   it('reserves its own height, plus its offset from the edge, in the flow', () => {

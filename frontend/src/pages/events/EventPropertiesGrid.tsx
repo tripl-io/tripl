@@ -297,7 +297,7 @@ export function EventPropertiesGrid({
           are made, instead of leaving it to a code comment. */}
       {canWrite && (
         <p className="px-4 pt-3 text-caption text-fg-tertiary">
-          Changes here save at once; the Save button covers the form above.
+          Changes here save at once; they do not wait for Save.
         </p>
       )}
       {query.isError && !query.data ? (

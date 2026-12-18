@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import EventsPage from './EventsPage'
+import { EVENT_COLUMNS } from './events/eventColumns'
 import EventEditPage from './events/EventForm'
 
 vi.mock('recharts', async () => {
@@ -338,6 +339,11 @@ describe('EventsPage', () => {
     expect(headers).toContain('Event')
     // The volume and trend lead; Type follows.
     expect(headers.indexOf('48h')).toBeLessThan(headers.indexOf('Type'))
+    // The built-in headers read from the EVENT_COLUMNS registry and keep its order.
+    const positions = EVENT_COLUMNS.map(col => headers.findIndex(h => h?.startsWith(col.label)))
+      .filter(index => index >= 0)
+    expect(positions.length).toBeGreaterThan(4)
+    expect(positions).toEqual([...positions].sort((x, y) => x - y))
     // the signal-state column is headed "Signal", not "Monitor" —
     // its cells report detection output, which exists without any monitor, and
     // heading it "Monitor" contradicted the Monitors page's "No monitors yet".

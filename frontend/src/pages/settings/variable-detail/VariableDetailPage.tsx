@@ -112,7 +112,6 @@ export function VariableDetailPage({ slug, variableId }: { slug: string; variabl
           title="Couldn't load this property"
           error={error}
           onRetry={() => { void refetch() }}
-          retryLabel="Retry"
         />
       </PageContainer>
     )
@@ -202,7 +201,7 @@ function VariableDetailBody({
           : 'Unsaved changes'
 
   return (
-    <PageContainer className="space-y-3.5">
+    <PageContainer width="default" className="space-y-3.5">
       {unsaved.dialog}
       <PageHeader
         back={back}
@@ -243,7 +242,7 @@ function VariableDetailBody({
           ))}
         </TabsList>
 
-        <TabsContent value="definition" className="max-w-[880px] space-y-3">
+        <TabsContent value="definition" className="space-y-3">
           {!canWrite && <ReadOnlyNotice />}
           <form noValidate onSubmit={draft.handleSubmit}>
             <Panel
@@ -292,11 +291,11 @@ function VariableDetailBody({
           {branchId === null && <DocNotesSection slug={slug} kind="variable" name={variable.name} />}
         </TabsContent>
 
-        <TabsContent value="events" className="max-w-[1100px]">
+        <TabsContent value="events">
           <PropertyEventsSection slug={slug} branchId={branchId} variable={variable} canWrite={canWrite} />
         </TabsContent>
 
-        <TabsContent value="drift" className="max-w-[880px]">
+        <TabsContent value="drift">
           <VariableDriftSection
             slug={slug}
             branchId={branchId}
@@ -313,7 +312,7 @@ function VariableDetailBody({
           />
         </TabsContent>
 
-        <TabsContent value="overrides" className="max-w-[880px]">
+        <TabsContent value="overrides">
           <VariableOverridesSection
             slug={slug}
             branchId={branchId}

@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -495,7 +496,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     setCore(EMPTY_CONNECTION_CORE_FORM)
     setSettings(EMPTY_CONNECTION_SETTINGS_FORM)
     setCreateErrors(NO_CONNECTION_ERRORS)
-    // Opening "Add connection" after a failed attempt showed the old error.
+    // Opening "New data source" after a failed attempt showed the old error.
     createMut.reset()
     draftTestMut.reset()
   }
@@ -577,7 +578,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     (ds) => ds.last_test_status === 'failed' || isHealthCheckStale(ds),
   ).length
   /* Nothing numeric is claimed before the fetch settles: `dataSources` defaults
-     to [], so a cold load would otherwise report "Connections 0 / Healthy 0" as
+     to [], so a cold load would otherwise report "Data sources 0 / Healthy 0" as
      if those were measurements. ScansTab holds its 24h KPI at "—" for the same
      reason. */
   const statsPending = dataSourcesQuery.isLoading
@@ -589,15 +590,15 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
       {/* Compact stats header (page title comes from the Settings tab bar).
           It wraps, and is never right-aligned: a non-wrapping `justify-end` row
           overflowed off the LEFT edge at 375px, where nothing can scroll to it,
-          and "Connections" read as "TIONS". */}
+          and "Data sources" read as "TIONS". */}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         {/* Full width on a phone, as page stats are under a PageHeader, so
-            "Add connection" always wraps under the strip rather than beside
+            "New data source" always wraps under the strip rather than beside
             whichever stat happened to fit. */}
         <MiniStatStrip boxed className="max-sm:w-full">
           {/* Pending values are a skeleton with no tone (#237). */}
           <MiniStat
-            label="Connections"
+            label="Data sources"
             value={statsPending ? <StatValueSkeleton /> : String(dataSources.length)}
           />
           <MiniStat
@@ -620,7 +621,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
           // Marked for the `c` shortcut, which otherwise looks for "New …".
           <Button onClick={() => setShowForm(true)} size="sm" className="max-sm:h-10" data-create-action="">
             <Plus className="h-3.5 w-3.5" />
-            Add connection
+            New data source
           </Button>
         )}
       </div>
@@ -717,7 +718,9 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
               >
                 {draftTestMut.isPending ? 'Testing…' : 'Test connection'}
               </Button>
-              <Button type="submit" disabled={createMut.isPending}>Create</Button>
+              <Button type="submit" disabled={createMut.isPending}>
+                {createMut.isPending ? 'Creating…' : 'Create data source'}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -806,7 +809,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
       {dataSourcesQuery.isError && (
         <ErrorState
           title="Failed to load data sources"
-          description="The page could not fetch connection data from the backend."
+          description="The page could not fetch your data sources from the backend."
           error={dataSourcesQuery.error}
           onRetry={() => { void dataSourcesQuery.refetch() }}
         />
@@ -829,7 +832,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
           action={canAddConnection ? (
             <Button onClick={() => setShowForm(true)}>
               <Plus className="h-3.5 w-3.5" />
-              Add connection
+              New data source
             </Button>
           ) : undefined}
         />
@@ -928,8 +931,7 @@ function DataSourceCard({
     // A card in the page, on the page's surface: --bg-elevated is for
     // floating layers now. The one card radius.
     <div
-      className="flex flex-col overflow-hidden rounded-card border transition-colors hover:border-[var(--border-strong)]"
-      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+      className="flex flex-col overflow-hidden rounded-card border border-border bg-surface transition-colors hover:border-[var(--border-strong)]"
     >
       <div className="flex items-start gap-3 p-3.5">
         {/* The warehouse glyph the Scans pages use for this source, not the
@@ -990,20 +992,14 @@ function DataSourceCard({
 
       {hasTestRow && (
         <div
-          className="border-t text-caption"
-          style={{
-            borderColor: 'var(--border-subtle)',
-            color: stale
-              ? 'var(--warning)'
+          className={cn(
+            'border-t border-border-subtle text-caption',
+            stale
+              ? 'bg-warning-soft text-warning'
               : ds.last_test_status === 'success'
-                ? 'var(--success)'
-                : 'var(--danger)',
-            background: stale
-              ? 'var(--warning-soft)'
-              : ds.last_test_status === 'success'
-                ? 'var(--success-soft)'
-                : 'var(--danger-soft)',
-          }}
+                ? 'bg-success-soft text-success'
+                : 'bg-danger-soft text-danger',
+          )}
         >
           <div className="flex items-center gap-1.5 px-3.5 py-2">
             {stale ? (

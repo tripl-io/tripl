@@ -76,7 +76,7 @@ _CAST_TO_TEXT = {
 
 NO_SCAN_REASON = (
     "No scan reads this event type, so there is no warehouse query to start from. "
-    "Bind a scan to the event type, or give a scan an event type column."
+    "Bind a scan to the event type, or give a scan an Event name column."
 )
 
 
@@ -132,7 +132,7 @@ def build_event_warehouse_sql(
     if group_column is not None:
         predicate = _equals(group_column, event.event_type.name, "string", dialect)
         if predicate is None:
-            return _no_sql(f"The scan's event type column {group_column!r} cannot be quoted.")
+            return _no_sql(f"The scan's Event name column {group_column!r} cannot be quoted.")
         predicates.append(predicate)
 
     values = {fv.field_definition.name: fv for fv in event.field_values}

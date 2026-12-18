@@ -183,7 +183,6 @@ function ScopeOverridesCard({ slug, canWrite }: { slug: string; canWrite: boolea
             onRetry={() => {
               void refetch()
             }}
-            retryLabel="Retry"
           />
         ) : overrides.length === 0 ? (
           <p className="text-body text-fg-tertiary">
@@ -337,7 +336,6 @@ export function MonitoringTab({ slug }: { slug: string }) {
         title="Couldn't load detection settings"
         error={settingsQuery.error}
         onRetry={() => { void settingsQuery.refetch() }}
-        retryLabel="Retry"
       />
     )
   }
@@ -450,7 +448,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
           and Alerting pages that lead here. Detection raises SIGNALS; alert
           rules are layered on top. The shared page header gives it a real h1. */}
       <PageHeader
-        eyebrow="Checks"
+        eyebrow="Quality"
         title="Detection settings"
         description="When tripl flags a spike or drop, across every scan in this project."
       />
@@ -652,7 +650,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
 
             <div className="flex flex-wrap items-center gap-3 border-t pt-4">
               <Button disabled={!dirty || invalid || updateMut.isPending} onClick={() => { void save() }}>
-                Save changes
+                Save
               </Button>
               <Button
                 variant="outline"

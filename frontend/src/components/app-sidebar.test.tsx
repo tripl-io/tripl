@@ -36,7 +36,7 @@ function makeAuth(role: 'owner' | 'admin' | 'member' = 'owner'): AuthContextValu
   }
 }
 
-function mockProjectsFetch() {
+function mockProjectsFetch(openSignals = 9) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input)
     if (url.endsWith('/api/v1/projects')) {
@@ -68,7 +68,7 @@ function mockProjectsFetch() {
             // across project_total + event_type + event scope). It must NOT drive
             // the "Monitors" nav badge, which counts MONITOR configs needing
             // attention. firing_monitor_count is the canonical source for that badge.
-            monitoring_signal_count: 9,
+            monitoring_signal_count: openSignals,
             firing_monitor_count: 3,
             latest_scan_job: null,
             latest_signal: null,
@@ -188,7 +188,7 @@ describe('AppSidebar', () => {
     expect(screen.queryByRole('complementary', { name: 'Main navigation' })).toBeNull()
   })
 
-  it('renders the main pages, and the rest under More in Plan, Checks and Admin', async () => {
+  it('renders the main pages, and the rest under More in Plan, Quality and Admin', async () => {
     mockProjectsFetch()
     openMoreBeforehand()
 
@@ -198,7 +198,7 @@ describe('AppSidebar', () => {
     expect(await screen.findByText('Events')).toBeInTheDocument()
     expect(await screen.findByText('Page view')).toBeInTheDocument()
 
-    for (const heading of ['Plan', 'Checks', 'Admin']) {
+    for (const heading of ['Plan', 'Quality', 'Admin']) {
       expect(screen.getByText(heading)).toBeInTheDocument()
     }
     for (const retired of ['Observe', 'Govern', 'Overview', 'Alerting', 'Scans']) {
@@ -275,7 +275,7 @@ describe('AppSidebar', () => {
     // It is all Admin holds, so the heading goes with it; the rest of More
     // is unchanged, and the menu is otherwise the owner's.
     expect(screen.queryByText('Admin')).toBeNull()
-    expect(screen.getByText('Checks')).toBeInTheDocument()
+    expect(screen.getByText('Quality')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Reconciliation/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Coverage/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^Data/ })).toBeInTheDocument()
@@ -485,7 +485,7 @@ describe('AppSidebar', () => {
     )
 
     // The per-project job groups and their contents do NOT render.
-    for (const absent of ['Home', 'Alerts', 'More', 'Plan', 'Checks', 'Reconciliation', 'Page view']) {
+    for (const absent of ['Home', 'Alerts', 'More', 'Plan', 'Quality', 'Reconciliation', 'Page view']) {
       expect(screen.queryByText(absent)).not.toBeInTheDocument()
     }
     // The project-scoped footer affordances are suppressed too.
@@ -524,6 +524,13 @@ describe('AppSidebar More', () => {
     await screen.findByText('10')
     // Anomalies' 9 open signals are folded away, not lost.
     expect(moreButton()).toHaveAccessibleName('More 9 open signals')
+  })
+
+  it('says "1 open signal" on the folded More row when exactly one is open', async () => {
+    mockProjectsFetch(1)
+    renderSidebar('/p/demo/events')
+    await screen.findByText('10')
+    expect(moreButton()).toHaveAccessibleName('More 1 open signal')
   })
 
   it('unfolds on a click, and remembers it', async () => {

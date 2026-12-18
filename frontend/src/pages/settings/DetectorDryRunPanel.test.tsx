@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { draftOf } from './detectorDraft'
+import { draftOf, fieldError, previewChangesOf } from './detectorDraft'
 import { DetectorDryRunPanel } from './DetectorDryRunPanel'
 
 const SETTINGS = {
@@ -163,6 +163,13 @@ describe('DetectorDryRunPanel', () => {
     renderPanel()
     setSigma('')
     expect(screen.getByRole('button', { name: 'Preview impact' })).toBeDisabled()
+    expect(screen.getByText(/Preview is off while a setting above is not a valid number/)).toBeInTheDocument()
+  })
+
+  it('refuses a decimal in a whole-number field', () => {
+    const draft = { ...draftOf(SETTINGS as never), baseline_window_buckets: '12.5' }
+    expect(previewChangesOf(draft, SETTINGS as never)).toBeNull()
+    expect(fieldError('baseline_window_buckets', draft, SETTINGS as never)).toMatch(/whole number/)
   })
 
   it('sends only the changed knobs and shows the queue position', async () => {

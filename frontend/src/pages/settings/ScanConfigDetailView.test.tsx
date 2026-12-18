@@ -434,7 +434,7 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
     renderAt(`/p/${SLUG}/scans/scan-1?tab=configuration`)
 
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Sent name' } })
-    fireEvent.click(at(screen.getAllByRole('button', { name: 'Save changes' }), 0))
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Save' }), 0))
     await waitFor(() => expect(saveSent).toBe(true))
     // Typed after the request left, before it answered.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Typed during save' } })
@@ -469,11 +469,11 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
     const name = await screen.findByLabelText('Name')
     // Nothing to save yet, so no Save bar: a disabled Save in an empty grey
     // strip read as a dead footer (#247).
-    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
 
     fireEvent.change(name, { target: { value: 'Renamed' } })
-    expect(screen.getAllByRole('button', { name: 'Save changes' })).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Saved.')).toBeInTheDocument()
 
     fireEvent.change(name, { target: { value: 'Renamed again' } })
@@ -499,7 +499,7 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
 
     expect(await screen.findByLabelText('Name')).toHaveValue(saveable.name)
     expect(screen.queryByText('Unsaved changes.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   })
 
   it('opens Replay from the header as a dialog, not from the Danger zone (#247)', async () => {

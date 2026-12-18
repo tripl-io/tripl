@@ -26,10 +26,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { ChevronDown, Compass, FlaskConical, Info, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react'
+import { Compass, FlaskConical, Info, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { projectsApi } from '@/api/projects'
 import { clearProtectedQueries, useAuth } from '@/components/auth-context'
+import { DisclosureChevron } from '@/components/primitives/disclosure-chevron'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -54,7 +56,8 @@ import { canManageProject } from '@/lib/permissions'
 import { projectKey, projectsKey } from '@/lib/queryKeys'
 import { cn, getErrorMessage } from '@/lib/utils'
 import type { Project } from '@/types'
-import { ProductTour, TourDock } from './ProductTour'
+import { ProductTour } from './ProductTour'
+import { setTourOpen, useTourOpen } from './tourOpen'
 import { ProvisioningPhaseList } from './ProvisioningPhaseList'
 import { DemoDataBadge } from './capabilityBadges'
 import { useDemoScenarioActions } from './demoScenarioContext'
@@ -93,7 +96,7 @@ function DemoResetProgressDialog({ progress }: { progress: ProvisioningProgress 
     <Dialog open>
       <DialogContent className="max-w-md" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>Rebuilding demo project</DialogTitle>
+          <DialogTitle>Resetting demo project</DialogTitle>
           <DialogDescription>
             Replacing this demo&apos;s plan and history with a fresh build from the demo warehouse.
             This takes {DEMO_PROVISION_ESTIMATE}.
@@ -121,7 +124,7 @@ function DemoResetStalledDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Reset is still running</DialogTitle>
+          <DialogTitle>Demo project reset is still running</DialogTitle>
           <DialogDescription>
             The page stopped waiting after {DEMO_PROVISION_TIMEOUT_LABEL}, but the server may still be
             rebuilding this demo. This page keeps checking and picks up the fresh demo when it
@@ -197,7 +200,7 @@ export function DemoBanner({
   const { confirm, dialog } = useConfirm()
   const { resetScenario } = useDemoScenarioActions()
   const [limitsOpen, setLimitsOpen] = useState(false)
-  const [tourOpen, setTourOpen] = useState(false)
+  const tourOpen = useTourOpen(project.slug)
   // The phone pill's disclosure. Ignored from `lg` up, where the bar is always
   // open.
   const [expanded, setExpanded] = useState(false)
@@ -364,6 +367,15 @@ export function DemoBanner({
     if (deleteMut.isError) deleteMut.reset()
   }
 
+  const toggleLimits = () => {
+    clearMutationError()
+    setLimitsOpen((open) => !open)
+  }
+  const openTour = () => {
+    clearMutationError()
+    setTourOpen(project.slug, true)
+  }
+
   const handleReset = async () => {
     clearMutationError()
     const ok = await confirm({
@@ -371,7 +383,7 @@ export function DemoBanner({
       message:
         'Rebuild this demo from scratch. All current events, metrics and alert rules in the demo are replaced: the plan is written again and its history scanned afresh from the demo warehouse. ' +
         `This runs in one go and takes ${DEMO_PROVISION_ESTIMATE}. It cannot be undone.`,
-      confirmLabel: 'Reset demo',
+      confirmLabel: 'Reset demo project',
       variant: 'primary',
     })
     if (ok) resetMut.mutate()
@@ -382,7 +394,7 @@ export function DemoBanner({
     const ok = await confirm({
       title: 'Delete demo project',
       message: `Permanently delete “${project.name}” — its plan, history and alert rules. The shared demo warehouse stays for other demos. You'll be returned to the projects list.`,
-      confirmLabel: 'Delete demo',
+      confirmLabel: 'Delete demo project',
       variant: 'danger',
     })
     if (ok) deleteMut.mutate()
@@ -442,11 +454,7 @@ export function DemoBanner({
           aria-hidden="true"
           className="hidden h-1.5 w-1.5 rounded-full group-has-[[data-demo-scenario]]/demo:inline-block bg-accent"
         />
-        <ChevronDown
-          className="h-3 w-3 transition-transform"
-          style={{ transform: expanded ? 'rotate(180deg)' : 'none' }}
-          aria-hidden="true"
-        />
+        <DisclosureChevron open={expanded} className="size-3 text-current" />
       </button>
 
       <div
@@ -477,42 +485,61 @@ export function DemoBanner({
           <div className="ml-auto flex flex-wrap items-center gap-1.5 lg:shrink-0 lg:flex-nowrap">
             <button
               type="button"
-              onClick={() => {
-                clearMutationError()
-                setLimitsOpen((open) => !open)
-              }}
+              onClick={toggleLimits}
               aria-expanded={limitsOpen}
-              title="What’s simulated"
-              className="flex items-center gap-1 rounded-sm px-2 py-1 text-caption font-medium transition-colors hover:bg-[var(--surface-hover)] text-fg-secondary"
+              className={cn(
+                'flex items-center gap-1 rounded-sm px-2 py-1 text-caption font-medium text-fg-secondary transition-colors hover:bg-surface-hover',
+                WHILE_SCENARIO_HIDE,
+              )}
             >
               <Info className="h-3.5 w-3.5" aria-hidden="true" />
-              <BannerLabel>What’s simulated</BannerLabel>
-              <ChevronDown
-                className="h-3 w-3 transition-transform"
-                style={{ transform: limitsOpen ? 'rotate(180deg)' : 'none' }}
-                aria-hidden="true"
-              />
+              What’s simulated
+              <DisclosureChevron open={limitsOpen} className="size-3" />
             </button>
 
-            {/* The way back into the guided onboarding. It opens the
-                tour and nothing else: it used to restore the dismissed
-                welcome panel on every click, so a user who had put the panel
-                away on purpose got it back each time they wanted the tour. The
-                tour offers the panel back as its own choice. Offered to
-                everyone: restoring guidance is not managing the demo. */}
+            {/* The way back into the guided onboarding. It opens the tour and
+                nothing else: restoring the welcome panel is the dialog's own
+                choice. Offered to everyone: restoring guidance is not
+                managing the demo. */}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              title="Tour & chapters"
-              onClick={() => {
-                clearMutationError()
-                setTourOpen(true)
-              }}
+              className={WHILE_SCENARIO_HIDE}
+              onClick={openTour}
             >
               <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              <BannerLabel>Tour &amp; chapters</BannerLabel>
+              Tour &amp; chapters
             </Button>
+
+            {/* While a chapter's strip shares the row there is no room for
+                labelled secondary buttons, and icons alone were identified by
+                tooltips only: they fold into this one menu, whose items are
+                words. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label="More demo options"
+                  className={WHILE_SCENARIO_SHOW}
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  More
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" sideOffset={6} className="w-48">
+                <DropdownMenuItem className="text-body-sm" onSelect={toggleLimits}>
+                  <Info aria-hidden="true" />
+                  What’s simulated
+                </DropdownMenuItem>
+                <DropdownMenuItem className="text-body-sm" onSelect={openTour}>
+                  <Compass aria-hidden="true" />
+                  Tour &amp; chapters
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             {/* Reset and Delete sit behind one "Manage demo" menu (#238,
                 #251): the banner is ahead of the page in tab order on every
@@ -535,14 +562,14 @@ export function DemoBanner({
                     <BannerLabel>{busyLabel ?? 'Manage'}</BannerLabel>
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" sideOffset={6} className="w-44">
+                <DropdownMenuContent align="end" sideOffset={6} className="w-56">
                   <DropdownMenuItem
                     className="text-body-sm"
                     disabled={busy}
                     onSelect={() => void handleReset()}
                   >
                     <RotateCcw aria-hidden="true" />
-                    {reseedRunning ? 'Resetting…' : 'Reset…'}
+                    {reseedRunning ? 'Resetting…' : 'Reset demo project…'}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   {/* Red, the hierarchy's destructive-in-a-list look; the solid
@@ -554,7 +581,7 @@ export function DemoBanner({
                     onSelect={() => void handleDelete()}
                   >
                     <Trash2 aria-hidden="true" />
-                    {deleteMut.isPending ? 'Deleting…' : 'Delete…'}
+                    {deleteMut.isPending ? 'Deleting…' : 'Delete demo project…'}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -590,58 +617,57 @@ export function DemoBanner({
       {/* Outside the folding panel, like a failure: an older demo looks broken
           (its charts stop moving), so the reason shows with the pill closed. */}
       {outdated && (
-        <div
-          role="status"
-          data-demo-outdated=""
-          className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2 text-body-sm bg-warning-soft border-warning text-fg"
+        <div data-demo-outdated="" className="mt-1.5">
+        <InlineAlert
+          tone="warning"
+          action={
+            canManage ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void handleReset()}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                {reseedRunning ? 'Resetting…' : 'Reset demo project'}
+              </Button>
+            ) : undefined
+          }
         >
-          <span className="min-w-0 flex-1 basis-64">
-            This demo was built by an older version of tripl, so its data no longer updates.{' '}
-            {canManage
-              ? 'Reset it to rebuild it on the live demo warehouse.'
-              : 'Its creator or an organization owner can reset it to rebuild it on the live demo warehouse.'}
-          </span>
-          {canManage && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void handleReset()}
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              {reseedRunning ? 'Resetting…' : 'Rebuild this demo'}
-            </Button>
-          )}
+          This demo was built by an older version of tripl, so its data no longer updates.{' '}
+          {canManage
+            ? 'Reset it to rebuild it on the live demo warehouse.'
+            : 'Its creator or an organization owner can reset it.'}
+        </InlineAlert>
         </div>
       )}
 
       {/* Outside the folding panel: a failure is shown with the pill closed
           too. */}
       {mutationError && (
-        <p className="mt-1.5 px-1 text-caption text-danger" role="alert">
-          {getErrorMessage(mutationError)}
-        </p>
+        <InlineAlert className="mt-1.5">{getErrorMessage(mutationError)}</InlineAlert>
       )}
 
-      {/* Mounted only while open so it reads its persisted step position fresh:
-          the Overview hosts a second ProductTour, and a permanently-mounted one
-          here would keep whatever index it captured at first render. */}
-      {tourOpen && <ProductTour slug={project.slug} open onOpenChange={setTourOpen} />}
-
-      {/* The tour, docked on the surface its "Open X" led to (#251):
-          mounted here because the banner is on every demo surface. Portalled,
-          so it takes no room in the row. */}
-      <TourDock
-        slug={project.slug}
-        onOpenTour={() => {
-          clearMutationError()
-          setTourOpen(true)
-        }}
-      />
+      {/* The one ProductTour on the page: the welcome panel asks for it
+          through tourOpen.ts instead of mounting its own. */}
+      {tourOpen && (
+        <ProductTour
+          slug={project.slug}
+          open
+          onOpenChange={(open) => setTourOpen(project.slug, open)}
+        />
+      )}
     </div>
   )
 }
+
+/**
+ * From `lg`, while the scenario strip shares the row, the secondary actions
+ * (What's simulated, Tour & chapters) live in the "More" menu instead.
+ */
+const WHILE_SCENARIO_HIDE = 'lg:group-has-[[data-demo-scenario]]/demo:hidden'
+const WHILE_SCENARIO_SHOW = 'hidden lg:group-has-[[data-demo-scenario]]/demo:inline-flex'
 
 /**
  * Hidden on the one-line bar (from `lg`) while the scenario strip shares a

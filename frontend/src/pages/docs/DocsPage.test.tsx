@@ -257,7 +257,7 @@ describe('DocsPage (F22)', () => {
     renderPage(`/p/demo/docs?new=1&link=${encodeURIComponent('[[event:checkout_started]]')}`)
     const path = await screen.findByLabelText('Path')
     fireEvent.change(path, { target: { value: 'checkout-notes' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create note' }))
 
     await waitFor(() => expect(docsApi.write).toHaveBeenCalled())
     const [slug, scope, notePath, body] = vi.mocked(docsApi.write).mock.calls[0]!
@@ -325,7 +325,7 @@ describe('DocsPage (F22) states and file actions', () => {
     vi.mocked(docsApi.tree).mockRejectedValueOnce(new ApiError('boom', 500))
     renderPage('/p/demo/docs')
     expect(await screen.findByText("Couldn't load the docs")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('navigation', { name: 'Docs' })).toBeInTheDocument()
   })
 
@@ -383,7 +383,7 @@ describe('DocsPage (F22) states and file actions', () => {
     vi.mocked(docsApi.read).mockRejectedValueOnce(new ApiError('boom', 500))
     renderPage('/p/demo/docs/project/references/queries.md')
     expect(await screen.findByText("Couldn't load this note")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { name: 'Event query recipes', level: 2 })).toBeInTheDocument()
   })
 
@@ -460,7 +460,7 @@ describe('DocsPage (F22) states and file actions', () => {
     renderPage('/p/demo/docs/project/references/queries.md')
     fireEvent.click(await screen.findByRole('button', { name: 'Rename or move' }))
     fireEvent.change(await screen.findByLabelText('New path'), { target: { value: 'references/recipes' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent('/p/demo/docs/project/references/recipes.md'),
     )
@@ -478,7 +478,7 @@ describe('DocsPage (F22) states and file actions', () => {
     await screen.findByRole('heading', { name: 'Event query recipes', level: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Rename or move warehouse/' }))
     fireEvent.change(await screen.findByLabelText('New folder path'), { target: { value: 'wh' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Moved 2 notes'))
     expect(screen.getByTestId('location')).toHaveTextContent('/p/demo/docs/project/references/queries.md')
   })

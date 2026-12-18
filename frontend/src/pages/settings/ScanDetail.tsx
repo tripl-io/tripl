@@ -119,7 +119,7 @@ function PlatformPresencePanel({ slug, scanConfigId }: { slug: string; scanConfi
       // on a phone; the table scrolls sideways instead.
       <Table>
         <TableHeader>
-          <TableRow style={{ background: 'var(--bg-sunken)' }}>
+          <TableRow className="bg-bg-sunken">
             <TableHead className="px-4">Event</TableHead>
             {data.platforms.map(platform => (
               <TableHead key={platform} className="px-4 text-center">
@@ -137,8 +137,7 @@ function PlatformPresencePanel({ slug, scanConfigId }: { slug: string; scanConfi
                 return (
                   <TableCell
                     key={platform}
-                    className="px-4 text-center text-body-sm"
-                    style={{ color: present ? 'var(--success)' : 'var(--fg-faint)' }}
+                    className={`px-4 text-center text-body-sm ${present ? 'text-success' : 'text-fg-faint'}`}
                   >
                     <span aria-label={`${item.event_name} ${present ? 'present' : 'absent'} on ${platform}`}>
                       {present ? '✓' : '—'}
@@ -370,7 +369,7 @@ export function ScanDetail({
             simply already there. */}
         <MiniStat label="New events" value={isLoading ? <StatValueSkeleton /> : lastEvents == null ? '—' : formatNumber(lastEvents)} />
         {/* "Metric points", not "Metric rows": these are time-series points on a
-            metric, and "Metrics" is the name of a different surface (Checks ›
+            metric, and "Metrics" is the name of a different surface (Quality ›
             Metrics, the user-defined catalog). The figure is the newest
             collection's, with when it landed and when the next is due; amber
             once the series is two intervals behind (#247). */}
@@ -591,7 +590,7 @@ export function ScanDetail({
             {/* Duration and Events hide below `md`: a phone keeps when, how
                 much was read, and how it ended, plus the row's controls. */}
             <TableHeader>
-              <TableRow style={{ background: 'var(--bg-sunken)' }}>
+              <TableRow className="bg-bg-sunken">
                 <TableHead className="px-4">Started</TableHead>
                 <TableHead className={`px-4 text-right ${LOW_VALUE_COLUMN}`}>Duration</TableHead>
                 <TableHead className="px-4 text-right">Scanned</TableHead>

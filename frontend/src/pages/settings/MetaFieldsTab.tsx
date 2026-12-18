@@ -547,7 +547,6 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
               title="Couldn't load meta fields"
               error={metaFieldsQuery.error}
               onRetry={() => { void metaFieldsQuery.refetch() }}
-              retryLabel="Retry"
             />
           </div>
         ) : metaFields.length > 0 ? (

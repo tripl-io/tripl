@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { readOnlyCopy } from '@/components/states'
 import { useConfirm } from '@/hooks/useConfirm'
 import {
   ANNOTATION_DEFAULT_COLOR,
@@ -133,7 +134,7 @@ export function AnnotationsCard({
           Mark deploys, releases, or incidents so the chart shows what
           changed when. Snaps to the closest bucket of the current
           scope.
-          {!canWrite && ' Adding and removing them is done by an editor or owner.'}
+          {!canWrite && ` ${readOnlyCopy('editor', 'add or remove them')}`}
         </CardDescription>
       </CardHeader>
       {hasBody && (
@@ -185,11 +186,11 @@ export function AnnotationsCard({
                 variant="outline"
                 disabled={!bucket || !label.trim() || createMut.isPending}
               >
-                Add
+                Create annotation
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 onClick={() => {
                   // A cancelled draft must not come back on the next open.
                   setLabel('')

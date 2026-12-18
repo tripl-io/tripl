@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { PackageX, TrendingDown } from 'lucide-react'
 
 import { eventMetricsApi } from '@/api/eventMetrics'
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { Chip } from '@/components/primitives/chip'
 import { CodeToken } from '@/components/primitives/code-token'
 import { CountBadge } from '@/components/primitives/count-badge'
@@ -201,13 +202,12 @@ export function ReleaseRegressionPanel({
             onRetry={() => {
               void query.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         ) : (
           <>
             {withheld.length > 0 && (
-              <div className="mb-4 rounded-md border border-dashed p-3">
+              <DashedNote className="mb-4">
                 <p className="text-body font-medium">Cannot be judged yet</p>
                 {/* Every distinct reason, not only the first scope's: two
                     partitions can be withheld for different reasons. */}
@@ -216,7 +216,7 @@ export function ReleaseRegressionPanel({
                     {reason}
                   </p>
                 ))}
-              </div>
+              </DashedNote>
             )}
             {handOver && <HandOverNote verdict={handOver} />}
             {items.length > 0 ? (

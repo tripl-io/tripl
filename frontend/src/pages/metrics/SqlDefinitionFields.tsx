@@ -220,7 +220,7 @@ export function SqlDefinitionFields({
 
   return (
     <>
-      <SCard title="Warehouse and schedule" description="Where the query runs, and how often.">
+      <SCard title="Data source and query" description="Where the query runs.">
         <Field
           label="Data source"
           htmlFor={noDataSources ? false : 'metric-sql-data-source'}

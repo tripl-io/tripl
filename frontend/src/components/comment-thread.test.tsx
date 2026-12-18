@@ -65,6 +65,24 @@ beforeEach(() => {
   listMembers.mockResolvedValue([])
 })
 
+it('shows an error with Retry, not the empty copy, when the list fails', async () => {
+  const list = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([])
+  render(
+    createElement(CommentThread, {
+      queryKey: ['thread', 'failing'],
+      list,
+      create: vi.fn(),
+      remove: vi.fn(),
+      emptyText: 'No comments yet.',
+    }),
+    { wrapper },
+  )
+  expect(await screen.findByText('Could not load comments')).toBeInTheDocument()
+  expect(screen.queryByText('No comments yet.')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('No comments yet.')).toBeInTheDocument()
+})
+
 afterEach(() => {
   queryClient.clear()
   vi.clearAllMocks()

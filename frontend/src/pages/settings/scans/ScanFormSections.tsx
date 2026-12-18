@@ -154,7 +154,7 @@ function CollapsibleSection({
             {explanation}
           </p>
         </div>
-        <Chevron className="mt-0.5 size-4 shrink-0" style={{ color: 'var(--fg-subtle)' }} aria-hidden="true" />
+        <Chevron className="mt-0.5 size-4 shrink-0 text-fg-subtle" aria-hidden="true" />
       </button>
       {open && (
         <div className="border-t border-border-subtle">

@@ -38,7 +38,6 @@ import { countOf } from '@/lib/plural'
 
 /** How the view finds and groups duplicates, for a reader looking at none. */
 const OPEN_CLUSTERS = 3
-const DISMISS_BATCH = 10
 
 const DUPLICATES_DOCS_URL = `${DOCS_SITE_URL}/use/duplicates-and-naming#the-duplicates-view`
 
@@ -99,13 +98,6 @@ export default function DuplicatesPage() {
       void qc.invalidateQueries({ queryKey: duplicateClustersKey(slug, branchId) })
     },
   })
-  // Cluster dismissal fires one request per pair: its own mutation, so the
-  // clusters refetch once after the loop and not after every pair.
-  const dismissPairMutation = useMutation({
-    meta: SILENT_ERROR_META,
-    mutationFn: ({ a, b }: { a: string; b: string }) =>
-      duplicatesApi.dismiss(slug!, { event_a_id: a, event_b_id: b }, branchId),
-  })
   const [dismissingCluster, setDismissingCluster] = useState(false)
 
   const replace = async (retired: DuplicateClusterEvent, kept: DuplicateClusterEvent) => {
@@ -164,8 +156,9 @@ export default function DuplicatesPage() {
   }
 
   // The false-positive cluster (twenty quiz options "97% alike"): one decision
-  // instead of one "Not a duplicate" per row. Every pair in it is recorded, or
-  // the members would regroup into a smaller cluster that is just as wrong.
+  // instead of one "Not a duplicate" per row. The server records every pair in
+  // one call, or the members would regroup into a smaller cluster that is just
+  // as wrong.
   const dismissCluster = async (cluster: DuplicateCluster) => {
     const pairs = clusterPairs(cluster)
     const ok = await confirm({
@@ -175,19 +168,9 @@ export default function DuplicatesPage() {
       variant: 'primary',
     })
     if (!ok) return
-    let done = 0
     setDismissingCluster(true)
     try {
-      for (let i = 0; i < pairs.length; i += DISMISS_BATCH) {
-        const batch = pairs.slice(i, i + DISMISS_BATCH)
-        // allSettled so `done` is exact when one pair fails mid-batch.
-        const results = await Promise.allSettled(
-          batch.map(([a, b]) => dismissPairMutation.mutateAsync({ a: a.id, b: b.id })),
-        )
-        done += results.filter(r => r.status === 'fulfilled').length
-        const failed = results.find(r => r.status === 'rejected')
-        if (failed) throw (failed as PromiseRejectedResult).reason
-      }
+      await duplicatesApi.dismissCluster(slug!, { event_ids: cluster.events.map(event => event.id) }, branchId)
       toast.success(`${countOf(cluster.events.length, 'event', 'events')} are no longer reported as duplicates of each other.`)
       setKeepers(current => {
         const next = { ...current }
@@ -195,8 +178,7 @@ export default function DuplicatesPage() {
         return next
       })
     } catch (err) {
-      const reason = err instanceof Error ? err.message : 'Could not dismiss the cluster'
-      toast.error(`${reason} (${done} of ${pairs.length} pairs dismissed)`)
+      toast.error(err instanceof Error ? err.message : 'Could not dismiss the cluster')
     } finally {
       setDismissingCluster(false)
       void qc.invalidateQueries({ queryKey: duplicateClustersKey(slug, branchId) })
@@ -296,7 +278,7 @@ export default function DuplicatesPage() {
               disabled={clustersQuery.isFetchingNextPage}
               onClick={() => void clustersQuery.fetchNextPage()}
             >
-              {clustersQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              {clustersQuery.isFetchingNextPage ? 'Loading…' : 'Show more'}
             </Button>
           </div>
         )}
@@ -308,12 +290,12 @@ export default function DuplicatesPage() {
     <PageContainer>
       {dialog}
       <PageHeader
-        eyebrow="Checks"
+        eyebrow="Quality"
         title="Duplicates"
         description="Events that look like the same thing under different names. Keep one, and retire the others with it as their successor."
         actions={
           slug ? (
-            // The sibling Checks view, drawn as Coverage draws its link there.
+            // The sibling Quality view, drawn as Coverage draws its link there.
             <Button asChild variant="outline" size="sm">
               <Link to={projectPath(currentOrgSlug(), slug, '/reconciliation')} className="no-underline">
                 <ArrowRight aria-hidden="true" />
@@ -323,7 +305,7 @@ export default function DuplicatesPage() {
           ) : undefined
         }
       />
-      {!canWrite && <ReadOnlyNotice className="mb-4" />}
+      {!canWrite && <ReadOnlyNotice />}
       {body}
     </PageContainer>
   )

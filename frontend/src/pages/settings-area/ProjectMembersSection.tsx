@@ -213,7 +213,7 @@ export default function ProjectMembersSection({ slug }: { slug: string }) {
 
       {/* Wait for the project before claiming read-only: its creator is a manager. */}
       {projectQuery.isSuccess && !manager && (
-        <ReadOnlyNotice className="mb-5">
+        <ReadOnlyNotice>
           Only an organization owner or admin, or the person who created this project, can change who has access.
         </ReadOnlyNotice>
       )}

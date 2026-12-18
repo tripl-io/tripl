@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Frame, ImagePlus, Link2, Loader2, Trash2, Upload } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ErrorState } from '@/components/error-state'
 import { useConfirm } from '@/hooks/useConfirm'
 import { displayUser, useUsersById } from '@/hooks/useUsersById'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -211,7 +212,7 @@ export default function EventPhotosSection({ slug, eventId }: Props) {
   }
 
   const photos = photosQuery.data ?? []
-  const isEmpty = !photosQuery.isLoading && photos.length === 0
+  const isEmpty = !photosQuery.isLoading && !photosQuery.isError && photos.length === 0
 
   return (
     <Card>
@@ -282,10 +283,10 @@ export default function EventPhotosSection({ slug, eventId }: Props) {
               onChange={event => setFigmaUrl(event.target.value)}
               className="h-8 max-w-md"
             />
-            <label htmlFor="figma-title" className="sr-only">Title (optional)</label>
+            <label htmlFor="figma-title" className="sr-only">Title</label>
             <Input
               id="figma-title"
-              placeholder="Title (optional)"
+              placeholder="Title"
               value={figmaTitle}
               onChange={event => setFigmaTitle(event.target.value)}
               className="h-8 max-w-xs"
@@ -331,6 +332,14 @@ export default function EventPhotosSection({ slug, eventId }: Props) {
                 <Skeleton key={i} className="aspect-square w-full rounded-control" />
               ))}
             </div>
+          ) : photosQuery.isError ? (
+            <ErrorState
+              compact
+              headingLevel={3}
+              title="Could not load photos"
+              error={photosQuery.error}
+              onRetry={() => void photosQuery.refetch()}
+            />
           ) : photos.length === 0 ? (
             <div className="text-body-sm text-fg-tertiary">
               {canUpload ? (

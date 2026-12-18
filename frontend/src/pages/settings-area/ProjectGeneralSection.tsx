@@ -451,7 +451,7 @@ function ProjectGeneralBody({
       {projectQuery.data && (
         <>
           {!canEdit && (
-            <ReadOnlyNotice className="mb-4">
+            <ReadOnlyNotice>
               {/* A viewer of the project gets the notice's own viewer wording. */}
               {projectQuery.data.my_role !== 'viewer'
                 ? 'Read-only: only the project’s creator or an owner can change its details and version policy.'

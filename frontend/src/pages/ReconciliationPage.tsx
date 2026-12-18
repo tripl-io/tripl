@@ -3,7 +3,7 @@ import { PageHeader } from '@/components/primitives/page-header'
 import { TermHint } from '@/components/term-hint'
 import { TERM_HINTS } from '@/lib/termHints'
 import { Fragment, useState } from 'react'
-import { Panel } from '@/components/settings/kit'
+import { NativeSelect, Panel } from '@/components/settings/kit'
 import { Link, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, GitCompare, Inbox } from 'lucide-react'
@@ -33,8 +33,9 @@ import { ErrorState } from '@/components/error-state'
 import { EventName } from '@/components/event-name'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { FilterBar, FilterSearch } from '@/components/ui/filter-bar'
+import { Switch } from '@/components/ui/switch'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -196,6 +197,9 @@ export default function ReconciliationPage() {
   const [deadShown, setDeadShown] = useState(DEAD_PAGE_SIZE)
   const [deadError, setDeadError] = useState<string | null>(null)
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null)
+  // Narrows both lists by name (client side, over the rows already loaded).
+  const [search, setSearch] = useState('')
+  const [groupByType, setGroupByType] = useState(false)
 
   const coverageQuery = useQuery({
     queryKey: reconciliationCoverageKey(slug, COVERAGE_DAYS),
@@ -383,16 +387,20 @@ export default function ReconciliationPage() {
   // most recent answer to "how many are there".
   const shadowPages = shadowQuery.data?.pages
   const lastShadowPage = shadowPages?.[shadowPages.length - 1]
+  const needle = search.trim().toLowerCase()
+  const matchesSearch = (name: string) => !needle || eventNameLabel(name).toLowerCase().includes(needle)
   const shadow = shadowPages && lastShadowPage
     ? {
-        items: shadowPages.flatMap((page) => page.items),
+        items: shadowPages.flatMap((page) => page.items).filter((item) => matchesSearch(item.event_name)),
         total: lastShadowPage.total,
         new_count: lastShadowPage.new_count,
       }
     : undefined
   const dead = deadQuery.data
   const eventTypes = eventTypesQuery.data ?? []
-  const shadowIsEmpty = !!shadow && shadow.items.length === 0 && !shadowQuery.isError
+  const loadedShadowCount = shadowPages?.reduce((sum, page) => sum + page.items.length, 0) ?? 0
+  const shadowIsEmpty = !!shadow && loadedShadowCount === 0 && !shadowQuery.isError
+  const shadowNoMatch = !!shadow && loadedShadowCount > 0 && shadow.items.length === 0
   // No scan has ever run, and so nothing read, nothing unexpected, nothing
   // silent: every panel would only report an absence of data. Keyed on an
   // executed scan, not on empty panels alone: a project whose shadow
@@ -502,9 +510,14 @@ export default function ReconciliationPage() {
     if (action === 'accept') invalidatePlan()
   }
 
-  const deadItems = dead?.items ?? []
+  const allDeadItems = dead?.items ?? []
   // One type on every row ("Old") tells rows nothing apart; show it when it does.
-  const deadTypesDiffer = new Set(deadItems.map((item) => item.event_type_name ?? '')).size > 1
+  const deadTypesDiffer = new Set(allDeadItems.map((item) => item.event_type_name ?? '')).size > 1
+  const grouped = groupByType && deadTypesDiffer
+  const deadItems = allDeadItems
+    .filter((item) => matchesSearch(item.name))
+    // Stable: names keep the server's order inside each type.
+    .sort((a, b) => (grouped ? (a.event_type_name ?? '').localeCompare(b.event_type_name ?? '') : 0))
   const shownDeadItems = deadItems.slice(0, deadShown)
   const shownDeadIds = shownDeadItems.map((item) => item.event_id)
   // Read the selection through the current list: an id that dropped out of a
@@ -592,7 +605,6 @@ export default function ReconciliationPage() {
                   onRetry={() => {
                     void coverageQuery.refetch()
                   }}
-                  retryLabel="Retry"
                   compact
                 />
               </div>
@@ -608,22 +620,25 @@ export default function ReconciliationPage() {
                   {/* No occurrences is not a result: a neutral "—", not a big
                       accent "0%". */}
                   <span
-                    className="tnum text-display font-semibold leading-none"
-                    style={{
-                      color: coverage.summary.total_count > 0 ? 'var(--accent)' : 'var(--fg-faint)',
-                    }}
+                    className={`tnum text-display font-semibold leading-none ${
+                      coverage.summary.total_count > 0 ? 'text-accent' : 'text-fg-faint'
+                    }`}
                   >
                     {coverage.summary.total_count > 0 ? formatMatchPct(coverage.summary) : '—'}
                   </span>
                   <span className="inline-flex items-center gap-1 text-caption text-fg-tertiary">
                     occurrences matched
-                    <InfoTip help={DATA_MATCH_HELP} />
+                    <InfoTip help={DATA_MATCH_HELP} label="About matched occurrences" />
                   </span>
                 </div>
                 <CoverageStrip items={coverage.items} days={coverage.days} />
               </div>
             )}
           </Panel>
+
+          <FilterBar>
+            <FilterSearch things="events" value={search} onValueChange={setSearch} />
+          </FilterBar>
 
           <div
             // items-start: a one-line panel no longer stretches to its
@@ -678,7 +693,6 @@ export default function ReconciliationPage() {
                     onRetry={() => {
                       void shadowQuery.refetch()
                     }}
-                    retryLabel="Retry"
                     compact
                   />
                 </div>
@@ -688,22 +702,19 @@ export default function ReconciliationPage() {
               )}
               {shadowIsEmpty &&
                 (shadowStatus === 'new' ? (
-                  <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-5 text-center">
-                    <Inbox className="h-4 w-4 text-fg-tertiary" aria-hidden />
-                    <div className="text-body-sm font-medium text-fg-secondary">
-                      No new undocumented events
-                    </div>
-                    <div className="text-micro text-fg-tertiary">
-                      No undocumented events seen in the last {COVERAGE_DAYS} days.
-                    </div>
-                  </div>
+                  <EmptyState
+                    size="sm"
+                    icon={Inbox}
+                    headingLevel={3}
+                    title="No new undocumented events"
+                    description={`No undocumented events seen in the last ${COVERAGE_DAYS} days.`}
+                  />
                 ) : (
-                  <div
-                    className="flex flex-col items-center justify-center px-4 py-5 text-center text-body-sm text-fg-tertiary"
-                  >
-                    No {shadowStatus} events.
-                  </div>
+                  <EmptyState size="sm" headingLevel={3} title={`No ${shadowStatus} events`} />
                 ))}
+              {shadowNoMatch && (
+                <EmptyState size="sm" headingLevel={3} title={`No loaded event matches “${search.trim()}”`} />
+              )}
               {shadowSelectable && newShadowItems.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2.5 px-4 py-2">
                   <Checkbox
@@ -808,12 +819,12 @@ export default function ReconciliationPage() {
               })}
               {/* The inbox is paged; it used to stop at 100 rows without saying so,
                   and then at 500 with no way past them. */}
-              {shadow && shadow.total > shadow.items.length && (
+              {shadow && shadow.total > loadedShadowCount && (
                 <div
                   className="flex flex-wrap items-center gap-2.5 border-t px-4 py-2 text-caption border-border-subtle text-fg-tertiary"
                 >
                   <span>
-                    Showing {formatNumber(shadow.items.length)} of {formatNumber(shadow.total)}
+                    Showing {formatNumber(loadedShadowCount)} of {formatNumber(shadow.total)}
                   </span>
                   {shadowQuery.hasNextPage && (
                     <Button
@@ -862,7 +873,7 @@ export default function ReconciliationPage() {
                 ) : undefined
               }
             >
-              {deadItems.length > 0 && (
+              {allDeadItems.length > 0 && (
                 // The advice says when archiving is right rather than "often
                 // expected", which hinted it was often wrong without saying when.
                 // "Planned" also disagreed with the "Implemented" subtitle.
@@ -871,7 +882,13 @@ export default function ReconciliationPage() {
                     Seasonal or rarely fired events can show up here; archive only what you have
                     retired.
                   </p>
-                  {canArchive && (
+                  {deadTypesDiffer && (
+                    <label className="flex w-fit items-center gap-2 text-caption text-fg-secondary">
+                      <Switch checked={groupByType} onCheckedChange={setGroupByType} />
+                      Group by event type
+                    </label>
+                  )}
+                  {canArchive && deadItems.length > 0 && (
                     <div className="flex items-center gap-2.5">
                       <Checkbox
                         id="dead-select-all"
@@ -918,7 +935,6 @@ export default function ReconciliationPage() {
                     onRetry={() => {
                       void deadQuery.refetch()
                     }}
-                    retryLabel="Retry"
                     compact
                   />
                 </div>
@@ -926,20 +942,27 @@ export default function ReconciliationPage() {
               {deadQuery.isLoading && (
                 <SectionSkeleton variant="rows" rows={3} label="Loading missing events…" />
               )}
-              {dead && dead.items.length === 0 && !deadQuery.isError && (
-                <div className="flex flex-col items-center justify-center px-4 py-5 text-center text-body-sm text-fg-tertiary">
-                  No missing events in the last {dead.days} days.
-                </div>
+              {dead && allDeadItems.length > 0 && deadItems.length === 0 && (
+                <EmptyState size="sm" headingLevel={3} title={`No missing event matches “${search.trim()}”`} />
               )}
-              {shownDeadItems.map((item) => (
-                <DeadRow
-                  key={item.event_id}
-                  item={item}
-                  slug={slug}
-                  selected={selectedDead.has(item.event_id)}
-                  onToggle={canArchive ? toggleDeadSelection : undefined}
-                  showType={deadTypesDiffer}
-                />
+              {dead && dead.items.length === 0 && !deadQuery.isError && (
+                <EmptyState size="sm" headingLevel={3} title={`No missing events in the last ${dead.days} days`} />
+              )}
+              {shownDeadItems.map((item, index) => (
+                <Fragment key={item.event_id}>
+                  {grouped && item.event_type_name !== shownDeadItems[index - 1]?.event_type_name && (
+                    <div className="micro-label border-t px-4 pb-1 pt-2 text-fg-tertiary border-border-subtle">
+                      {item.event_type_name ?? 'No event type'}
+                    </div>
+                  )}
+                  <DeadRow
+                    item={item}
+                    slug={slug}
+                    selected={selectedDead.has(item.event_id)}
+                    onToggle={canArchive ? toggleDeadSelection : undefined}
+                    showType={deadTypesDiffer && !grouped}
+                  />
+                </Fragment>
               ))}
               {hiddenDeadCount > 0 && (
                 <div
@@ -1288,26 +1311,20 @@ function ShadowRow({
           >
             Choose event type:
           </label>
-          <Select value={selectedEventTypeId} onValueChange={onSelectEventType}>
-            <SelectTrigger
-              id={`event-type-select-${item.id}`}
-              // The height of the size="sm" buttons beside it.
-              className="h-(--control-h) w-auto min-w-40"
-            >
-              <SelectValue placeholder="Select…" />
-            </SelectTrigger>
-            <SelectContent>
-              {eventTypes.map((et) => (
-                <SelectItem key={et.id} value={et.id}>
-                  {et.display_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <NativeSelect
+            id={`event-type-select-${item.id}`}
+            size="sm"
+            value={selectedEventTypeId}
+            onChange={onSelectEventType}
+            options={[
+              { value: '', label: 'Select…', disabled: true },
+              ...eventTypes.map((et) => ({ value: et.id, label: et.display_name })),
+            ]}
+          />
           <Button size="sm" variant="default" disabled={confirmDisabled} onClick={onConfirm}>
             Confirm
           </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          <Button type="button" size="sm" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
         </div>
@@ -1354,10 +1371,7 @@ function DeadRow({
       {showType && item.event_type_name && (
         <Chip variant="outline" size="xs">{item.event_type_name}</Chip>
       )}
-      <span
-        className="tnum shrink-0 text-micro"
-        style={{ color: isNever ? 'var(--warning)' : 'var(--fg-faint)' }}
-      >
+      <span className={`tnum shrink-0 text-micro ${isNever ? 'text-warning' : 'text-fg-faint'}`}>
         {formatRelativeTime(item.last_seen_at)}
       </span>
     </div>

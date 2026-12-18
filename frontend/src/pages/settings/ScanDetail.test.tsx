@@ -322,7 +322,7 @@ describe('ScanDetail', () => {
       'href',
       '/?tab=configuration#scan-limits',
     )
-    expect(screen.getByRole('link', { name: 'Open the connection' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open the data source' })).toHaveAttribute(
       'href',
       '/settings/data-sources/ds-1',
     )
@@ -384,7 +384,7 @@ describe('ScanDetail', () => {
       const card = screen.getByText('Metric points').parentElement!
       expect(card).toHaveTextContent('17')
     })
-    // "Metric rows" collided with Checks › Metrics, the user-defined catalog.
+    // "Metric rows" collided with Quality › Metrics, the user-defined catalog.
     expect(screen.queryByText('Metric rows')).toBeNull()
   })
 
@@ -608,7 +608,7 @@ describe('ScanDetail', () => {
 
     expect(await screen.findByText("Couldn't load platform presence")).toBeInTheDocument()
     expect(screen.queryByText('No platform column configured')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('shows when a queued run was queued, and asks before stopping it', async () => {

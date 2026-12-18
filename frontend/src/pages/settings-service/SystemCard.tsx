@@ -288,7 +288,7 @@ export function SystemCard({ system }: { system: SystemSettings }) {
 
   return (
     // No card title: it repeated the page's own "System" h1.
-    <SCard description="Read from this instance's environment when the API started. None of it can be changed from the app — set the variable where the process gets its environment, then restart. Two tiles are the exception: the version is this build's own, and the schema revision is read from the database each time this page loads.">
+    <SCard description="Read from this instance's environment when the API started. To change a value, set it in the environment and restart. The schema revision is read from the database each time this page loads.">
       <div className="space-y-3 p-4">
         {problems.length > 0 && (
           <p className="text-body-sm font-medium text-fg">

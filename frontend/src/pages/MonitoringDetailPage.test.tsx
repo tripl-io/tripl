@@ -290,7 +290,7 @@ describe('MonitoringDetailPage on a demo still filling its history', () => {
       demo_history_progress: 25,
     } as Project)
 
-    const notice = await screen.findByText('History is still loading — 25%.')
+    const notice = await screen.findByText('History is still loading.')
     const tabs = await screen.findByRole('tablist')
     // Above the tab strip, so it is read before the short line it explains.
     expect(notice.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -762,10 +762,10 @@ describe('MonitoringDetailPage back affordance', () => {
     })
   }
 
-  it('names Checks and the scope in the eyebrow of a project-total drilldown', async () => {
+  it('names Quality and the scope in the eyebrow of a project-total drilldown', async () => {
     // navigation.ts assigns /monitoring/project-total/ (and /monitoring/
-    // event-type/) to Anomalies, under More › Checks. The eyebrow names the nav
-    // group and the scope, as on every Checks page, in place of the separate back
+    // event-type/) to Anomalies, under More › Quality. The eyebrow names the nav
+    // group and the scope, as on every Quality page, in place of the separate back
     // button that sat above the header; it must never point the
     // reader at Events, where they had not been.
     installProjectTotalOnlyFetch()
@@ -774,7 +774,7 @@ describe('MonitoringDetailPage back affordance', () => {
     // Titled for what it shows; the eyebrow still names the scope.
     await screen.findByRole('heading', { level: 1, name: 'Total volume' })
     expect(container.querySelector('[data-slot="page-eyebrow"]')).toHaveTextContent(
-      'Checks · Project total',
+      'Quality · Project total',
     )
     expect(screen.queryByRole('button', { name: /back to/i })).toBeNull()
   })
@@ -1970,7 +1970,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
 
     await screen.findByTestId('metrics-chart')
     expect(await screen.findByRole('heading', { name: 'Annotations' })).toBeInTheDocument()
-    expect(screen.getByText(/Adding and removing them is done by an editor or owner/)).toBeInTheDocument()
+    expect(screen.getByText(/Only editors and owners can add or remove them/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Collect now|Recompute/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
@@ -2173,7 +2173,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     fireEvent.change(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)'), {
       target: { value: 'campaign launch' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create annotation' }))
 
     await waitFor(() => {
       const postCall = fetchSpy.mock.calls.find(
@@ -2525,7 +2525,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
 
     expect(await screen.findByRole('heading', { name: 'Metric not found' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Back to Metrics/ })).toHaveAttribute('href', '/p/demo/metrics')
-    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -2542,7 +2542,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     })
     renderMetricDetail()
 
-    fireEvent.click(await screen.findByRole('button', { name: /Try again/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
 
     expect(await screen.findByRole('heading', { name: 'Daily Active Users' })).toBeInTheDocument()
     expect(definitionCalls).toBe(2)
@@ -2612,7 +2612,7 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     expect(label).toHaveAttribute('maxLength', '200')
 
     fireEvent.change(label, { target: { value: 'deploy' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create annotation' }))
 
     await waitFor(() => {
       const postCall = fetchSpy.mock.calls.find(
@@ -2630,17 +2630,21 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
     ])
     renderMetricDetail()
 
-    const deleteButton = await screen.findByRole('button', { name: 'Delete annotation Global freeze' })
+    const actions = await screen.findByRole('button', { name: 'Actions for Global freeze' })
+    const openDelete = async () => {
+      fireEvent.keyDown(actions, { key: 'Enter' })
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    }
     const deletes = () => fetchSpy.mock.calls.filter(([, callInit]) => callInit?.method === 'DELETE')
 
-    fireEvent.click(deleteButton)
+    await openDelete()
     expect(await screen.findByText('Delete project-wide annotation?')).toBeInTheDocument()
     expect(screen.getByText(/shown on every chart in this project/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByText('Delete project-wide annotation?')).not.toBeInTheDocument())
     expect(deletes()).toHaveLength(0)
 
-    fireEvent.click(deleteButton)
+    await openDelete()
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(deletes()).toHaveLength(1))
   })
@@ -2800,7 +2804,7 @@ describe('MonitoringDetailPage failures stay inside their tab', () => {
     renderEventDetail('?tab=breakdowns')
 
     expect(await screen.findByText('Could not load breakdowns')).toBeInTheDocument()
-    expect(screen.queryByText('No breakdown groups yet.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No breakdown groups yet')).not.toBeInTheDocument()
   })
 
   it('says the change history failed instead of "No recent changes"', async () => {

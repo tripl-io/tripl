@@ -438,7 +438,7 @@ export default function AnomaliesPage() {
       className={isEmpty ? 'flex min-h-[calc(100vh-7rem)] flex-col gap-6 space-y-0 pb-0' : undefined}
     >
       <PageHeader
-        eyebrow="Checks"
+        eyebrow="Quality"
         title="Anomalies"
         titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.scopes} />}
         // Two queues that looked alike: say which one owes work.
@@ -470,15 +470,14 @@ export default function AnomaliesPage() {
 
       {/* Rollup */}
       {isFirstLoad ? (
-        <SectionSkeleton variant="table" rows={5} label="Loading anomalies…" />
+        <SectionSkeleton variant="table" rows={5} label="Loading signals…" />
       ) : signalsQuery.isError ? (
         <ErrorState
-          title="Anomalies unavailable"
+          title="Signals unavailable"
           error={signalsQuery.error}
           onRetry={() => {
             void signalsQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : isEmpty ? null : (
@@ -523,10 +522,10 @@ export default function AnomaliesPage() {
                 title="Monitoring isn’t running yet"
                 description={
                   !hasNoSource
-                    ? 'Anomalies appear once a scan collects volume. Run one with Catalog + monitoring from Data.'
+                    ? 'Signals appear once a scan collects volume. Run one with Catalog + monitoring from Data.'
                     : canConnectSource
-                      ? 'Anomalies appear once a scan collects volume. Connect a data source and run a scan with Catalog + monitoring.'
-                      : 'Anomalies appear once a scan collects volume. An owner has to connect a data source first.'
+                      ? 'Signals appear once a scan collects volume. Connect a data source and run a scan with Catalog + monitoring.'
+                      : 'Signals appear once a scan collects volume. An owner has to connect a data source first.'
                 }
                 // One way forward. Detection settings stays in the header: with
                 // nothing collected there is nothing for it to tune yet.
@@ -535,7 +534,7 @@ export default function AnomaliesPage() {
             ) : (
               <EmptyState
                 icon={Activity}
-                title="No anomalies right now"
+                title="No open signals right now"
                 description="When detection flags a spike or drop against the learned baseline, it shows up here. Tune sensitivity in detection settings."
                 action={
                   hiddenTotal > 0 || quietDemoVolumeHref ? (
@@ -565,7 +564,7 @@ export default function AnomaliesPage() {
           </div>
         ) : (
           <Panel
-            title="Active signals"
+            title="Signals"
             // The "N of M open" count is the stat strip's; saying it again here
             // made one number appear three times. Only what the filters hide.
             subtitle={
@@ -667,7 +666,7 @@ export default function AnomaliesPage() {
                       ? 'A signal closes once the metric comes back to normal, so the ones an earlier run raised may already be gone.'
                       : emptiedByScan
                         ? 'Other scans still have open signals at this magnitude.'
-                        : 'Every open signal is smaller than this threshold. Lower the filter to see the smaller anomalies.'
+                        : 'Every open signal is smaller than this threshold. Lower the filter to see the smaller signals.'
                   }
                   action={
                     <Button

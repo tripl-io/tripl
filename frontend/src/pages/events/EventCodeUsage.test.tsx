@@ -151,7 +151,7 @@ describe('Used in code', () => {
     renderBlock()
 
     expect(await screen.findByText("Couldn't load where the code sends this event")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Retry|Try again/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument()
   })
 
   it('lists two calls on the same line as two places', async () => {

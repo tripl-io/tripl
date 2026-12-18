@@ -134,13 +134,10 @@ describe('Instance Security & access — registration', () => {
     // used to say "joins as editor … edit any shared project", which overstated
     // the exposure.
     expect(hint).toHaveTextContent(/joins as a member/i)
-    expect(hint).toHaveTextContent(/roster/i)
-    expect(hint).toHaveTextContent(/sees no existing project until someone adds it/i)
+    expect(hint).toHaveTextContent(/only the projects someone adds them to/i)
     expect(hint).toHaveTextContent(/default access to projects/i)
     expect(hint).not.toHaveTextContent(/editor|edit any shared project/i)
-    // Connection details stay with the organization's owners and admins.
     expect(hint).not.toHaveTextContent(/connection metadata/i)
-    expect(hint).toHaveTextContent(/organization owners and admins/i)
   })
 
   it('points a closed instance at invitations rather than at reopening the door', () => {
@@ -150,7 +147,7 @@ describe('Instance Security & access — registration', () => {
     // reopen registration, which is the advice that made instances stay open.
     renderSection(settingsFixture({ registration_mode: 'disabled' }))
 
-    const hint = screen.getByText(/POST \/auth\/register is refused/i)
+    const hint = screen.getByText(/sign-up is refused/i)
     expect(hint).toHaveTextContent(/Settings → Organization → Invitations/)
     expect(hint).not.toHaveTextContent(/nobody new can be added/i)
     // The first-owner bootstrap exemption is still worth stating.

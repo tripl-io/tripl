@@ -19,7 +19,7 @@ test('sign up and sign in through the forms, then create a project', async ({ pa
   const password = `E2e-${randomUUID()}`
 
   await page.goto('/auth')
-  await page.getByRole('button', { name: 'Create account' }).click()
+  await page.getByRole('tab', { name: 'Create account' }).click()
   await page.getByLabel('Name').fill('Smoke Test')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password', { exact: true }).fill(password)

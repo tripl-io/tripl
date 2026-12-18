@@ -125,8 +125,8 @@ rest**. The last, **How it works inside**, runs the loop underneath: run a
 scan, watch it land, collect a metric, and see the chart move. That loop —
 *scan the warehouse, collect metrics, watch the charts* — is the same loop
 your real project will run on a schedule.
-(Prefer to read first? **Tour & chapters** → **Quick overview** walks the same
-surfaces without asking you to do anything.)
+(Prefer to look around first? **Tour & chapters** also links to every surface
+and metric building block.)
 
 Then look around in roughly this order:
 
@@ -167,7 +167,7 @@ See **[Project templates](./use/project-templates.md)**.
 1. Open **Settings → Data sources** (in the **Organization** group). Data
    sources are shared by every project in the organization, and only **owners**
    and **admins** manage them.
-2. Add a connection and fill in the details for your warehouse:
+2. Press **New data source** and fill in the details for your warehouse:
    - **ClickHouse** — host, port (8123), database, username, password.
    - **PostgreSQL** — host, port (5432), database, username, password.
      **Version 14 or newer is required.** SSL mode left unset resolves to
@@ -374,7 +374,7 @@ explains what each knob does.
 
 Event volume is monitored automatically. For the numbers that aren't an event
 count — revenue per hour, checkout success rate, sign-ups per active user —
-define **metrics** under **More › Checks › Metrics**. A metric produces one number per
+define **metrics** under **More › Quality › Metrics**. A metric produces one number per
 time bucket and is monitored exactly like an event. Pick a kind:
 
 - **From tracked events** — built from events you already collect, with no
@@ -385,11 +385,11 @@ time bucket and is monitored exactly like an event. Pick a kind:
   own interval; you pick the time column and tripl buckets the results.
 - **From a fact table** — an aggregation (`count`, `sum`, `avg`, `min`, `max`,
   `count_distinct`) or a ratio of two aggregations over a **fact table** — a
-  reusable read-only query you define once under **More › Checks › Metrics → Fact
+  reusable read-only query you define once under **More › Quality › Metrics → Fact
   tables** and slice with named filters and breakdowns across many metrics.
 
-![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.light.webp#gh-light-mode-only)
-![More › Checks › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.dark.webp#gh-dark-mode-only)
+![More › Quality › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.light.webp#gh-light-mode-only)
+![More › Quality › Metrics: each metric with its latest value, trend and status](/img/screenshots/metrics.dark.webp#gh-dark-mode-only)
 
 The create form ends in **Create metric**, or **Save as draft**
 when the definition is not ready: a draft is not collected until you press

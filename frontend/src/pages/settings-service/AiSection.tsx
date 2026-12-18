@@ -190,7 +190,7 @@ export function AiSection({
               {...disabledReasonAria('ai-test', testBlocker)}
             >
               <KeyRound className="h-3.5 w-3.5" />
-              {aiTestMut.isPending ? 'Testing...' : 'Test AI'}
+              {aiTestMut.isPending ? 'Testing…' : 'Test AI'}
             </Button>
             <span role="status" aria-live="polite" aria-atomic="true" className="inline-flex">
               {aiTestMut.isError ? (

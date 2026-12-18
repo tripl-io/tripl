@@ -56,7 +56,7 @@ import {
   type InboxFilterState,
 } from './alerting/inboxFilters'
 import { CHANNEL_META } from './alerting/channelMeta'
-import { PageHead } from '@/components/settings/kit'
+import { PageHeader } from '@/components/primitives/page-header'
 import { CountBadge } from '@/components/primitives/count-badge'
 import { PageContainer } from '@/components/primitives/page-container'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -165,7 +165,7 @@ type AlertingSection = (typeof ALERTING_SECTIONS)[number]
 
 const SECTION_LABELS: Record<AlertingSection, string> = {
   inbox: 'Inbox',
-  // "Rules", not "Monitors": the tab, its "Add rule", the "New alert
+  // "Rules", not "Monitors": the tab, its "New rule", the "New alert
   // rule" dialog and the list's "N alert rules" named one object three ways.
   // The section KEY stays `monitors` — deep links already carry it.
   monitors: 'Rules',
@@ -1211,7 +1211,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   return (
     <PageContainer>
       {dialog}
-      <PageHead
+      <PageHeader
         title="Alerts"
         // A demo can only reach the local sink, so promising Slack/Telegram
         // delivery at the top of the page sells something this project cannot

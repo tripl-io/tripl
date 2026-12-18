@@ -1,7 +1,7 @@
 import { Suspense, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, LockKeyhole, LogIn, UserPlus } from 'lucide-react'
+import { ArrowLeft, ArrowRight, LockKeyhole, LogIn, UserPlus } from 'lucide-react'
 import { authApi } from '@/api/auth'
 import { googleStartUrl, oidcStartUrl, signInErrorMessage } from '@/api/signIn'
 import { FieldError } from '@/components/forms/FieldError'
@@ -12,7 +12,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Label } from '@/components/ui/label'
-import { TrifoldMark } from '@/components/states/brand-mark'
+import { AuthShell } from '@/components/auth-shell'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { PasswordInput } from '@/components/ui/password-input'
 import { PRODUCT_STORY, WELCOME_PILLARS } from '@/components/workspace-welcome-pillars'
 import { cn } from '@/lib/utils'
@@ -87,7 +88,7 @@ function passwordError(value: string, kind: 'current' | 'new'): string | null {
  * naming one of them is said under that input, not as "password: …" above
  * the button.
  */
-const AUTH_SERVER_FIELDS = ['email', 'password', 'name'] as const
+const AUTH_SERVER_FIELDS = ['email', 'password', 'name', 'org_slug'] as const
 const RESET_SERVER_FIELDS = ['new_password'] as const
 
 function orgNameError(value: string): string | null {
@@ -143,6 +144,19 @@ function focusFirstInvalidSoon(form: HTMLFormElement) {
   requestAnimationFrame(() => focusFirstInvalid(form))
 }
 
+function BackToSignIn({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1.5 text-body font-medium text-accent underline-offset-4 hover:underline"
+    >
+      <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+      Back to sign in
+    </button>
+  )
+}
+
 export default function AuthPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -168,6 +182,7 @@ export default function AuthPage() {
   // The slug follows the name until the user types one of their own.
   const [orgName, setOrgName] = useState('')
   const [editedOrgSlug, setEditedOrgSlug] = useState<string | null>(null)
+  const [editingSlug, setEditingSlug] = useState(false)
   const orgSlug = editedOrgSlug ?? foldSlug(orgName)
   // The form whose Submit was pressed: its missing or malformed fields are
   // marked from then on, not while the reader is still typing.
@@ -255,6 +270,14 @@ export default function AuthPage() {
       authApi.confirmPasswordReset({ token: resetToken, new_password: newPassword }),
   })
 
+  function onTabKeyDown(event: React.KeyboardEvent) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const next = mode === 'login' ? 'register' : 'login'
+    switchMode(next)
+    requestAnimationFrame(() => document.getElementById(`auth-tab-${next}`)?.focus())
+  }
+
   function switchMode(next: AuthMode) {
     setChosenMode(next)
     setSubmittedMode(null)
@@ -304,39 +327,14 @@ export default function AuthPage() {
   const askOrg = mode === 'register' && hosted
   const orgErrors = {
     name: submitted && askOrg ? orgNameError(orgName) : null,
-    slug: submitted && askOrg ? orgSlugError(orgSlug) : null,
+    slug: (submitted && askOrg ? orgSlugError(orgSlug) : null) ?? authServer.fields.org_slug ?? null,
   }
   const forgotEmailError = submitted ? emailError(email) : null
   const newPasswordError =
     (submitted ? passwordError(newPassword, 'new') : null) ?? resetServer.fields.new_password ?? null
 
   return (
-    // Theme tokens throughout: the page used to be hard-coded slate and teal,
-    // so a light-theme user with a violet accent landed on a dark teal splash,
-    // outside the contrast checks every other screen passes.
-    <div
-      className="min-h-dvh text-fg"
-      style={{
-        background:
-          'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
-      }}
-    >
-      {/* Top-aligned, not centred: centring re-placed the card every time a
-          mode changed its height, so the tabs just clicked moved out from
-          under the pointer. */}
-      <div className="mx-auto grid min-h-dvh max-w-6xl content-start items-start gap-8 px-6 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:pt-[12vh]">
-        {/* The product's mark, as the sidebar draws it: above the card on a
-            phone, top-left of the page from lg. */}
-        <div className="order-first flex items-center gap-2 lg:col-span-2 lg:order-none">
-          <TrifoldMark size={24} />
-          {/* A logo, not UI text: drawn at the sidebar wordmark's fixed 18px. */}
-          <span
-            className="font-bold leading-none tracking-[-0.045em]"
-            style={{ color: 'var(--fg)', fontSize: 18 }}
-          >
-            tripl
-          </span>
-        </div>
+    <AuthShell wide>
         {/* Below lg the form comes first: the pitch stacked above it put the
             sign-in card about a screen and a half down on a phone. */}
         {/* The product's own story, as the welcome screen right after it
@@ -356,9 +354,7 @@ export default function AuthPage() {
             {/* The same in either mode: it used to open "Sign in to…" above
                 the sign-up form as well. */}
             <p className="max-w-xl text-heading leading-7 text-fg-muted">
-              {publicDemo
-                ? 'Walk a ready-made workspace — a tracking plan, live scans, anomalies and alerts on a synthetic warehouse — with a guide that shows you where to click.'
-                : 'Write down what you intend to track, check it against what your apps actually send, and hear about it the moment the numbers look wrong.'}
+              {publicDemo ? PRODUCT_STORY.demoPitch : PRODUCT_STORY.pitch}
             </p>
           </div>
           {/* Names only: the welcome screen's descriptions run to forty words,
@@ -398,12 +394,7 @@ export default function AuthPage() {
           </CardHeader>
           <CardContent className="space-y-6 px-6 py-6">
             {ssoError && (mode === 'login' || panel) && (
-              <div
-                role="alert"
-                className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-body text-danger"
-              >
-                {signInErrorMessage(ssoError)}
-              </div>
+              <InlineAlert>{signInErrorMessage(ssoError)}</InlineAlert>
             )}
 
             {isAuthTab && signInOptionsLoading && (
@@ -415,28 +406,33 @@ export default function AuthPage() {
             )}
 
             {isAuthTab && signInOptionsFailed && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/25 bg-warning-soft px-3 py-2 text-body leading-6 text-fg"
+              <InlineAlert
+                tone="warning"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={statusQuery.isFetching}
+                    onClick={() => void statusQuery.refetch()}
+                  >
+                    {statusQuery.isFetching ? 'Retrying…' : 'Retry'}
+                  </Button>
+                }
               >
-                <span>Couldn't load all sign-in options.</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={statusQuery.isFetching}
-                  onClick={() => void statusQuery.refetch()}
-                >
-                  {statusQuery.isFetching ? 'Retrying…' : 'Retry'}
-                </Button>
-              </div>
+                Couldn't load all sign-in options.
+              </InlineAlert>
             )}
 
             {isAuthTab && !registrationClosed && !signInOptionsLoading && (
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-bg-sunken p-1">
+              <div role="tablist" aria-label="Account" className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-bg-sunken p-1">
                 <button
                   type="button"
-                  aria-pressed={mode === 'login'}
+                  id="auth-tab-login"
+                  role="tab"
+                  onKeyDown={onTabKeyDown}
+                  tabIndex={mode === 'login' ? 0 : -1}
+                  aria-selected={mode === 'login'}
                   className={cn(
                     'rounded-lg px-3 py-2 text-body font-medium transition-colors',
                     mode === 'login'
@@ -445,11 +441,15 @@ export default function AuthPage() {
                   )}
                   onClick={() => switchMode('login')}
                 >
-                  Existing account
+                  Sign in
                 </button>
                 <button
                   type="button"
-                  aria-pressed={mode === 'register'}
+                  id="auth-tab-register"
+                  role="tab"
+                  onKeyDown={onTabKeyDown}
+                  tabIndex={mode === 'register' ? 0 : -1}
+                  aria-selected={mode === 'register'}
                   className={cn(
                     'rounded-lg px-3 py-2 text-body font-medium transition-colors',
                     mode === 'register'
@@ -472,9 +472,9 @@ export default function AuthPage() {
                   </a>
                 </Button>
                 <p className="text-body leading-6 text-fg-subtle">
-                  You get a generated project on a synthetic warehouse, and a guide
-                  that shows you around. Nothing of yours is connected, and a
-                  workspace nobody opens for a while is deleted.
+                  You get a generated project on a synthetic warehouse, with a guide
+                  that shows you around. Nothing of yours is connected, and idle
+                  workspaces are deleted.
                 </p>
               </div>
             )}
@@ -622,50 +622,58 @@ export default function AuthPage() {
                       <FieldError inputId="auth-org-name" message={orgErrors.name} className="mt-0" />
                     </div>
 
-                    <div className="space-y-2">
-                      <Label htmlFor="auth-org-slug">
-                        Organization URL slug
-                      </Label>
-                      <Input
-                        id="auth-org-slug"
-                        className="font-mono"
-                        value={orgSlug}
-                        onChange={event => setEditedOrgSlug(event.target.value)}
-                        placeholder="acme-labs"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        aria-required
-                        aria-invalid={orgErrors.slug ? true : undefined}
-                        aria-describedby={describedBy(
-                          'auth-org-slug-hint',
-                          orgErrors.slug && 'auth-org-slug-error',
-                        )}
-                      />
-                      <p id="auth-org-slug-hint" className="text-body-sm leading-5 text-fg-subtle">
-                        Your organization's address,{' '}
-                        <span className="font-mono text-fg-muted">/o/{orgSlug.trim() || '<slug>'}</span>.
-                        Lowercase letters, digits and single hyphens. It cannot be changed later.
+                    {editingSlug || editedOrgSlug !== null || orgErrors.slug ? (
+                      <div className="space-y-2">
+                        <Label htmlFor="auth-org-slug">Organization URL slug</Label>
+                        <Input
+                          id="auth-org-slug"
+                          className="font-mono"
+                          value={orgSlug}
+                          onChange={event => setEditedOrgSlug(event.target.value)}
+                          placeholder="acme-labs"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          aria-required
+                          aria-invalid={orgErrors.slug ? true : undefined}
+                          aria-describedby={describedBy(
+                            'auth-org-slug-hint',
+                            orgErrors.slug && 'auth-org-slug-error',
+                          )}
+                        />
+                        <p id="auth-org-slug-hint" className="text-body-sm leading-5 text-fg-subtle">
+                          Lowercase letters, digits and single hyphens. It cannot be changed later.
+                        </p>
+                        <FieldError inputId="auth-org-slug" message={orgErrors.slug} className="mt-0" />
+                      </div>
+                    ) : (
+                      // The address follows from the name; it is a preview,
+                      // with Edit for the rare account that wants another.
+                      <p className="flex flex-wrap items-center gap-x-2 text-body-sm leading-5 text-fg-subtle">
+                        <span>Your organization's address:</span>
+                        <span className="font-mono text-fg-muted">/o/{orgSlug.trim() || '<slug>'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSlug(true)
+                            requestAnimationFrame(() => document.getElementById('auth-org-slug')?.focus())
+                          }}
+                          className="font-medium text-accent underline-offset-4 hover:underline"
+                        >
+                          Edit
+                        </button>
                       </p>
-                      <FieldError inputId="auth-org-slug" message={orgErrors.slug} className="mt-0" />
-                    </div>
+                    )}
                   </>
                 )}
 
                 {mode === 'register' && !hosted && isFreshInstance && (
-                  <p className="rounded-lg border border-accent/25 bg-accent-soft px-3 py-2 text-body leading-6 text-fg">
-                    The first account on a new instance becomes the owner and can manage
-                    members and instance settings.
-                  </p>
+                  <InlineAlert tone="info">The first account on a new instance becomes the owner and can manage
+                    members and instance settings.</InlineAlert>
                 )}
 
                 {authServer.message && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-body text-danger"
-                  >
-                    {authServer.message}
-                  </div>
+                  <InlineAlert>{authServer.message}</InlineAlert>
                 )}
 
                 <Button
@@ -717,21 +725,10 @@ export default function AuthPage() {
             {mode === 'forgot' &&
               (forgotMutation.isSuccess ? (
                 <div className="space-y-4">
-                  <div
-                    role="status"
-                    className="rounded-lg border border-accent/25 bg-accent-soft px-3 py-3 text-body leading-6 text-fg"
-                  >
-                    {forgotMutation.data?.email_configured
+                  <InlineAlert tone="info">{forgotMutation.data?.email_configured
                       ? 'If an account exists for that email, a password reset link is on its way. The link expires in one hour.'
-                      : <NoEmailResetHelp />}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => switchMode('login')}
-                    className="text-body font-medium text-accent underline-offset-4 hover:underline"
-                  >
-                    Back to sign in
-                  </button>
+                      : <NoEmailResetHelp />}</InlineAlert>
+                  <BackToSignIn onClick={() => switchMode('login')} />
                 </div>
               ) : (
                 <form
@@ -765,18 +762,11 @@ export default function AuthPage() {
                   </div>
 
                   {emailOff && (
-                    <p className="rounded-lg border border-warning/25 bg-warning-soft px-3 py-2 text-body leading-6 text-fg">
-                      <NoEmailResetHelp />
-                    </p>
+                    <InlineAlert tone="warning"><NoEmailResetHelp /></InlineAlert>
                   )}
 
                   {forgotMutation.isError && (
-                    <div
-                      role="alert"
-                      className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-body text-danger"
-                    >
-                      {forgotMutation.error.message}
-                    </div>
+                    <InlineAlert>{forgotMutation.error.message}</InlineAlert>
                   )}
 
                   <Button
@@ -789,25 +779,14 @@ export default function AuthPage() {
                     {!forgotMutation.isPending && <ArrowRight className="h-4 w-4" />}
                   </Button>
 
-                  <button
-                    type="button"
-                    onClick={() => switchMode('login')}
-                    className="text-body font-medium text-accent underline-offset-4 hover:underline"
-                  >
-                    Back to sign in
-                  </button>
+                  <BackToSignIn onClick={() => switchMode('login')} />
                 </form>
               ))}
 
             {mode === 'reset' &&
               (resetMutation.isSuccess ? (
                 <div className="space-y-4">
-                  <div
-                    role="status"
-                    className="rounded-lg border border-accent/25 bg-accent-soft px-3 py-3 text-body leading-6 text-fg"
-                  >
-                    Your password has been reset. Sign in with your new password to continue.
-                  </div>
+                  <InlineAlert tone="info">Your password has been reset. Sign in with your new password to continue.</InlineAlert>
                   <Button
                     type="button"
                     size="lg"
@@ -861,12 +840,7 @@ export default function AuthPage() {
                   </div>
 
                   {resetServer.message && (
-                    <div
-                      role="alert"
-                      className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-body text-danger"
-                    >
-                      {resetServer.message}
-                    </div>
+                    <InlineAlert>{resetServer.message}</InlineAlert>
                   )}
 
                   <Button
@@ -879,25 +853,14 @@ export default function AuthPage() {
                     {!resetMutation.isPending && <ArrowRight className="h-4 w-4" />}
                   </Button>
 
-                  <button
-                    type="button"
-                    onClick={() => switchMode('login')}
-                    className="text-body font-medium text-accent underline-offset-4 hover:underline"
-                  >
-                    Back to sign in
-                  </button>
+                  <BackToSignIn onClick={() => switchMode('login')} />
                 </form>
               ))}
 
             {/* Not on the public demo: sign-up there is open, through Google. */}
             {mode === 'login' && registrationClosed && !publicDemo && (
-              <p
-                role="status"
-                className="rounded-lg border border-border bg-bg-sunken px-3 py-2 text-body leading-6 text-fg-muted"
-              >
-                Sign-ups are closed on this instance. Ask your tripl administrator (a platform
-                admin) to reopen sign-up under Settings → Platform → Security &amp; access.
-              </p>
+              <InlineAlert tone="info">Sign-ups are closed on this instance. Ask your tripl administrator (a platform
+                admin) to reopen sign-up under Settings → Platform → Security &amp; access.</InlineAlert>
             )}
 
             {mode === 'login' && !googleOnly && !signInOptionsLoading && (
@@ -928,7 +891,6 @@ export default function AuthPage() {
             )}
           </CardContent>
         </Card>
-      </div>
-    </div>
+    </AuthShell>
   )
 }

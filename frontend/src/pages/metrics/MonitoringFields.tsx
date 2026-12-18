@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { Chip } from '@/components/primitives/chip'
+import { DisclosureChevron } from '@/components/primitives/disclosure-chevron'
 import { ColumnCheckboxPicker } from '@/components/column-checkbox-picker'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { ColumnSuggestInput } from '@/components/column-suggest'
@@ -69,21 +70,13 @@ export function MonitoringFields({ draft, patch, columnChoices, columnSource }: 
               type="button"
               className="flex w-full items-center gap-2 px-4 py-[13px] text-left transition-colors hover:bg-[var(--surface-hover)] border-t border-border-subtle"
             >
-              <ChevronRight
-                size={14}
-                aria-hidden="true"
-                className="shrink-0 transition-transform text-fg-tertiary"
-                style={{ transform: open ? 'rotate(90deg)' : undefined }}
-              />
+              <DisclosureChevron open={open} />
               <span className="text-body font-medium text-fg">
                 Breakdowns and dimensions
               </span>
-              <span className="text-body-sm text-fg-tertiary">
-                (optional)
-              </span>
+              <Chip size="xs" variant="outline">Optional</Chip>
               <span
-                className="ml-auto text-caption"
-                style={{ color: unknown.length > 0 ? 'var(--warning)' : 'var(--fg-subtle)' }}
+                className={`ml-auto text-caption ${unknown.length > 0 ? 'text-warning' : 'text-fg-subtle'}`}
               >
                 {summary}
               </span>
@@ -103,7 +96,7 @@ export function MonitoringFields({ draft, patch, columnChoices, columnSource }: 
                 />
               </div>
               {unknown.length > 0 && (
-                <p className="mt-[6px] text-body-sm leading-[1.45]" style={{ color: 'var(--warning, var(--fg-muted))' }}>
+                <p className="mt-[6px] text-body-sm leading-[1.45] text-warning">
                   Not returned by this metric's source: {unknown.join(', ')}. Untick them, or
                   collection will fail for them.
                 </p>

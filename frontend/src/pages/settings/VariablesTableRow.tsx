@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { Ban, Pencil, Trash2 } from 'lucide-react'
 import { IconButton } from '@/components/ui/icon-button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Chip } from '@/components/primitives/chip'
 import { CodeToken } from '@/components/primitives/code-token'
 import { TableCell, TableRow } from '@/components/ui/table'
@@ -113,11 +114,10 @@ function VariablesTableRowImpl({
     >
       <TableCell className="align-top">
         {canWrite && (
-          <input
-            type="checkbox"
+          <Checkbox
             aria-label={`Select property ${variable.name}`}
             checked={selected}
-            onChange={() => onToggleSelect(variable.id)}
+            onCheckedChange={() => onToggleSelect(variable.id)}
           />
         )}
       </TableCell>

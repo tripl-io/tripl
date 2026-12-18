@@ -1,5 +1,6 @@
 import type { DatabricksAuthType, DbType, JsonPathDiscovery } from '@/types'
 import { Upload } from 'lucide-react'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -317,14 +318,16 @@ export function ConnectionCoreFields({
               {/* These warehouses may go without a password, so a stored one
                   can be removed here, as the PostgreSQL client key can. */}
               {isEdit && secretSet && (
-                <label className="flex items-center gap-2 text-body-sm text-fg-tertiary">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-2 text-body-sm text-fg-tertiary">
+                  <Checkbox
+                    id={`${idPrefix}-clear-secret`}
                     checked={value.clearSecret}
-                    onChange={(e) => onChange({ clearSecret: e.target.checked, secret: '' })}
+                    onCheckedChange={(checked) => onChange({ clearSecret: checked === true, secret: '' })}
                   />
-                  Remove the stored password
-                </label>
+                  <Label htmlFor={`${idPrefix}-clear-secret`} className="font-normal text-fg-tertiary">
+                    Remove the stored password
+                  </Label>
+                </div>
               )}
             </div>
           </div>

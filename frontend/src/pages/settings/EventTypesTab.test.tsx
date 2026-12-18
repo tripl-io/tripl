@@ -423,7 +423,7 @@ describe('EventTypeDetail tabbed page', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     // The other cards step aside while the field page is open.
     expect(screen.getByText('Danger zone')).not.toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
     // back to fields list
     fireEvent.click(screen.getByRole('button', { name: /Fields/i }))
     await waitFor(() => expect(screen.queryByText('Edit field · order_id')).not.toBeInTheDocument())
@@ -436,7 +436,7 @@ describe('EventTypeDetail tabbed page', () => {
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     expect(await screen.findByText('General')).toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent(/viewer role/)
-    expect(screen.queryByRole('button', { name: /Save changes/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Save$/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Add field/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit field' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete field' })).not.toBeInTheDocument()
@@ -850,14 +850,14 @@ describe('EventTypeDetail settings', () => {
       throw new Error(`Unhandled fetch: ${url}`)
     })
 
-    const save = await screen.findByRole('button', { name: 'Save changes' })
+    const save = await screen.findByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Checkout flow' } })
     expect(save).toBeEnabled()
     fireEvent.click(save)
 
     expect(await screen.findByText('Saved')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 })
 

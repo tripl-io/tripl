@@ -14,7 +14,8 @@ import { useOrgDefaultProjectRole } from '@/hooks/useOrgDefaultProjectRole'
 import { useConfirm } from '@/hooks/useConfirm'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { AuthContext } from '@/components/auth-context'
-import { ReadOnlyNotice } from '@/components/states/read-only-notice'
+import { ErrorState } from '@/components/error-state'
+import { ReadOnlyNotice } from '@/components/states'
 import { MentionComposer } from '@/components/mention-composer'
 import { MentionText, type MentionPeople } from '@/components/mention-text'
 import type { MentionCandidate } from '@/lib/mentions'
@@ -261,6 +262,14 @@ export function CommentThread({
       <div className="flex-1 space-y-3 overflow-y-auto pr-1 text-body">
         {commentsQuery.isLoading ? (
           <div className="text-body-sm text-fg-tertiary">Loading…</div>
+        ) : commentsQuery.isError ? (
+          <ErrorState
+            compact
+            headingLevel={3}
+            title="Could not load comments"
+            error={commentsQuery.error}
+            onRetry={() => void commentsQuery.refetch()}
+          />
         ) : topLevel.length === 0 ? (
           <div className="text-body-sm text-fg-tertiary">{emptyText}</div>
         ) : (

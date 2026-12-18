@@ -9,7 +9,7 @@
 
 import { orgStorageKey } from '@/lib/activeOrg'
 
-/** localStorage: the product tour's step position. */
+/** localStorage: the retired tour stepper's position; still swept. */
 export const TOUR_STORAGE_PREFIX = 'tripl-tour:'
 /** localStorage: the coached scenario's chapter progress. */
 export const SCENARIO_STORAGE_PREFIX = 'tripl-demo-scenario:'
@@ -17,7 +17,7 @@ export const SCENARIO_STORAGE_PREFIX = 'tripl-demo-scenario:'
 export const WELCOME_DISMISS_PREFIX = 'tripl-demo-welcome-dismissed:'
 /** sessionStorage: "Hide hints" — scoped to the browser session, per project. */
 export const HINTS_MUTED_PREFIX = 'tripl-demo-hints-muted:'
-/** sessionStorage: the tour step shown in the docked card (tourDock.ts). */
+/** sessionStorage: the retired tour dock's step; still swept. */
 export const TOUR_DOCK_PREFIX = 'tripl-tour-dock:'
 
 /** Drop everything the demo remembered about `slug`. Best effort, never throws. */

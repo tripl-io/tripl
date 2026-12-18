@@ -141,7 +141,7 @@ describe('Instance System card', () => {
   it('says these values are read from the environment, not editable here', () => {
     renderCard()
 
-    expect(screen.getByText(/set the variable where the process gets its environment/i))
+    expect(screen.getByText(/set it in the environment and restart/i))
       .toBeInTheDocument()
   })
 

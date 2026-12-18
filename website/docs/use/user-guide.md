@@ -24,7 +24,7 @@ investigating a signal, inviting the team.
 
 Inside a project, the left sidebar starts with five pages — **Home**,
 **Events**, **Alerts**, **Data** and **Reconciliation** — and folds the rest
-under **More**, in three sub-headings: **Plan**, **Checks** and **Admin**. The
+under **More**, in three sub-headings: **Plan**, **Quality** and **Admin**. The
 menu is the same for every role. More opens by itself when the page you are on,
 or the page the demo guide or the product tour points at, is inside it, and it
 remembers whether you left it open. **Connect** is not in the sidebar: wiring
@@ -160,7 +160,7 @@ needs.
 ### Add a data source
 
 1. Open **Settings → Organization → Data sources**.
-2. Add a connection for your warehouse — **ClickHouse**, **BigQuery**,
+2. Press **New data source** for your warehouse — **ClickHouse**, **BigQuery**,
    **Databricks**, **Snowflake**, **Amazon Redshift**, **Greenplum**, **Trino**,
    **Amazon Athena**, or **PostgreSQL** — and fill in the connection details:
    - **ClickHouse**: host, port (8123), database, username, password. Optionally
@@ -259,7 +259,7 @@ the top includes stale checks as well as failed ones.
   **Re-test** and **Edit** in its footer.
 
 :::note A test only checks reachability
-A successful test means tripl can reach the warehouse right now. Connections can
+A successful test means tripl can reach the warehouse right now. Data sources can
 silently break later (rotated credentials, network changes), which is why tripl
 greys out stale "healthy" checks instead of leaving a permanent green light.
 Re-test if anything looks wrong.

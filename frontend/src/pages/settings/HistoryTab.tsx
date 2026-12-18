@@ -280,7 +280,6 @@ export function HistoryTab({ slug }: { slug: string }) {
                   title="Couldn't load plan history"
                   error={listQuery.error}
                   onRetry={() => { void listQuery.refetch() }}
-                  retryLabel="Retry"
                 />
               </div>
             ) : revisions.length === 0 ? (

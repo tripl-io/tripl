@@ -40,7 +40,7 @@ export {
 /**
  * Shared navigation model: five pages a newcomer needs (Home, Events, Alerts,
  * Data, Reconciliation) and a folded More holding the rest under three
- * sub-headings (Plan, Checks, Admin). Both the sidebar (rendering) and the top-bar breadcrumbs
+ * sub-headings (Plan, Quality, Admin). Both the sidebar (rendering) and the top-bar breadcrumbs
  * (area resolution) consume this so the two stay in sync.
  */
 
@@ -101,7 +101,7 @@ export type NavGroup = {
 export const NAV_MAIN_GROUP_ID = 'main'
 
 /**
- * Where a nav group sits, said the way a newcomer finds it: "More › Checks"
+ * Where a nav group sits, said the way a newcomer finds it: "More › Quality"
  * for a group folded under More, its label for any other, null for the main
  * pages, which need no directions.
  */
@@ -306,7 +306,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
     },
     {
       id: 'checks',
-      label: 'Checks',
+      label: 'Quality',
       more: true,
       items: [
         {
@@ -375,7 +375,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
         {
           // Every chart annotation and planned event in one list (F18).
           id: 'annotations',
-          label: 'Annotations',
+          label: 'Expected windows',
           icon: StickyNote,
           href: `${base}/annotations`,
           match: (p) => p.startsWith(`${base}/annotations`),
@@ -550,7 +550,7 @@ export function switchProjectPath(
  *
  * `leaf` is set only when the matched item does not name the page you are on:
  * render it as the you-are-here terminal with `label` as a crumb above it
- * ("project › Checks › Anomalies › Detection settings"), so the trail keeps
+ * ("project › Quality › Anomalies › Detection settings"), so the trail keeps
  * naming the surface that owns the route AND the page in front of the reader.
  */
 export function resolveNavLocation(

@@ -18,9 +18,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Minus, MousePointerClick } from 'lucide-react'
+import { EyeOff, Minus, MousePointerClick } from 'lucide-react'
 import { MAIN_CONTENT_ID } from '@/components/landmarks'
 import { cn } from '@/lib/utils'
+import { HintsToggle } from './HintsToggle'
 import { clippingAncestors, visibleFrame } from './coachGeometry'
 import { gestureCopy } from './gestureCopy'
 import { holdGuideCardOpen } from './guideCardOpen'
@@ -498,14 +499,24 @@ export function DemoGuide({
           aria-expanded={false}
           aria-label={
             muted
-              ? `Show demo hints — ${progress.toLowerCase()}: ${title}`
+              ? `Show hints — ${progress.toLowerCase()}: ${title}`
               : `Show the demo guide — ${progress.toLowerCase()}: ${title}`
           }
-          title={muted ? 'Show hints' : undefined}
-          className="relative flex size-14 items-center justify-center rounded-full border shadow-lg transition-colors hover:bg-[var(--surface-hover)] bg-bg-elevated"
-          style={{ borderColor: muted ? 'var(--border)' : 'var(--accent)' }}
+          className={cn(
+            'relative flex size-14 items-center justify-center rounded-full border bg-bg-elevated shadow-lg transition-colors hover:bg-surface-hover',
+            muted ? 'border-border' : 'border-accent',
+          )}
         >
           <GuideMascot size={38} />
+          {/* Muted is not minimised: an eye-off badge says hints are off. */}
+          {muted && (
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-1 -right-1 flex size-5 items-center justify-center rounded-full border border-border bg-bg-elevated text-fg-secondary"
+            >
+              <EyeOff className="size-3" />
+            </span>
+          )}
           <span
             aria-hidden="true"
             className="absolute -top-1 -right-1 rounded-full px-1.5 py-px text-caption font-semibold tabular-nums bg-accent-solid text-accent-solid-fg"
@@ -521,9 +532,9 @@ export function DemoGuide({
         <div
           className={cn(
             'relative flex items-start gap-3 rounded-xl border p-3 pr-9 text-left shadow-lg bg-bg-elevated',
+            'border-accent',
             compact && 'p-2.5 pr-8',
           )}
-          style={{ borderColor: 'var(--accent)' }}
         >
           {!compact && (
             <div className="pt-0.5">
@@ -554,17 +565,7 @@ export function DemoGuide({
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 {action}
                 {onMute && (
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      // Portalled beside its control: not a click on its row.
-                      event.stopPropagation()
-                      onMute()
-                    }}
-                    className="rounded-sm px-1.5 py-0.5 text-caption font-medium transition-colors hover:bg-[var(--surface-hover)] text-fg-secondary"
-                  >
-                    Hide hints
-                  </button>
+                  <HintsToggle muted={false} onMute={onMute} onUnmute={() => {}} stopPropagation />
                 )}
               </div>
             )}
@@ -579,7 +580,7 @@ export function DemoGuide({
             aria-label="Minimise the demo guide"
             title="Minimise"
             className={cn(
-              'absolute right-1.5 top-1.5 flex size-7 items-center justify-center rounded-sm transition-colors hover:bg-[var(--surface-hover)] text-fg-secondary',
+              'absolute right-1.5 top-1.5 flex size-7 items-center justify-center rounded-sm transition-colors text-fg-secondary hover:bg-surface-hover',
               compact && 'right-1 top-1',
             )}
           >

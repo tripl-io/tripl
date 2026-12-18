@@ -14,6 +14,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
+import { TableScroll } from '@/components/ui/table'
 import { EVENT_ATTRIBUTE_LABEL, eventAttributeLabel } from '@/lib/eventAttributes'
 import { planBranchMergePreviewKey } from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
@@ -241,11 +243,8 @@ function PreviewBody({
 
       {unchangedCount > 0 ? (
         <label className="flex w-fit items-center gap-2 text-caption text-fg-secondary">
-          <input
-            type="checkbox"
-            checked={hideUnchanged}
-            onChange={(event) => setHideChoice(event.target.checked)}
-          />
+          {/* A view filter that applies at once: a Switch, not a form Checkbox. */}
+          <Switch checked={hideUnchanged} onCheckedChange={setHideChoice} />
           Hide unchanged ({unchangedCount})
         </label>
       ) : null}
@@ -414,7 +413,7 @@ function PropertySection({ rows }: { rows: MergedProperty[] }) {
   if (rows.length === 0) return null
   return (
     <Section title="Properties">
-      <div className="overflow-x-auto">
+      <TableScroll>
         <table className="w-full text-caption">
           <thead>
             <tr className="text-left text-fg-tertiary">
@@ -477,7 +476,7 @@ function PropertySection({ rows }: { rows: MergedProperty[] }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Section>
   )
 }

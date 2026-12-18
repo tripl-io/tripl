@@ -42,16 +42,16 @@ function projectSummary(overrides: Partial<ProjectSummary> = {}): ProjectSummary
 }
 
 describe('buildNavGroups', () => {
-  it('puts five main pages first, and folds the rest under More in Plan, Checks and Admin', () => {
+  it('puts five main pages first, and folds the rest under More in Plan, Quality and Admin', () => {
     const groups = buildNavGroups('demo', undefined)
     expect(groups.map((g) => [g.id, g.label, g.more ?? false])).toEqual([
       ['main', '', false],
       ['plan', 'Plan', true],
-      ['checks', 'Checks', true],
+      ['checks', 'Quality', true],
       ['admin', 'Admin', true],
     ])
     expect(groups[0]!.items.map((i) => i.label)).toEqual(['Home', 'Events', 'Alerts', 'Data', 'Reconciliation'])
-    // Reconciliation left Checks for the main menu; Anomalies stayed.
+    // Reconciliation left Quality for the main menu; Anomalies stayed.
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).not.toContain('reconciliation')
     expect(groups.find((g) => g.id === 'checks')!.items.map((i) => i.id)).toContain('anomalies')
   })
@@ -67,7 +67,7 @@ describe('buildNavGroups', () => {
 
   it('says where a group sits the way a newcomer finds it', () => {
     const groups = buildNavGroups('demo', undefined)
-    expect(groups.map(navGroupPlace)).toEqual([null, 'More › Plan', 'More › Checks', 'More › Admin'])
+    expect(groups.map(navGroupPlace)).toEqual([null, 'More › Plan', 'More › Quality', 'More › Admin'])
   })
 
   it('maps each item to its first-class route for the active slug', () => {
@@ -257,9 +257,9 @@ describe('buildNavGroups', () => {
 
   it('keeps the Metrics nav item highlighted on the Fact tables tab', () => {
     // The metrics item matches /metrics*, so the Fact tables tab resolves to
-    // "Checks › Metrics" rather than losing its breadcrumb.
+    // "Quality › Metrics" rather than losing its breadcrumb.
     expect(resolveNavLocation('demo', '/p/demo/metrics/fact-tables')).toEqual({
-      area: 'Checks',
+      area: 'Quality',
       label: 'Metrics',
     })
   })
@@ -346,12 +346,12 @@ describe('resolveNavLocation', () => {
     // A rule's fired history is an Alerting surface; the detection settings are
     // an Anomalies one. Both used to read "Monitors".
     ['/p/demo/monitors/rule-1', null, 'Alerts'],
-    ['/p/demo/metrics', 'Checks', 'Metrics'],
-    ['/p/demo/anomalies', 'Checks', 'Anomalies'],
+    ['/p/demo/metrics', 'Quality', 'Metrics'],
+    ['/p/demo/anomalies', 'Quality', 'Anomalies'],
     ['/p/demo/alerting', null, 'Alerts'],
     ['/p/demo/reconciliation', null, 'Reconciliation'],
-    ['/p/demo/duplicates', 'Checks', 'Duplicates'],
-    ['/p/demo/coverage', 'Checks', 'Coverage'],
+    ['/p/demo/duplicates', 'Quality', 'Duplicates'],
+    ['/p/demo/coverage', 'Quality', 'Coverage'],
     ['/p/demo/scans', null, 'Data'],
     ['/p/demo/scans/scan-1', null, 'Data'],
     ['/p/demo/audit', 'Admin', 'Audit log'],
@@ -366,7 +366,7 @@ describe('resolveNavLocation', () => {
     // "Detection settings", so arriving from the Anomalies page's own link
     // showed no evidence you had navigated.
     expect(resolveNavLocation('demo', '/p/demo/settings/monitoring')).toEqual({
-      area: 'Checks',
+      area: 'Quality',
       label: 'Anomalies',
       leaf: 'Detection settings',
     })

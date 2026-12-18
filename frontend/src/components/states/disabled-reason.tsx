@@ -18,7 +18,7 @@ import { disabledReasonId } from './disabled-reason-aria'
  * Renders nothing when `reason` is empty, so the pair can stay mounted.
  * `tone="warning"` for a blocker the user can fix in the form (the default);
  * `"muted"` for one they cannot (role, plan state). Blocking VALIDATION errors
- * belong to the form pattern instead (FieldError + SaveBar `missingSummary`).
+ * belong to the form pattern instead (FieldError + SaveBar `status` with `onStatusClick`).
  */
 export function DisabledReason({
   id,

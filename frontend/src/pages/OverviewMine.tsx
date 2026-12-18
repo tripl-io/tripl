@@ -160,6 +160,16 @@ export function OverviewMine({
     )
   }
 
+  // Loading takes the height of the one-line empty state, the likeliest answer,
+  // so the page does not jump when it resolves.
+  if (!failed && pending) {
+    return (
+      <div className="px-1" role="status" aria-label="Loading Mine">
+        <Skeleton className="h-5 w-2/3" />
+      </div>
+    )
+  }
+
   return (
     <Panel
       title="Mine"
@@ -175,8 +185,6 @@ export function OverviewMine({
       <div className="p-4">
         {failed ? (
           <div className="text-body-sm text-fg-tertiary">Could not load what you own or watch.</div>
-        ) : pending ? (
-          <Skeleton className="h-5 w-2/3" />
         ) : (
           <ul className="divide-y border-border-subtle" aria-label="Mine">
             {entries.slice(0, MINE_ROWS).map((entry) => (

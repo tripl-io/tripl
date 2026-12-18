@@ -61,14 +61,14 @@ const KIND_ICON: Record<ActivityItemType, LucideIcon> = {
   event: CircleDot,
 }
 
-type RowIcon = { icon: LucideIcon; tone?: string }
+type RowIcon = { icon: LucideIcon; tone?: string }  // tone: a text-* class
 
 // Event rows are told apart by what happened to the event. One check mark for
 // every kind made "Event needs review" and "Event archived" read as done
 // (#238). Matched on the action in the title stem ("Event archived").
 const EVENT_ACTION_ICON: ReadonlyArray<[RegExp, RowIcon]> = [
-  [/implemented/i, { icon: CheckCircle2, tone: 'var(--success)' }],
-  [/review/i, { icon: Eye, tone: 'var(--warning)' }],
+  [/implemented/i, { icon: CheckCircle2, tone: 'text-success' }],
+  [/review/i, { icon: Eye, tone: 'text-warning' }],
   [/archived/i, { icon: Archive }],
   [/updated|changed|edited/i, { icon: Pencil }],
   [/added|created|new/i, { icon: Plus }],
@@ -100,20 +100,18 @@ const SEVERITY_RANK: Record<ActivityItemSeverity, number> = {
   low: 0,
 }
 
-function severityColor(sev: ActivityItemSeverity): string {
-  switch (sev) {
-    case 'high':
-      return 'var(--danger)'
-    case 'medium':
-      return 'var(--warning)'
-    default:
-      return 'var(--fg-muted)'
-  }
+/** Text colour for a severity glyph; low severity keeps the row's own tone. */
+function severityText(sev: ActivityItemSeverity): string | undefined {
+  return sev === 'high' ? 'text-danger' : sev === 'medium' ? 'text-warning' : undefined
 }
 
 /** The rail's left edge: coloured for a high or medium item only. */
 function severityEdge(sev: ActivityItemSeverity): string {
-  return `2px solid ${sev === 'low' ? 'transparent' : severityColor(sev)}`
+  return sev === 'high'
+    ? 'border-l-2 border-l-danger'
+    : sev === 'medium'
+      ? 'border-l-2 border-l-warning'
+      : 'border-l-2 border-l-transparent'
 }
 
 // Backend copy is "<Noun> <action>: <name>" (e.g. "Event implemented: Signup").
@@ -167,6 +165,12 @@ function withinWindow(a: string, b: string): boolean {
   return Math.abs(ta - tb) <= BURST_WINDOW_MS
 }
 
+// A scan that repeats the same outcome run after run ("Scan completed: nightly"
+// with the same detail) is one row, however far apart the runs are.
+function isRepeatOf(head: ActivityItem, item: ActivityItem): boolean {
+  return item.type === 'scan' && item.title === head.title && item.detail === head.detail
+}
+
 // A burst always holds at least one item, so its head is always present.
 type Burst = [ActivityItem, ...ActivityItem[]]
 
@@ -193,7 +197,7 @@ function buildFeed(items: readonly ActivityItem[]): FeedEntry[] {
       run &&
       prev &&
       burstKey(item) === burstKey(run[0]) &&
-      withinWindow(prev.occurred_at, item.occurred_at)
+      (withinWindow(prev.occurred_at, item.occurred_at) || isRepeatOf(run[0], item))
     ) {
       run.push(item)
     } else {
@@ -245,9 +249,9 @@ function groupSeverity(items: readonly ActivityItem[]): ActivityItemSeverity {
 }
 
 const RAIL_ROW_CLASS =
-  'flex gap-2.5 px-3.5 py-[9px] no-underline transition-colors hover:bg-[var(--surface-hover)]'
+  'flex gap-2.5 px-3.5 py-[9px] no-underline transition-colors hover:bg-surface-hover text-inherit'
 const PANEL_ROW_CLASS =
-  'flex min-h-(--row-h) items-start gap-2.5 py-2 no-underline transition-colors hover:bg-[var(--surface-hover)] text-inherit'
+  'flex min-h-(--row-h) items-start gap-2.5 py-2 no-underline transition-colors hover:bg-surface-hover text-inherit'
 
 interface RowContext {
   now: number
@@ -291,11 +295,7 @@ function KindIcon({ item, severity }: { item: ActivityItem; severity: ActivityIt
   const { icon: Icon, tone } = rowIcon(item)
   return (
     <div
-      className="mt-px flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm"
-      style={{
-        background: 'var(--surface)',
-        color: severity === 'low' ? (tone ?? 'var(--fg-muted)') : severityColor(severity),
-      }}
+      className={`mt-px flex size-[22px] shrink-0 items-center justify-center rounded-sm bg-surface ${severityText(severity) ?? tone ?? 'text-fg-muted'}`}
     >
       <Icon className="size-3" aria-hidden="true" />
     </div>
@@ -356,8 +356,7 @@ function ActivityRow({ item, ...context }: RowContext & { item: ActivityItem }) 
       {panel && when}
     </>
   )
-  const className = panel ? PANEL_ROW_CLASS : RAIL_ROW_CLASS
-  const style = panel ? undefined : { borderLeft: severityEdge(item.severity), color: 'inherit' }
+  const className = panel ? PANEL_ROW_CLASS : `${RAIL_ROW_CLASS} ${severityEdge(item.severity)}`
 
   // Not `item.target_path` directly: the feed's alert rows arrive with the bare
   // /p/:slug/alerting, which drops the reader at the top of a page
@@ -370,14 +369,14 @@ function ActivityRow({ item, ...context }: RowContext & { item: ActivityItem }) 
 
   if (targetPath) {
     return (
-      <Link to={targetPath} className={className} style={style}>
+      <Link to={targetPath} className={className}>
         {content}
       </Link>
     )
   }
 
   return (
-    <div className={className} style={style}>
+    <div className={className}>
       {content}
     </div>
   )
@@ -400,8 +399,7 @@ function ActivityGroupRow({ items, ...context }: RowContext & { items: Burst }) 
         type="button"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
-        className={`${panel ? PANEL_ROW_CLASS : RAIL_ROW_CLASS} w-full text-left`}
-        style={panel ? undefined : { borderLeft: severityEdge(severity), color: 'inherit' }}
+        className={`${panel ? PANEL_ROW_CLASS : `${RAIL_ROW_CLASS} ${severityEdge(severity)}`} w-full text-left`}
       >
         <KindIcon item={first} severity={severity} />
         <div className="min-w-0 flex-1">
@@ -412,8 +410,9 @@ function ActivityGroupRow({ items, ...context }: RowContext & { items: Burst }) 
             />
             <span className={panel ? 'truncate' : undefined}>{groupSummary(items)}</span>
           </div>
+          {/* Wraps in the rail; cut in the panel with the full list on hover. */}
           <div
-            className="mt-0.5 truncate text-caption leading-[1.3] text-fg-tertiary"
+            className={`mt-0.5 ${panel ? 'truncate ' : ''}text-caption leading-[1.3] text-fg-tertiary`}
             title={panel ? preview : undefined}
           >
             {preview}

@@ -928,7 +928,7 @@ describe('AlertDeliveryRow — the expanded row while its detail is not there', 
     fireEvent.click(screen.getByRole('button', { name: 'Expand delivery details' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/Could not load this delivery's details/)
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(
       await screen.findByText('This delivery matched nothing, so it has no per-scope rows.'),
     ).toBeInTheDocument()
@@ -1105,7 +1105,7 @@ describe('AlertDeliveryRow — the status cell holds only the status', () => {
     renderRow(mockDelivery({ status: 'sent', error_message: null, is_local: true, is_simulated: false }))
 
     const suffix = screen.getByText('Local')
-    expect(suffix).toHaveAttribute('title', expect.stringContaining('nothing was sent to an external channel'))
+    expect(suffix).toHaveAttribute('title', expect.stringContaining('nothing was sent to an external destination'))
     expect(suffix.className).toMatch(/text-warning/)
     expect(suffix.className).not.toMatch(/emerald|success/)
   })

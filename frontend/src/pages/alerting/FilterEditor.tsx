@@ -19,7 +19,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { NativeSelect } from "@/components/settings/kit"
 import {
   DIRECTION_VALUE_OPTIONS,
   FILTER_FIELD_OPTIONS,
@@ -383,22 +383,24 @@ function FilterRow({
           The picker takes a line of its own there; from `sm` up the
           row is one line again. */}
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-        <Select value={filter.field} onValueChange={value => onFieldChange(value as AlertRuleFilterField)}>
-          <SelectTrigger aria-label="Filter field" className="w-36"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {FILTER_FIELD_OPTIONS.map(option => (
-              <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={filter.operator} onValueChange={value => onOperatorChange(value as AlertRuleFilterOperator)}>
-          <SelectTrigger aria-label="Filter operator" className="w-36"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {FILTER_OPERATOR_OPTIONS.map(option => (
-              <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="w-36">
+          <NativeSelect
+            aria-label="Filter field"
+            width="fill"
+            value={filter.field}
+            onChange={value => onFieldChange(value as AlertRuleFilterField)}
+            options={FILTER_FIELD_OPTIONS}
+          />
+        </div>
+        <div className="w-36">
+          <NativeSelect
+            aria-label="Filter operator"
+            width="fill"
+            value={filter.operator}
+            onChange={value => onOperatorChange(value as AlertRuleFilterOperator)}
+            options={FILTER_OPERATOR_OPTIONS}
+          />
+        </div>
         <FilterValuePicker
           single={single}
           open={pickerOpen}

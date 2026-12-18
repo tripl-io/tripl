@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { ConnectDataSourceButton, GoToScansButton } from './first-scan-actions'
 
-// The same first step read "Connect a data source", "Add connection" and
+// The same first step read "Connect a data source", "New data source" and
 // "Run a scan" on sibling pages, in three button sizes.
 describe('first-run step buttons', () => {
   it('connects a data source from the workspace settings', () => {

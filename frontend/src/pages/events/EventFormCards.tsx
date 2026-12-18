@@ -74,8 +74,7 @@ export function TagsBreakdownsCard({
                 <button
                   type="button"
                   onClick={() => onTagsChange(tags.filter(x => x !== t))}
-                  className="grid place-items-center rounded-full transition-colors hover:text-[var(--danger)] max-sm:-mr-1 max-sm:size-7"
-                  style={{ color: 'var(--fg-subtle)' }}
+                  className="grid place-items-center rounded-full text-fg-subtle transition-colors hover:text-danger max-sm:-mr-1 max-sm:size-7"
                   aria-label={`Remove ${t} tag`}
                 >
                   <X className="size-3" aria-hidden="true" />

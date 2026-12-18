@@ -3,7 +3,7 @@ import { demoTest, expect } from './fixtures'
 /**
  * The holiday calendar (F18): choosing a country in Detection settings turns
  * its public holidays into read-only, project-wide expected windows, listed on
- * the Annotations page; choosing None takes them away again, and leaves the
+ * the Expected windows page; choosing None takes them away again, and leaves the
  * shared demo as it was.
  */
 demoTest('a holiday calendar adds the country holidays as expected windows', async ({
@@ -25,7 +25,7 @@ demoTest('a holiday calendar adds the country holidays as expected windows', asy
   await expect(unity).toBeVisible({ timeout: 60_000 })
   await expect(unity.getByText('Holiday', { exact: true })).toBeVisible()
   // The calendar owns the row: no delete beside it.
-  await expect(unity.getByRole('button', { name: /^Delete expected window/ })).toHaveCount(0)
+  await expect(unity.getByRole('button', { name: /^Actions for/ })).toHaveCount(0)
 
   await page.goto(overview.replace(/\/overview$/, '/settings/monitoring'))
   await expect(country).toHaveValue('DE', { timeout: 60_000 })

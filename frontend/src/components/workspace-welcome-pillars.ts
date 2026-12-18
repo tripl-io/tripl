@@ -28,6 +28,12 @@ export const PRODUCT_PILLARS: Readonly<
 export const PRODUCT_STORY = {
   eyebrow: 'Tracking plan operations',
   headline: 'Keep your product analytics honest',
+  /** The one pitch paragraph, for the sign-in page. */
+  pitch:
+    'Write down what you intend to track, check it against what your apps actually send, and hear about it the moment the numbers look wrong.',
+  /** The same, for the public demo. */
+  demoPitch:
+    'Walk a ready-made workspace — a tracking plan, live scans, anomalies and alerts on a synthetic warehouse — with a guide that shows you where to click.',
 } as const
 
 /** Product pillars shown on the empty-workspace welcome hero. */

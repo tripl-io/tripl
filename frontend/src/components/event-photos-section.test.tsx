@@ -223,6 +223,18 @@ describe('EventPhotosSection empty state', () => {
   })
 })
 
+describe('EventPhotosSection load failure', () => {
+  it('shows an error with Retry, not the empty copy, when the list fails', async () => {
+    vi.mocked(eventPhotosApi.list).mockRejectedValueOnce(new Error('offline'))
+    renderSection()
+
+    expect(await screen.findByText('Could not load photos')).toBeInTheDocument()
+    expect(screen.queryByText(/No screenshots or Figma links yet/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/No screenshots or Figma links yet/)).toBeInTheDocument()
+  })
+})
+
 describe('EventPhotosSection on a public demo', () => {
   it('offers no upload, since the server stores no file, but keeps the Figma link', async () => {
     queryClient.setQueryData(authStatusKey(), {

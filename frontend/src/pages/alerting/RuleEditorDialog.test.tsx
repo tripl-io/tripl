@@ -116,7 +116,7 @@ describe('RuleEditorDialog — numbers can be cleared and are checked', () => {
     fireEvent.change(cooldown, { target: { value: '' } })
     expect(cooldown).toHaveValue(null)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     expect(onSubmit).not.toHaveBeenCalled()
     expect(cooldown).toHaveAttribute('aria-invalid', 'true')
@@ -129,7 +129,7 @@ describe('RuleEditorDialog — numbers can be cleared and are checked', () => {
     const confirmation = screen.getByRole('checkbox', { name: 'Confirm noisy hourly counts' })
     expect(confirmation).not.toBeChecked()
     fireEvent.click(confirmation)
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit.mock.calls[0]![0]).toMatchObject({ confirm_hourly_anomalies: true })
   })
 
@@ -138,7 +138,7 @@ describe('RuleEditorDialog — numbers can be cleared and are checked', () => {
     renderDialog({ onSubmit })
 
     fireEvent.change(screen.getByLabelText(COOLDOWN_LABEL), { target: { value: '30' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     expect(onSubmit).toHaveBeenCalledTimes(1)
     // The default cooldown is a day, shown as "1 days"; 30 of that unit is
@@ -152,14 +152,14 @@ describe('RuleEditorDialog — cooldown in human units', () => {
     renderDialog({ onSubmit: vi.fn() })
 
     expect(screen.getByLabelText(COOLDOWN_LABEL)).toHaveValue(1)
-    expect(screen.getByRole('combobox', { name: 'Cooldown unit' })).toHaveTextContent('days')
+    expect(screen.getByRole('combobox', { name: 'Cooldown unit' })).toHaveValue('days')
   })
 
   it('keeps an odd number of minutes in minutes', () => {
     renderDialog({ onSubmit: vi.fn(), initial: { ...defaultRuleForm(), name: 'x', cooldown_minutes: '45' } })
 
     expect(screen.getByLabelText(COOLDOWN_LABEL)).toHaveValue(45)
-    expect(screen.getByRole('combobox', { name: 'Cooldown unit' })).toHaveTextContent('minutes')
+    expect(screen.getByRole('combobox', { name: 'Cooldown unit' })).toHaveValue('minutes')
   })
 
   it('replaces the cooldown with the digest schedule for a destination that sends a digest', () => {
@@ -199,7 +199,7 @@ describe('RuleEditorDialog — thresholds say what they mean', () => {
     fireEvent.change(screen.getByLabelText('Alert when the change is at least'), { target: { value: '100' } })
 
     expect(screen.getByText(/Drops will only alert when volume falls to zero/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 })
@@ -209,7 +209,7 @@ describe('RuleEditorDialog — destination', () => {
     const onSubmit = vi.fn()
     renderDialog({ onSubmit, destinationId: '' })
 
-    const create = screen.getByRole('button', { name: 'Create' })
+    const create = screen.getByRole('button', { name: 'Create rule' })
     expect(create).toBeEnabled()
     fireEvent.click(create)
 
@@ -297,7 +297,7 @@ describe('RuleEditorDialog — inline validation instead of browser bubbles', ()
     expect(name).not.toHaveAttribute('required')
     expect(name.closest('form')).toHaveAttribute('novalidate')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     expect(onSubmit).not.toHaveBeenCalled()
     expect(name).toHaveAttribute('aria-invalid', 'true')
@@ -331,7 +331,7 @@ describe('RuleEditorDialog — direction', () => {
 
     expect(screen.getByRole('group', { name: 'Notify on' }))
       .toHaveAccessibleDescription(/at least one direction/)
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
@@ -354,7 +354,7 @@ describe('RuleEditorDialog — scopes', () => {
     // Two groups, in words a PM knows.
     expect(screen.getByText('Volume changes in')).toBeInTheDocument()
     expect(screen.getByText('Also alert on')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
@@ -365,7 +365,7 @@ describe('RuleEditorDialog — an empty filter row is not dropped', () => {
     renderDialog({ onSubmit })
 
     fireEvent.click(screen.getByRole('button', { name: /Add filter/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
 
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByText(/Pick at least one value, or remove this filter/)).toBeInTheDocument()
@@ -426,7 +426,7 @@ describe('RuleEditorDialog — Source freshness toggle (F16, #269)', () => {
     fireEvent.click(toggle)
     expect(toggle).toBeChecked()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ include_source_freshness: true }))
   })
   it('submits a freshness rule with Drops off, without a warning', () => {
@@ -437,7 +437,7 @@ describe('RuleEditorDialog — Source freshness toggle (F16, #269)', () => {
     })
 
     expect(screen.queryByText(/only alerts on rules that notify on drops/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 })
@@ -463,7 +463,7 @@ describe('RuleEditorDialog — a rule with no volume scope', () => {
     expect(screen.getByText(/alert whenever they\s+are found/)).toBeInTheDocument()
     expect(screen.getByLabelText(/re-alert the same scope for/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ include_schema_drifts: true }))
   })
 
@@ -487,7 +487,7 @@ describe('RuleEditorDialog — Lifecycle toggle (#258)', () => {
     fireEvent.click(toggle)
     expect(toggle).toBeChecked()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ include_lifecycle: true }))
   })
 })
@@ -505,7 +505,7 @@ describe('RuleEditorDialog — notify owners (F07, #260)', () => {
     fireEvent.click(toggle)
     expect(toggle).toBeChecked()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create rule' }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ notify_owners: true }))
   })
 })

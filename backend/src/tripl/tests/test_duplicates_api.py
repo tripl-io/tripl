@@ -280,6 +280,45 @@ async def test_clusters_list_and_dismiss(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_dismiss_cluster_records_every_pair_once(client: AsyncClient) -> None:
+    _type_id, ids = await _seed(client, "dup-bulk", CLUSTER_CATALOG)
+    url = "/api/v1/projects/dup-bulk/duplicates"
+    members = [str(ids[name]) for name in ("Paywall View", "Paywall Screen View", "Home View")]
+
+    first = await client.post(f"{url}/dismiss-cluster", json={"event_ids": members})
+    assert first.status_code == 200, first.text
+    assert first.json()["pairs"] == 3
+    assert first.json()["created"] == 3
+
+    # Idempotent, and a pair dismissed alone first is not counted again.
+    again = await client.post(f"{url}/dismiss-cluster", json={"event_ids": members})
+    assert again.status_code == 200, again.text
+    assert again.json()["created"] == 0
+    single = await client.post(
+        f"{url}/dismiss", json={"event_a_id": members[0], "event_b_id": members[1]}
+    )
+    assert single.json()["created"] is False
+
+    after = await client.get(url)
+    assert after.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_dismiss_cluster_validates_its_ids(client: AsyncClient) -> None:
+    _type_id, ids = await _seed(client, "dup-bulk-bad", CLUSTER_CATALOG)
+    url = "/api/v1/projects/dup-bulk-bad/duplicates/dismiss-cluster"
+    home = str(ids["Home View"])
+    too_few = await client.post(url, json={"event_ids": [home]})
+    assert too_few.status_code == 422
+    repeated = await client.post(url, json={"event_ids": [home, home]})
+    assert repeated.status_code == 422
+    unknown = await client.post(url, json={"event_ids": [home, str(uuid.uuid4())]})
+    assert unknown.status_code == 404
+    too_many = await client.post(url, json={"event_ids": [str(uuid.uuid4()) for _ in range(21)]})
+    assert too_many.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_dismiss_validates_its_pair(client: AsyncClient) -> None:
     _type_id, ids = await _seed(client, "dup-bad", CLUSTER_CATALOG)
     url = "/api/v1/projects/dup-bad/duplicates/dismiss"
@@ -325,6 +364,10 @@ async def test_non_member_gets_404_and_viewer_can_check_but_not_dismiss(
         await client.post(_check_url("dup-members"), json=check_body),
         await client.get(f"{base}/duplicates"),
         await client.post(f"{base}/duplicates/dismiss", json=dismiss_body),
+        await client.post(
+            f"{base}/duplicates/dismiss-cluster",
+            json={"event_ids": [dismiss_body["event_a_id"], dismiss_body["event_b_id"]]},
+        ),
     ):
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"] == "Project not found"
@@ -338,6 +381,11 @@ async def test_non_member_gets_404_and_viewer_can_check_but_not_dismiss(
     assert clusters.status_code == 200, clusters.text
     denied = await client.post(f"{base}/duplicates/dismiss", json=dismiss_body)
     assert denied.status_code == 403, denied.text
+    denied_cluster = await client.post(
+        f"{base}/duplicates/dismiss-cluster",
+        json={"event_ids": [dismiss_body["event_a_id"], dismiss_body["event_b_id"]]},
+    )
+    assert denied_cluster.status_code == 403, denied_cluster.text
 
 
 # ---------------------------------------------------------------------------

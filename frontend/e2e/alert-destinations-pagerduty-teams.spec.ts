@@ -8,7 +8,7 @@ import { expect, signInAsOwner, test } from './fixtures'
 /**
  * PagerDuty and Microsoft Teams destinations, added through the destination
  * dialog the way a person does it: PagerDuty from the guided setup's channel
- * tiles, Teams from "Add destination" once a destination exists.
+ * tiles, Teams from "New destination" once a destination exists.
  *
  * The project, the page and every other alerting call are the real stack. The
  * destinations collection alone is answered here: saving a Teams URL resolves
@@ -57,7 +57,7 @@ test('a PagerDuty and a Microsoft Teams destination are added through the dialog
   if (await ruleDialog.isVisible()) await page.keyboard.press('Escape')
 
   await page.goto(`/p/${slug}/alerting?section=destinations`)
-  await page.getByRole('button', { name: 'Add destination' }).click({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'New destination' }).click({ timeout: 60_000 })
   await page.getByRole('menuitem', { name: 'Microsoft Teams', exact: true }).click()
   const teamsDialog = page.getByRole('dialog', { name: /New Microsoft Teams destination/ })
   await teamsDialog.getByLabel('Name', { exact: true }).fill('Ops channel')

@@ -1027,7 +1027,7 @@ describe('ScansTab — data layer and feedback', () => {
     expect(
       await screen.findByRole('heading', { name: 'Could not load this project’s data sources' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Create your first scan' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /New scan/ })).not.toBeInTheDocument()
   })

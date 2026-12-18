@@ -8,6 +8,7 @@ import { useConfirm } from "@/hooks/useConfirm"
 import { ConfirmImpactMessage } from "@/components/dependencies/ImpactNotice"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { FilterBar, FilterSearch } from "@/components/ui/filter-bar"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { CodeToken } from "@/components/primitives/code-token"
@@ -483,12 +484,6 @@ export function VariablesTab({
   const selectedMatching = matchingVariables.reduce((count, v) => count + (selectedIds.has(v.id) ? 1 : 0), 0)
   const allMatchingSelected = matchingVariables.length > 0 && selectedMatching === matchingVariables.length
   const someMatchingSelected = selectedMatching > 0 && !allMatchingSelected
-  const selectAllRef = useCallback(
-    (node: HTMLInputElement | null) => {
-      if (node) node.indeterminate = someMatchingSelected
-    },
-    [someMatchingSelected],
-  )
 
   // Delete, Exclude and Restore used to fail in silence.
   const rowActionError = deleteMut.isError
@@ -580,7 +575,6 @@ export function VariablesTab({
               title="Couldn't load properties"
               error={variablesQuery.error}
               onRetry={() => { void variablesQuery.refetch() }}
-              retryLabel="Retry"
             />
           </div>
         ) : (
@@ -641,12 +635,10 @@ export function VariablesTab({
                             just the page on screen — bulk edits are why a project
                             with a thousand variables opens this table at all. */}
                         {canWrite && (
-                          <input
-                            ref={selectAllRef}
-                            type="checkbox"
+                          <Checkbox
                             aria-label={`Select all ${matchingVariables.length} matching properties`}
-                            checked={allMatchingSelected}
-                            onChange={() =>
+                            checked={allMatchingSelected ? true : someMatchingSelected ? 'indeterminate' : false}
+                            onCheckedChange={() =>
                               allMatchingSelected
                                 ? selection.clear()
                                 : selection.selectAll(matchingVariables.map(v => v.id))

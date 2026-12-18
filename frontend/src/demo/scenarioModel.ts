@@ -895,7 +895,7 @@ export function buildChapterSteps(
           title: 'Create a rule',
           instruction:
             'Add a rule on the local demo sink — deliveries render locally, nothing is sent.',
-          cue: 'Click Add rule, give it any name and press Create.',
+          cue: 'Click New rule, give it any name and press Create rule.',
           to: `${base}/alerting?section=monitors`,
           ctaLabel: 'Open Rules',
           coach: { side: 'left', align: 'center', emphasis: 'ring' },

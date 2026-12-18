@@ -1865,6 +1865,26 @@ order. Sending it again answers `created: false`. The two ids must differ (`422`
 and both must be events of the project (`404`). The dismissal is recorded in
 the audit log as `event.duplicate_dismiss`.
 
+**Dismiss a whole cluster** (editor): one call records every pair among up to 20
+events, the same way `dismiss` records one.
+
+```http
+POST /api/v1/projects/{slug}/duplicates/dismiss-cluster
+```
+
+```json
+{ "event_ids": ["5a1f…", "77b2…", "9c0d…"] }
+```
+
+```json
+{ "event_ids": ["5a1f…", "77b2…", "9c0d…"], "pairs": 3, "created": 3 }
+```
+
+`pairs` is how many pairs the ids hold and `created` how many were newly
+recorded, so repeating the call answers `created: 0`. Fewer than two or more
+than twenty ids, or a repeated id, answer `422`; an id that is not an event of
+the project answers `404`.
+
 **Merging is not a route.** To merge a duplicate into the event you keep, patch
 the one you retire through the existing event update:
 

@@ -16,7 +16,7 @@ test('a platform admin sees more organizations and the console tagged Enterprise
   await expect(
     page.getByRole('heading', { name: 'Creating more organizations: part of tripl Enterprise' }),
   ).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByRole('heading', { name: 'Create organization' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Create organization' })).toHaveCount(0)
   // The old `?create=1` link lands on the same page.
   await page.goto('/settings/organization/general?create=1')
   await expect(page).toHaveURL(/\/settings\/organization\/new/, { timeout: 60_000 })

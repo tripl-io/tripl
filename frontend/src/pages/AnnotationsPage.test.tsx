@@ -139,8 +139,8 @@ describe('AnnotationsPage', () => {
 
     const planned = await screen.findByTestId('planned-events-list')
     expect(within(planned).getByText('Holiday')).toBeInTheDocument()
-    expect(within(planned).getByRole('button', { name: 'Delete expected window Spring promo' })).toBeInTheDocument()
-    expect(within(planned).queryByRole('button', { name: 'Delete expected window Labour Day' })).not.toBeInTheDocument()
+    expect(within(planned).getByRole('button', { name: 'Actions for Spring promo' })).toBeInTheDocument()
+    expect(within(planned).queryByRole('button', { name: 'Actions for Labour Day' })).not.toBeInTheDocument()
   })
 
   it('plans a suggested recurring window as its next planned events', async () => {

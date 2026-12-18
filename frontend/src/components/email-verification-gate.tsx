@@ -3,7 +3,8 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { MailCheck } from 'lucide-react'
 import { authApi } from '@/api/auth'
 import { useAuth } from '@/components/auth-context'
-import { TrifoldMark } from '@/components/states/brand-mark'
+import { AuthCard, AuthShell } from '@/components/auth-shell'
+import { InlineAlert } from '@/components/primitives/inline-alert'
 import { Button } from '@/components/ui/button'
 import { authStatusQueryOptions, requiresEmailVerification } from '@/lib/deploymentMode'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -33,7 +34,7 @@ export function EmailVerificationGate({ children }: { children: ReactNode }) {
       <div
         role="status"
         aria-live="polite"
-        className="flex min-h-screen items-center justify-center bg-background px-6 text-body text-fg-tertiary"
+        className="flex min-h-dvh items-center justify-center bg-background px-6 text-body text-fg-tertiary"
       >
         Checking session…
       </div>
@@ -61,24 +62,8 @@ function CheckInboxScreen({ email }: { email: string }) {
   })
 
   return (
-    <div
-      className="min-h-screen text-fg"
-      style={{
-        background:
-          'radial-gradient(circle at top left, var(--accent-soft), transparent 32%), var(--bg)',
-      }}
-    >
-      <div className="mx-auto flex min-h-screen max-w-md flex-col gap-6 px-6 py-10 sm:pt-[12vh]">
-        <div className="flex items-center gap-2">
-          <TrifoldMark size={24} />
-          <span
-            className="font-bold leading-none tracking-[-0.045em]"
-            style={{ color: 'var(--fg)', fontSize: 18 }}
-          >
-            tripl
-          </span>
-        </div>
-        <div className="space-y-4 rounded-card border border-border bg-bg-elevated p-6 shadow-lg">
+    <AuthShell>
+      <AuthCard>
           <div className="flex items-center gap-3">
             <div className="rounded-full border border-accent/30 bg-accent-soft p-2 text-accent">
               <MailCheck className="h-4 w-4" aria-hidden="true" />
@@ -91,20 +76,10 @@ function CheckInboxScreen({ email }: { email: string }) {
           </p>
 
           {resendMut.isSuccess && coolingDown && (
-            <p
-              role="status"
-              className="rounded-lg border border-accent/25 bg-accent-soft px-3 py-2 text-body leading-6 text-fg"
-            >
-              A new link is on its way. You can ask for another one in a minute.
-            </p>
+            <InlineAlert tone="info">A new link is on its way. You can ask for another one in a minute.</InlineAlert>
           )}
           {resendMut.isError && (
-            <p
-              role="alert"
-              className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-body text-danger"
-            >
-              {getErrorMessage(resendMut.error)}
-            </p>
+            <InlineAlert>{getErrorMessage(resendMut.error)}</InlineAlert>
           )}
 
           <div className="flex flex-wrap gap-2">
@@ -128,8 +103,7 @@ function CheckInboxScreen({ email }: { email: string }) {
               {auth.isLoggingOut ? 'Signing out…' : 'Sign out'}
             </Button>
           </div>
-        </div>
-      </div>
-    </div>
+      </AuthCard>
+    </AuthShell>
   )
 }

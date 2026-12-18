@@ -156,7 +156,7 @@ describe('NewcomerCard', () => {
       '/p/shop/events',
     )
     expect(
-      screen.getByText(/Open an event and press Watch: .* to you alone, not only to the project's channel/),
+      screen.getByText(/Open an event and press Watch: .* to you alone, not only to the project's alert destinations/),
     ).toBeInTheDocument()
     await screen.findByTestId('newcomer-contacts')
   })

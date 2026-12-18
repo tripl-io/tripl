@@ -4,6 +4,7 @@ import { fieldsApi } from '@/api/fields'
 import type { EventType, ScanConfigPreview } from '@/types'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/error-state'
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { isJsonPreviewType } from './scanUtils'
 import { projectEventTypesKey } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -92,7 +93,7 @@ export function CreateMissingFieldsButton({
   return (
     <div className="space-y-2">
       {createdNote}
-      <div className="flex items-center justify-between gap-3 rounded-md border border-dashed bg-muted/10 px-3 py-2">
+      <DashedNote className="flex items-center justify-between gap-3">
         <p className="text-body-sm text-fg-tertiary">
           Add {pluralize(remaining.length, 'it', 'them')} to
           {' '}"{eventType.display_name}" and runs will collect {pluralize(remaining.length, 'it', 'them')} instead.
@@ -114,7 +115,7 @@ export function CreateMissingFieldsButton({
         >
           {mutation.isPending ? 'Creating…' : `Create ${countOf(remaining.length, 'field', 'fields')}`}
         </Button>
-      </div>
+      </DashedNote>
       {mutation.isError && (
         <ErrorState compact title="Could not create the fields" error={mutation.error} />
       )}

@@ -362,7 +362,7 @@ describe('Layout backend unavailable', () => {
 
   it('reports a failed list once on the real workspace page, not once per surface', async () => {
     // The page used to add its own "Failed to load projects" card under the
-    // shell's, each with its own Try again.
+    // shell's, each with its own Retry.
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     const toastError = vi.spyOn(toast, 'error')
     renderLayout('/workspace', '/workspace', 'Workspace dashboard', {
@@ -381,7 +381,7 @@ describe('Layout backend unavailable', () => {
     await waitFor(() => expect(document.querySelector('[data-slot="skeleton"]')).toBeNull())
     const alerts = screen.getAllByRole('alert')
     expect(alerts).toHaveLength(1)
-    expect(within(at(alerts, 0)).getAllByRole('button', { name: 'Try again' })).toHaveLength(1)
+    expect(within(at(alerts, 0)).getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
     expect(screen.queryByText('Failed to load projects')).toBeNull()
     expect(toastError).not.toHaveBeenCalledWith(expect.stringContaining('Service unavailable'), expect.anything())
   })
@@ -446,7 +446,7 @@ describe('Layout detail crumbs from the entity', () => {
       '/p/demo/alerting?section=monitors',
     )
     expect(within(banner).queryByText('Observe')).toBeNull()
-    expect(within(banner).queryByText('Checks')).toBeNull()
+    expect(within(banner).queryByText('Quality')).toBeNull()
   })
 
   it('files an event type\'s volume under Event types, not Anomalies', async () => {
@@ -457,9 +457,9 @@ describe('Layout detail crumbs from the entity', () => {
 
     const banner = screen.getByRole('banner')
     expect(within(banner).getByText('Event types')).toBeInTheDocument()
-    // The same group the nav files Event types under, not Checks.
+    // The same group the nav files Event types under, not Quality.
     expect(within(banner).getAllByText('Plan').length).toBeGreaterThan(0)
-    expect(within(banner).queryByText('Checks')).toBeNull()
+    expect(within(banner).queryByText('Quality')).toBeNull()
     expect(within(banner).queryByText('Anomalies')).toBeNull()
   })
 })
@@ -535,7 +535,7 @@ describe('Layout unknown project', () => {
     expect(screen.queryByText('Project not found')).toBeNull()
 
     vi.mocked(projectsApi.get).mockResolvedValue({ ...makeProject(), slug: 'seeding-demo' })
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByText('Live activity body')).toBeInTheDocument()
   })

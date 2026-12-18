@@ -15,7 +15,7 @@ export default function DataSourcesSection() {
     <div>
       <SHeader
         title="Data sources"
-        description="Warehouse connections your scans read from. Each connection carries its own credentials and can be used by scans in any project."
+        description="Warehouses your scans read from. Each data source has its own credentials and can be used by scans in any project."
       />
       <Suspense
         // The roster's shape under the header, not a 14px "Loading…" (#237).

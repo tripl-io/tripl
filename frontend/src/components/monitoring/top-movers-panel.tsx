@@ -5,8 +5,10 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react'
 
 import { eventMetricsApi } from '@/api/eventMetrics'
 import { ErrorState } from '@/components/error-state'
+import { EmptyState } from '@/components/empty-state'
+import { InfoTip } from '@/components/info-tip'
 import { Chip } from '@/components/primitives/chip'
-import { SectionSkeleton } from '@/components/states'
+import { SectionSkeleton, StaleDataNotice } from '@/components/states'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { MetricsChart } from '@/components/ui/chart'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -96,14 +98,29 @@ export function TopMoversPanel({
         onRetry={() => {
           void refetch()
         }}
-        retryLabel="Retry"
         compact
       />
     )
   }
 
+  // Said, not hidden: a card that vanishes cannot be told apart from "not
+  // computed", the way the release-regression panel already explains itself.
   if (!data || data.length === 0) {
-    return null
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2">Top movers</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <EmptyState
+            headingLevel={3}
+            size="sm"
+            title="No breakdown movers for this signal"
+            description="No breakdown value moved enough to rank, or this scope has no breakdown column configured."
+          />
+        </CardContent>
+      </Card>
+    )
   }
 
   return (
@@ -117,18 +134,13 @@ export function TopMoversPanel({
           see its timeline.
         </CardDescription>
         {isError && (
-          <p role="status" className="mt-1 text-body-sm text-fg-tertiary">
-            Refresh failed — showing the last loaded rows.{' '}
-            <button
-              type="button"
-              className="underline underline-offset-2 hover:text-foreground"
-              onClick={() => {
-                void refetch()
-              }}
-            >
-              Retry
-            </button>
-          </p>
+          <StaleDataNotice
+            className="mt-2"
+            message="Refresh failed. Showing the last loaded rows."
+            onRetry={() => {
+              void refetch()
+            }}
+          />
         )}
       </CardHeader>
       <CardContent className="py-1">
@@ -180,10 +192,11 @@ function TopMoverRow({
   const ChevronIcon = isExpanded ? ChevronDown : ChevronRight
 
   return (
+    <div className="flex items-center gap-1">
     <button
       type="button"
       onClick={onToggle}
-      className="flex min-h-(--row-h) w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:bg-muted/40"
+      className="flex min-h-(--row-h) min-w-0 flex-1 items-center justify-between gap-3 py-2 text-left transition-colors hover:bg-muted/40"
       aria-expanded={isExpanded}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -205,28 +218,22 @@ function TopMoverRow({
             opposite of every other signal surface. */}
         {/* The z-score is a hover detail, not a column: the row already says
             the move as a count and a %. */}
-        <Chip
-          tone={tone}
-          size="xs"
-          icon={<Icon aria-hidden="true" />}
-          title={formatSignalEffectDetail(item)}
-        >
+        <Chip tone={tone} size="xs" icon={<Icon aria-hidden="true" />}>
           {delta > 0 ? '+' : ''}{formatNumber(Math.round(delta))}
         </Chip>
+
         {pct && (
-          <span
-            className="text-fg-tertiary"
-            title={
-              item.expected_count > 0
-                ? undefined
-                : 'No baseline to compare against for this breakdown value'
-            }
-          >
-            {pct}
-          </span>
+          <span className="text-fg-tertiary">{pct}</span>
         )}
       </div>
     </button>
+    {/* Outside the row button: a button cannot hold another button, and the
+        tip must stay reachable by keyboard and touch (a title= is neither). */}
+    <InfoTip help={formatSignalEffectDetail(item)} label="About this move" />
+    {pct && item.expected_count <= 0 && (
+      <InfoTip help="No baseline to compare against for this breakdown value." label="Why no baseline" />
+    )}
+    </div>
   )
 }
 
@@ -337,8 +344,8 @@ function BreakdownDrilldown({
 
   if (isLoading) {
     return (
-      <div className="px-2 pb-3 pt-1 text-body-sm text-fg-tertiary" data-testid="breakdown-drilldown">
-        Loading timeline…
+      <div className="px-2 pb-3 pt-1" data-testid="breakdown-drilldown">
+        <SectionSkeleton variant="list" rows={2} label="Loading timeline…" />
       </div>
     )
   }
@@ -353,7 +360,6 @@ function BreakdownDrilldown({
           onRetry={() => {
             void refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       </div>

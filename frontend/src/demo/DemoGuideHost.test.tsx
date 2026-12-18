@@ -379,7 +379,7 @@ describe('DemoGuideHost — a step with no mark on screen', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: `Show demo hints — step 1 of ${LIVE_LOOP.length}: ${RUN_SCAN.title}`,
+        name: `Show hints — step 1 of ${LIVE_LOOP.length}: ${RUN_SCAN.title}`,
       }),
     )
     advance(GUIDE_DELAY_MS)

@@ -282,7 +282,7 @@ describe('ScenarioCoachMark — on the active step', () => {
 
     const card = guide()?.firstElementChild
     expect(card).toHaveClass('bg-bg-elevated')
-    expect(card?.getAttribute('style')).toContain('border-color: var(--accent)')
+    expect(card).toHaveClass('border-accent')
   })
 
   it('counts a later step from the scenario chain rather than a fixed length', () => {

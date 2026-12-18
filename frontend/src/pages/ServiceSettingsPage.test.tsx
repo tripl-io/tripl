@@ -439,7 +439,7 @@ describe('Instance settings load failure', () => {
     expect(await screen.findByText("Couldn't load platform settings")).toBeInTheDocument()
     expect(screen.getByText('Service unavailable')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByLabelText('Ask prompt')).toBeInTheDocument()
     expect(get).toHaveBeenCalledTimes(2)

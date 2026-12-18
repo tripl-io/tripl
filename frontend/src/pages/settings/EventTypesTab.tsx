@@ -253,7 +253,6 @@ export function EventTypesTab({ slug }: { slug: string }) {
               title="Couldn't load event types"
               error={typesQuery.error}
               onRetry={() => { void typesQuery.refetch() }}
-              retryLabel="Retry"
             />
           </div>
         ) : sorted.length === 0 ? (
@@ -273,7 +272,7 @@ export function EventTypesTab({ slug }: { slug: string }) {
           // phone can do without; they come back from `md` up.
           <Table scroll={false} aria-label="Event types">
             <TableHeader>
-              <TableRow style={{ background: 'var(--bg-sunken)' }}>
+              <TableRow className="bg-bg-sunken">
                 <Th>Type</Th>
                 <Th>Fields</Th>
                 {showHealth && <Th>Health</Th>}
@@ -283,7 +282,7 @@ export function EventTypesTab({ slug }: { slug: string }) {
                 {/* About who must approve a merge, not the type's state: the
                     column read "Status: gated". */}
                 {showStatus && <Th>Merge approval</Th>}
-                <Th style={{ width: 40 }}><span className="sr-only">Details</span></Th>
+                <Th className="w-10"><span className="sr-only">Details</span></Th>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -855,15 +854,15 @@ export function FieldsEditor({
         // row's actions must stay reachable.
         <Table scroll={false} aria-label={`${eventType.display_name} fields`}>
           <TableHeader>
-            <TableRow style={{ background: 'var(--bg-sunken)' }}>
-              <Th style={{ width: 34 }}><span className="sr-only">Order</span></Th>
+            <TableRow className="bg-bg-sunken">
+              <Th className="w-[34px]"><span className="sr-only">Order</span></Th>
               <Th>Name</Th>
               <Th wideOnly>Display</Th>
               <Th>Type</Th>
               <Th wideOnly>Sensitivity</Th>
               <Th>Required</Th>
               <Th wideOnly>Contract</Th>
-              <Th style={{ width: 96 }}><span className="sr-only">Actions</span></Th>
+              <Th className="w-24"><span className="sr-only">Actions</span></Th>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -889,8 +888,7 @@ export function FieldsEditor({
                   <TableCell
                     id={`field-used-by-${f.id}`}
                     colSpan={8}
-                    className="px-4 py-3"
-                    style={{ background: 'var(--bg-sunken)' }}
+                    className="bg-bg-sunken px-4 py-3"
                   >
                     <UsedByBody
                       slug={slug}
@@ -1251,8 +1249,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
                   {draft.enum_options.map((opt) => (
                     <span
                       key={opt}
-                      className="mono inline-flex items-center gap-1.5 rounded-full pr-1.5 pl-2.5 text-caption"
-                      style={{ height: 22, background: 'var(--surface-hover)' }}
+                      className="mono inline-flex h-[22px] items-center gap-1.5 rounded-full bg-surface-hover pr-1.5 pl-2.5 text-caption"
                     >
                       {opt}
                       <IconButton
@@ -1513,7 +1510,7 @@ export function SaveFooter({
   pending,
   disabled,
   status,
-  submitLabel = 'Save changes',
+  submitLabel = 'Save',
 }: {
   onCancel?: () => void
   pending?: boolean
@@ -1566,7 +1563,7 @@ export function SField({
   htmlFor?: string | false
   /** The kit's required mark beside the label; the control sets its own `aria-required`. */
   required?: boolean
-  /** A muted "(optional)" beside the caption, in place of an "Optional" placeholder. */
+  /** The kit's quiet "Optional" tag beside the caption. */
   optional?: boolean
   children: ReactNode
 }) {
@@ -1582,7 +1579,7 @@ export function SField({
       last={last}
       htmlFor={htmlFor}
       required={required}
-      labelRight={optional ? <span className="text-fg-tertiary">(optional)</span> : undefined}
+      optional={optional}
       labelWidth={180}
     >
       <SFieldHintContext.Provider value={hint ? hintId : undefined}>{children}</SFieldHintContext.Provider>
@@ -1695,10 +1692,12 @@ function Th({
   children,
   align,
   style,
+  className: extra,
   wideOnly,
 }: {
   children?: ReactNode
   align?: 'right'
+  className?: string
   style?: CSSProperties
   wideOnly?: boolean
 }) {
@@ -1709,6 +1708,7 @@ function Th({
         'h-8 px-3.5 micro-label',
         align === 'right' && 'text-right',
         wideOnly && 'hidden md:table-cell',
+        extra,
       )}
       style={{ color: 'var(--fg-subtle)', ...style }}
     >

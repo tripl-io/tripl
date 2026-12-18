@@ -8,10 +8,10 @@ type PageHeaderProps = {
   /**
    * Small uppercase label above the title. One rule:
    * on a list or dashboard page it is the sidebar heading the page sits under
-   * ("Plan", "Checks", "Admin" under More, "Settings", "Help & reference"), and
+   * ("Plan", "Quality", "Admin" under More, "Settings", "Help & reference"), and
    * none for the main pages (Home, Events, Alerts, Data, Reconciliation),
    * which sit under no heading; on a detail or create page it is that heading, or the main page,
-   * and the parent collection ("Checks · Metric", "Events · Event"). It is
+   * and the parent collection ("Quality · Metric", "Events · Event"). It is
    * never the project name: the top bar's breadcrumb already carries that.
    */
   eyebrow?: string

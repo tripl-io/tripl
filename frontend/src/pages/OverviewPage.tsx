@@ -16,6 +16,7 @@ import { FirstWordsCard } from '@/components/first-words-card'
 import { OverviewStartHere } from '@/components/overview-start-here'
 import { buildStartHere } from '@/lib/startHere'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
+import { useOnboardingChecklistVisible } from '@/components/onboarding-visibility'
 import {
   countRealSources,
   hasExecutedScanJob,
@@ -49,6 +50,8 @@ import {
   useIsOwner,
 } from '@/lib/permissions'
 import { useOnboardingDismissed } from '@/lib/onboardingDismissal'
+import { useNewcomerDismissed } from '@/lib/newcomerDismissal'
+import { useWelcomeDismissed } from '@/demo/welcomeDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
 import { formatPlanCoverage, planCoverageTone } from '@/lib/coverage'
@@ -269,6 +272,22 @@ export default function OverviewPage() {
   const newcomerRole = newcomerRoleFor(authUser, projectQuery.data)
   // The checklist is the page's one next-step owner for a manager; the empty
   // state below points at it instead of repeating its first step.
+  const demoWelcomeDismissed = useWelcomeDismissed(slug ?? '')
+  const newcomerDismissed = useNewcomerDismissed(projectQuery.data?.id, authUser?.id)
+  const demoWelcomeShown = !!projectQuery.data?.is_demo && !demoWelcomeDismissed
+  const checklistVisible = useOnboardingChecklistVisible(
+    slug ?? '',
+    projectQuery.data?.id,
+    summary,
+    countRealSources(sources),
+    projectQuery.data?.is_demo,
+  )
+  const newcomerShown = !!slug && !!newcomerRole && !!projectQuery.data && !newcomerDismissed
+  // One onboarding block at a time: the demo welcome, else the newcomer card,
+  // else (for managers) the checklist. The six words are the quietest of them
+  // and wait until the others (including the checklist) are gone, so Home does not open on a stack.
+  const showNewcomer = newcomerShown && !demoWelcomeShown
+  const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown && !(checklistVisible && !newcomerRole)
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
   const showStartHere = Boolean(
@@ -315,7 +334,7 @@ export default function OverviewPage() {
 
       {/* For a newcomer (an editor or a viewer): who they are here, who to
           ask, and three ways in. Dismissible per person. */}
-      {slug && newcomerRole && projectQuery.data && (
+      {showNewcomer && slug && newcomerRole && projectQuery.data && (
         <NewcomerCard
           slug={slug}
           projectId={projectQuery.data.id}
@@ -340,7 +359,7 @@ export default function OverviewPage() {
       )}
 
       {/* Words first, then what to do: the numbers below are written in them. */}
-      {slug && <FirstWordsCard slug={slug} />}
+      {showFirstWords && slug && <FirstWordsCard slug={slug} />}
 
       {/* Three prioritised actions from the project's own state, so the
           numbers below are not an unordered wall. Waits for the data it is
@@ -370,7 +389,6 @@ export default function OverviewPage() {
           onRetry={() => {
             void projectQuery.refetch()
           }}
-          retryLabel="Retry"
           compact
         />
       ) : (
@@ -528,7 +546,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void volumeQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -630,7 +647,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void topEventsQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -732,7 +748,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void activityQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -769,7 +784,6 @@ export default function OverviewPage() {
             onRetry={() => {
               void sourcesQuery.refetch()
             }}
-            retryLabel="Retry"
             compact
           />
         )}
@@ -919,12 +933,12 @@ function OverviewStatus({
       </Link>,
     )
   }
-  // A broken channel means incidents fire and nobody hears them, so it sits
+  // A broken destination means incidents fire and nobody hears them, so it sits
   // next to the failing scans rather than only on the Alerting page.
   if (failingDestinations > 0) {
     parts.push(
       <Link to={getAlertingPath(slug)} className={linkClass}>
-        {countOf(failingDestinations, 'broken alert channel', 'broken alert channels')}
+        {countOf(failingDestinations, 'broken destination', 'broken destinations')}
       </Link>,
     )
   }
@@ -966,7 +980,7 @@ function SourceAttentionBanner({ sources }: { sources: DataSource[] }) {
                 <span className="text-caption text-fg-tertiary">
                   {label} ·{' '}
                   {source.last_test_at
-                    ? `connection last tested ${formatRelativeTime(source.last_test_at)}`
+                    ? `last tested ${formatRelativeTime(source.last_test_at)}`
                     : 'never tested'}
                 </span>
               </Link>

@@ -221,7 +221,7 @@ describe('DataSourcesPage', () => {
   it('shows skeletons, not the empty state, while the list is in flight', async () => {
     // An unsettled list query used to fall through to `dataSources.length === 0`
     // and tell an operator who has connections that they have none, with an
-    // "Add connection" CTA — the false-empty class ScanDetail already fixed.
+    // "New data source" CTA — the false-empty class ScanDetail already fixed.
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
 
     renderDataSourcesPage('/settings/data-sources')
@@ -319,7 +319,7 @@ describe('DataSourcesPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent('/settings/data-sources')
     })
-    expect(screen.queryByRole('button', { name: 'Add connection' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New data source' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
   })
@@ -592,7 +592,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
 
     // ClickHouse is the default db type, so the CH-only discovery select shows.
     const discovery = await screen.findByLabelText('JSON path discovery')
@@ -603,7 +603,7 @@ describe('DataSourcesPage', () => {
     fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'analytics' } })
     fireEvent.change(discovery, { target: { value: 'all' } })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => {
       expect(postPayload?.json_path_discovery).toBe('all')
@@ -635,14 +635,14 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     await screen.findByLabelText('JSON path discovery')
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod CH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'ch.example.com' } })
     fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'analytics' } })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => {
       expect(postPayload?.json_path_discovery).toBe('dynamic')
@@ -711,7 +711,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'bigquery' } })
 
     // The ClickHouse-only discovery control must disappear for BigQuery.
@@ -724,7 +724,7 @@ describe('DataSourcesPage', () => {
       target: { value: '{"type":"service_account"}' },
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => {
       expect(postPayload).toBeDefined()
@@ -757,7 +757,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'databricks' } })
 
     // Its own vocabulary; no port, no database, no ClickHouse discovery knob.
@@ -774,7 +774,7 @@ describe('DataSourcesPage', () => {
       target: { value: 'dapi-token' },
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
     await waitFor(() => {
       expect(screen.getByLabelText('HTTP path')).toHaveAttribute('aria-invalid', 'true')
     })
@@ -783,7 +783,7 @@ describe('DataSourcesPage', () => {
     fireEvent.change(screen.getByLabelText('HTTP path'), {
       target: { value: '/sql/1.0/warehouses/abc123' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => {
       expect(postPayload).toBeDefined()
@@ -822,7 +822,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'snowflake' } })
 
     // Its own vocabulary; no port, no ClickHouse discovery knob.
@@ -839,14 +839,14 @@ describe('DataSourcesPage', () => {
       target: { value: 'hunter2' },
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
     await waitFor(() => {
       expect(screen.getByLabelText('Warehouse')).toHaveAttribute('aria-invalid', 'true')
     })
     expect(postPayload).toBeUndefined()
 
     fireEvent.change(screen.getByLabelText('Warehouse'), { target: { value: 'COMPUTE_WH' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => {
       expect(postPayload).toBeDefined()
@@ -1064,7 +1064,7 @@ describe('DataSourcesPage', () => {
     )
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     const dialog = await screen.findByRole('dialog', { name: 'New data source' })
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Prod CH' } })
 
@@ -1083,7 +1083,7 @@ describe('DataSourcesPage', () => {
     )
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     const dialog = await screen.findByRole('dialog', { name: 'New data source' })
     fireEvent.keyDown(dialog, { key: 'Escape' })
 
@@ -1111,7 +1111,7 @@ describe('DataSourcesPage', () => {
     expect(warnings).toHaveTextContent('Warnings1')
     const healthy = screen.getByText('Healthy').closest('dl')
     expect(healthy).toHaveTextContent('Healthy0')
-    expect(screen.getByRole('button', { name: 'Add connection' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New data source' })).toBeInTheDocument()
   })
 
   // one health indicator and one type marker per card.
@@ -1149,7 +1149,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     const username = await screen.findByLabelText('Username')
     const password = screen.getByLabelText('Password')
     expect(username).toHaveAttribute('autocomplete', 'off')
@@ -1182,7 +1182,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'bigquery' } })
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'BQ' } })
     fireEvent.change(screen.getByLabelText('Project ID'), { target: { value: 'gcp-proj' } })
@@ -1191,14 +1191,14 @@ describe('DataSourcesPage', () => {
 
     // A partial paste.
     fireEvent.change(key, { target: { value: '{"type":"service_account","private' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/not valid JSON/)
     expect(key).toHaveAttribute('aria-invalid', 'true')
 
     // Valid JSON, but not a service-account key.
     fireEvent.change(key, { target: { value: '{"type":"authorized_user"}' } })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/service_account/)
     expect(posted).toBe(false)
   })
@@ -1217,7 +1217,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Type'), { target: { value: 'postgres' } })
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'PG' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'pg.example.com' } })
@@ -1225,7 +1225,7 @@ describe('DataSourcesPage', () => {
     fireEvent.change(screen.getByLabelText('CA certificate'), {
       target: { value: '/etc/ssl/certs/ca.pem' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/BEGIN CERTIFICATE/)
     expect(screen.getByLabelText('CA certificate')).toHaveAttribute('aria-invalid', 'true')
@@ -1254,7 +1254,7 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod CH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'ch.exmaple.com' } })
     fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'analytics' } })
@@ -1307,11 +1307,11 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod CH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'ch.exmaple.com' } })
     fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'analytics' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     await waitFor(() => expect(tested).toEqual(['ds-new']))
     expect(await screen.findByText('Host not found')).toBeInTheDocument()
@@ -1368,11 +1368,11 @@ describe('DataSourcesPage', () => {
 
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod CH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'ch.example.com' } })
     fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'analytics' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
     expect(await screen.findByText('Host is unreachable')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -1381,7 +1381,7 @@ describe('DataSourcesPage', () => {
       expect(screen.queryByRole('dialog', { name: 'New data source' })).not.toBeInTheDocument(),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New data source' }))
     expect(await screen.findByRole('dialog', { name: 'New data source' })).toBeInTheDocument()
     expect(screen.queryByText('Host is unreachable')).not.toBeInTheDocument()
   })
@@ -1535,7 +1535,7 @@ describe('DataSourcesPage design review (#248)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(listFetchMock([DATA_SOURCE]))
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     const type = await screen.findByLabelText('Type')
     fireEvent.change(type, { target: { value: 'postgres' } })
     expect(screen.getByLabelText('Port')).toHaveValue(5432)
@@ -1553,7 +1553,7 @@ describe('DataSourcesPage design review (#248)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(listFetchMock([DATA_SOURCE]))
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     const type = await screen.findByLabelText('Type')
     expect(within(type).getByRole('option', { name: 'Snowflake (preview)' })).toBeInTheDocument()
     expect(within(type).getByRole('option', { name: 'ClickHouse' })).toBeInTheDocument()
@@ -1591,11 +1591,11 @@ describe('DataSourcesPage design review (#248)', () => {
     })
     renderDataSourcesPage('/settings/data-sources', 'owner')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New data source' }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod CH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'https://ch.example.com' } })
     fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'analytics' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
 
     expect(await screen.findByText('Host must not include a scheme')).toBeInTheDocument()
     expect(screen.getByLabelText('Host')).toHaveAttribute('aria-invalid', 'true')

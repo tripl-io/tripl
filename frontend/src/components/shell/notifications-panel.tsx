@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/error-state'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -102,7 +103,7 @@ export default function NotificationsPanel({
             )}
           </TabsTrigger>
           <TabsTrigger value="signals">
-            Signals
+            Incidents
             {openIncidentCount > 0 && <CountBadge count={openIncidentCount} max={99} urgent className="ml-1.5" />}
           </TabsTrigger>
         </TabsList>
@@ -122,7 +123,7 @@ export default function NotificationsPanel({
   )
 }
 
-/** The Signals tab: open incidents, signals and deliveries (the bell before #259). */
+/** The Incidents tab: open incidents, signals and deliveries (the bell before #259). */
 function AlertsPanel({
   projectSlug,
   projects,
@@ -304,7 +305,19 @@ function ProjectNotifications({
   return (
     <>
       {isError ? (
-        <EmptyNotifications message="Alerts could not be loaded from the backend." />
+        <div className="p-2">
+          <ErrorState
+            compact
+            headingLevel={3}
+            title="Alerts could not be loaded"
+            description="The backend did not answer."
+            error={signalsQuery.error ?? deliveriesQuery.error}
+            onRetry={() => {
+              void signalsQuery.refetch()
+              void deliveriesQuery.refetch()
+            }}
+          />
+        </div>
       ) : (
         <div className="max-h-[420px] overflow-y-auto py-2">
           {/* The incidents first: they are what the badge counts and what

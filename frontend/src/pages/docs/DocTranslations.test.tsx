@@ -188,12 +188,12 @@ describe('DocTranslationNotice', () => {
     })
     rerender(<DocTranslationNotice slug="demo" doc={failed} canEdit onChangeLang={vi.fn()} />)
     expect(screen.getByText(/The AI provider request failed/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 
     const pending = note({ requested_lang: 'de', translation_fallback: 'pending' })
     rerender(<DocTranslationNotice slug="demo" doc={pending} canEdit onChangeLang={vi.fn()} />)
     expect(screen.getByText('Translating into German…')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 })
 
