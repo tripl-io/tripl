@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, Select, and_, desc, func, or_, select
@@ -30,7 +30,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
-from tripl.schemas.activity import ActivityItemResponse
+from tripl.schemas.activity import ActivityAction, ActivityItemResponse
 from tripl.services.monitoring_utils import (
     LATEST_SCAN_STALE_INTERVALS,
     scan_interval_to_timedelta,
@@ -235,6 +235,8 @@ async def _anomaly_items(
                 project_slug=row.slug,
                 project_name=row.project_name,
                 type="anomaly",
+                action="detected",
+                subject=scope_name,
                 severity="high" if abs(z_score) >= 4 else "medium",
                 title=f"{direction.capitalize()} on {scope_name}",
                 detail=(
@@ -341,6 +343,8 @@ async def _metric_anomaly_items(
                 project_slug=metric.slug,
                 project_name=metric.project_name,
                 type="anomaly",
+                action="detected",
+                subject=metric.display_name,
                 severity="high" if abs(z_score) >= 4 else "medium",
                 title=f"{direction.capitalize()} on {metric.display_name}",
                 # Catalog metrics carry fractional values (ratios, averages), so
@@ -376,6 +380,7 @@ async def _scan_job_items(
         select(
             ScanJob.id,
             ScanJob.status,
+            ScanJob.scan_config_id,
             ScanJob.result_summary,
             ScanJob.error_message,
             occurred_at.label("occurred_at"),
@@ -402,11 +407,14 @@ async def _scan_job_items(
                 project_slug=row.slug,
                 project_name=row.project_name,
                 type="scan",
+                action=cast(ActivityAction, status if status in _SCAN_ACTIONS else "completed"),
+                subject=row.scan_name,
+                next_step="Fix scan" if status == "failed" else None,
                 severity=_scan_job_severity(status),
                 title=f"Scan {status}: {row.scan_name}",
                 detail=_scan_job_detail(status, row.result_summary, row.error_message),
                 occurred_at=row.occurred_at,
-                target_path=f"/p/{row.slug}/scans",
+                target_path=f"/p/{row.slug}/scans/{row.scan_config_id}",
             )
         )
     return items
@@ -452,6 +460,9 @@ async def _alert_delivery_items(
                 project_slug=row.slug,
                 project_name=row.project_name,
                 type="alert",
+                action=cast(ActivityAction, status if status in _ALERT_ACTIONS else "sent"),
+                subject=row.rule_name,
+                next_step="Check delivery" if status == "failed" else None,
                 severity=_alert_delivery_severity(status),
                 title=f"Alert {status}: {row.rule_name}",
                 detail=_alert_delivery_detail(
@@ -462,7 +473,7 @@ async def _alert_delivery_items(
                     error_message=row.error_message,
                 ),
                 occurred_at=row.occurred_at,
-                target_path=f"/p/{row.slug}/alerting",
+                target_path=f"/p/{row.slug}/alerting/{row.id}",
             )
         )
     return items
@@ -527,7 +538,7 @@ async def _event_items(
     rows = (await session.execute(stmt)).all()
     items: list[ActivityItemResponse] = []
     for row in rows:
-        title, detail, severity = _event_copy(
+        action, title, detail, severity = _event_copy(
             name=row.name,
             event_type_name=row.event_type_name,
             status=str(row.status),
@@ -541,6 +552,9 @@ async def _event_items(
                 project_slug=row.slug,
                 project_name=row.project_name,
                 type="event",
+                action=action,
+                subject=row.name,
+                next_step="Review" if action == "needs_review" else None,
                 severity=severity,
                 title=title,
                 detail=detail,
@@ -606,6 +620,8 @@ async def _auto_transition_items(
             project_slug=row.slug,
             project_name=row.project_name,
             type="event",
+            action="seen_in_data",
+            subject=row.name,
             severity="low",
             title=f"Seen in data: {row.name} is {row.new_value}",
             detail=f"{SCAN_AUTHOR_LABEL} · {row.event_type_name}",
@@ -665,6 +681,10 @@ def _monitoring_path(
     if scope_type == SCOPE_EVENT:
         return f"/p/{slug}/monitoring/event/{event_id}" if event_id else None
     return None
+
+
+_SCAN_ACTIONS = frozenset({"pending", "running", "completed", "failed", "cancelled"})
+_ALERT_ACTIONS = frozenset({"pending", "sent", "failed"})
 
 
 def _scan_job_severity(status: str) -> str:
@@ -820,13 +840,13 @@ def _event_copy(
     status: str,
     created_at: datetime,
     updated_at: datetime,
-) -> tuple[str, str, str]:
+) -> tuple[ActivityAction, str, str, str]:
     if status == "archived":
-        return f"Event archived: {name}", event_type_name, "low"
+        return "archived", f"Event archived: {name}", event_type_name, "low"
     if status == "in_review":
-        return f"Event needs review: {name}", event_type_name, "medium"
+        return "needs_review", f"Event needs review: {name}", event_type_name, "medium"
     if status in ("implemented", "live"):
-        return f"Event implemented: {name}", event_type_name, "low"
+        return "implemented", f"Event implemented: {name}", event_type_name, "low"
     if updated_at != created_at:
-        return f"Event updated: {name}", event_type_name, "low"
-    return f"Event added: {name}", event_type_name, "low"
+        return "updated", f"Event updated: {name}", event_type_name, "low"
+    return "added", f"Event added: {name}", event_type_name, "low"

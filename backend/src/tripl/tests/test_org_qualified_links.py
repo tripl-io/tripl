@@ -328,6 +328,8 @@ async def test_activity_target_paths_name_each_projects_org(acme_member: AsyncCl
         project_slug="feed",
         project_name="Feed",
         type="scan",
+        action="completed",
+        subject="Nightly",
         severity="low",
         title="Scan completed",
         detail="",

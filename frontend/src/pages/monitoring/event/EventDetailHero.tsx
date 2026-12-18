@@ -171,7 +171,7 @@ function EventDetailHeader({
             >
               <MessageSquare aria-hidden="true" />
               Discussion
-              {discussionCount !== undefined && <CountBadge count={discussionCount} max={99} />}
+              {discussionCount !== undefined && <CountBadge count={discussionCount} />}
             </Button>
           )}
         </>

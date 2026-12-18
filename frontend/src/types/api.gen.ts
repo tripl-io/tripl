@@ -6516,10 +6516,17 @@ export interface components {
         };
         /** ActivityItemResponse */
         ActivityItemResponse: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "detected" | "pending" | "running" | "completed" | "failed" | "cancelled" | "sent" | "added" | "updated" | "implemented" | "needs_review" | "archived" | "seen_in_data";
             /** Detail */
             detail: string;
             /** Id */
             id: string;
+            /** Next Step */
+            next_step?: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -6539,6 +6546,8 @@ export interface components {
              * @enum {string}
              */
             severity: "high" | "medium" | "low";
+            /** Subject */
+            subject: string;
             /** Target Path */
             target_path?: string | null;
             /** Title */

@@ -14,7 +14,7 @@ import { AuthContext } from '@/components/auth-context'
 import { NewcomerCard, type NewcomerRole } from '@/components/newcomer-card'
 import { FirstWordsCard } from '@/components/first-words-card'
 import { OverviewStartHere } from '@/components/overview-start-here'
-import { buildStartHere } from '@/lib/startHere'
+import { buildStartHere, type StartHereAction } from '@/lib/startHere'
 import { OnboardingChecklist } from '@/components/onboarding-checklist'
 import { useOnboardingChecklistVisible } from '@/components/onboarding-visibility'
 import {
@@ -297,6 +297,12 @@ export default function OverviewPage() {
   // the banner would say the same thing twice. Several sources keep it, since
   // it names each one and the row only counts them.
   const startHereNamesSource = showStartHere && attentionSources.length === 1
+  // The status line leaves out each clause whose Start here action is on screen
+  // (the action names the same count), so Home does not say it twice. With
+  // Start here hidden, or an action cut by START_HERE_MAX, the clause stays.
+  const startHereCovered: ReadonlySet<StartHereAction['id']> = new Set(
+    showStartHere ? startHereActions.map((action) => action.id) : [],
+  )
 
   // A nonexistent slug is a 404 on the project query itself: replace the whole
   // widget grid with the app's full-page not-found. Non-404 project
@@ -323,6 +329,7 @@ export default function OverviewPage() {
               openIncidents={summary.open_incident_count}
               failingScans={summary.failing_scan_config_count}
               failingDestinations={summary.failing_alert_destination_count ?? 0}
+              covered={startHereCovered}
             />
           ) : undefined
         }
@@ -907,26 +914,29 @@ function OverviewStatus({
   openIncidents,
   failingScans,
   failingDestinations,
+  covered,
 }: {
   slug: string
   openIncidents: number
   failingScans: number
   /** Enabled alert destinations whose latest delivery failed. */
   failingDestinations: number
+  /** Start here actions on screen; their clauses are left out of this line. */
+  covered: ReadonlySet<StartHereAction['id']>
 }) {
   const linkClass = 'text-accent'
   const parts: ReactNode[] = []
   // Open signals and source health are not here: the stat strip right under
   // this line carries the signal count, and a stale or failing source gets its
   // own banner, so the same facts would be said three times.
-  if (openIncidents > 0) {
+  if (openIncidents > 0 && !covered.has('incidents')) {
     parts.push(
       <Link to={getAlertingPath(slug)} className={linkClass}>
         {countOf(openIncidents, 'open incident', 'open incidents')} from alert rules
       </Link>,
     )
   }
-  if (failingScans > 0) {
+  if (failingScans > 0 && !covered.has('scans')) {
     parts.push(
       <Link to={projectPath(currentOrgSlug(), slug, '/scans')} className={linkClass}>
         {countOf(failingScans, 'failing scan', 'failing scans')}
@@ -935,7 +945,7 @@ function OverviewStatus({
   }
   // A broken destination means incidents fire and nobody hears them, so it sits
   // next to the failing scans rather than only on the Alerting page.
-  if (failingDestinations > 0) {
+  if (failingDestinations > 0 && !covered.has('destinations')) {
     parts.push(
       <Link to={getAlertingPath(slug)} className={linkClass}>
         {countOf(failingDestinations, 'broken destination', 'broken destinations')}
