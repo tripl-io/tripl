@@ -28,7 +28,7 @@ Open the settings, then **API keys**, and press **Create key**.
   project cannot reach the others.
 - **Expires in**: optional, in days.
 
-Press **Generate** and copy the key (it starts with `tk_r_`). It is shown only
+Press **Create key** (the button at the foot of the New API key form) and copy the key (it starts with `tk_r_`). It is shown only
 once. The key acts as you: it reaches only the projects you can see, and a
 read-only key cannot change anything at all.
 

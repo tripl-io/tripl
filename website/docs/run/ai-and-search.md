@@ -106,7 +106,7 @@ gateway, proxy, or self-hosted model server works in place of OpenAI — set
 ### Claude, Gemini and OpenRouter {#provider-presets}
 
 The AI settings (Platform › AI & search for the operator, Organization › AI for an
-organization) open with a **Provider** picker. Picking one fills **Base URL**
+organization) open with a **Service** picker in the **Provider** card. Picking one fills **Base URL**
 and **Model** with that provider's OpenAI-compatible endpoint and a small model;
 both stay editable, and a model you typed yourself is kept when you switch.
 Add the provider's key and save.

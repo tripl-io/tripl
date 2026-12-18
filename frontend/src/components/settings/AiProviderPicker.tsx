@@ -33,13 +33,14 @@ export function AiProviderPicker({
   const preset = aiProviderPreset(provider)
   return (
     <Field
-      label="Provider"
+      label="Service"
       hint={preset ? preset.keyHint : 'Any endpoint that serves the OpenAI chat completions API.'}
     >
       <NativeSelect
         value={provider}
         options={OPTIONS}
         disabled={disabled}
+        width="fill"
         aria-label="AI provider"
         onChange={value => {
           if (value === 'custom') return

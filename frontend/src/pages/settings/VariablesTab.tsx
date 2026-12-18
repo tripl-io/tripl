@@ -9,7 +9,7 @@ import { ConfirmImpactMessage } from "@/components/dependencies/ImpactNotice"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { FilterBar, FilterSearch } from "@/components/ui/filter-bar"
+import { FilterBar, FilterBarItem, FilterSearch } from "@/components/ui/filter-bar"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { CodeToken } from "@/components/primitives/code-token"
 import { PageContainer } from "@/components/primitives/page-container"
@@ -607,13 +607,15 @@ export function VariablesTab({
                 value={filterText}
                 onValueChange={value => changeMatchSet(() => setFilterText(value))}
               />
-              <SegmentedControl
-                aria-label="Filter by usage"
-                size="sm"
-                value={usageFilter}
-                options={USAGE_FILTERS}
-                onChange={value => changeMatchSet(() => setUsageFilter(value))}
-              />
+              <FilterBarItem active={usageFilter !== 'all'}>
+                <SegmentedControl
+                  aria-label="Filter by usage"
+                  size="sm"
+                  value={usageFilter}
+                  options={USAGE_FILTERS}
+                  onChange={value => changeMatchSet(() => setUsageFilter(value))}
+                />
+              </FilterBarItem>
             </FilterBar>}
             {variablesQuery.isError && (
               // Rows are still on screen from the last answer, so the failed
@@ -627,7 +629,7 @@ export function VariablesTab({
                 {/* A floor on the table: below it the card scrolls sideways
                     rather than squeezing Description to a few characters per
                     line and pushing Observed values out of sight at 1280px. */}
-                <Table className="md:min-w-[860px]">
+                <Table className="md:min-w-[760px]">
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-8">
@@ -652,7 +654,7 @@ export function VariablesTab({
                           held the slack. Variable is pinned too, because
                           its pills no longer wrap and would otherwise be squeezed
                           out. Doc/Observed values share whatever is left. */}
-                      <TableHead className="w-[24%]">Property</TableHead>
+                      <TableHead className="w-[22%]">Property</TableHead>
                       {/* Below `md` these four fold into the Property cell
                           (VariablesTableRow), so a phone reads one column
                           instead of a desktop table scrolled under the pinned
@@ -660,11 +662,11 @@ export function VariablesTab({
                       {/* The events a scan has SEEN this variable in (its value
                           contexts), not every event whose template names it:
                           "Events" read as the latter and undercounted. */}
-                      <TableHead className="hidden w-[13%] md:table-cell">
+                      <TableHead className="hidden min-w-32 w-[18%] md:table-cell">
                         Observed in
                         <span className="ml-1 inline-flex align-middle normal-case"><InfoTip help="Events a scan observed this property in." /></span>
                       </TableHead>
-                      <TableHead className="hidden min-w-40 w-[20%] md:table-cell">Description</TableHead>
+                      <TableHead className="hidden min-w-36 w-[18%] md:table-cell">Description</TableHead>
                       <TableHead className="hidden md:table-cell">Documented values</TableHead>
                       <TableHead className="hidden md:table-cell">Observed values</TableHead>
                       {/* Pinned to the right edge, so on a phone the row actions

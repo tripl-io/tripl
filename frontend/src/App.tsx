@@ -533,6 +533,13 @@ function TakeoverSub({ group }: { group: string }) {
   return <Takeover section={`${group}/${sub}`} />
 }
 
+/** `/settings/<family>` with no section: the family's first one, keeping `?org=`. */
+function SettingsFamilyIndex({ group }: { group: string }) {
+  const { search } = useLocation()
+  const first = group === 'organization' ? 'general' : group === 'platform' ? 'orgs' : 'runtime'
+  return <Navigate to={`/settings/${group}/${first}${search}`} replace />
+}
+
 /** `/settings/platform/orgs/:orgSlug`: one organization in the platform console. */
 function PlatformOrgTakeover() {
   const { orgSlug = '' } = useParams<{ orgSlug: string }>()
@@ -635,6 +642,14 @@ export default function App() {
                   unknown one to a page of the family. */}
               {SETTINGS_SUB_ROUTED_FAMILIES.map((family) => (
                 <Route key={family} path={`/settings/${family}/:sub`} element={<TakeoverSub group={family} />} />
+              ))}
+              {/* The bare family address opens its first section, not a 404. */}
+              {SETTINGS_SUB_ROUTED_FAMILIES.map((family) => (
+                <Route
+                  key={`${family}-index`}
+                  path={`/settings/${family}`}
+                  element={<RequireAuth><SettingsFamilyIndex group={family} /></RequireAuth>}
+                />
               ))}
               <Route path="/settings/invitations" element={<Takeover section="invitations" />} />
               <Route path="/settings/members" element={<Takeover section="members" />} />
