@@ -10,8 +10,6 @@ import { ErrorState } from '@/components/error-state'
 import { Panel } from '@/components/settings/kit'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
-import { TermHint } from '@/components/term-hint'
-import { TERM_HINTS } from '@/lib/termHints'
 import { Button } from '@/components/ui/button'
 import { ConnectDataSourceButton, GoToScansButton } from '@/components/first-scan-actions'
 import { FilterBar, FilterSelect } from '@/components/ui/filter-bar'
@@ -440,7 +438,6 @@ export default function AnomaliesPage() {
       <PageHeader
         eyebrow="Quality"
         title="Anomalies"
-        titleAddon={slug && <TermHint slug={slug} {...TERM_HINTS.scopes} />}
         // Two queues that looked alike: say which one owes work.
         description={
           slug ? (
@@ -879,12 +876,8 @@ function AnomalyRow({
             aria-label={incidentStatus ? `Incident · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}` : undefined}
           >
             Incident
-            {/* The status only from sm up, to keep the second line short on a phone. */}
-            {incidentStatus && (
-              <span className="sr-only sm:not-sr-only">
-                {` · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}`}
-              </span>
-            )}
+            {/* The status on every width: muted and open rows must not look alike. */}
+            {incidentStatus && ` · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}`}
           </Link>
         )}
           </span>

@@ -184,8 +184,8 @@ describe('InvitePage', () => {
 
     renderInvitePage()
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/invalid, expired, or already used/i)
+    const note = await screen.findByText(/invalid, expired or already used/i)
+    expect(note).toHaveTextContent('Ask whoever invited you to send a new one.')
     // The title stops inviting, and the way out is a real button.
     expect(
       screen.getByRole('heading', { level: 1, name: 'This invite link no longer works' }),
@@ -224,7 +224,7 @@ describe('InvitePage', () => {
       await screen.findByRole('heading', { level: 1, name: 'Could not check this invitation' }),
     ).toBeInTheDocument()
     expect(screen.queryByText('This invite link no longer works')).not.toBeInTheDocument()
-    expect(screen.queryByText('Ask whoever invited you to send a new link.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Ask whoever invited you to send a new one/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('invitee@example.com')).toBeInTheDocument()

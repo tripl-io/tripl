@@ -435,7 +435,7 @@ export default function OverviewPage() {
           <KpiLink to={slug ? projectPath(currentOrgSlug(), slug, '/coverage') : undefined}>
             <MiniStat
               label="Plan coverage"
-              labelAddon={<ScopeNote>implemented of active</ScopeNote>}
+              labelAddon={<ScopeNote>of active</ScopeNote>}
               // Nothing planned yet reads "—": no score, rather than a 0%.
               value={
                 summary ? (
@@ -771,11 +771,11 @@ export default function OverviewPage() {
       )}
 
       {/* Plan health (F15, #268): the main plan's score beside the sources'. */}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
       {slug && <OverviewPlanHealthPanel slug={slug} sparklineVariant={chartStyle} />}
 
       {/* Source health */}
-      <Panel title="Source health">
+      <Panel title="Source health" className="h-full">
         <div className="p-4">
         {sourcesQuery.isError && (
           <ErrorState
@@ -1104,12 +1104,15 @@ function SourceRow({
   //
   // The engine shows only when it adds something: a demo source's badge
   // already names it ("Demo warehouse", or "Synthetic" for an older demo), and
-  // printing the type beside it said it twice.
+  // printing the type beside it said it twice. Same when the source is simply
+  // named after its engine ("ClickHouse" beside "ClickHouse").
   // It is the warehouse's name ("ClickHouse"), as the Data sources page writes
   // it, not the raw type key.
   // The status is a toned chip, the one status idiom, rather than grey text
   // next to a coloured dot; the row opens the source.
-  const showEngine = !isDemoSource(source)
+  const showEngine =
+    !isDemoSource(source) &&
+    dbTypeLabel(source.db_type).toLowerCase() !== source.name.trim().toLowerCase()
   return (
     <Link
       to={settingsPath(`/settings/data-sources/${source.id}`)}

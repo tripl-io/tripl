@@ -73,7 +73,7 @@ test('the properties panel adds what the field values use, on the branch', async
   expect(eventId).not.toBe(mainEventId)
 
   await page.goto(`/p/${slug}/events/all/${eventId}/edit?branch=${branchId}`)
-  await expect(page.getByText('None listed yet · field values use 3', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText('None listed yet', { exact: true })).toBeVisible({ timeout: 60_000 })
   const used = page.getByRole('list', { name: 'Properties the field values use', exact: true })
   for (const name of ['spot_id', 'type', 'details_rank']) {
     await expect(used.getByRole('link', { name, exact: true })).toBeVisible()

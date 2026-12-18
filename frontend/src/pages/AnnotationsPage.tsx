@@ -6,6 +6,7 @@ import { chartAnnotationsApi } from '@/api/chartAnnotations'
 import { plannedEventsApi } from '@/api/plannedEvents'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { DashedNote } from '@/components/primitives/dashed-note'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { Panel } from '@/components/settings/kit'
@@ -142,7 +143,8 @@ export default function AnnotationsPage() {
             onRetry={() => void plannedQuery.refetch()}
           />
         ) : planned.length === 0 ? (
-          <p className="px-4 py-3 text-body-sm text-fg-secondary" data-testid="planned-events-empty">
+          <div className="p-3" data-testid="planned-events-empty">
+          <DashedNote>
             None yet. Mark one under any event or metric chart, or add a country&rsquo;s public
             holidays from{' '}
             <Link
@@ -152,7 +154,8 @@ export default function AnnotationsPage() {
               Detection settings
             </Link>
             .
-          </p>
+          </DashedNote>
+          </div>
         ) : (
           <ul className="divide-y divide-border text-body-sm" data-testid="planned-events-list">
             {planned.map(row => (

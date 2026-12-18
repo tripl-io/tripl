@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from 'react'
+import { breakable } from '@/lib/breakable'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { Ban, Pencil, Trash2 } from 'lucide-react'
 import { IconButton } from '@/components/ui/icon-button'
@@ -88,10 +89,10 @@ function VariablesTableRowImpl({
   const eventLabel = (ref: { id: string | null; name: string }): ReactNode =>
     ref.id && eventHref && inRouter ? (
       <Link to={eventHref(ref.id)} className="text-accent no-underline hover:underline">
-        {ref.name}
+        {breakable(ref.name)}
       </Link>
     ) : (
-      ref.name
+      breakable(ref.name)
     )
   const hiddenEvents = Math.max(0, eventCount - eventNames.length)
   const observedValues = variable.sample_values ?? []
@@ -158,7 +159,7 @@ function VariablesTableRowImpl({
         {/* Below `md` the Description and Observed columns are hidden (see
             the table head), so the row says them here, under the name. */}
         {variable.description && (
-          <p className="mt-1 font-sans text-caption text-fg-tertiary md:hidden">{variable.description}</p>
+          <p className="mt-1 font-sans text-caption text-fg-tertiary wrap-anywhere md:hidden">{variable.description}</p>
         )}
         {phoneObserved && (
           <p className="mt-0.5 font-sans text-micro text-fg-tertiary wrap-anywhere md:hidden">{phoneObserved}</p>
@@ -188,7 +189,7 @@ function VariablesTableRowImpl({
           </div>
         )}
       </TableCell>
-      <TableCell className="hidden text-body-sm align-top wrap-anywhere md:table-cell">
+      <TableCell className="hidden text-body-sm align-top break-words md:table-cell">
         {eventCount === 0 ? (
           <span className="text-fg-tertiary">—</span>
         ) : eventNames.length <= MAX_INLINE_EVENTS ? (
@@ -219,7 +220,7 @@ function VariablesTableRowImpl({
       </TableCell>
       <TableCell className="hidden align-top md:table-cell">
         {documentedValues.length > 0 ? (
-          <div className="flex max-w-56 flex-wrap gap-1">
+          <div className="flex max-w-48 flex-wrap gap-1">
             {documentedValues.slice(0, MAX_CHIPS).map(value => (
               <CodeToken key={value} className="max-w-28" title={value}>{value}</CodeToken>
             ))}
@@ -231,7 +232,7 @@ function VariablesTableRowImpl({
           <span className="text-body-sm text-fg-tertiary">—</span>
         )}
       </TableCell>
-      <TableCell className="hidden align-top md:table-cell">
+      <TableCell className="hidden min-w-32 align-top md:table-cell">
         {/* Two unrelated silences used to render the same em-dash: no event
             references this variable at all, and every context that does
             reference it came back with nothing in it. Only the second is worth
@@ -239,7 +240,7 @@ function VariablesTableRowImpl({
             cell names which one it is. `context_count` already rides along on
             the list row, so saying it costs no request. */}
         {observedValues.length > 0 ? (
-          <div className="flex max-w-56 flex-wrap gap-1">
+          <div className="flex max-w-48 flex-wrap gap-1">
             {observedValues.slice(0, MAX_CHIPS).map(value => (
               <CodeToken key={value} className="max-w-28" title={value}>{value}</CodeToken>
             ))}

@@ -383,7 +383,7 @@ function ClusterPanel({
                   Keep
                 </label>
               )}
-              <span className="mono min-w-0 flex-1 break-words text-body-sm text-fg">
+              <span className="mono min-w-0 basis-full break-words text-body-sm text-fg sm:flex-1 sm:basis-0">
                 <EventName name={event.name} />
               </span>
               {/* Fixed widths from sm up, the same on the kept row and the
@@ -433,7 +433,7 @@ function ClusterPanel({
                   </DropdownMenu>
                 )}
                 {canWrite && isKept && cluster.events.length > 1 && (
-                  <span className="text-caption text-fg-tertiary">Kept</span>
+                  <span className="inline-flex w-7.5 shrink-0 justify-center text-caption text-fg-tertiary">Kept</span>
                 )}
               </div>
             </li>

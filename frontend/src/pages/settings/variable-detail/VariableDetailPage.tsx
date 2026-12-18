@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ShieldCheck } from 'lucide-react'
+import { SaveBar } from '@/components/forms/SaveBar'
 import { propertyEntriesApi } from '@/api/propertyEntries'
 import { variableOverridesApi } from '@/api/variableOverrides'
 import { variablesApi } from '@/api/variables'
@@ -272,9 +273,9 @@ function VariableDetailBody({
             )}
             {canWrite && (
               // Sticky to the bottom of the viewport while the form runs past
-              // it, so Save stays in reach below a long value list.
-              <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-end gap-3 rounded-card border bg-surface px-4 py-2.5">
-                <span className="text-caption text-fg-muted" aria-live="polite">{saveStatus}</span>
+              // it, so Save stays in reach below a long value list. The kit's
+              // bar, as every other authoring form's.
+              <SaveBar status={saveStatus}>
                 <Button
                   type="submit"
                   size="sm"
@@ -282,7 +283,7 @@ function VariableDetailBody({
                 >
                   Save changes
                 </Button>
-              </div>
+              </SaveBar>
             )}
           </form>
           <UsedBySection slug={slug} entity={{ kind: 'variable', id: variable.id }} branchId={branchId} />

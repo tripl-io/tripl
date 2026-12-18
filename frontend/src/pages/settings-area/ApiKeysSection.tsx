@@ -167,17 +167,23 @@ export default function ApiKeysSection() {
   // What each scope lets a client do, in the reader's words rather than HTTP
   // verbs. Uploading a check run is a write, so it goes with the write scope.
   const scopeOptions = [
-    { value: 'read', label: 'Read-only: can view the plan and data' },
+    { value: 'read', label: 'Read-only' },
     ...(canCreateWriteKeys
       ? [
-          { value: 'write', label: 'Read & write: same access as an editor' },
+          { value: 'write', label: 'Read & write' },
           {
             value: 'check_upload',
-            label: 'Read & upload check runs: for CI running tripl check --upload',
+            label: 'Read & upload check runs',
           },
         ]
       : []),
   ]
+  // The select shows the short name; this says what the chosen scope allows.
+  const scopeHints: Record<string, string> = {
+    read: 'Can view the plan and data.',
+    write: 'Same access as an editor.',
+    check_upload: 'For CI running tripl check --upload.',
+  }
   // A check upload key acts in one project. Recording a run is not a plan
   // edit, so any project the user is in will do, one they only view included.
   const uploadProjects = projectsQuery.data ?? []
@@ -211,7 +217,7 @@ export default function ApiKeysSection() {
         actions={
           // Off while the form is open: pressing it again did nothing visible.
           // Marked for the `c` shortcut, which otherwise looks for "New …".
-          <Button size="sm" onClick={openForm} disabled={showForm} data-create-action="">
+          <Button size="sm" variant={showForm ? 'outline' : 'default'} onClick={openForm} disabled={showForm} data-create-action="">
             <Plus className="h-3.5 w-3.5" />
             Create key
           </Button>
@@ -224,7 +230,7 @@ export default function ApiKeysSection() {
       {showForm && (
         <SCard
           title="New API key"
-          description="Generate a long-lived bearer token for non-browser clients."
+          description="A long-lived bearer token for non-browser clients."
           // The card's own action band, the sunken footer every settings card
           // uses, with the page's `sm` buttons.
           footer={
@@ -245,7 +251,7 @@ export default function ApiKeysSection() {
                 // silently disabled button.
                 disabled={createMut.isPending || expiryProblem != null || projectProblem != null}
               >
-                {createMut.isPending ? 'Generating…' : 'Generate'}
+                {createMut.isPending ? 'Creating…' : 'Create key'}
               </Button>
             </div>
           }
@@ -287,7 +293,7 @@ export default function ApiKeysSection() {
               />
             </Field>
             {scopeOptions.length > 1 ? (
-              <Field label="Scope" htmlFor="key-scope">
+              <Field label="Scope" htmlFor="key-scope" hint={scopeHints[scope]}>
                 <NativeSelect
                   id="key-scope"
                   value={scope}

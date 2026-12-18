@@ -1,3 +1,4 @@
+import { breakable } from '@/lib/breakable'
 import { Chip } from '@/components/primitives/chip'
 import { SensitivityChip } from '@/components/primitives/sensitivity-chip'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -75,8 +76,8 @@ export function EventFieldsTable({
                     <Chip size="xs" variant="outline">{def.field_type}</Chip>
                   </TableCell>
                   <TableCell className={EV_TD_CLASS}>
-                    <span className="mono inline-flex items-center gap-1.5 text-caption text-fg-secondary">
-                      <span className="break-all">{fv?.value || '—'}</span>
+                    <span className="mono inline-flex max-w-full items-start gap-1.5 text-caption text-fg-secondary">
+                      <span className="min-w-0 break-words">{fv?.value ? breakable(fv.value) : '—'}</span>
                       {fv?.variable_values?.length ? (
                         <VariableValueContextTrigger contexts={fv.variable_values} />
                       ) : null}

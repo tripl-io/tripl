@@ -59,6 +59,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// The header trigger and the form's submit share a name while the form is open.
+const submitButton = () =>
+  screen.getAllByRole('button', { name: 'Create key' }).find((b) => b.getAttribute('type') === 'submit')!
+
 describe('ApiKeysSection', () => {
   it('reveals the New API key form above the Active keys card on "Create key"', async () => {
     vi.spyOn(apiKeysApi, 'list').mockResolvedValue([])
@@ -83,7 +87,7 @@ describe('ApiKeysSection', () => {
     expect(screen.getByLabelText('Name')).toHaveFocus()
   })
 
-  // an empty name is flagged inline on Generate, not by a browser bubble.
+  // an empty name is flagged inline on submit, not by a browser bubble.
   it('says an empty key name is required, inline', async () => {
     vi.spyOn(apiKeysApi, 'list').mockResolvedValue([])
     vi.spyOn(projectsApi, 'list').mockResolvedValue([])
@@ -92,7 +96,7 @@ describe('ApiKeysSection', () => {
     renderSection()
     fireEvent.click(screen.getByRole('button', { name: /Create key/i }))
     await screen.findByText('New API key')
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    fireEvent.click(submitButton())
 
     const name = screen.getByLabelText(/^Name/)
     expect(name).not.toHaveAttribute('required')
@@ -144,7 +148,8 @@ describe('ApiKeysSection', () => {
     expect(screen.queryByText(/shown in full only once/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Create your first key' }))
     expect(await screen.findByText('New API key')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Create key/ })).toBeDisabled()
+    const triggers = screen.getAllByRole('button', { name: /Create key/ })
+    expect(triggers.find((b) => b.getAttribute('type') !== 'submit')).toBeDisabled()
   })
 
   it('says there are no active keys when every key is revoked, not a bare card', async () => {
@@ -282,7 +287,7 @@ describe('ApiKeysSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Create key/i }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'dup' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    fireEvent.click(submitButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('Name already taken')
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -302,6 +307,8 @@ describe('ApiKeysSection', () => {
 
     expect(await screen.findByRole('combobox', { name: 'Scope' })).toHaveValue('read')
     expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('')
+    // The select carries the short name; what it allows is said beside it.
+    expect(screen.getByText('Can view the plan and data.')).toBeInTheDocument()
   })
 
   // The CI key is bound to one project: the backend refuses one without.
@@ -323,13 +330,13 @@ describe('ApiKeysSection', () => {
     })
 
     expect(screen.getByText('A check upload key needs a project.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
+    expect(submitButton()).toBeDisabled()
 
     await screen.findByRole('option', { name: 'Shop' })
     fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), {
       target: { value: 'shop' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    fireEvent.click(submitButton())
 
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
@@ -387,7 +394,7 @@ describe('ApiKeysSection', () => {
       renderSection()
       fireEvent.click(screen.getByRole('button', { name: /Create key/i }))
       fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'agent' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+      fireEvent.click(submitButton())
       return screen.findByRole('dialog', { name: 'Copy your API key now' })
     }
 

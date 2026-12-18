@@ -759,7 +759,7 @@ export default function UsersPage() {
               key={u.id}
               className="border-b px-4 py-2.5 last:border-0 border-border-subtle"
             >
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 lg:flex-nowrap">
                 {/* One avatar colour, the same token the shell and the settings
                     sidebar use. The hue used to be hashed from the user id, so
                     the person reading this page saw their own initials in pink
@@ -815,9 +815,9 @@ export default function UsersPage() {
                     <RoleChip role={u.role} />
                   )}
                 </div>
-              </div>
+                {/* Same line as the person from `sm` up; under them on a phone. */}
               {org && isOwner && u.id !== currentUser?.id && (actorIsOrgOwner || u.role !== 'owner') && (
-                <div className="mt-1.5 flex flex-wrap justify-end gap-2">
+                <div className="flex w-full flex-wrap justify-end gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap">
                   {!publicDemo && (
                     <Button
                       type="button"
@@ -856,6 +856,7 @@ export default function UsersPage() {
                   </Button>
                 </div>
               )}
+              </div>
               {/* On the row it belongs to, naming the person: it used to sit
                   under the whole list, where it said nothing about whose role
                   had failed to change. The status region is always

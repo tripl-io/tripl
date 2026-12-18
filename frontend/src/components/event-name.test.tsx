@@ -36,4 +36,11 @@ describe('EventName', () => {
     expect(screen.getByText('checkout_completed')).toBeInTheDocument()
     expect(screen.queryByTitle('empty segment')).toBeNull()
   })
+
+  it('offers line breaks after separators without changing the text', () => {
+    const { container } = render(<EventName name="flags_change_dev_map" />)
+
+    expect(container.querySelectorAll('wbr')).toHaveLength(3)
+    expect(container.textContent).toBe('flags_change_dev_map')
+  })
 })
