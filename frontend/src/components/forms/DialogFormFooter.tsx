@@ -10,7 +10,7 @@ import { useDialogLeave } from '@/components/ui/dialog-guard'
  *
  * `submitLabel` defaults to "Save"; pass "Create rule" for a create dialog.
  * While `pending` the submit shows `pendingLabel` ("Saving…") and both buttons
- * are disabled. Submits its form (type="submit"); pass `formId` when the
+ * are disabled (Escape and an overlay click still close the dialog). Submits its form (type="submit"); pass `formId` when the
  * footer sits outside the `<form>` element. A destructive confirm belongs to
  * ConfirmDialog, not here.
  */

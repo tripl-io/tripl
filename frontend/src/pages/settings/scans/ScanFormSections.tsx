@@ -336,7 +336,7 @@ export function ScanEssentialsSection({
       </Field>
       <Field label="Data source" htmlFor="scan-data-source" required>
         {sourceLocked ? (
-          <Input id="scan-data-source" value={sourceName} disabled className="max-w-[280px]" />
+          <Input id="scan-data-source" value={sourceName} disabled className="max-w-field" />
         ) : (
           <NativeSelect
             id="scan-data-source"
@@ -509,10 +509,11 @@ export function ScanEssentialsSection({
         label="Time column"
         htmlFor="scan-time-column"
         required={monitoring}
+        optional={!monitoring}
         hint={
           monitoring
             ? 'The timestamp tripl buckets metric points by. Required for monitoring.'
-            : 'Optional. Bounds each run to the lookback window under Limits — without one, every run reads everything the base query returns.'
+            : 'Bounds each run to the lookback window under Limits — without one, every run reads everything the base query returns.'
         }
         last={!monitoring && !preview}
       >
@@ -656,7 +657,7 @@ export function EventNamingSection({ form, readOnly }: SectionProps) {
           id="scan-event-name-format"
           value={state.eventNameFormat}
           onChange={e => set('eventNameFormat', e.target.value)}
-          className="font-mono max-w-[280px]"
+          className="font-mono max-w-field"
           placeholder="e.g. {action}"
         />
       </Field>
@@ -672,7 +673,7 @@ export function EventNamingSection({ form, readOnly }: SectionProps) {
           min={1}
           value={state.cardinalityThreshold}
           onChange={e => set('cardinalityThreshold', e.target.value)}
-          className="font-mono max-w-[280px]"
+          className="font-mono max-w-field"
           {...invalidAria('cardinality-threshold', fieldErrors.cardinalityThreshold)}
         />
         <FieldError id="cardinality-threshold-error" message={fieldErrors.cardinalityThreshold} />
@@ -789,7 +790,7 @@ export function MetricsDriftSection({ form, readOnly }: SectionProps) {
               min={1}
               value={state.metricBreakdownValuesLimit}
               onChange={e => set('metricBreakdownValuesLimit', e.target.value)}
-              className="font-mono max-w-[280px]"
+              className="font-mono max-w-field"
               placeholder="Unlimited"
               {...invalidAria('breakdown-value-limit', fieldErrors.metricBreakdownValuesLimit)}
             />
@@ -950,7 +951,7 @@ export function LimitsSection({ form, readOnly }: SectionProps) {
             min={1}
             value={state.scanLookbackHours}
             onChange={e => set('scanLookbackHours', e.target.value)}
-            className="font-mono max-w-[280px]"
+            className="font-mono max-w-field"
             placeholder="24"
             {...invalidAria('scan-lookback-hours', fieldErrors.scanLookbackHours)}
           />
@@ -972,7 +973,7 @@ export function LimitsSection({ form, readOnly }: SectionProps) {
           min={1}
           value={state.scanRowLimit}
           onChange={e => set('scanRowLimit', e.target.value)}
-          className="font-mono max-w-[280px]"
+          className="font-mono max-w-field"
           placeholder="Instance default"
           {...invalidAria('scan-row-limit', fieldErrors.scanRowLimit)}
         />
@@ -993,7 +994,7 @@ export function LimitsSection({ form, readOnly }: SectionProps) {
             min={1}
             value={state.metricsRowLimit}
             onChange={e => set('metricsRowLimit', e.target.value)}
-            className="font-mono max-w-[280px]"
+            className="font-mono max-w-field"
             placeholder="Instance default"
             {...invalidAria('scan-metrics-row-limit', fieldErrors.metricsRowLimit)}
           />
