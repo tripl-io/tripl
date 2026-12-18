@@ -235,7 +235,7 @@ function FilterSearch({
     return () => document.removeEventListener("keydown", onKeyDown)
   }, [])
   return (
-    <div className={cn("relative w-full min-w-[180px] max-w-[320px] flex-1 sm:w-auto", className)}>
+    <div className={cn("relative w-full min-w-[180px] max-w-[320px] max-sm:max-w-none flex-1 sm:w-auto", className)}>
       <Search
         className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
         aria-hidden="true"

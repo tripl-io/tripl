@@ -292,8 +292,8 @@ export function HistoryTab({ slug }: { slug: string }) {
             ) : (
               <>
                 {baseCount > 0 && baseCount < revisions.length ? (
-                  <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-caption text-fg-tertiary">
-                    <span>
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2 text-caption text-fg-tertiary">
+                    <span className="min-w-0">
                       {showBases
                         ? 'Showing every revision'
                         : `Merges and snapshots · ${countOf(baseCount, 'branch opening', 'branch openings')} hidden`}
