@@ -38,6 +38,7 @@ from tripl.alerting_matching import (
     rule_matches_anomaly,
 )
 from tripl.models import Base
+from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -569,3 +570,69 @@ def test_the_sweep_does_not_duplicate_a_still_queued_overdue_alert(
         session.commit()
     retried = _sweep(session_factory)[1]
     assert len(retried) == 1 and retried != first
+
+
+def test_the_sweep_keeps_a_resolved_incident_resolved_until_a_delivered_re_fire(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A resolved overdue incident stays resolved while quiet; a delivered re-fire reopens it."""
+    with session_factory() as session:
+        config, rule = _seed(
+            session,
+            last_event_age=timedelta(hours=6),
+            last_collection_age=timedelta(hours=5),
+        )
+
+    _, first = _sweep(session_factory)
+    assert len(first) == 1
+    _mark_sent(session_factory, first)
+    with session_factory() as session:
+        (item,) = _freshness_items(session)
+        assert item.correlation_group_id is not None
+        group_id = item.correlation_group_id
+        # Resolved before the stall that fires again; the incident is over and
+        # its cooldown has long elapsed.
+        decision = session.execute(
+            select(AlertCorrelationState).where(
+                AlertCorrelationState.correlation_group_id == group_id
+            )
+        ).scalar_one_or_none()
+        if decision is None:
+            decision = AlertCorrelationState(
+                project_id=config.project_id, correlation_group_id=group_id
+            )
+            session.add(decision)
+        decision.status = "resolved"
+        decision.acted_at = _now() - timedelta(hours=6)
+        state = session.execute(
+            select(AlertRuleState).where(
+                AlertRuleState.rule_id == rule.id,
+                AlertRuleState.scope_type == SCOPE_SOURCE_FRESHNESS,
+            )
+        ).scalar_one()
+        state.is_active = False
+        state.last_notified_at = _now() - timedelta(days=2)
+        stored = session.get(ScanConfig, config.id)
+        assert stored is not None
+        stored.last_collection_at = _now() - timedelta(minutes=5)
+        session.commit()
+
+    # Quiet: a healthy scan is not a firing, so nothing is released.
+    assert _sweep(session_factory)[1] == []
+    with session_factory() as session:
+        quiet = session.execute(select(AlertCorrelationState)).scalar_one()
+        assert quiet.status == "resolved"
+        assert quiet.reopened_at is None
+
+    # The scan stops again: a new, delivered firing reopens it with the reason.
+    with session_factory() as session:
+        stored = session.get(ScanConfig, config.id)
+        assert stored is not None
+        stored.last_collection_at = _now() - timedelta(hours=5)
+        session.commit()
+    _, again = _sweep(session_factory)
+    assert len(again) == 1
+    with session_factory() as session:
+        released = session.execute(select(AlertCorrelationState)).scalar_one()
+        assert released.status == "open"
+        assert released.reopen_reason == "new_firing"

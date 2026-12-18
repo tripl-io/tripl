@@ -2,7 +2,7 @@
 
 ``alert_correlation_states.reopened_at`` / ``reopen_reason`` name the last move
 of an incident back to ``open``: a person's Reopen, a new firing after the
-incident was closed, a lapsed mute, or an incident verdict being cleared. Before
+incident was closed, or a lapsed mute. Before
 this the dispatcher flipped a closed incident to open silently when its scope
 went quiet, and the inbox could only say "firing again" with nothing behind it.
 

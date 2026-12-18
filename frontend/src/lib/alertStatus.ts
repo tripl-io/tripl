@@ -330,7 +330,9 @@ const REOPEN_REASON_TEXT: Record<string, string> = {
 }
 
 /**
- * The four times an incident has, each said separately: detected, closed,
+ * The four times an incident has, each said separately: first delivery in the
+ * inbox window (not necessarily the true detection time, the window is
+ * bounded), closed (or muted, for a lapsed mute),
  * reopened (with the reason) and the last delivery.
  *
  * Replaces one "closed … firing again" line that implied a new firing it could
@@ -349,13 +351,15 @@ export function incidentTimeline(group: {
   reopen_reason?: string | null
 }): IncidentTimelineEntry[] {
   const entries: IncidentTimelineEntry[] = [
-    { key: 'detected', text: `Detected ${formatDateTime(group.first_delivery_at)}` },
+    { key: 'detected', text: `First delivery in view ${formatDateTime(group.first_delivery_at)}` },
   ]
   const who = group.acted_by_name ? ` by ${group.acted_by_name}` : ''
   const manual = group.reopen_reason === 'manual'
   if (group.status === 'open') {
     if (group.acted_at && !manual) {
-      entries.push({ key: 'closed', text: `Closed ${formatDateTime(group.acted_at)}${who}` })
+      // A lapsed mute's `acted_at` is when the person MUTED it, not a close.
+      const verb = group.reopen_reason === 'mute_expired' ? 'Muted' : 'Closed'
+      entries.push({ key: 'closed', text: `${verb} ${formatDateTime(group.acted_at)}${who}` })
     }
     if (group.reopened_at) {
       const why = manual

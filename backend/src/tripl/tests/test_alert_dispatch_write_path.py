@@ -104,7 +104,7 @@ import inspect
 import re
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -2905,17 +2905,18 @@ def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is
         )
         session.commit()
 
-        closed_at = datetime.now(UTC)
-        state = session.execute(select(AlertCorrelationState)).scalars().one()
-        state.status = "resolved"
-        state.acted_at = closed_at
-        session.commit()
-
         columns = [c.key for c in MetricAnomaly.__table__.columns if c.key != "id"]
         saved = [
             {key: getattr(row, key) for key in columns}
             for row in session.execute(select(MetricAnomaly)).scalars()
         ]
+        # Closed BEFORE the reading that fires again: only a reading newer than
+        # the close is a new incident (one older than it is the one closed).
+        closed_at = min(to_utc(row["bucket"]) for row in saved) - timedelta(hours=1)
+        state = session.execute(select(AlertCorrelationState)).scalars().one()
+        state.status = "resolved"
+        state.acted_at = closed_at
+        session.commit()
         session.execute(delete(MetricAnomaly))
         session.commit()
         # Several quiet collections: none of them is a firing.

@@ -16,7 +16,6 @@ ALERT_GROUP_STATUS_OPEN = AlertInboxStatus.open.value
 REOPEN_REASON_MANUAL = "manual"  # a person pressed Reopen
 REOPEN_REASON_NEW_FIRING = "new_firing"  # the scope fired again after being closed
 REOPEN_REASON_MUTE_EXPIRED = "mute_expired"  # a timed mute lapsed
-REOPEN_REASON_VERDICT_CLEARED = "verdict_cleared"  # the signal verdict that closed it was cleared
 
 
 class AlertCorrelationState(UUIDMixin, TimestampMixin, Base):

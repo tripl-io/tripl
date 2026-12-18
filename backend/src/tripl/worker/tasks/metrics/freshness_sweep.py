@@ -64,8 +64,9 @@ from tripl.worker.tasks.metrics.dispatch import (
     _cooldown_elapsed,
     _correlation_group_id,
     _create_deliveries,
+    _incident_fired_at,
     _latest_bucket,
-    _reopen_closed_incidents,
+    _release_incident_decisions,
     _scope_partition_id,
     _suppressed_correlation_group_ids,
     _unsent_incident_should_resend,
@@ -168,6 +169,7 @@ def _deliver_freshness_candidates(
                 if rule_matches_anomaly(rule, candidate, event_type_by_event_id={})
             ]
             anomalies_to_send: list[AlertMatchCandidate] = []
+            fired_at_by_anomaly: dict[int, datetime] = {}
             for anomaly in matched:
                 state_config_id = _scope_partition_id(anomaly.scope_type, config_id=config.id)
                 state = session.execute(
@@ -179,7 +181,6 @@ def _deliver_freshness_candidates(
                     )
                 ).scalar_one_or_none()
                 should_send = False
-                opened_incident = False
                 if state is None:
                     state, created = _claim_rule_state(
                         session,
@@ -193,7 +194,6 @@ def _deliver_freshness_candidates(
                     if state is None:
                         continue
                     if created:
-                        opened_incident = True
                         should_send = True
                     else:
                         state.last_anomaly_bucket = _latest_bucket(
@@ -201,7 +201,6 @@ def _deliver_freshness_candidates(
                         )
                 else:
                     if not state.is_active:
-                        opened_incident = True
                         state.is_active = True
                         state.opened_at = now
                         state.closed_at = None
@@ -238,18 +237,7 @@ def _deliver_freshness_candidates(
                     )
                 if should_send:
                     anomalies_to_send.append(anomaly)
-                    if opened_incident:
-                        # A new incident about to be delivered releases the old
-                        # inbox decision (recorded as a new-firing reopen).
-                        suppressed_group_ids.difference_update(
-                            _reopen_closed_incidents(
-                                session,
-                                project_id=config.project_id,
-                                scan_config_id=state_config_id,
-                                rule_id=rule.id,
-                                scope_keys=[(anomaly.scope_type, anomaly.scope_ref)],
-                            )
-                        )
+                    fired_at_by_anomaly[id(anomaly)] = _incident_fired_at(state, anomaly)
 
             if not anomalies_to_send:
                 continue
@@ -268,6 +256,16 @@ def _deliver_freshness_candidates(
                 )
                 for anomaly in anomalies_to_send
             }
+            # Released only once the firing is certain to be delivered (past the
+            # rule mute), keyed by its own direction's handle.
+            suppressed_group_ids = suppressed_group_ids - _release_incident_decisions(
+                session,
+                project_id=config.project_id,
+                fired_at_by_group={
+                    correlation_by_anomaly[id(anomaly)]: fired_at_by_anomaly[id(anomaly)]
+                    for anomaly in anomalies_to_send
+                },
+            )
             if suppressed_group_ids:
                 anomalies_to_send = [
                     anomaly

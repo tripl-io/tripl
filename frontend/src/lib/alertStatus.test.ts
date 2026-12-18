@@ -260,6 +260,20 @@ describe('what fired, on the card', () => {
     expect(lines[2]?.text).toMatch(/^Reopened .* · it fired again after it was closed$/)
   })
 
+  it('calls the stamp of a lapsed mute "Muted", not "Closed"', () => {
+    const lines = incidentTimeline(
+      makeGroup({
+        acted_at: '2026-07-30T12:00:00Z',
+        acted_by_name: 'V. Denisov',
+        reopened_at: '2026-07-31T08:00:00Z',
+        reopen_reason: 'mute_expired',
+      }),
+    )
+    expect(lines[0]?.text).toMatch(/^First delivery in view /)
+    expect(lines[1]?.text).toMatch(/^Muted .* by V\. Denisov$/)
+    expect(lines[2]?.text).toMatch(/· the mute ended$/)
+  })
+
   it('names a person as the one who reopened and does not invent a close time', () => {
     const lines = incidentTimeline(
       makeGroup({
