@@ -301,7 +301,7 @@ export default function ServiceSettingsSection({
           note={applyNote(section)}
           warning={
             otherDirty.length > 0
-              ? `Also unsaved: ${otherDirty.map(key => PLATFORM_SECTION_LABELS[key]).join(', ')}. Save changes here saves ${PLATFORM_SECTION_LABELS[section]} only.`
+              ? `Also unsaved: ${otherDirty.map(key => PLATFORM_SECTION_LABELS[key]).join(', ')}. Save here saves ${PLATFORM_SECTION_LABELS[section]} only.`
               : undefined
           }
           // The mutation is shared by every section, but its error belongs

@@ -186,7 +186,7 @@ export function EmailSection({
               {...disabledReasonAria('email-test', testBlocker)}
             >
               <MailCheck className="h-3.5 w-3.5" />
-              {emailTestMut.isPending ? 'Sending...' : 'Send test email'}
+              {emailTestMut.isPending ? 'Sending…' : 'Send test email'}
             </Button>
             <span role="status" aria-live="polite" aria-atomic="true" className="inline-flex">
               {emailTestMut.isError ? (

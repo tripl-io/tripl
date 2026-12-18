@@ -48,7 +48,7 @@ function ownBucket(): OrgSettings {
   })
 }
 
-const saveButton = () => screen.getByRole('button', { name: /Save changes/ })
+const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 afterEach(() => {
   vi.restoreAllMocks()

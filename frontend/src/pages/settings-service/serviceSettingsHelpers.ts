@@ -510,9 +510,9 @@ export function clearSecretConfirm(field: SecretField, hasFieldDraft = false): C
     : ''
   return {
     title: `Delete the stored ${name}`,
-    // The field beside this button waits for "Save changes"; the button does
+    // The field beside this button waits for "Save"; the button does
     // not — it writes straight through to the server.
-    message: `The stored ${name} is deleted on the server as soon as you confirm — this does not wait for Save changes, and it cannot be undone. ${consequence}${draftStake}`,
+    message: `The stored ${name} is deleted on the server as soon as you confirm — this does not wait for Save, and it cannot be undone. ${consequence}${draftStake}`,
     confirmLabel: 'Delete',
   }
 }

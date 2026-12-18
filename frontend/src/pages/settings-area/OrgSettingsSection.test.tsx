@@ -63,7 +63,7 @@ describe('Organization › Limits', () => {
     await screen.findByDisplayValue('20000')
 
     fireEvent.change(input('Scan row limit default'), { target: { value: '1000' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('acme', { limits: { scan_row_limit_default: 1000 } }),
@@ -77,7 +77,7 @@ describe('Organization › Limits', () => {
     fireEvent.change(input('Metrics row limit default'), { target: { value: '200000' } })
 
     expect(screen.getByText("The platform's maximum is 100,000.")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(update).not.toHaveBeenCalled()
   })
 
@@ -88,7 +88,7 @@ describe('Organization › Limits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use the inherited value' }))
 
     expect(input('Scan row limit default')).toHaveValue(50000)
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('acme', { limits: { scan_row_limit_default: null } }),
     )
@@ -158,7 +158,7 @@ describe('Organization › Email', () => {
     await screen.findByDisplayValue('smtp.acme.example')
 
     fireEvent.click(screen.getByRole('button', { name: 'Use the platform’s relay' }))
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(update).toHaveBeenCalledWith('acme', { email: { smtp_host: null } }))
   })
@@ -236,7 +236,7 @@ describe('Organization › Search (F20 PR10)', () => {
     fireEvent.change(input('Model'), { target: { value: 'acme-embed' } })
     fireEvent.change(input('API key'), { target: { value: 'sk-embed' } })
     expect(screen.queryByText(/the platform’s key is never sent to an endpoint set here/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('acme', {
@@ -255,7 +255,7 @@ describe('Organization › Search (F20 PR10)', () => {
     await screen.findByDisplayValue('text-embedding-3-small')
 
     fireEvent.change(input('Model'), { target: { value: 'nomic-embed-text' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText(/returned 768 dimensions/)).toBeInTheDocument()
   })
@@ -275,7 +275,7 @@ describe('Organization › Search (F20 PR10)', () => {
     await screen.findByDisplayValue('acme-embed')
 
     fireEvent.click(screen.getByRole('button', { name: 'Use the platform’s embeddings' }))
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('acme', {

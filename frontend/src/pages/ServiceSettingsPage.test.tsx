@@ -203,8 +203,8 @@ describe('Instance settings destructive actions', () => {
 
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('Delete the stored AI API key')
-    // The field beside the button waits for Save changes; this does not.
-    expect(dialog).toHaveTextContent(/does not wait for Save changes/)
+    // The field beside the button waits for Save; this does not.
+    expect(dialog).toHaveTextContent(/does not wait for Save/)
     expect(update).not.toHaveBeenCalled()
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
@@ -284,14 +284,14 @@ describe('Instance settings write-through vs the unsaved draft', () => {
 
     expect(screen.getByText(/Also unsaved: Security & access/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
     expect(update).toHaveBeenCalledWith({ ai: { ask_system_prompt: PROMPT } })
 
     // The Security edit is still a draft, not saved and not dropped.
     showSection('security')
     expect(await screen.findByLabelText('Login limit')).toHaveValue(9)
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
   it('names the unsaved edits a reset of this section does drop', async () => {
@@ -339,7 +339,7 @@ describe('Instance settings reset card', () => {
     expect(screen.queryByRole('button', { name: /Reset to defaults/ })).toBeNull()
     expect(screen.queryByText(/Nothing to clear/)).toBeNull()
     // The "applies immediately" warning belongs to an action that can happen.
-    expect(screen.queryByText(/does not wait for Save changes/)).toBeNull()
+    expect(screen.queryByText(/does not wait for Save/)).toBeNull()
   })
 
   /**
@@ -453,7 +453,7 @@ describe('Instance settings lock-out confirmation', () => {
     fireEvent.change(await screen.findByLabelText('Session cookie'), {
       target: { value: 'tripl_sid' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent(/signs everyone out/)
@@ -469,7 +469,7 @@ describe('Instance settings lock-out confirmation', () => {
     const update = renderSection('security')
 
     fireEvent.change(await screen.findByLabelText('Login limit'), { target: { value: '9' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({ security: { rate_limit_login_per_minute: 9 } }),
@@ -487,10 +487,10 @@ describe('Instance settings numeric fields', () => {
 
     expect(timeout).toHaveValue(null)
     expect(timeout).toHaveAttribute('aria-invalid', 'true')
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
 
     fireEvent.change(timeout, { target: { value: '45' } })
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 })
 
@@ -504,7 +504,7 @@ describe('Instance settings AI availability', () => {
     const update = renderSection('ai')
 
     fireEvent.change(await screen.findByLabelText('Ask prompt'), { target: { value: 'Be brief.' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['aiStatus'] }))
@@ -537,7 +537,7 @@ describe('Instance settings follow-ups', () => {
     const view = render(tree('security'))
 
     fireEvent.change(await screen.findByLabelText('Login limit'), { target: { value: '9' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid CORS origin')
 
     view.rerender(tree('ai'))
@@ -566,6 +566,6 @@ describe('Instance settings follow-ups', () => {
     fireEvent.change(await screen.findByLabelText('Ask prompt'), { target: { value: 'Be brief.' } })
 
     expect(screen.getByLabelText('Timeout')).not.toHaveAttribute('aria-invalid')
-    expect(screen.getByRole('button', { name: /Save changes/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 })

@@ -1034,7 +1034,7 @@ export function Panel({
  * The one save model for a settings page (SaveBar rules: settings = this bar
  * at the top, authoring forms = `forms/SaveBar` at the bottom, dialogs =
  * `DialogFormFooter`; never two on one page): a bar pinned to the top of
- * the scrolling pane with Discard and Save changes, so every page with a
+ * the scrolling pane with Discard and Save, so every page with a
  * draft saves the same way. It is the Platform pages' bar, lifted out so Project
  * General can drop its per-card footer Save buttons and use it too.
  *
@@ -1054,7 +1054,7 @@ export function SettingsSaveBar({
   pending = false,
   onDiscard,
   onSave,
-  saveLabel = 'Save changes',
+  saveLabel = 'Save',
   className,
 }: {
   note?: ReactNode

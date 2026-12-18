@@ -22,7 +22,7 @@ const STATUS_COLOR = {
  * - `placement="bottom"` (default): authoring forms (event, metric, fact table,
  *   scan, field editor, bulk edit).
  * - `placement="top"`: settings pages, through the kit's SettingsSaveBar
- *   (Discard + Save changes). It clears SettingsLayout's 52px phone header.
+ *   (Discard + Save). It clears SettingsLayout's 52px phone header.
  *   One save model per settings page: no per-card Save buttons beside it.
  *
  * Actions are the caller's `Button`s (`size="sm"` or default; the bar raises

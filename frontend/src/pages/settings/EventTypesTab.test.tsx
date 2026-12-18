@@ -333,20 +333,20 @@ describe('FieldsEditor field edit subpage', () => {
         <FieldsEditor slug="demo" eventType={CHECKOUT} branchId={null} />
       </QueryClientProvider>,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New field' }))
     return { fetchSpy }
   }
 
   it('is a form whose Save is its submit button, so Enter saves', () => {
     openNewField()
     expect(screen.getByRole('heading', { name: 'New field' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add field' })).toHaveAttribute('type', 'submit')
+    expect(screen.getByRole('button', { name: 'Create field' })).toHaveAttribute('type', 'submit')
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('type', 'button')
   })
 
   it('says why a new field without a name is not saved', () => {
     const { fetchSpy } = openNewField()
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create field' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent('A new field needs a name.')
     expect(screen.getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true')
@@ -423,7 +423,7 @@ describe('EventTypeDetail tabbed page', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     // The other cards step aside while the field page is open.
     expect(screen.getByText('Danger zone')).not.toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
     // back to fields list
     fireEvent.click(screen.getByRole('button', { name: /Fields/i }))
     await waitFor(() => expect(screen.queryByText('Edit field · order_id')).not.toBeInTheDocument())
@@ -437,7 +437,7 @@ describe('EventTypeDetail tabbed page', () => {
     expect(await screen.findByText('General')).toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent(/viewer role/)
     expect(screen.queryByRole('button', { name: /^Save$/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Add field/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /New field/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit field' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete field' })).not.toBeInTheDocument()
     expect(screen.queryByText('Danger zone')).not.toBeInTheDocument()
@@ -455,7 +455,7 @@ describe('EventTypeDetail tabbed page', () => {
     renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
-    fireEvent.click(await screen.findByRole('button', { name: /Add field/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'coupon' } })
 
     selectTab(screen.getByRole('tab', { name: 'Summary' }))
@@ -476,7 +476,7 @@ describe('EventTypeDetail tabbed page', () => {
     renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
-    fireEvent.click(await screen.findByRole('button', { name: /Add field/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
     selectTab(screen.getByRole('tab', { name: 'Summary' }))
 
     expect(screen.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true')
@@ -487,7 +487,7 @@ describe('EventTypeDetail tabbed page', () => {
     renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
-    fireEvent.click(await screen.findByRole('button', { name: /Add field/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
     expect(await screen.findByText('New field')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -584,7 +584,7 @@ describe('FieldsEditor field form', () => {
         <FieldsEditor slug="demo" eventType={CHECKOUT} branchId={null} />
       </QueryClientProvider>,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New field' }))
     return { fetchSpy }
   }
 
@@ -627,7 +627,7 @@ describe('FieldsEditor field form', () => {
 
     expect(screen.getByLabelText('Null share')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByLabelText('Null share')).toHaveAccessibleDescription(/between 0 and 1/)
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create field' }))
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -639,7 +639,7 @@ describe('FieldsEditor field form', () => {
     fireEvent.change(screen.getByLabelText('Max'), { target: { value: '2' } })
 
     expect(screen.getByText('Max must be at least Min.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create field' }))
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -650,7 +650,7 @@ describe('FieldsEditor field form', () => {
 
     expect(screen.getByText(/The server checks it when you save/)).toBeInTheDocument()
     expect(screen.getByLabelText('Regex')).not.toHaveAttribute('aria-invalid')
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create field' }))
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
     const [, init] = at(fetchSpy.mock.calls, 0)
@@ -678,7 +678,7 @@ describe('FieldsEditor field form', () => {
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Funnel step' } })
     // An unchanged saved pattern gets no note at all.
     expect(screen.queryByText(/The server checks it/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Save field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
   })
@@ -687,7 +687,7 @@ describe('FieldsEditor field form', () => {
     const { fetchSpy } = openNewField()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'order_id' } })
     fireEvent.change(screen.getByLabelText('Max invalid share'), { target: { value: '' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create field' }))
 
     expect(screen.getByLabelText('Max invalid share')).toHaveAttribute('aria-invalid', 'true')
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -697,7 +697,7 @@ describe('FieldsEditor field form', () => {
     const { fetchSpy } = openNewField()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'order_id' } })
     fireEvent.change(screen.getByLabelText('Null share'), { target: { value: '0,5' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create field' }))
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
     const [, init] = at(fetchSpy.mock.calls, 0)
@@ -988,7 +988,7 @@ describe('follow-ups', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    fireEvent.click(await screen.findByRole('button', { name: /Add field/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'coupon' } })
 
     failing = true

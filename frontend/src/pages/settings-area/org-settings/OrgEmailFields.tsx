@@ -170,7 +170,7 @@ export function OrgEmailFields({
               {...disabledReasonAria('org-email-test', testBlocker)}
             >
               <MailCheck className="h-3.5 w-3.5" />
-              {testMut.isPending ? 'Sending...' : 'Send test email'}
+              {testMut.isPending ? 'Sending…' : 'Send test email'}
             </Button>
             <span role="status" aria-live="polite" aria-atomic="true" className="inline-flex">
               {testMut.isError ? (
