@@ -177,6 +177,7 @@ describe('resolveTitleFromPath: settings', () => {
   it('titles a pre-takeover address as the section it redirects to', () => {
     expect(resolveTitleFromPath('/settings/runtime')).toEqual({ label: 'Runtime', scope: 'Platform settings' })
     expect(resolveTitleFromPath('/settings/users')).toEqual({ label: 'Members', scope: 'Organization settings' })
+    expect(resolveTitleFromPath('/settings/instance/audit')).toMatchObject({ label: 'Audit log' })
     expect(resolveTitleFromPath('/data-sources')).toEqual({ label: 'Data sources', scope: 'Organization settings' })
     expect(resolveTitleFromPath('/account')).toEqual({ label: 'Profile', scope: 'Account settings' })
   })

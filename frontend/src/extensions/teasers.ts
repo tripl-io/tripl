@@ -151,7 +151,7 @@ export const ENTERPRISE_TEASERS: readonly EnterpriseTeaser[] = [
       id: 'inst-audit',
       label: 'Audit log',
       icon: ScrollText,
-      path: 'instance/audit',
+      path: 'organization/audit',
       keywords: ['activity', 'who changed', 'log', 'export', 'csv', 'download'],
     }),
     summary:

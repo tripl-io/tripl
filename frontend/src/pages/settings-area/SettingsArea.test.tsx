@@ -429,7 +429,7 @@ describe('SettingsArea owner-only sections (#237)', () => {
     const owner = ownerAuthValue()
     const admin: AuthContextValue = { ...owner, user: owner.user && { ...owner.user, role: 'admin' } }
 
-    renderArea('instance/audit', '', admin)
+    renderArea('organization/audit', '', admin)
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Audit log' })).toBeInTheDocument()
     expect(screen.getByText(/part of tripl Enterprise/)).toBeInTheDocument()

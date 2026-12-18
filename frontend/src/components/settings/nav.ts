@@ -396,8 +396,9 @@ export const SETTINGS_NAV: Record<SettingsContext, SettingsNavGroup[]> = {
 
 /**
  * `/settings/<x>` addresses from before the takeover, each the section path it
- * now redirects to: the instance sections that moved under `instance/`, and two
- * renamed ones. App.tsx routes them from this map, and the browser tab names
+ * now redirects to: the instance sections that moved under `instance/`, two
+ * renamed ones, and sections that moved family (the organization audit log,
+ * once under `instance/`). App.tsx routes them from this map, and the browser tab names
  * the redirect's one frame after where it lands rather than "Page not found".
  */
 export const LEGACY_SETTINGS_REDIRECTS: Readonly<Record<string, string>> = {
@@ -409,6 +410,7 @@ export const LEGACY_SETTINGS_REDIRECTS: Readonly<Record<string, string>> = {
   system: 'instance/system',
   users: 'members',
   account: 'profile',
+  'instance/audit': 'organization/audit',
 }
 
 /**

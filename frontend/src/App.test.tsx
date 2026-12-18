@@ -126,6 +126,18 @@ describe('App', () => {
     window.history.pushState({}, '', '/')
   })
 
+  it('sends the old audit log address to the organization family, query string kept', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(authenticatedFetch)
+
+    renderApp('/settings/instance/audit?org=acme#top')
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/settings/organization/audit')
+    })
+    expect(window.location.search).toBe('?org=acme')
+    expect(window.location.hash).toBe('#top')
+  })
+
   it('renders the tripl brand for authenticated users', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(authenticatedFetch)
 

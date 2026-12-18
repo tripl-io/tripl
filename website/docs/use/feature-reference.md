@@ -3465,7 +3465,7 @@ a member invited or given a role, a workspace API key minted, and a project's ow
 deletion, since a deleted project has no page left to open. Those live in the
 organization-wide audit log, the owner and admin view of every entry in the
 organization with no project filter at all, which is part of the
-[Enterprise edition](../editions.md); in Community, **Settings → Audit log**
+[Enterprise edition](../editions.md); in Community, **Settings → Organization → Audit log**
 shows it with an **Enterprise** tag. It is the same log read at a different
 scope, so an entry appears in both places when it belongs to a project, and only
 there when it does not.

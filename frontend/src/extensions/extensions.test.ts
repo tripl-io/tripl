@@ -102,7 +102,8 @@ describe('Enterprise teasers', () => {
       'platform-users',
     ])
     expect(enterpriseTeaser('organization/sso')?.item.label).toBe('Single sign-on')
-    expect(enterpriseTeaser('instance/audit')?.item.label).toBe('Audit log')
+    expect(enterpriseTeaser('organization/audit')?.item.label).toBe('Audit log')
+    expect(enterpriseTeaser('instance/audit')).toBeUndefined()
     expect(enterpriseTeaser('organization/health')?.item.label).toBe('Project health')
     expect(enterpriseTeaser('organization/project-search')?.item.label).toBe('Search projects')
   })
