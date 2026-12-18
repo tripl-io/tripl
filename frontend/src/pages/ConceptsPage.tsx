@@ -157,7 +157,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Fact tables',
         definition:
-          `${GLOSSARY_SHORT['Fact tables']} A fact is an order or a session, with a time column and the columns metrics sum or count.`,
+          `${GLOSSARY_SHORT['Fact tables']} A fact is something like an order or a session; the table has a time column and the columns metrics sum or count.`,
         path: '/metrics/fact-tables',
       },
       {
@@ -258,7 +258,7 @@ const AREAS: readonly Area[] = [
         // scan "scheduled" — which a catalog-only scan is not.
         term: 'Scans',
         definition:
-          `${GLOSSARY_SHORT.Scans} Those points are what anomaly detection and alerts are built on.`,
+          `${GLOSSARY_SHORT.Scans} A monitoring scan records them on a schedule, and anomaly detection works from the same points.`,
         path: '/scans',
         // The scans list is the sidebar's Data page.
         surface: 'Data',

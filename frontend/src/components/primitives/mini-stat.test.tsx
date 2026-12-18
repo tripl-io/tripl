@@ -203,6 +203,9 @@ describe('MiniStatStrip balanced', () => {
     four.unmount()
     const five = render(<MiniStatStrip balanced>{stats(5)}</MiniStatStrip>)
     expect(five.container.querySelector('[data-balanced]')).toHaveClass('sm:grid-cols-3', '2xl:grid-cols-5')
+    five.unmount()
+    const six = render(<MiniStatStrip balanced>{stats(6)}</MiniStatStrip>)
+    expect(six.container.querySelector('[data-balanced]')).toHaveClass('grid-cols-2', 'sm:grid-cols-3')
   })
 
   it('keeps the wrapping row for fewer than four stats', () => {

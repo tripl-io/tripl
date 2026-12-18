@@ -175,9 +175,9 @@ export function MiniStat({
  * 390px.
  *
  * `balanced` lays the stats out as a grid whose column count follows how many
- * there are (4 in a row, 5 as 3 + 2 then one row at 2xl, 6 as 3 + 3), so a
+ * there are (4 in a row, 5 as 3 + 2 then one row at 2xl, 6 as 3 + 3 at every width: six across would be too tight beside the sidebar), so a
  * wrapping row never leaves one stat alone on a second line (Home at 1280).
- * It draws no dividers: the grid gap and the column rhythm separate the stats.
+ * It draws no dividers and takes precedence over `phoneGrid`: the grid gap and the column rhythm separate the stats.
  */
 const BALANCED_COLS = {
   4: 'grid-cols-2 sm:grid-cols-4',
@@ -227,7 +227,7 @@ export function MiniStatStrip({
           className={cn(
             'gap-x-6 gap-y-4',
             balancedCols
-              ? `grid items-center ${balancedCols}`
+              ? `grid items-start sm:items-center ${balancedCols}`
               : phoneGrid
                 ? 'grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center'
                 : 'flex flex-wrap items-center',
@@ -238,7 +238,7 @@ export function MiniStatStrip({
               key={index}
               // In the phone grid a stat whose delta wraps is taller than its
               // neighbour; top-aligned, the captions share one line.
-              className={cn('relative flex min-w-0 items-center', phoneGrid && 'max-sm:items-start')}
+              className={cn('relative flex min-w-0 items-center', (phoneGrid || balancedCols) && 'max-sm:items-start')}
             >
               {index > 0 && (
                 <span
@@ -246,7 +246,7 @@ export function MiniStatStrip({
                   data-slot="mini-stat-divider"
                   className={cn(
                     'absolute -left-3 top-1/2 h-6 w-px -translate-y-1/2',
-                    (phoneGrid && 'max-sm:hidden') || (balancedCols && 'hidden'),
+                    (balancedCols && 'hidden') || (phoneGrid && 'max-sm:hidden'),
                     'bg-border',
                   )}
                 />
