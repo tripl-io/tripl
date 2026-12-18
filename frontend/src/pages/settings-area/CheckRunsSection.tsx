@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, FileCheck2 } from 'lucide-react'
 
 import { checkRunsApi } from '@/api/checkRuns'
 import { useAuth } from '@/components/auth-context'
@@ -44,6 +44,9 @@ function directoryLabel(checkRoot: string): string {
   return checkRoot === '.' ? 'Repository root' : checkRoot
 }
 
+// Inline command names read as code, and stay on one line.
+const CODE_CLASS = 'whitespace-nowrap rounded-sm bg-bg-sunken px-1 py-0.5 font-mono text-caption'
+
 /**
  * Project · Check runs: the runs `tripl check --upload` recorded, newest
  * first, filterable by repository and check directory, and the link template
@@ -59,7 +62,7 @@ export default function CheckRunsSection({ slug }: { slug: string }) {
     <div>
       <SHeader
         title="Check runs"
-        description="What tripl check found in CI, uploaded with tripl check --upload. The latest run on each repository's default branch is what an event's Used in code shows; every other run is kept as history, for 90 days by default."
+        description={<>What <code className={CODE_CLASS}>tripl check</code> found in CI, uploaded with <code className={CODE_CLASS}>tripl check --upload</code>. The latest run on each repository's default branch is what an event's &ldquo;Used in code&rdquo; section shows; every other run is kept as history, for 90 days by default.</>}
       />
       {projectQuery.isSuccess && !canEdit && <ReadOnlyNotice />}
       {/* Keyed by project: a draft template or a filter of one project must
@@ -149,7 +152,7 @@ function CodeLinkCard({ slug, canEdit }: { slug: string; canEdit: boolean }) {
       )}
       <SCard
         title="Links to the code"
-        description="How Used in code on an event links each file and line to your repository. Without a template, the places are plain text."
+        description="How the &ldquo;Used in code&rdquo; section of an event links each file and line to your repository. Without a template, the places are plain text."
       >
         {settingsQuery.isPending ? (
           <div className="px-4 py-3" role="status" aria-busy="true" aria-label="Loading the link template">
@@ -341,7 +344,8 @@ function HistoryCard({ slug }: { slug: string }) {
             size="sm"
             headingLevel={3}
             title="No check runs yet"
-            description="Run tripl check --upload in CI with a check upload key, and each run shows here."
+            icon={FileCheck2}
+            description={<>Run <code className={CODE_CLASS}>tripl check --upload</code> in CI with a check upload key, and each run shows here.</>}
             action={
               <a href={CHECK_UPLOAD_DOCS_URL} target="_blank" rel="noreferrer" className={linkClass}>
                 How to upload check runs

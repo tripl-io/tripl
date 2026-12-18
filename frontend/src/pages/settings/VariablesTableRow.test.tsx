@@ -140,6 +140,18 @@ describe('VariablesTableRow observed-in events', () => {
   })
 })
 
+describe('VariablesTableRow long event names', () => {
+  it('offers a line break after each separator, never mid-word', () => {
+    const { container } = renderRow(
+      makeSpeakingVariable({ event_names: ['onboarding:save:gdpr_preferences'], event_count: 1 }),
+    )
+
+    expect(screen.getByText('onboarding:save:gdpr_preferences')).toBeInTheDocument()
+    // onboarding: | save: | gdpr_ | preferences
+    expect(container.querySelectorAll('li wbr')).toHaveLength(3)
+  })
+})
+
 describe('VariablesTableRow property lists (F23)', () => {
   it('says how many events list the property, linked to its Events tab', () => {
     render(
