@@ -232,7 +232,7 @@ describe('EventPropertiesGrid: properties the field values use', () => {
     renderWithTokens()
     await screen.findByRole('button', { name: 'Add all (3)' })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Add required' }))
-    // The search's own switch is left alone.
+    // The search's own checkbox is left alone.
     expect(screen.getByRole('checkbox', { name: 'Add as required' })).not.toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: 'Add all (3)' }))
     await waitFor(() => expect(propertyEntriesApi.set).toHaveBeenCalledTimes(3))

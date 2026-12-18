@@ -120,7 +120,15 @@ describe('TemplateEditor — labels', () => {
   })
 })
 
-describe('TemplateEditor — unknown variables', () => {
+describe('TemplateEditor — placeholders', () => {
+  it('offers the placeholders picker under its renamed button and heading', () => {
+    render(<Harness initial="" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Placeholders' }))
+
+    expect(screen.getByText('Available placeholders')).toBeInTheDocument()
+  })
+
   it('names a typo under the editor, and ties it to the textarea', () => {
     render(<Harness initial="Rule ${rule_nme}" />)
 
@@ -129,7 +137,7 @@ describe('TemplateEditor — unknown variables', () => {
     expect(textarea).toHaveAccessibleDescription(/rule_nme/)
   })
 
-  it('says nothing about a template that only uses known variables', () => {
+  it('says nothing about a template that only uses known placeholders', () => {
     render(<Harness initial="Rule ${rule_name}" />)
 
     expect(screen.queryByText(/Unknown placeholder/)).toBeNull()
@@ -147,7 +155,7 @@ describe('TemplateEditor — preview', () => {
     expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('keeps an unknown variable visible in the preview', () => {
+  it('keeps an unknown placeholder visible in the preview', () => {
     render(<Harness initial="Hi ${rule_nme}" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))

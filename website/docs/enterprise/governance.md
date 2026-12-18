@@ -36,7 +36,7 @@ project links here.
 
 ## Policies {#policies}
 
-A policy has a name, an **On** switch, and a scope: **All projects**, or the
+A policy has a name, a **Policy on** checkbox, and a scope: **All projects**, or the
 projects you pick. A policy that is off is kept but checks nothing. An
 organization can have several policies; every policy that is on and covers a
 project applies to it, and a violation names the policy it comes from.

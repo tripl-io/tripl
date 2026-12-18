@@ -80,7 +80,7 @@ test('the properties panel adds what the field values use, on the branch', async
   }
   await expect(used).not.toContainText('nope')
 
-  // Add all: optional, since its Required switch is left off.
+  // Add all: optional, since its Required checkbox is left unchecked.
   await page.getByRole('button', { name: 'Add all (3)', exact: true }).click()
   await expect(used).toHaveCount(0)
   await expect(page.getByText('3 on this event · 0 required', { exact: true })).toBeVisible()
