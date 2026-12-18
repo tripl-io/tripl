@@ -17,6 +17,7 @@ import { PageHeader } from '@/components/primitives/page-header'
 import { Panel } from '@/components/settings/kit'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
+import { Radio } from '@/components/ui/radio'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -346,13 +347,13 @@ function ClusterPanel({
       right={
         <div className="flex items-center gap-1.5">
           {canWrite && open && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={onDismissAll}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={onDismissAll}>
               None are duplicates
             </Button>
           )}
           <Button
             size="sm"
-            variant="ghost"
+            variant="outline"
             aria-expanded={open}
             onClick={() => setOpen(value => !value)}
           >
@@ -373,8 +374,7 @@ function ClusterPanel({
             >
               {canWrite && (
                 <label className="inline-flex items-center gap-1.5 text-caption text-fg-tertiary">
-                  <input
-                    type="radio"
+                  <Radio
                     name={radioName}
                     checked={isKept}
                     onChange={() => onKeep(event.id)}
@@ -395,7 +395,7 @@ function ClusterPanel({
               </span>
               <span className="tnum shrink-0 text-caption text-fg-tertiary sm:w-32 sm:text-right">{volumeLabel(event.volume_7d)}</span>
               <div className="flex shrink-0 items-center justify-end gap-1.5 sm:w-28">
-                <Button asChild size="sm" variant="ghost">
+                <Button asChild size="sm" variant="outline">
                   <Link to={duplicateEventPath(slug, event.id)} className="no-underline" aria-label={`Open ${label}`}>
                     Open
                   </Link>

@@ -179,6 +179,7 @@
           {
             "controlComponents": [
               "Checkbox",
+              "Radio",
               "NativeSelect",
               "Switch",
               "SelectTrigger",

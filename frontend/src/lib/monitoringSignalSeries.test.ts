@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { createElement, type ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { eventMetricsApi } from '@/api/eventMetrics'
 
 import type { MonitoringSignal, SignalSeries } from '@/types'
 import {
@@ -7,6 +13,7 @@ import {
   signalSeriesLookupKey,
   signalSeriesScopes,
   signalSparkline,
+  useSignalSeries,
 } from './monitoringSignalSeries'
 
 function signal(overrides: Partial<MonitoringSignal>): MonitoringSignal {
@@ -95,5 +102,29 @@ describe('signalSeriesLookupKey', () => {
       signalSeriesLookupKey(series({ bucket: '2026-07-01T20:00:00.000+00:00' })),
     )
     expect(signalRowKey(signal({}))).toBe('scan-1:event:ev-1:2026-07-01T20:00:00Z')
+  })
+})
+
+describe('useSignalSeries', () => {
+  it('keeps the previous sparklines while a new batch loads, not a skeleton', async () => {
+    const first = series({ data: [{ bucket: '2026-07-01T19:00:00Z', count: 3 }] })
+    const getSignalSeries = vi
+      .spyOn(eventMetricsApi, 'getSignalSeries')
+      .mockResolvedValueOnce([first])
+      .mockImplementationOnce(() => new Promise(() => {}))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children)
+
+    const { result, rerender } = renderHook(
+      ({ signals }) => useSignalSeries('demo', signals),
+      { wrapper, initialProps: { signals: [signal({})] } },
+    )
+    await waitFor(() => expect(result.current.byKey.size).toBe(1))
+
+    rerender({ signals: [signal({}), signal({ scope_ref: 'ev-2' })] })
+    await waitFor(() => expect(getSignalSeries).toHaveBeenCalledTimes(2))
+    expect(result.current.isPending).toBe(false)
+    expect(result.current.byKey.size).toBe(1)
   })
 })

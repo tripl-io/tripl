@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 
 import { eventMetricsApi } from '@/api/eventMetrics'
 import { signalSeriesKey } from '@/lib/queryKeys'
@@ -92,6 +92,10 @@ export function useSignalSeries(
     queryFn: () => eventMetricsApi.getSignalSeries(slug!, scopes),
     enabled: !!slug && scopes.length > 0,
     staleTime: 60_000,
+    // The key follows the visible rows, so a filter or Show more changes it.
+    // Keep the previous sparklines while the new batch loads: the skeleton is
+    // for the first load only, not a flash on every refetch.
+    placeholderData: keepPreviousData,
   })
   const byKey = new Map<string, SignalSeries>()
   for (const series of query.data ?? []) byKey.set(signalSeriesLookupKey(series), series)

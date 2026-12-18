@@ -833,7 +833,8 @@ describe('MonitoringDetailPage event detail', () => {
 
     expect(await screen.findByRole('heading', { name: 'checkout_completed' })).toBeInTheDocument()
     // The signal card derived from latest_signal; the old banner repeated it.
-    expect(screen.getByTestId('signal-verdict-card')).toHaveTextContent(/Spike/)
+    // The move itself is stated once, in the hero headline, not again here.
+    expect(screen.getByTestId('signal-verdict-card')).not.toHaveTextContent(/Spike/)
     expect(screen.queryByText(/Volume spike detected/)).not.toBeInTheDocument()
     // Fields table shows the schema field with its sensitivity chip. The field
     // also heads a row of the Spec card, so the name can appear twice.

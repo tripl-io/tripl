@@ -67,12 +67,19 @@ export function SignalVerdictCard({
   signal,
   canWrite,
   onOpenComment,
+  showFact = true,
 }: {
   slug: string
   signal: MonitoringSignal
   canWrite: boolean
   /** Opens the event's comment composer with this text; event scope only. */
   onOpenComment?: (draft: string) => void
+  /**
+   * Whether the heading repeats the flagged move ("Spike +82% at 6:00 PM").
+   * The event page turns it off: its hero headline and the Volume tab summary
+   * already state the move, and a third copy only added noise.
+   */
+  showFact?: boolean
 }) {
   const headingId = useId()
   const reasonHintId = useId()
@@ -135,12 +142,14 @@ export function SignalVerdictCard({
           <h2 id={headingId} className="text-body font-semibold text-fg">
             Signal
           </h2>
-          <span className="text-body-sm text-fg-secondary">
-            <span style={{ color: signalDirectionColor(signal.direction) }}>
-              {signal.direction === 'drop' ? 'Drop' : 'Spike'} {formatSignalEffect(signal)}
-            </span>{' '}
-            at {formatTimestamp(signal.bucket)}
-          </span>
+          {showFact && (
+            <span className="text-body-sm text-fg-secondary">
+              <span style={{ color: signalDirectionColor(signal.direction) }}>
+                {signal.direction === 'drop' ? 'Drop' : 'Spike'} {formatSignalEffect(signal)}
+              </span>{' '}
+              at {formatTimestamp(signal.bucket)}
+            </span>
+          )}
         </div>
         {incidentId ? (
           <Link
