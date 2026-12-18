@@ -3,7 +3,7 @@
  *
  * Shown across every surface of a demo project (mounted in the app Layout). It
  * makes the project's synthetic/local nature unmistakable, shows how fresh the
- * data is (and, under "What’s simulated", the demo data version it was built
+ * data is (an outdated demo's warning names the demo data version it was built
  * from), and exposes Reset / Delete behind a "Manage
  * demo" menu — both confirmed, both scoped to the demo endpoints, both offered
  * only to the demo's creator or an organization owner or admin. On delete it returns to the
@@ -62,7 +62,7 @@ import { ProvisioningPhaseList } from './ProvisioningPhaseList'
 import { DemoDataBadge } from './capabilityBadges'
 import { useDemoScenarioActions } from './demoScenarioContext'
 import { forgetDemoLocalState } from './demoLocalState'
-import { isOutdatedDemoRecipe } from './demoRecipe'
+import { CURRENT_DEMO_RECIPE_VERSION, isOutdatedDemoRecipe } from './demoRecipe'
 import {
   DEMO_PROVISION_ESTIMATE,
   DEMO_PROVISION_TIMEOUT_LABEL,
@@ -470,9 +470,9 @@ export function DemoBanner({
             <span className={cn('shrink-0 text-body-sm font-medium', LABEL_WHEN_ROOMY)}>Demo project</span>
             {/* A detail, not a control: the first thing to go when the row is
                 shared, and still on the phone panel, which has room. The data
-                version is under "What’s simulated": a bare "recipe 4" chip
-                here was the first thing a newcomer read, and read as a debug
-                leftover. */}
+                version shows only in an outdated demo's warning: a bare
+                "recipe 4" chip here was the first thing a newcomer read, and
+                read as a debug leftover. */}
             <span
               className={cn('inline-flex text-caption whitespace-nowrap', DETAIL_WHEN_ROOMY, 'text-fg-secondary')}
             >
@@ -599,17 +599,6 @@ export function DemoBanner({
                 <span>{limit}</span>
               </li>
             ))}
-            {/* Kept for telling an older demo apart: Reset is how one is
-                brought up to date. */}
-            {dataVersion && (
-              <li className="flex gap-1.5">
-                <span aria-hidden="true">·</span>
-                <span>
-                  Built from demo data version {dataVersion}. Reset rebuilds it from the current
-                  version.
-                </span>
-              </li>
-            )}
           </ul>
         )}
       </div>
@@ -635,7 +624,9 @@ export function DemoBanner({
             ) : undefined
           }
         >
-          This demo was built by an older version of tripl, so its data no longer updates.{' '}
+          {dataVersion
+            ? `This demo was built from demo data version ${dataVersion} (the current is ${CURRENT_DEMO_RECIPE_VERSION}), so its data no longer updates.`
+            : 'This demo was built by an older version of tripl, so its data no longer updates.'}{' '}
           {canManage
             ? 'Reset it to rebuild it on the live demo warehouse.'
             : 'Its creator or an organization owner can reset it.'}

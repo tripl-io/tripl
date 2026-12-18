@@ -144,20 +144,23 @@ async function chooseAction(name: RegExp): Promise<void> {
 }
 
 describe('DemoBanner', () => {
-  it('labels the demo project as local synthetic data, its data version under What’s simulated', () => {
+  it('labels the demo project as local synthetic data, with no data version among the limits', () => {
     renderBanner({ project: makeProject({ demo_recipe_version: 'v3' }) })
 
-    // Synthetic/local is never conflated with real/external data.
     expect(screen.getByText('Local synthetic data')).toBeInTheDocument()
     expect(screen.getByText('Demo project')).toBeInTheDocument()
-    // No "recipe v3" chip on the row: newcomers read it as a debug leftover.
     expect(screen.queryByText(/recipe/i)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /what’s simulated/i }))
-    // Still there for telling an older demo apart, as a number: "v3" is 3.
-    expect(
-      screen.getByText('Built from demo data version 3. Reset rebuilds it from the current version.'),
-    ).toBeInTheDocument()
+    expect(screen.queryByText(/Built from demo data version/)).not.toBeInTheDocument()
+  })
+
+  it('names the version of an outdated demo, and the current one, in its warning', () => {
+    renderBanner({ project: makeProject({ demo_recipe_version: '3' }) })
+
+    expect(document.querySelector('[data-demo-outdated]')).toHaveTextContent(
+      'built from demo data version 3 (the current is 5)',
+    )
   })
 
   it('leaves the data version out when the demo carries none', () => {
@@ -327,7 +330,7 @@ describe('DemoBanner — a demo built by an older recipe', () => {
     const resetSpy = vi.spyOn(projectsApi, 'resetDemo').mockResolvedValue(makeProject())
     renderBanner({ project: makeProject({ demo_recipe_version: 'v4' }) })
 
-    expect(outdatedNotice()).toHaveTextContent(/built by an older version of tripl/i)
+    expect(outdatedNotice()).toHaveTextContent(/built from demo data version/i)
     fireEvent.click(within(outdatedNotice()).getByRole('button', { name: /reset demo project/i }))
 
     // The same confirmation as Reset… in the menu: nothing is replaced unasked.
@@ -378,6 +381,29 @@ describe('DemoBanner — a rebuild the server narrates', () => {
     const dialog = await screen.findByRole('dialog', { name: /resetting demo project/i })
     expect(await within(dialog).findByText('Collecting history · 40%')).toBeInTheDocument()
     expect(within(dialog).queryByText(/steps are approximate/i)).not.toBeInTheDocument()
+  })
+})
+
+describe('DemoBanner — hints control placement', () => {
+  it('keeps hints out of the More menu: it holds only What’s simulated and Tour & chapters', async () => {
+    renderBanner({
+      scenario: (
+        <section aria-label="Demo scenario" data-demo-scenario="">
+          <button type="button">Hide hints</button>
+        </section>
+      ),
+    })
+
+    const more = screen.getByRole('button', { name: 'More demo options', hidden: true })
+    fireEvent.keyDown(more, { key: 'Enter' })
+    const menu = await screen.findByRole('menu', { hidden: true })
+    const items = within(menu).getAllByRole('menuitem', { hidden: true })
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      'What’s simulated',
+      'Tour & chapters',
+    ])
+    expect(within(menu).queryByText(/hints/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hide hints', hidden: true })).toBeInTheDocument()
   })
 })
 

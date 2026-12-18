@@ -21,7 +21,7 @@ import { createPortal } from 'react-dom'
 import { EyeOff, Minus, MousePointerClick } from 'lucide-react'
 import { MAIN_CONTENT_ID } from '@/components/landmarks'
 import { cn } from '@/lib/utils'
-import { HintsToggle } from './HintsToggle'
+import { HINTS_LABEL, HintsToggle } from './HintsToggle'
 import { clippingAncestors, visibleFrame } from './coachGeometry'
 import { gestureCopy } from './gestureCopy'
 import { holdGuideCardOpen } from './guideCardOpen'
@@ -499,7 +499,7 @@ export function DemoGuide({
           aria-expanded={false}
           aria-label={
             muted
-              ? `Show hints — ${progress.toLowerCase()}: ${title}`
+              ? `${HINTS_LABEL.show} — ${progress.toLowerCase()}: ${title}`
               : `Show the demo guide — ${progress.toLowerCase()}: ${title}`
           }
           className={cn(

@@ -517,7 +517,7 @@ The demo offers two guides, and they do different jobs.
   Screen readers hear the step's instruction as the control's description.
   **Hide hints** — on the guide, or in the strip — quiets the ring, the tag and
   the guide for the rest of the browser session on that project. The guide's
-  face stays in its corner, marked with an eye-off badge: click it, or **Show
+  face stays in its corner, marked with an eye-off badge (its accessible name starts with **Show hints**): click it, or **Show
   hints** in the strip, to bring them back. All of it is demo-only and never appears in a real project.
 
   When a chapter is complete, the guide says so and offers the next one —
@@ -613,8 +613,9 @@ The demo offers two guides, and they do different jobs.
   for it are cleared too — and the workspace page clears them for any demo that
   was deleted elsewhere, the next time it lists your projects.
 - **Demo data version.** Each demo records the version of the demo data (the seed
-  recipe) it was built from, listed under **What’s simulated** on the demo
-  banner. Reset rebuilds it from the current version.
+  recipe) it was built from. The version shows only on the warning of an
+  outdated demo, which says which version it was built from and what the
+  current one is; Reset rebuilds it from the current version.
 - **Failed shells.** A demo whose seed failed leaves a hidden, non-listable
   project row behind as a diagnostic marker. Those are reclaimed automatically:
   the next demo creation on the instance deletes any that are more than a week

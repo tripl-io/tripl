@@ -1,6 +1,9 @@
 import { Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
+/** The two labels of the hints control; the guide's muted face reuses `show`. */
+export const HINTS_LABEL = { hide: 'Hide hints', show: 'Show hints' } as const
+
 /**
  * The one "mute the demo's on-page hints" control. The strip and the guide
  * card both offer it, so the label, icon and meaning are one thing: "Hide
@@ -32,7 +35,7 @@ export function HintsToggle({
       }}
     >
       <Icon className="h-3 w-3" aria-hidden="true" />
-      {muted ? 'Show hints' : 'Hide hints'}
+      {muted ? HINTS_LABEL.show : HINTS_LABEL.hide}
     </Button>
   )
 }
