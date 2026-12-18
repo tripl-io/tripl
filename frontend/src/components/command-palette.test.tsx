@@ -474,6 +474,33 @@ describe('CommandPalette', () => {
     expect(await screen.findByPlaceholderText(/Search projects/i)).toBeInTheDocument()
   })
 
+  it('swallows Ctrl+K in a textarea without opening the palette', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
+      if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+
+    renderHarness('/p/demo/events')
+    const area = document.createElement('textarea')
+    document.body.appendChild(area)
+    area.focus()
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'k',
+      code: 'KeyK',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    area.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.queryByPlaceholderText(/Search projects/i)).toBeNull()
+    area.remove()
+  })
+
   it('toggles on the physical K key under a non-Latin layout and cancels the browser default', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)

@@ -1,18 +1,23 @@
 /**
  * The Latin letter a shortcut key stands for, on any keyboard layout. `key` is
  * the typed character ('л' on a Russian layout), so matching it alone misses
- * every letter shortcut there; `code` is the physical key ('KeyK'). Falls back
- * to `key` when the code is not a letter key (virtual keyboards, remapped
- * layouts report an empty code).
+ * every letter shortcut there; `code` is the physical key ('KeyK'). A typed
+ * Latin letter wins (Dvorak, Colemak and AZERTY move letters to other physical
+ * keys); `code` is used only when the typed character is not a Latin letter.
  */
 export function shortcutLetter(event: KeyboardEvent): string {
+  const typed = (event.key ?? '').toLowerCase()
+  if (/^[a-z]$/.test(typed)) return typed
   const match = /^Key([A-Z])$/.exec(event.code ?? '')
-  return match?.[1] ? match[1].toLowerCase() : (event.key ?? '').toLowerCase()
+  return match?.[1] ? match[1].toLowerCase() : typed
 }
 
-/** True for Ctrl/Cmd+K on any keyboard layout. */
+/**
+ * True for Ctrl/Cmd+K on any keyboard layout. Alt is excluded: Windows reports
+ * AltGr as Ctrl+Alt, and AltGr+K types a character on some layouts.
+ */
 export function isPaletteToggle(event: KeyboardEvent): boolean {
-  return shortcutLetter(event) === 'k' && (event.metaKey || event.ctrlKey)
+  return shortcutLetter(event) === 'k' && (event.metaKey || event.ctrlKey) && !event.altKey
 }
 
 /**

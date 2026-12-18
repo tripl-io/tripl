@@ -1,6 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { shortcutLetter } from '@/lib/paletteShortcut'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ArrowDownUp, FilePlus2, Languages, NotebookText, Search } from 'lucide-react'
@@ -34,6 +33,7 @@ import { useDeleteDoc, useDeleteDocFolder, useDocFile, useDocTree, useMoveDoc, t
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { shortcutLabel } from '@/lib/platform'
 import { countOf } from '@/lib/plural'
+import { shortcutLetter } from '@/lib/paletteShortcut'
 
 // The editor carries CodeMirror and its Markdown grammar; readers never load it.
 const DocEditor = lazyWithReload(() => import('./DocEditor').then(m => ({ default: m.DocEditor })))
