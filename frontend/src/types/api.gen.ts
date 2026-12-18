@@ -7402,6 +7402,10 @@ export interface components {
             owners?: components["schemas"]["AlertOwnerRef"][];
             /** Percent Delta */
             percent_delta: number | null;
+            /** Reopen Reason */
+            reopen_reason?: string | null;
+            /** Reopened At */
+            reopened_at?: string | null;
             /** Rule Names */
             rule_names: string[];
             /** Rules */

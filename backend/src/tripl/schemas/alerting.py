@@ -1376,6 +1376,12 @@ class AlertInboxGroupResponse(BaseModel):
     # above — no default, so the generated client cannot call it optional while
     # the hand-written type calls it required.
     acted_by_name: str | None
+    # The last move of this incident back to ``open`` and why (``manual``,
+    # ``new_firing``, ``mute_expired``). NULL = never reopened, or the move
+    # predates the record. A system reopen leaves ``acted_at`` at the moment a
+    # person closed the incident.
+    reopened_at: datetime | None = None
+    reopen_reason: str | None = None
     # Owners of the newest item's event type / catalog metric (F07, #260): the
     # current project members with an email that "Notify owners" would reach.
     # Names only, never addresses — this payload is readable by every member.

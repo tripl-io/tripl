@@ -21,7 +21,11 @@ from tripl.alerting_matching import (
 from tripl.core.analyzers.anomaly_detector import SCOPE_METRIC
 from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.core.intervals import INTERVALS
-from tripl.models.alert_correlation_state import AlertCorrelationState
+from tripl.models.alert_correlation_state import (
+    REOPEN_REASON_MUTE_EXPIRED,
+    REOPEN_REASON_NEW_FIRING,
+    AlertCorrelationState,
+)
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -223,6 +227,8 @@ def _suppressed_correlation_group_ids(
         if state.status == "muted" and muted_until is not None and muted_until <= now:
             state.status = "open"
             state.muted_until = None
+            state.reopened_at = now
+            state.reopen_reason = REOPEN_REASON_MUTE_EXPIRED
             continue
         suppressed.add(state.correlation_group_id)
     return suppressed
@@ -281,12 +287,19 @@ def _reopen_closed_incidents(
     scan_config_id: uuid.UUID | None,
     rule_id: uuid.UUID,
     scope_keys: Iterable[tuple[str, str]],
-) -> None:
-    """Clear an incident-scoped inbox decision once the incident is over.
+) -> set[uuid.UUID]:
+    """Clear an incident-scoped inbox decision because its scope FIRED AGAIN.
 
     Without this, suppression would be permanent: acknowledging a drop would
-    silence that scope's drops forever. Called for the scopes whose alert state
-    is closed, so their next firing is a new incident and alerts normally.
+    silence that scope's drops forever. Called for the scopes that just OPENED a
+    new incident (a first state, or a closed state reactivated by a new
+    anomaly), so the new firing is not swallowed by the old decision.
+
+    It must NOT be called merely because a scope went quiet: that flipped a
+    resolved incident back to ``open`` with no new firing and no record, and the
+    inbox then read "closed, firing again" with no later delivery. The reset is
+    recorded (``reopened_at`` / ``reopen_reason``) and returns the released
+    group ids so the caller stops suppressing them in the same run.
 
     Per SCOPE, matching ``_correlation_group_id``. The old rule-wide reset needed
     every scope of the rule to be quiet at once, which a suppressed scope could
@@ -338,8 +351,9 @@ def _reopen_closed_incidents(
         for scope_type, scope_ref in scope_keys
         for direction in AnomalyDirection
     ]
+    released: set[uuid.UUID] = set()
     if not group_ids:
-        return
+        return released
     now = datetime.now(UTC)
     for state in session.execute(
         select(AlertCorrelationState).where(
@@ -353,6 +367,10 @@ def _reopen_closed_incidents(
             continue
         state.status = "open"
         state.muted_until = None
+        state.reopened_at = now
+        state.reopen_reason = REOPEN_REASON_NEW_FIRING
+        released.add(state.correlation_group_id)
+    return released
 
 
 # The two columns of ``uq_alert_correlation_state_project_group``. Spelled out
@@ -925,49 +943,11 @@ def _prepare_alert_deliveries(
                         for direction in AnomalyDirection
                     ],
                 )
-            # A scope's incident is over once that scope stops firing. Clear its
-            # inbox decision now so the NEXT incident on it is not silenced by a
-            # stale acknowledge — suppression would otherwise be permanent.
-            # Every closed scope, every run, so this stays idempotent.
-            #
-            # ``key not in matched_keys`` carries the whole safety of this. A
-            # state is still closed at this point when the scope's previous
-            # anomaly aged out; the loop below is what reopens it. Reading the
-            # flag alone would therefore clear the acknowledgement of a scope
-            # that is firing RIGHT NOW — and that is the common case, not the
-            # rare one, since a scope closes and re-enters on nearly every
-            # collection (see the reactivation branch: 93% of sends arrive
-            # through it). The rule-wide predicate this replaced was accidentally
-            # safe here, because any other live scope of the rule vetoed the
-            # reset; per-scope keys removed that veto and have to say it outright.
-            closed_keys = [
-                key
-                for key, state in existing_states.items()
-                if not state.is_active and key not in matched_keys
-            ]
-            if closed_keys:
-                # TWO calls, because there are two partitions — the same split
-                # the state loads above make, and for the same reason. A metric
-                # scope's incident hashes NO config, so rebuilding its ids under
-                # ``config.id`` would match nothing and an acknowledged
-                # catalog-metric incident would stay suppressed forever, its
-                # scope unable to alert again. Each call returns immediately when
-                # its side of the split is empty; a key is ``(scope_type,
-                # scope_ref)``.
-                _reopen_closed_incidents(
-                    session,
-                    project_id=config.project_id,
-                    scan_config_id=None,
-                    rule_id=rule.id,
-                    scope_keys=[key for key in closed_keys if is_project_global_scope(key[0])],
-                )
-                _reopen_closed_incidents(
-                    session,
-                    project_id=config.project_id,
-                    scan_config_id=config.id,
-                    rule_id=rule.id,
-                    scope_keys=[key for key in closed_keys if not is_project_global_scope(key[0])],
-                )
+            # NOTE: a scope going quiet does NOT release its inbox decision. A
+            # resolved incident stays resolved until the scope fires AGAIN; that
+            # release is made below, where a scope opens a new incident, and is
+            # recorded on the state row.
+            new_incident_keys: list[tuple[str, str]] = []
 
             anomalies_to_send: list[AlertMatchCandidate] = []
             for anomaly in matched_anomalies:
@@ -977,6 +957,7 @@ def _prepare_alert_deliveries(
                 key = (anomaly.scope_type, anomaly.scope_ref)
                 current_state = existing_states.get(key)
                 should_send = False
+                opened_incident = False
                 if current_state is None:
                     # Store what the row IS: a metric scope belongs to the
                     # project, not to the config that happened to observe it.
@@ -1012,6 +993,7 @@ def _prepare_alert_deliveries(
                         continue
                     existing_states[key] = current_state
                     if created:
+                        opened_incident = True
                         should_send = True
                     else:
                         # Converged. Advance the bucket anyway so this run's
@@ -1029,6 +1011,7 @@ def _prepare_alert_deliveries(
                         current_state.is_active = True
                         current_state.opened_at = now
                         current_state.closed_at = None
+                        opened_incident = True
                         # Gated on elapsed time, not on the flag alone. A volume
                         # scope is a candidate for a bounded run of collections
                         # per anomaly bucket, then closes, and its next anomaly
@@ -1076,6 +1059,33 @@ def _prepare_alert_deliveries(
                     )
                 if should_send:
                     anomalies_to_send.append(anomaly)
+                    if opened_incident:
+                        new_incident_keys.append(key)
+
+            # The scopes that just opened a new incident AND are about to deliver
+            # it (a firing swallowed by the cooldown is not yet news) release any inbox
+            # decision on their handle (recorded as a new-firing reopen) and are
+            # no longer suppressed in this run. Two calls: two partitions.
+            if new_incident_keys:
+                released = _reopen_closed_incidents(
+                    session,
+                    project_id=config.project_id,
+                    scan_config_id=None,
+                    rule_id=rule.id,
+                    scope_keys=[
+                        key for key in new_incident_keys if is_project_global_scope(key[0])
+                    ],
+                )
+                released |= _reopen_closed_incidents(
+                    session,
+                    project_id=config.project_id,
+                    scan_config_id=config.id,
+                    rule_id=rule.id,
+                    scope_keys=[
+                        key for key in new_incident_keys if not is_project_global_scope(key[0])
+                    ],
+                )
+                suppressed_group_ids -= released
 
             if not anomalies_to_send:
                 continue

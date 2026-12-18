@@ -41291,6 +41291,29 @@
             ],
             "title": "Acted By Name"
           },
+          "reopened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopened At"
+          },
+          "reopen_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopen Reason"
+          },
           "owners": {
             "items": {
               "$ref": "#/components/schemas/AlertOwnerRef"

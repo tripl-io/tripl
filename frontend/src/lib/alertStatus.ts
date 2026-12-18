@@ -78,8 +78,8 @@ export function alertInboxStatusTone(status: AlertInboxStatus): ChipTone {
  *
  * Note this is a presentation split, not a behavioural one: the dispatcher
  * suppresses `acknowledged`, `resolved`, `muted` and `false_positive`
- * identically, and resets all but an in-force mute back to `open` once the
- * scope goes quiet.
+ * identically, and resets all but an in-force mute back to `open` only when
+ * the scope fires again (recorded as `reopened_at` / `reopen_reason`).
  */
 export function isHandledInboxStatus(status: AlertInboxStatus): boolean {
   return status !== 'open'
@@ -317,30 +317,68 @@ export function incidentLargestChangeLabel(group: {
   return `largest in this incident: ${largest}`
 }
 
+/** One dated fact on an incident card: what happened and when. */
+export interface IncidentTimelineEntry {
+  key: 'detected' | 'closed' | 'reopened' | 'last_delivery'
+  /** The whole line, e.g. "Closed 30 Jul 2026, 12:00 by V. Denisov". */
+  text: string
+}
+
+const REOPEN_REASON_TEXT: Record<string, string> = {
+  new_firing: 'it fired again after it was closed',
+  mute_expired: 'the mute ended',
+}
+
 /**
- * "Closed 30 Jul 2026 by V. Denisov · firing again" — for an incident somebody
- * already dealt with and that came back.
+ * The four times an incident has, each said separately: detected, closed,
+ * reopened (with the reason) and the last delivery.
  *
- * `_reopen_closed_incidents` resets any non-open state back to `open` once the
- * scope goes quiet. That is a deliberate, documented decision, but it was
- * invisible: `acted_at` shipped and rendered nowhere, so an incident closed
- * last week was pixel-identical to one nobody had ever seen.
- *
- * Worded "closed … firing again", not "reopened by the system": a user-clicked
- * Reopen also leaves a fresh `acted_at`, so the two are indistinguishable from
- * here. The latest delivery is named as the latest delivery rather than as
- * "since", because nothing in the payload records WHEN it resumed and inventing
- * that date would be the false precision this line exists to remove.
+ * Replaces one "closed … firing again" line that implied a new firing it could
+ * not prove. A system reopen leaves `acted_at` at the person's close and writes
+ * `reopened_at` + `reopen_reason`; a person's Reopen stamps both with the same
+ * instant and names them. An open incident that has a close stamp but no reopen
+ * record predates the record, and says so rather than guessing.
  */
-export function priorDecisionLabel(group: {
+export function incidentTimeline(group: {
   status: AlertInboxStatus
+  first_delivery_at: string
+  latest_delivery_at: string
   acted_at?: string | null
   acted_by_name: string | null
-  latest_delivery_at: string
-}): string | null {
-  if (group.status !== 'open' || !group.acted_at) return null
+  reopened_at?: string | null
+  reopen_reason?: string | null
+}): IncidentTimelineEntry[] {
+  const entries: IncidentTimelineEntry[] = [
+    { key: 'detected', text: `Detected ${formatDateTime(group.first_delivery_at)}` },
+  ]
   const who = group.acted_by_name ? ` by ${group.acted_by_name}` : ''
-  return `Closed ${formatDateTime(group.acted_at)}${who} · firing again, latest ${formatDateTime(group.latest_delivery_at)}`
+  const manual = group.reopen_reason === 'manual'
+  if (group.status === 'open') {
+    if (group.acted_at && !manual) {
+      entries.push({ key: 'closed', text: `Closed ${formatDateTime(group.acted_at)}${who}` })
+    }
+    if (group.reopened_at) {
+      const why = manual
+        ? `reopened${who}`
+        : (REOPEN_REASON_TEXT[group.reopen_reason ?? ''] ?? 'reason not recorded')
+      entries.push({ key: 'reopened', text: `Reopened ${formatDateTime(group.reopened_at)} · ${why}` })
+    } else if (group.acted_at) {
+      entries.push({
+        key: 'reopened',
+        text: 'Reopened · time and reason not recorded (before reopen tracking)',
+      })
+    }
+  } else if (group.acted_at && group.status !== 'muted') {
+    entries.push({
+      key: 'closed',
+      text: `${alertInboxStatusLabel(group.status)} ${formatDateTime(group.acted_at)}${who}`,
+    })
+  }
+  entries.push({
+    key: 'last_delivery',
+    text: `Last delivery ${formatDateTime(group.latest_delivery_at)}`,
+  })
+  return entries
 }
 
 function nameList(names: readonly string[], fallback: string): string {

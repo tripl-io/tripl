@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
@@ -11,6 +11,12 @@ from tripl.models.domain_enums import AlertInboxStatus
 from tripl.models.enum_types import db_enum
 
 ALERT_GROUP_STATUS_OPEN = AlertInboxStatus.open.value
+
+#: Why an incident last moved back to ``open`` (``reopen_reason``).
+REOPEN_REASON_MANUAL = "manual"  # a person pressed Reopen
+REOPEN_REASON_NEW_FIRING = "new_firing"  # the scope fired again after being closed
+REOPEN_REASON_MUTE_EXPIRED = "mute_expired"  # a timed mute lapsed
+REOPEN_REASON_VERDICT_CLEARED = "verdict_cleared"  # the signal verdict that closed it was cleared
 
 
 class AlertCorrelationState(UUIDMixin, TimestampMixin, Base):
@@ -42,3 +48,8 @@ class AlertCorrelationState(UUIDMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Last move back to ``open`` and why. NULL = never reopened (or predates the
+    # columns). A system reopen does NOT touch ``acted_at``: that stays the
+    # moment a person closed the incident.
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reopen_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)

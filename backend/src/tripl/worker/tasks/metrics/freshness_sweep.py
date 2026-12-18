@@ -65,6 +65,7 @@ from tripl.worker.tasks.metrics.dispatch import (
     _correlation_group_id,
     _create_deliveries,
     _latest_bucket,
+    _reopen_closed_incidents,
     _scope_partition_id,
     _suppressed_correlation_group_ids,
     _unsent_incident_should_resend,
@@ -178,6 +179,7 @@ def _deliver_freshness_candidates(
                     )
                 ).scalar_one_or_none()
                 should_send = False
+                opened_incident = False
                 if state is None:
                     state, created = _claim_rule_state(
                         session,
@@ -191,6 +193,7 @@ def _deliver_freshness_candidates(
                     if state is None:
                         continue
                     if created:
+                        opened_incident = True
                         should_send = True
                     else:
                         state.last_anomaly_bucket = _latest_bucket(
@@ -198,6 +201,7 @@ def _deliver_freshness_candidates(
                         )
                 else:
                     if not state.is_active:
+                        opened_incident = True
                         state.is_active = True
                         state.opened_at = now
                         state.closed_at = None
@@ -234,6 +238,18 @@ def _deliver_freshness_candidates(
                     )
                 if should_send:
                     anomalies_to_send.append(anomaly)
+                    if opened_incident:
+                        # A new incident about to be delivered releases the old
+                        # inbox decision (recorded as a new-firing reopen).
+                        suppressed_group_ids.difference_update(
+                            _reopen_closed_incidents(
+                                session,
+                                project_id=config.project_id,
+                                scan_config_id=state_config_id,
+                                rule_id=rule.id,
+                                scope_keys=[(anomaly.scope_type, anomaly.scope_ref)],
+                            )
+                        )
 
             if not anomalies_to_send:
                 continue
