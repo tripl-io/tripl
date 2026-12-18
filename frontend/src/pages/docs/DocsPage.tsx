@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { shortcutLetter } from '@/lib/paletteShortcut'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ArrowDownUp, FilePlus2, Languages, NotebookText, Search } from 'lucide-react'
@@ -153,7 +154,7 @@ export default function DocsPage() {
   // Ctrl/⌘+P: quick open (instead of the browser's print dialog).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'p') {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && shortcutLetter(event) === 'p') {
         event.preventDefault()
         setQuickOpen(true)
       }

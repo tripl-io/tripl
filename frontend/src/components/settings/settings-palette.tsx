@@ -7,7 +7,7 @@ import { PALETTE_ITEM_CLASS } from '@/components/palette-item'
 import { SETTINGS_CONTENT_ID } from './landmarks'
 import { visibleGroupsAll } from './nav'
 import { projectHomePath } from '@/lib/navigation'
-import { isPaletteToggle } from '@/lib/paletteShortcut'
+import { isPaletteToggle, paletteBelongsToField } from '@/lib/paletteShortcut'
 import type { Project } from '@/types'
 import { stripOrgPrefix, workspacePath } from '@/lib/activeOrg'
 
@@ -134,17 +134,9 @@ export function SettingsCommandPalette({
     const onKey = (event: KeyboardEvent) => {
       const isToggle = isPaletteToggle(event)
       if (!isToggle) return
-      const target = event.target
-      // Same rule as the app palette: while typing in a field, Ctrl+K belongs
-      // to the field. Settings pages are almost entirely fields.
-      if (
-        !open &&
-        target instanceof HTMLElement &&
-        target.closest('input, textarea, [contenteditable="true"]')
-      ) {
-        return
-      }
+      // Always swallowed: left to the browser it focuses the address bar.
       event.preventDefault()
+      if (!open && paletteBelongsToField(event.target)) return
       setOpen(!open)
     }
     window.addEventListener('keydown', onKey)

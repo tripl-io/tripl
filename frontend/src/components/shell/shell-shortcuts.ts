@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { MAIN_CONTENT_ID } from '@/components/landmarks'
+import { shortcutLetter } from '@/lib/paletteShortcut'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 /**
@@ -90,17 +91,18 @@ export function useShellShortcuts({ onOpenHelp }: { onOpenHelp: () => void }): v
       }
       // A sequence ends on the very next key, matched or not; a late second
       // key is read on its own.
+      const letter = shortcutLetter(event)
       const goPressedAt = goPressedAtRef.current
       goPressedAtRef.current = null
       if (goPressedAt !== null && Date.now() - goPressedAt <= GO_TO_TIMEOUT_MS && slug) {
-        const target = GO_TO_SHORTCUTS.find((shortcut) => shortcut.key === event.key)
+        const target = GO_TO_SHORTCUTS.find((shortcut) => shortcut.key === letter)
         if (target) {
           event.preventDefault()
           void navigate(projectPath(currentOrgSlug(), slug, `/${target.path}`))
           return
         }
       }
-      if (event.key === 'g' && !event.shiftKey && slug) {
+      if (letter === 'g' && !event.shiftKey && slug) {
         goPressedAtRef.current = Date.now()
         return
       }
@@ -109,7 +111,7 @@ export function useShellShortcuts({ onOpenHelp }: { onOpenHelp: () => void }): v
         onOpenHelp()
         return
       }
-      if (event.key === 'c' && !event.shiftKey) {
+      if (letter === 'c' && !event.shiftKey) {
         const action = findCreateAction(document.getElementById(MAIN_CONTENT_ID))
         if (!action) return
         event.preventDefault()

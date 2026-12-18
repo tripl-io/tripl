@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
+import { shortcutLetter } from '@/lib/paletteShortcut'
 import { markdown } from '@codemirror/lang-markdown'
 import type { BlockerFunction } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -194,7 +195,7 @@ export function DocEditor({
   }, [save, baseRevision, conflict])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if ((event.ctrlKey || event.metaKey) && shortcutLetter(event) === 's') {
         event.preventDefault()
         saveRef.current()
       }
