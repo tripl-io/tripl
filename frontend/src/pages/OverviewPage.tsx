@@ -435,7 +435,7 @@ export default function OverviewPage() {
           <KpiLink to={slug ? projectPath(currentOrgSlug(), slug, '/coverage') : undefined}>
             <MiniStat
               label="Plan coverage"
-              labelAddon={<ScopeNote>implemented of active</ScopeNote>}
+              labelAddon={<ScopeNote>of active</ScopeNote>}
               // Nothing planned yet reads "—": no score, rather than a 0%.
               value={
                 summary ? (

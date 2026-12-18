@@ -71,21 +71,21 @@ export function NotificationsInbox({
       {/* No toolbar over an empty list: "All caught up" and a dead "Mark all
           read" above "Nothing yet" said two things at once. */}
       {(unreadCount > 0 || items.length > 0 || listQuery.isPending) && (
-      <div className="flex items-center gap-2 border-b px-3.5 py-2 border-border-subtle">
-        <span className="tnum text-micro text-fg-tertiary">
-          {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
-        </span>
-        <div className="flex-1" />
-        <button
-          type="button"
-          onClick={() => markRead.mutate({ all: true })}
-          disabled={unreadCount === 0 || markRead.isPending}
-          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium transition-colors hover:bg-[var(--surface-active)] disabled:opacity-50 text-fg-secondary"
-        >
-          <CheckCheck className="size-3.5" aria-hidden="true" />
-          Mark all read
-        </button>
-      </div>
+        <div className="flex items-center gap-2 border-b px-3.5 py-2 border-border-subtle">
+          <span className="tnum text-micro text-fg-tertiary">
+            {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+          </span>
+          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={() => markRead.mutate({ all: true })}
+            disabled={unreadCount === 0 || markRead.isPending}
+            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium transition-colors hover:bg-[var(--surface-active)] disabled:opacity-50 text-fg-secondary"
+          >
+            <CheckCheck className="size-3.5" aria-hidden="true" />
+            Mark all read
+          </button>
+        </div>
       )}
       {listQuery.isPending ? (
         <p className="px-4 py-8 text-center text-caption text-fg-tertiary">Loading notifications…</p>
