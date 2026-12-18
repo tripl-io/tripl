@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -354,7 +354,16 @@ export default function MonitoringDetailPage() {
   // The header's section switch: the choice goes to the URL, and the section
   // scrolls into view. A link carrying `?section=` scrolls once the page has
   // painted the section (the event and its cards arrive after first render).
-  const { anchor } = useSectionAnchor()
+  const { anchor: anchorSection } = useSectionAnchor()
+  // The late queries that grow the page above a section after it has landed.
+  const lateDataPending = metricsQuery.isLoading || historyQuery.isLoading || eventTypesQuery.isLoading
+  const lateDataPendingRef = useRef(lateDataPending)
+  useEffect(() => { lateDataPendingRef.current = lateDataPending }, [lateDataPending])
+  const anchor = useCallback(
+    (getTarget: () => HTMLElement | null, options: { smooth?: boolean } = {}) =>
+      anchorSection(getTarget, { ...options, isPending: () => lateDataPendingRef.current }),
+    [anchorSection],
+  )
   const sectionTarget = (section: EventSection) =>
     section === 'monitoring' ? chartsRef.current : document.getElementById(`event-section-${section}`)
   const deepLinkedSection = useRef<EventSection | null>(null)

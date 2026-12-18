@@ -73,7 +73,7 @@ describe('useSectionAnchor', () => {
     const top = { value: 400 }
     const { anchor, scroller, target } = setup(top)
     anchor(() => target)
-    scroller.dispatchEvent(new Event('wheel'))
+    scroller.dispatchEvent(new Event('wheel', { bubbles: true }))
     expect(disconnected).toBe(true)
     expect(scroller.scrollTop).toBe(400)
   })
@@ -84,6 +84,61 @@ describe('useSectionAnchor', () => {
     anchor(() => target)
     act(() => { vi.advanceTimersByTime(2000) })
     expect(disconnected).toBe(true)
+  })
+
+  it('keeps holding past the quiet period while data is pending, up to a cap', () => {
+    const top = { value: 400 }
+    const { anchor, scroller, target } = setup(top)
+    let pending = true
+    anchor(() => target, { isPending: () => pending })
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(disconnected).toBe(false)
+    // The late block lands well after the quiet period.
+    top.value = 900
+    act(() => resizeCallback?.())
+    expect(scroller.scrollTop).toBe(900)
+    pending = false
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(disconnected).toBe(true)
+  })
+
+  it('gives up at the hard cap even if data stays pending', () => {
+    const top = { value: 400 }
+    const { anchor, target } = setup(top)
+    anchor(() => target, { isPending: () => true })
+    act(() => { vi.advanceTimersByTime(11_000) })
+    expect(disconnected).toBe(true)
+  })
+
+  it('lets go on a keydown anywhere in the document', () => {
+    const top = { value: 400 }
+    const { anchor, target } = setup(top)
+    anchor(() => target)
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))
+    expect(disconnected).toBe(true)
+  })
+
+  it('does not cut a second highlight short', () => {
+    const top = { value: 400 }
+    const { anchor, target } = setup(top)
+    anchor(() => target)
+    act(() => { vi.advanceTimersByTime(1000) })
+    anchor(() => target)
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(target).toHaveAttribute('data-section-flash')
+  })
+
+  it('holds after a smooth click scroll while data is pending', () => {
+    const top = { value: 400 }
+    const { anchor, scroller, target } = setup(top)
+    target.scrollIntoView = vi.fn()
+    anchor(() => target, { smooth: true, isPending: () => true })
+    expect(resizeCallback).toBeNull()
+    act(() => { vi.advanceTimersByTime(800) })
+    expect(resizeCallback).not.toBeNull()
+    top.value = 700
+    act(() => resizeCallback?.())
+    expect(scroller.scrollTop).toBe(700)
   })
 
   it('scrolls smoothly without observing for an explicit click', () => {

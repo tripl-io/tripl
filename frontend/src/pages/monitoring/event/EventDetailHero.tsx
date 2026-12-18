@@ -253,10 +253,11 @@ function EventSectionSwitch({
   return (
     // Pinned under the top bar, over a solid ground so the page scrolls beneath
     // it; the page gutter is bled out so the bar spans the content column. The
-    // jump targets carry `scroll-mt-16`, which clears it.
+    // jump targets carry `scroll-mt-16`, which clears it. The negative top
+    // margin keeps the hero's 18px rhythm inside the page's 24px stack.
     <nav
       aria-label="Event sections"
-      className="sticky top-0 z-(--z-sticky) -mx-3 flex flex-wrap gap-1 border-b bg-background px-3 border-border-subtle sm:-mx-5 sm:px-5 lg:-mx-8 lg:px-8"
+      className="sticky top-0 z-(--z-sticky) -mx-3 -mt-1.5 flex flex-wrap gap-1 border-b bg-background px-3 border-border-subtle sm:-mx-5 sm:px-5 lg:-mx-8 lg:px-8"
     >
       {EVENT_SECTIONS.map(value => (
         <button
@@ -377,7 +378,7 @@ function EventSignalMiniChart({
   return (
     <div
       data-testid="signal-volume-chart"
-      className="rounded-card border px-[14px] pb-[6px] pt-[10px]"
+      className="-mt-1.5 rounded-card border px-[14px] pb-[6px] pt-[10px]"
       style={SURFACE_STYLE}
     >
       <div className="mb-[6px] flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">

@@ -382,12 +382,13 @@
 /* The event page's section jump: the target block is outlined briefly so the
    eye finds where the page landed. Set by useSectionAnchor, removed after it. */
 @keyframes section-flash {
-  from { box-shadow: 0 0 0 2px var(--accent); }
-  to { box-shadow: 0 0 0 2px transparent; }
+  from { outline-color: var(--accent); }
+  to { outline-color: transparent; }
 }
-[data-section-flash] { animation: section-flash 1.6s ease-out; border-radius: var(--radius-card, 8px); }
+/* An outline follows the block's own corners, so the target's radius is left alone. */
+[data-section-flash] { outline: 2px solid transparent; animation: section-flash 1.6s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  [data-section-flash] { animation: none; box-shadow: 0 0 0 2px var(--accent); }
+  [data-section-flash] { animation: none; outline: 2px solid var(--accent); }
 }
 
 @keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.5; transform: scale(1.25); } }

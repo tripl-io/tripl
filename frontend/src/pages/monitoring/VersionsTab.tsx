@@ -240,7 +240,7 @@ export function VersionsTab({
                   <Chip
                     tone="warning"
                     icon={<AlertTriangle aria-hidden="true" />}
-                    title="Newest release by version, but it hasn't taken a real share of traffic yet — treat it as a pre-release / not-yet-rolled-out build."
+                    title={`Newest release by version, but it hasn't taken a real share of traffic yet — treat it as a pre-release / not-yet-rolled-out build. ${shareBaseTitle}`}
                   >
                     <span>pre-release {latestVersion}</span>
                     {latestAdoptionShare !== null && (
@@ -248,7 +248,7 @@ export function VersionsTab({
                     )}
                   </Chip>
                 ) : (
-                  <Chip variant="outline">
+                  <Chip variant="outline" title={shareBaseTitle}>
                     <span>latest {latestVersion}</span>
                     {latestAdoptionShare !== null && (
                       <span className="text-fg-tertiary">· {formatPercent(latestAdoptionShare)} {shareScopeLabel}</span>
@@ -310,7 +310,7 @@ export function VersionsTab({
                 // signal's own bucket (the collection interval), not the chart's
                 // granularity: an hourly comparison must not read "one day".
                 <p data-testid="versions-signal-hour" className="mb-2 text-caption text-fg-tertiary">
-                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, nativeGranularity ?? 'hour')}</span>
+                  Flagged: <span className="text-fg-secondary">{formatSignalHeadline(signal, nativeGranularity ?? 'hour', rangeDays > 1)}</span>
                 </p>
               )}
               <MetricsMultiSeriesChart

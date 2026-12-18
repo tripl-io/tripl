@@ -4,7 +4,13 @@ import { useCallback, useEffect, useRef } from 'react'
 const SETTLE_MS = 1500
 /** The highlight's lifetime; matches the `section-flash` animation. */
 const FLASH_MS = 1700
-/** Gestures that mean the reader took over the scroll position. */
+/** Hard cap on a hold, however long the page keeps loading. */
+const MAX_HOLD_MS = 10_000
+/** A smooth scroll's travel time, before a click's hold begins. */
+const SMOOTH_MS = 700
+/** Gestures that mean the reader took over the scroll position. They are
+ *  listened for on the document: after a reload focus sits on the body, so a
+ *  PageDown never reaches the scroller itself. */
 const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
 
 function scrollParent(element: HTMLElement): HTMLElement {
@@ -25,12 +31,24 @@ function alignTo(target: HTMLElement, scroller: HTMLElement) {
   if (Math.abs(delta) >= 1) scroller.scrollTop += delta
 }
 
+const flashTimers = new WeakMap<HTMLElement, number>()
+
 function flash(target: HTMLElement) {
+  window.clearTimeout(flashTimers.get(target))
   target.removeAttribute('data-section-flash')
   // Force a reflow so a second jump to the same block restarts the animation.
   void target.offsetWidth
   target.setAttribute('data-section-flash', '')
-  window.setTimeout(() => target.removeAttribute('data-section-flash'), FLASH_MS)
+  flashTimers.set(target, window.setTimeout(() => {
+    target.removeAttribute('data-section-flash')
+    flashTimers.delete(target)
+  }, FLASH_MS))
+}
+
+function clearFlash(target: HTMLElement) {
+  window.clearTimeout(flashTimers.get(target))
+  flashTimers.delete(target)
+  target.removeAttribute('data-section-flash')
 }
 
 /**
@@ -42,7 +60,11 @@ function flash(target: HTMLElement) {
  * content, and lets go after the layout has been quiet for a moment or as soon
  * as the reader scrolls, so it never fights them.
  *
- * `anchor` returns a stop function; starting a new anchor stops the old one.
+ * While `isPending()` is true (the page's late queries are still loading) the
+ * hold lasts past the quiet period, up to a hard cap. A click on the section
+ * nav scrolls smoothly and then holds the same way.
+ *
+ * Starting a new anchor stops the old one.
  */
 export function useSectionAnchor() {
   const stopRef = useRef<(() => void) | null>(null)
@@ -53,44 +75,69 @@ export function useSectionAnchor() {
   }, [])
 
   const anchor = useCallback(
-    (getTarget: () => HTMLElement | null, options: { smooth?: boolean } = {}) => {
+    (
+      getTarget: () => HTMLElement | null,
+      options: { smooth?: boolean; isPending?: () => boolean } = {},
+    ) => {
       stop()
       const target = getTarget()
       if (!target) return
       const scroller = scrollParent(target)
       const resolve = () => getTarget() ?? target
+      const isPending = options.isPending ?? (() => false)
       flash(target)
-      // A click on the section nav: the page is loaded, so one smooth scroll
-      // does it. A landing (deep link, reload) holds the target while it loads.
-      if (options.smooth) {
-        target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-        return
-      }
-      alignTo(target, scroller)
-      if (typeof ResizeObserver === 'undefined') return
 
       let settle: number | undefined
+      let cap: number | undefined
+      let start: number | undefined
+      let observer: ResizeObserver | undefined
       const finish = () => {
         window.clearTimeout(settle)
-        observer.disconnect()
-        for (const name of USER_SCROLL_EVENTS) scroller.removeEventListener(name, finish)
-        if (stopRef.current === finish) stopRef.current = null
+        window.clearTimeout(cap)
+        window.clearTimeout(start)
+        observer?.disconnect()
+        for (const name of USER_SCROLL_EVENTS) document.removeEventListener(name, finish)
+      }
+      // Only a new anchor or unmount cuts the highlight short; a finished hold
+      // lets it play out.
+      const teardown = () => {
+        finish()
+        clearFlash(target)
       }
       const arm = () => {
         window.clearTimeout(settle)
-        settle = window.setTimeout(finish, SETTLE_MS)
+        settle = window.setTimeout(() => {
+          // Quiet is not settled while the page's data is still on its way.
+          if (isPending()) arm()
+          else finish()
+        }, SETTLE_MS)
       }
-      const observer = new ResizeObserver(() => {
-        alignTo(resolve(), scroller)
+      const hold = () => {
+        if (typeof ResizeObserver === 'undefined') return
+        observer = new ResizeObserver(() => {
+          alignTo(resolve(), scroller)
+          arm()
+        })
+        // The scroll content grows as late blocks load; its first child is the
+        // page wrapper, and the scroller itself covers a viewport resize.
+        observer.observe(scroller)
+        if (scroller.firstElementChild) observer.observe(scroller.firstElementChild)
+        cap = window.setTimeout(finish, MAX_HOLD_MS)
         arm()
-      })
-      // The scroll content grows as late blocks load; its first child is the
-      // page wrapper, and the scroller itself covers a viewport resize.
-      observer.observe(scroller)
-      if (scroller.firstElementChild) observer.observe(scroller.firstElementChild)
-      for (const name of USER_SCROLL_EVENTS) scroller.addEventListener(name, finish, { passive: true })
-      arm()
-      stopRef.current = finish
+      }
+
+      for (const name of USER_SCROLL_EVENTS) document.addEventListener(name, finish, { passive: true })
+      stopRef.current = teardown
+      if (options.smooth) {
+        // A click on the section nav: one smooth scroll, then the same hold as
+        // a landing, but only if the page is still loading.
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+        if (isPending()) start = window.setTimeout(() => { alignTo(resolve(), scroller); hold() }, SMOOTH_MS)
+        else arm()
+        return
+      }
+      alignTo(target, scroller)
+      hold()
     },
     [stop],
   )
