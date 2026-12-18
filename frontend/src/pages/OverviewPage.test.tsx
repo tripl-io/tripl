@@ -55,6 +55,7 @@ interface MockOpts {
   summary?: Partial<typeof PROJECT.summary> & Record<string, unknown>
   activity?: unknown[]
   signals?: unknown[]
+  incidents?: unknown[]
   sources?: unknown[]
   /** `GET /source-freshness` rows (F16, #269). */
   freshness?: unknown[]
@@ -120,6 +121,10 @@ function mockFetch(opts?: MockOpts) {
     // No branch for the metrics catalog, the event-type list or the per-id event
     // lookup: every signal carries its own `scope_name`, so those three requests
     // are gone and any survivor lands on the throw below.
+    if (url.includes('/alert-inbox')) {
+      const items = opts?.incidents ?? []
+      return jsonResponse({ items, total: items.length, next_cursor: null, window_truncated_at: null })
+    }
     if (url.includes('/anomalies/signals')) {
       if (opts?.signalsFail) return new Response('{"detail":"boom"}', { status: 500 })
       return jsonResponse(opts?.signals ?? [])
@@ -1027,6 +1032,30 @@ describe('OverviewPage — design review follow-ups', () => {
       expect(links[i]!.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
     expect(links[0]).toHaveAttribute('href', '/p/demo/scans')
+  })
+
+  it('points the incident action at one chosen incident and keeps a link to the queue', async () => {
+    const incident = (id: string, name: string, expected: number, actual: number) => ({
+      correlation_group_id: id,
+      direction: 'drop',
+      actual_count: actual,
+      expected_count: expected,
+      latest_delivery_at: new Date().toISOString(),
+      scope_names: [name],
+      scope_ref: name,
+    })
+    mockFetch({
+      summary: { open_incident_count: 2 },
+      incidents: [incident('g-small', 'small_event', 20, 0), incident('g-big', 'big_event', 9000, 0)],
+    })
+    renderOverview()
+
+    const link = await screen.findByRole('link', { name: /Look into big_event: dropped to zero/ })
+    expect(link).toHaveAttribute('href', '/p/demo/alerting?incident=g-big')
+    expect(screen.getByRole('link', { name: 'All 2 open incidents' })).toHaveAttribute(
+      'href',
+      '/p/demo/alerting',
+    )
   })
 
   it('keeps the KPI figures neutral unless they are an exception', async () => {

@@ -9,7 +9,42 @@
  * sharp deviations, then the review queue.
  */
 
+import { formatIncidentCount } from '@/lib/alertStatus'
 import { countOf } from '@/lib/plural'
+
+/** The slice of an inbox incident the picker reads (structurally an `AlertInboxGroup`). */
+export interface IncidentCandidate {
+  correlation_group_id: string
+  direction: 'spike' | 'drop'
+  actual_count: number
+  expected_count: number
+  latest_delivery_at: string
+  scope_names: string[]
+  scope_ref: string
+}
+
+/** How recent an incident must be to be the one Home points at. */
+export const TOP_INCIDENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * The one open incident Home sends a reader to. The rule: among incidents that
+ * fired in the last 7 days (all of them when none did), the largest absolute
+ * change from the expected count, so a high-volume event dropping to zero
+ * outranks a small one; ties go to the newest. Null when there is none.
+ */
+export function pickTopIncident<T extends IncidentCandidate>(
+  incidents: readonly T[] | undefined,
+  now: number = Date.now(),
+): T | null {
+  if (!incidents || incidents.length === 0) return null
+  const fired = (i: T) => Date.parse(i.latest_delivery_at) || 0
+  const recent = incidents.filter((i) => now - fired(i) <= TOP_INCIDENT_WINDOW_MS)
+  const pool = recent.length > 0 ? recent : incidents
+  const delta = (i: T) => Math.abs(i.expected_count - i.actual_count)
+  return pool.reduce((best, i) =>
+    delta(i) > delta(best) || (delta(i) === delta(best) && fired(i) > fired(best)) ? i : best,
+  )
+}
 
 export interface StartHereInput {
   /** Failing or stale sources, already scoped to this project. */
@@ -17,6 +52,14 @@ export interface StartHereInput {
   failingScans: number
   failingDestinations: number
   openIncidents: number
+  /** The incident to open first (see `pickTopIncident`); null while unknown. */
+  topIncident?: IncidentCandidate | null
+  /** How many incidents `topIncident` was picked from (the page fetches a window, not all). */
+  incidentsChecked?: number
+  /** True while the incident list is still loading: the row shows a placeholder, not a guess. */
+  incidentsLoading?: boolean
+  /** Clock for the "recent" test; tests pin it. */
+  now?: number
   /** Significant deviations, the figure the "Significant signals" tile shows. */
   significantSignals: number
   reviewCount: number
@@ -26,12 +69,17 @@ export interface StartHereAction {
   id: 'source' | 'scans' | 'destinations' | 'incidents' | 'signals' | 'review'
   label: string
   why: string
+  /** A second, wider link shown beside the action (the whole queue). */
+  secondary?: { label: string; target: StartHereAction['target'] }
+  /** The row's text is still loading; render a placeholder and no link. */
+  pending?: boolean
   /** Route key resolved by the caller, so this file knows no URLs. */
   target:
     | { kind: 'source'; sourceId: string }
     | { kind: 'sources' }
     | { kind: 'scans' }
     | { kind: 'alerting' }
+    | { kind: 'incident'; incidentId: string }
     | { kind: 'anomalies' }
     | { kind: 'review' }
 }
@@ -71,7 +119,41 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
       target: { kind: 'alerting' },
     })
   }
-  if (input.openIncidents > 0) {
+  const top = input.topIncident
+  if (input.openIncidents > 0 && input.incidentsLoading && !top) {
+    actions.push({
+      id: 'incidents',
+      label: `Triage ${countOf(input.openIncidents, 'open incident', 'open incidents')}`,
+      why: '',
+      pending: true,
+      target: { kind: 'alerting' },
+    })
+  } else if (input.openIncidents > 0 && top) {
+    const name = top.scope_names[0] ?? top.scope_ref
+    const change =
+      top.direction === 'drop'
+        ? top.actual_count === 0
+          ? 'dropped to zero'
+          : 'dropped'
+        : 'spiked'
+    const checked = input.incidentsChecked ?? input.openIncidents
+    const recent =
+      (input.now ?? Date.now()) - (Date.parse(top.latest_delivery_at) || 0) <= TOP_INCIDENT_WINDOW_MS
+    const among =
+      checked >= input.openIncidents
+        ? countOf(input.openIncidents, 'open incident', 'open incidents')
+        : `the ${checked} newest of ${countOf(input.openIncidents, 'open incident', 'open incidents')}`
+    actions.push({
+      id: 'incidents',
+      label: `Look into ${name}: ${change}`,
+      why: `The largest ${recent ? 'recent ' : ''}change among ${among}: expected ${formatIncidentCount(top.expected_count)}, saw ${formatIncidentCount(top.actual_count)}.`,
+      target: { kind: 'incident', incidentId: top.correlation_group_id },
+      secondary: {
+        label: `All ${countOf(input.openIncidents, 'open incident', 'open incidents')}`,
+        target: { kind: 'alerting' },
+      },
+    })
+  } else if (input.openIncidents > 0) {
     actions.push({
       id: 'incidents',
       label: `Triage ${countOf(input.openIncidents, 'open incident', 'open incidents')}`,
