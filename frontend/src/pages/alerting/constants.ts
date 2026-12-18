@@ -349,7 +349,7 @@ export const MESSAGE_FORMAT_OPTIONS: Record<AlertDestinationType, { value: Alert
 
 export const FORMAT_HELP: Record<AlertMessageFormat, string[]> = {
   plain: [
-    'No rich formatting. Variables are inserted as plain text.',
+    'No rich formatting. Placeholders are inserted as plain text.',
   ],
   slack_mrkdwn: [
     '*bold*',

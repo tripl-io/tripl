@@ -153,10 +153,10 @@ export function PropertyEventsSection({
           ) : undefined
         }
       >
-        {/* This tab acts at once, apart from the definition's Save changes. */}
+        {/* This tab acts at once, apart from the definition's Save property. */}
         {canWrite && (
           <p className="px-4 pt-3 text-caption text-fg-tertiary">
-            Changes on this tab apply at once. They are not part of Save changes on the Definition tab.
+            Changes on this tab apply at once. They are not part of Save property on the Definition tab.
           </p>
         )}
         {canWrite && selectedIds.length > 0 && (
@@ -408,7 +408,7 @@ function AddToEventsPanel({
       )}
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-body-sm">
-          <Switch checked={required} onCheckedChange={setRequired} aria-label="Add as required" />
+          <Checkbox checked={required} onCheckedChange={(v) => setRequired(v === true)} aria-label="Add as required" />
           Required
         </label>
         <Button

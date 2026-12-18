@@ -4,7 +4,7 @@ import { DisclosureChevron } from '@/components/primitives/disclosure-chevron'
 import { ColumnCheckboxPicker } from '@/components/column-checkbox-picker'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { ColumnSuggestInput } from '@/components/column-suggest'
-import { SCard, ToggleRow, Field } from '@/components/settings/kit'
+import { SCard, CheckboxRow, Field } from '@/components/settings/kit'
 import type { MetricDraft } from './metricDraft'
 import { examplePlaceholder } from '@/components/forms/placeholders'
 
@@ -55,7 +55,7 @@ export function MonitoringFields({ draft, patch, columnChoices, columnSource }: 
 
   return (
     <SCard title="Monitoring" description="Anomaly detection and dimensional breakdowns.">
-      <ToggleRow
+      <CheckboxRow
         label="Anomaly detection"
         hint="Learn a baseline and flag spikes/drops on this metric."
         value={draft.anomalyDetection}

@@ -1457,8 +1457,9 @@ same member, email and SMTP conditions apply, and two more limits:
 
 ## Message templates
 
-Messages are rendered from templates using `${variable}` placeholders (an unknown
-property is rejected, so a typo fails fast rather than sending a broken message).
+Messages are rendered from templates using `${name}` placeholders (an unknown
+placeholder is rejected, so a typo fails fast rather than sending a broken message).
+In the rule editor, **Placeholders** lists the ones each template accepts.
 
 - **Message-level:** `${project_name}`, `${project_slug}`, `${org_slug}`,
   `${channel}`, `${destination_name}`, `${rule_name}`, `${scan_name}`,

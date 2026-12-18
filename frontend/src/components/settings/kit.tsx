@@ -43,7 +43,7 @@ import { cn } from '@/lib/utils'
  * - On/off: `Switch` (`Toggle` / `ToggleRow` here wrap `ui/Switch`, the one
  *   implementation) APPLIES IMMEDIATELY on change. `ui/Checkbox` (`CheckboxRow`
  *   here) is a value that is part of a form saved with a Save button, and the row-select box in
- *   tables. Never a raw `<input type="checkbox">`.
+ *   tables. Add/Run/Create parameters count as save-later. Never a raw `<input type="checkbox">`.
  * - Select: `NativeSelect` (here) is the default for every form field; a raw
  *   `<select>` is lint-forbidden in pages. The Radix `ui/Select` is allowed
  *   only where the native one cannot do the job: options with icons or a

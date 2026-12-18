@@ -281,7 +281,7 @@ function VariableDetailBody({
                   size="sm"
                   disabled={!draft.dirty || draft.updateMut.isPending || draft.typeChangeBlocked || draft.schemaIssues.length > 0}
                 >
-                  Save changes
+                  Save property
                 </Button>
               </SaveBar>
             )}

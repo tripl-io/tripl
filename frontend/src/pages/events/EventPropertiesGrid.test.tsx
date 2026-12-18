@@ -140,7 +140,7 @@ describe('EventPropertiesGrid (F23)', () => {
     fireEvent.change(screen.getByLabelText('Add property'), { target: { value: 'c' } })
     const matches = screen.getByRole('list', { name: 'Matching properties' })
     expect(within(matches).getAllByRole('button').map(b => b.textContent)).toEqual(['coupon'])
-    fireEvent.click(screen.getByRole('switch', { name: 'Add as required' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Add as required' }))
     fireEvent.click(within(matches).getByRole('button', { name: 'coupon' }))
     await waitFor(() =>
       expect(propertyEntriesApi.set).toHaveBeenCalledWith('demo', 'var-coupon', 'ev-1', { required: true }, 'branch-1'),
@@ -178,6 +178,7 @@ describe('EventPropertiesGrid (F23)', () => {
     renderGrid(false)
     expect(await screen.findByRole('link', { name: 'cart' })).toBeInTheDocument()
     expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.queryByLabelText('Add property')).toBeNull()
     expect(screen.getByText('Required at 95% presence (default)')).toBeInTheDocument()
@@ -230,9 +231,9 @@ describe('EventPropertiesGrid: properties the field values use', () => {
     vi.mocked(propertyEntriesApi.forEvent).mockResolvedValue([])
     renderWithTokens()
     await screen.findByRole('button', { name: 'Add all (3)' })
-    fireEvent.click(screen.getByRole('switch', { name: 'Add required' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Add required' }))
     // The search's own switch is left alone.
-    expect(screen.getByRole('switch', { name: 'Add as required' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Add as required' })).not.toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: 'Add all (3)' }))
     await waitFor(() => expect(propertyEntriesApi.set).toHaveBeenCalledTimes(3))
     expect(vi.mocked(propertyEntriesApi.set).mock.calls).toEqual([

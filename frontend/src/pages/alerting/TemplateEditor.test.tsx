@@ -125,14 +125,14 @@ describe('TemplateEditor — unknown variables', () => {
     render(<Harness initial="Rule ${rule_nme}" />)
 
     const textarea = screen.getByRole('combobox', { name: 'Message Template' })
-    expect(screen.getByText(/Unknown variable \$\{rule_nme\}/)).toBeInTheDocument()
+    expect(screen.getByText(/Unknown placeholder \$\{rule_nme\}/)).toBeInTheDocument()
     expect(textarea).toHaveAccessibleDescription(/rule_nme/)
   })
 
   it('says nothing about a template that only uses known variables', () => {
     render(<Harness initial="Rule ${rule_name}" />)
 
-    expect(screen.queryByText(/Unknown variable/)).toBeNull()
+    expect(screen.queryByText(/Unknown placeholder/)).toBeNull()
   })
 })
 
