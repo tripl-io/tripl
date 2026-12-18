@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router-dom'
 import { anomalySettingsApi } from '@/api/anomalySettings'
 import { ApiError } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import { NativeSelect, Panel } from '@/components/settings/kit'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { anomalyDryRunKey } from '@/lib/queryKeys'
@@ -264,9 +264,9 @@ export function DetectorDryRunPanel({
             />
           </div>
           <label className="flex items-center gap-2 text-body-sm">
-            <Switch
+            <Checkbox
               checked={ignoreOverrides}
-              onCheckedChange={setIgnoreOverrides}
+              onCheckedChange={(v) => setIgnoreOverrides(v === true)}
               aria-label="Ignore per-scope overrides"
             />
             Ignore per-scope overrides

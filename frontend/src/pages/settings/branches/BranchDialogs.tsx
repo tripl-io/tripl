@@ -23,7 +23,6 @@ import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from '@/components/f
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { extensionSettingsSection } from '@/extensions'
 import { EDITIONS_DOCS_URL } from '@/extensions/teasers'
@@ -257,18 +256,20 @@ function MergePolicyForm({ slug, settings, onClose }: MergePolicyFormProps) {
             Distinct approvals a branch needs before it can merge. 0 disables the quota.
           </p>
         </div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id={blockSelfId}
+            className="mt-[3px]"
+            checked={blockSelf}
+            onCheckedChange={(v) => setBlockSelf(v === true)}
+            aria-describedby={`${blockSelfId}-hint`}
+          />
           <div>
             <Label htmlFor={blockSelfId}>Block self-approval</Label>
-            <p className="mt-1 text-body-sm text-fg-tertiary">
+            <p id={`${blockSelfId}-hint`} className="mt-1 text-body-sm text-fg-tertiary">
               Branch authors cannot approve their own branch.
             </p>
           </div>
-          <Switch
-            id={blockSelfId}
-            checked={blockSelf}
-            onCheckedChange={setBlockSelf}
-          />
         </div>
         <AlsoChecked />
         {saveMut.isError && (

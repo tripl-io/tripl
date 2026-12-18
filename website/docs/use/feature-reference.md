@@ -248,7 +248,7 @@ property's type, **Required** switch, allowed values and presence rate, changed
 in place and saved at once. When the saved field values name properties through
 `${…}` that the list does not carry, the card lists them under **Used in field
 values**, with **Add** for one and **Add all (N)** for every one (optional
-unless that block's **Required** switch is on); a token that names no property
+unless that block's **Required** checkbox is checked); a token that names no property
 is not offered. On the monitoring page the card is read-only and only says how
 many properties the field values use. See
 [An event's property list](./variables-and-templates.md#an-events-property-list).

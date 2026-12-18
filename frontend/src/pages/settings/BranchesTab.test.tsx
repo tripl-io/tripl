@@ -1291,7 +1291,9 @@ describe('BranchesTab', () => {
     await waitFor(() => expect(input).toHaveValue(1))
 
     fireEvent.change(input, { target: { value: '2' } })
-    fireEvent.click(within(dialog).getByLabelText('Block self-approval'))
+    const blockSelf = within(dialog).getByRole('checkbox', { name: 'Block self-approval' })
+    expect(blockSelf).toHaveAccessibleDescription('Branch authors cannot approve their own branch.')
+    fireEvent.click(blockSelf)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>

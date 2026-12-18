@@ -120,7 +120,7 @@ describe('VariableDetailPage', () => {
     expect(screen.getByRole('tab', { name: 'Definition' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('Name')).toHaveValue('variant')
     // Nothing to save until something changes.
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save property' })).toBeDisabled()
     expect(screen.getByText('No changes')).toBeInTheDocument()
   })
 
@@ -129,7 +129,7 @@ describe('VariableDetailPage', () => {
     renderPage('/p/demo/variables/var-1')
 
     fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'Arm of the test' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
 
     await waitFor(() =>
       expect(variablesApi.update).toHaveBeenCalledWith(
@@ -162,7 +162,7 @@ describe('VariableDetailPage', () => {
     expect(screen.getByRole('note')).toHaveTextContent(/viewer role/)
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.getByText('Name').tagName).toBe('DT')
-    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save property' })).not.toBeInTheDocument()
   })
 
   it('offers the way back to the list, with the row focused', async () => {

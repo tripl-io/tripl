@@ -21,7 +21,7 @@ import { useDirtySinceOpen } from '@/hooks/useUnsavedChangesGuard'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmented-control'
-import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { trackerConfigKey } from '@/lib/queryKeys'
 import { urlOriginChanged } from '@/lib/urlOrigin'
@@ -434,19 +434,21 @@ function TrackerConfigForm({ slug, config, onClose }: TrackerConfigFormProps) {
           {isLinear ? ' completing' : ' closing'} the ticket marks those events implemented.
         </p>
 
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id={enabledId}
+            className="mt-[3px]"
+            checked={enabled}
+            onCheckedChange={(v) => setEnabled(v === true)}
+            disabled={!canEdit}
+            aria-describedby={`${enabledId}-hint`}
+          />
           <div>
             <Label htmlFor={enabledId}>Enabled</Label>
-            <p className="mt-1 text-body-sm text-fg-tertiary">
+            <p id={`${enabledId}-hint`} className="mt-1 text-body-sm text-fg-tertiary">
               Open implementation tickets when branches merge.
             </p>
           </div>
-          <Switch
-            id={enabledId}
-            checked={enabled}
-            onCheckedChange={setEnabled}
-            disabled={!canEdit}
-          />
         </div>
 
         <div className="flex items-center justify-between gap-3">

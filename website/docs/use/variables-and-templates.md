@@ -449,8 +449,8 @@ read-only. The monitoring page of an event shows the same grid, read-only.
 properties through `${name}` that are not on its list, the card lists them
 under **Used in field values**, each with the tokens that named it. **Add**
 puts one on the list and **Add all (N)** adds every one, one after another;
-both add the property as optional unless that block's own **Required** switch
-is on. If a write fails part-way, the card says **Added k of N** and the error,
+both add the property as optional unless that block's own **Required** checkbox
+is checked. If a write fails part-way, the card says **Added k of N** and the error,
 and pressing **Add all** again finishes the rest. A token resolves the same way
 the form's hints resolve it, by the property's name, its scan identity or a
 binding, so `${property.spot_id}` names the scan-created `spot_id`. A token that

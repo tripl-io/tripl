@@ -216,7 +216,9 @@ describe('TrackerConfigDialog', () => {
 
     renderDialog('owner')
 
-    fireEvent.click(await screen.findByLabelText('Enabled'))
+    const enabled = await screen.findByRole('checkbox', { name: 'Enabled' })
+    expect(enabled).toHaveAccessibleDescription('Open implementation tickets when branches merge.')
+    fireEvent.click(enabled)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findAllByText('Required while the tracker is enabled.')).toHaveLength(3)
@@ -240,7 +242,7 @@ describe('TrackerConfigDialog', () => {
 
       renderDialog('owner')
 
-      fireEvent.click(await screen.findByLabelText('Enabled'))
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Enabled' }))
       expect(screen.getAllByText('From the organization’s tracker defaults.')).toHaveLength(3)
       expect(screen.getByLabelText('API token')).toHaveAttribute(
         'placeholder',
@@ -257,7 +259,7 @@ describe('TrackerConfigDialog', () => {
 
       renderDialog('owner')
 
-      fireEvent.click(await screen.findByLabelText('Enabled'))
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Enabled' }))
       fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://other.atlassian.net' } })
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 

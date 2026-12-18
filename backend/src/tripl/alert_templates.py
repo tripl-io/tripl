@@ -569,7 +569,10 @@ def validate_template_configuration(
             }
         )
         if unknown_variables:
-            raise ValueError("Unknown alert template variables: " + ", ".join(unknown_variables))
+            raise ValueError(
+                "Unknown placeholders in the message template: "
+                + ", ".join("${" + name + "}" for name in unknown_variables)
+            )
 
     normalized_items_template = normalize_message_template(items_template)
     if normalized_items_template is not None:
@@ -582,7 +585,8 @@ def validate_template_configuration(
         )
         if unknown_item_variables:
             raise ValueError(
-                "Unknown alert item template variables: " + ", ".join(unknown_item_variables)
+                "Unknown placeholders in the item template: "
+                + ", ".join("${" + name + "}" for name in unknown_item_variables)
             )
 
     return normalized_format, normalized_template, normalized_items_template

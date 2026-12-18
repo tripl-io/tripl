@@ -75,7 +75,7 @@ export function TemplateEditor({
   const highlighted = Math.min(activeIndex, Math.max(suggestions.length - 1, 0))
 
   // Checked against the same list the suggestions come from, so a typo such
-  // as `${scope_nme}` — or an item variable in the message template — is named
+  // as `${scope_nme}` — or an item placeholder in the message template — is named
   // under this editor while typing, not as a 422 after submit. A
   // warning rather than a block: the backend owns the final word, and a list
   // that fell behind it must not lock a valid template out.
@@ -189,13 +189,13 @@ export function TemplateEditor({
         </Button>
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="sm">Variables</Button>
+            <Button type="button" variant="outline" size="sm">Placeholders</Button>
           </PopoverTrigger>
           {/* Capped at the viewport: 28rem is 448px, wider than a 375px
               phone, and Radix clamps the position but not the width, so
               the list ran off screen with its descriptions cut. */}
           <PopoverContent align="end" className="w-[min(28rem,calc(100vw-2rem))] space-y-2">
-            <div className="text-body font-medium">Available variables</div>
+            <div className="text-body font-medium">Available placeholders</div>
             <div className="max-h-72 overflow-y-auto space-y-1">
               {variableOptions.map(option => (
                 <button
@@ -265,7 +265,7 @@ export function TemplateEditor({
             open={listOpen}
             anchorRef={fieldRef}
             onDismiss={() => setActiveToken(null)}
-            ariaLabel="Variable suggestions"
+            ariaLabel="Placeholder suggestions"
             className="max-h-72"
           >
               {suggestions.map((option, index) => (
@@ -291,10 +291,10 @@ export function TemplateEditor({
         </div>
         {unknownVariables.length > 0 && (
           <p id={warningId} className="text-body-sm text-warning">
-            {pluralize(unknownVariables.length, 'Unknown variable', 'Unknown variables')}{' '}
+            {pluralize(unknownVariables.length, 'Unknown placeholder', 'Unknown placeholders')}{' '}
             {unknownVariables.map(name => `\${${name}}`).join(', ')} — this template does not
             offer {pluralize(unknownVariables.length, 'it', 'them')}, so saving will be refused.
-            Pick from Variables.
+            Pick from Placeholders.
           </p>
         )}
         {error && (
