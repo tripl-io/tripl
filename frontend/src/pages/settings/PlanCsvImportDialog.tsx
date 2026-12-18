@@ -4,13 +4,13 @@ import { Download } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { planImportApi } from '@/api/planImport'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -97,7 +97,7 @@ export function PlanCsvImportDialog({
   const changes = preview?.changes.filter((change) => change.action !== 'skip') ?? []
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog open={open} dirty={!!file} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent className="max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-3xl min-w-0 overflow-hidden">
         <DialogHeader className="pr-10 text-left">
           <DialogTitle>Import tracking plan from CSV</DialogTitle>
@@ -199,18 +199,14 @@ export function PlanCsvImportDialog({
           )}
         </DialogBody>
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            disabled={!preview?.can_apply || !file || applyMutation.isPending}
-            onClick={() => file && applyMutation.mutate(file.text)}
-          >
-            {applyMutation.isPending ? 'Importing…' : 'Apply import'}
-          </Button>
-        </DialogFooter>
+        <DialogFormFooter
+          onCancel={close}
+          onSubmit={() => file && applyMutation.mutate(file.text)}
+          submitLabel="Apply import"
+          pendingLabel="Importing…"
+          pending={applyMutation.isPending}
+          submitDisabled={!preview?.can_apply || !file}
+        />
       </DialogContent>
     </Dialog>
   )

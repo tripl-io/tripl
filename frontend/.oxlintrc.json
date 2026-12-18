@@ -179,6 +179,7 @@
           {
             "controlComponents": [
               "Checkbox",
+              "Radio",
               "NativeSelect",
               "Switch",
               "SelectTrigger",
@@ -346,9 +347,6 @@
     {
       "files": [
         "**/*.test.tsx",
-        // The event form's SelectControl primitive: the one raw <select> its
-        // fields are built from, styled with the form's own control layout.
-        "src/pages/events/eventFormLayout.tsx",
         // The action filter is a filter-bar chip (dashed while unset, accent
         // once set), not a form control, so NativeSelect's field look is wrong.
         "src/pages/settings/AuditTab.tsx"

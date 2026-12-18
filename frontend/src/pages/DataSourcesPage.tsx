@@ -13,13 +13,12 @@ import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import type { DataSource, DbType } from '@/types'
 import { DB_TYPE_OPTIONS, dbTypeLabel } from '@/types'
 import { Button } from '@/components/ui/button'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { IconButton } from '@/components/ui/icon-button'
 import {
   Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -550,8 +549,9 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
 
   // One stray overlay click or Escape used to throw away a pasted service-account
   // key or PEM certificate. Both dialogs now ask first while they hold
-  // anything the user typed (<Dialog dirty>); Cancel is a <DialogClose>, so it
-  // asks too, since it is the same loss.
+  // anything the user typed (<Dialog dirty>); Cancel goes through DialogFormFooter, so it
+  // asks too, since it is the same loss. Cancel is disabled while a save is
+  // pending (kit behaviour); Escape and an overlay click still close the dialog.
   const createDirty = useDirtySinceOpen(showForm, { name, dbType, core, settings })
   const editDirty = useDirtySinceOpen(!!editingDs, { editName, editCore, editSettings })
   // The edit dialog has a URL of its own, so browser Back closes it without
@@ -706,22 +706,17 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
                 </p>
               )}
             </DialogBody>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={testDraft}
-                disabled={draftTestMut.isPending}
-              >
-                {draftTestMut.isPending ? 'Testing…' : 'Test connection'}
-              </Button>
-              <Button type="submit" disabled={createMut.isPending}>
-                {createMut.isPending ? 'Creating…' : 'Create data source'}
-              </Button>
-            </DialogFooter>
+            <DialogFormFooter
+              onCancel={resetForm}
+              submitLabel="Create data source"
+              pendingLabel="Creating…"
+              pending={createMut.isPending}
+              leading={
+                <Button type="button" variant="outline" className="text-foreground" onClick={testDraft} disabled={draftTestMut.isPending}>
+                  {draftTestMut.isPending ? 'Testing…' : 'Test connection'}
+                </Button>
+              }
+            />
           </form>
         </DialogContent>
       </Dialog>
@@ -788,12 +783,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
                 <p className="text-body text-destructive">{editServer.rest}</p>
               )}
             </DialogBody>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button type="submit" disabled={updateMut.isPending}>Save</Button>
-            </DialogFooter>
+            <DialogFormFooter onCancel={closeEdit} pending={updateMut.isPending} />
           </form>
         </DialogContent>
       </Dialog>

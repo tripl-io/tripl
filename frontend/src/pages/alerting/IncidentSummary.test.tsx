@@ -174,6 +174,10 @@ describe('IncidentSummary (F14, #267)', () => {
       await screen.findByText('Checkout completions dropped 42% below the expected count.'),
     ).toBeInTheDocument()
     expect(incidentSummaryApi.get).toHaveBeenCalledWith('demo-shop', GID)
+    // The panel stays next to its link (no `order-*`), so focus order matches the screen.
+    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(panel.className).toContain('basis-full')
+    expect(panel.className).not.toMatch(/\border-\d/)
   })
 
   it('generates once when the summary is missing', async () => {

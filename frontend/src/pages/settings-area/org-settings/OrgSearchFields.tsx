@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { Field, SCard, TextInput, ToggleRow } from "@/components/settings/kit";
+import { Field, SCard, TextInput, CheckboxRow } from "@/components/settings/kit";
 import {
   FIELD_COPY,
   embeddingProviderText,
@@ -83,7 +83,7 @@ export function OrgSearchFields({
         ) : undefined
       }
     >
-      <ToggleRow
+      <CheckboxRow
         label={FIELD_COPY.search_embeddings_enabled.label}
         labelRight={
           <OrgFieldBadge

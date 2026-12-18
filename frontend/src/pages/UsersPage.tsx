@@ -780,20 +780,12 @@ export default function UsersPage() {
                       {u.email}
                     </div>
                   )}
-                  {/* On phones the date is a second line, not gone. */}
-                  <div className="text-caption leading-tight sm:hidden text-fg-tertiary">
+                  {/* The date sits under the person: the content column is only ~800px
+                      wide at any viewport, so a separate date column squeezed the name. */}
+                  <div className="text-caption leading-tight text-fg-tertiary">
                     Joined {formatDate(u.created_at)}
                   </div>
                 </div>
-                {/* The bare "2026-08-19" was a date with no question attached —
-                    joined? invited? last seen? — in a table that has no column
-                    headers to answer it. A date in the body font,
-                    as a person reads it, not mono ISO. */}
-                <span
-                  className="hidden w-36 shrink-0 text-right text-caption sm:block text-fg-tertiary"
-                >
-                  Joined {formatDate(u.created_at)}
-                </span>
                 {/* The same box for the chip as for the select, so the column
                     does not alternate widths and heights row to row. Not on a
                     phone, where a fixed box beside a lone chip cut the email
@@ -817,7 +809,7 @@ export default function UsersPage() {
                 </div>
                 {/* Same line as the person from `sm` up; under them on a phone. */}
               {org && isOwner && u.id !== currentUser?.id && (actorIsOrgOwner || u.role !== 'owner') && (
-                <div className="flex w-full flex-wrap justify-end gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap">
+                <div className="flex w-full flex-wrap justify-end gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap xl:w-[22rem]">
                   {!publicDemo && (
                     <Button
                       type="button"
@@ -855,6 +847,12 @@ export default function UsersPage() {
                     {removeMut.isPending && removeMut.variables?.id === u.id ? 'Removing…' : 'Remove'}
                   </Button>
                 </div>
+              )}
+              {/* Rows with no actions (you, an owner you cannot touch) keep the
+                  column's width on wide screens, so every role chip sits on
+                  the same line. */}
+              {org && isOwner && !(u.id !== currentUser?.id && (actorIsOrgOwner || u.role !== 'owner')) && (
+                <div aria-hidden="true" className="hidden xl:block xl:w-[22rem] xl:shrink-0" />
               )}
               </div>
               {/* On the row it belongs to, naming the person: it used to sit

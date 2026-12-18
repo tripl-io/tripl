@@ -2784,7 +2784,7 @@ button beside the plan-coverage figure (reachable by keyboard and touch) says it
 counts active planned events marked implemented, while Reconciliation's data
 match counts tracked event occurrences (warehouse rows) that matched a planned
 event. Plan coverage under 90% is amber here and on Home tile (never
-red, neutral when good), and **In review** is neutral on both. **Instrumentation gaps** lists **implemented and live** events with no
+red, neutral when good), and **In review** is neutral on both. **Missing events** (the same name and wording as on Reconciliation) lists **implemented and live** events with no
 data in the last 30 days (the same dead-events signal Reconciliation acts on),
 excluding events created inside that window; each row shows the event, its type,
 and when it was last seen, with a link to Reconciliation to triage. The panel

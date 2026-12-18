@@ -206,7 +206,7 @@ describe('ConceptsPage', () => {
     // in the same words the scans list and the scan form use.
     const scans = screen.getByText(/Warehouse queries that add events and fields/)
     expect(scans).toHaveTextContent(/metric points/)
-    expect(scans).toHaveTextContent(/anomaly detection and alerts are built on/)
+    expect(scans).toHaveTextContent(/records them on a schedule, and anomaly detection works from the same points/)
 
     // ...and it must not call every scan "scheduled" — a catalog-only scan has
     // no schedule, which is the very thing that makes it catalog-only.

@@ -216,14 +216,15 @@ export default function CoveragePage() {
           />
         </div>
       ) : (
-        /* Instrumentation gaps: active events with no data in the window */
+        /* Missing events: implemented events with no data in the window. Same name,
+           subtitle and empty wording as Reconciliation's panel of the same list. */
         <Panel
-          title="Instrumentation gaps"
+          title="Missing events"
           subtitle={
             deadQuery.data ? (
               <span className="inline-flex items-center gap-1">
                 {`${countOf(deadTotal, 'implemented event', 'implemented events')} with no data in the last ${DEAD_DAYS} days`}
-                <InfoTip help={GAP_BASIS_HELP} label="About the gap basis" />
+                <InfoTip help={GAP_BASIS_HELP} label="About missing events" />
               </span>
             ) : undefined
           }
@@ -231,7 +232,7 @@ export default function CoveragePage() {
           {deadQuery.isError ? (
             <div className="p-4">
               <ErrorState
-                title="Gaps unavailable"
+                title="Missing events unavailable"
                 error={deadQuery.error}
                 onRetry={() => {
                   void deadQuery.refetch()
@@ -240,14 +241,15 @@ export default function CoveragePage() {
               />
             </div>
           ) : deadQuery.isLoading ? (
-            <SectionSkeleton variant="rows" rows={3} label="Loading coverage gaps…" />
+            <SectionSkeleton variant="rows" rows={3} label="Loading missing events…" />
           ) : noGaps ? (
-            <div
-              className="flex items-center gap-2 px-4 py-6 text-body-sm text-fg-secondary"
-            >
-              <ShieldCheck className="h-4 w-4 text-success" />
-              Every implemented event has recent data — no coverage gaps.
-            </div>
+            <EmptyState
+              size="sm"
+              headingLevel={3}
+              icon={ShieldCheck}
+              title={`No missing events in the last ${DEAD_DAYS} days`}
+              description="Every implemented event has recent data."
+            />
           ) : (
             <div className="divide-y border-border-subtle">
               {deadItems.slice(0, gapLimit).map((item) => (
@@ -395,10 +397,10 @@ function GapRow({
           {item.event_type_name}
         </Chip>
       )}
-      {/* Narrow on a phone: "Never seen" fits in 64px, and the room is the
-          event name's. */}
+      {/* Narrow on a phone: "never" fits in 64px, and the room is the
+          event name's. Same wording as Reconciliation's rows. */}
       <span className="tnum w-16 shrink-0 text-right text-micro text-fg-tertiary sm:w-28">
-        {item.last_seen_at ? formatRelativeTime(item.last_seen_at) : 'Never seen'}
+        {formatRelativeTime(item.last_seen_at)}
       </span>
     </div>
   )

@@ -84,7 +84,7 @@ export function MiniStat({
 }: MiniStatProps) {
   const figureTone = valueTone ?? (delta == null ? tone : undefined)
   const tint = figureTone && figureTone !== 'neutral' ? figureTone : undefined
-  const captionClass = 'inline-flex items-center gap-1 micro-label'
+  const captionClass = 'inline-flex flex-wrap items-center gap-x-1 micro-label'
   const captionStyle = { color: 'var(--fg-faint)' }
   const figure = (
     <>
@@ -173,21 +173,37 @@ export function MiniStat({
  * `phoneGrid` lays a four-stat strip out as a 2×2 grid below `sm`, with no
  * dividers: wrapped as a row, the fourth stat sat alone on its own line at
  * 390px.
+ *
+ * `balanced` lays the stats out as a grid whose column count follows how many
+ * there are (4 in a row, 5 as 3 + 2 then one row at 2xl, 6 as 3 + 3 at every width: six across would be too tight beside the sidebar), so a
+ * wrapping row never leaves one stat alone on a second line (Home at 1280).
+ * It draws no dividers and takes precedence over `phoneGrid`: the grid gap and the column rhythm separate the stats.
  */
+const BALANCED_COLS = {
+  4: 'grid-cols-2 sm:grid-cols-4',
+  5: 'grid-cols-2 sm:grid-cols-3 2xl:grid-cols-5',
+  6: 'grid-cols-2 sm:grid-cols-3',
+} as const
+
 export function MiniStatStrip({
   children,
   boxed = false,
   phoneGrid = false,
+  balanced = false,
   className,
   style,
 }: {
   children: ReactNode
   boxed?: boolean
   phoneGrid?: boolean
+  balanced?: boolean
   className?: string
   style?: CSSProperties
 }) {
   const items = Children.toArray(children)
+  const balancedCols = balanced && items.length >= 4
+    ? BALANCED_COLS[Math.min(items.length, 6) as 4 | 5 | 6]
+    : undefined
   return (
     <div
       data-slot="mini-stat-strip"
@@ -207,11 +223,14 @@ export function MiniStatStrip({
       >
         <div
           data-phone-grid={phoneGrid || undefined}
+          data-balanced={balancedCols ? '' : undefined}
           className={cn(
             'gap-x-6 gap-y-4',
-            phoneGrid
-              ? 'grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center'
-              : 'flex flex-wrap items-center',
+            balancedCols
+              ? `grid items-start sm:items-center ${balancedCols}`
+              : phoneGrid
+                ? 'grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center'
+                : 'flex flex-wrap items-center',
           )}
         >
           {items.map((item, index) => (
@@ -219,7 +238,7 @@ export function MiniStatStrip({
               key={index}
               // In the phone grid a stat whose delta wraps is taller than its
               // neighbour; top-aligned, the captions share one line.
-              className={cn('relative flex min-w-0 items-center', phoneGrid && 'max-sm:items-start')}
+              className={cn('relative flex min-w-0 items-center', (phoneGrid || balancedCols) && 'max-sm:items-start')}
             >
               {index > 0 && (
                 <span
@@ -227,7 +246,7 @@ export function MiniStatStrip({
                   data-slot="mini-stat-divider"
                   className={cn(
                     'absolute -left-3 top-1/2 h-6 w-px -translate-y-1/2',
-                    phoneGrid && 'max-sm:hidden',
+                    (balancedCols && 'hidden') || (phoneGrid && 'max-sm:hidden'),
                     'bg-border',
                   )}
                 />

@@ -209,6 +209,16 @@ describe('ReconciliationPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('links to Coverage, its sibling page', async () => {
+    mockFetch()
+    renderPage()
+
+    expect(await screen.findByRole('link', { name: 'Coverage' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/coverage$/),
+    )
+  })
+
   it('formats large data-match counts with thousand separators', async () => {
     const bigCoverage: CoverageResponse = {
       days: 14,
@@ -409,7 +419,7 @@ describe('ReconciliationPage', () => {
     expect(neverRows[0]).not.toHaveStyle({ color: 'var(--danger)' })
   })
 
-  // Coverage's "Instrumentation gaps" panel links here with "Triage in
+  // Coverage's "Missing events" panel links here with "Triage in
   // Reconciliation". This page used to ask for a 14-day window while Coverage
   // counted over 30, so the destination list was a SUPERSET of the count that
   // sent the user here — a shorter window is a weaker silence test.

@@ -301,7 +301,7 @@ export function ScanListRow({
             </div>
             {/* Secondary: dropped on phones, where it pushed the name to a few letters. */}
             <div
-              className="mono hidden max-w-[280px] truncate text-micro sm:block text-fg-tertiary"
+              className="mono hidden max-w-field truncate text-micro sm:block text-fg-tertiary"
               title={sc.base_query}
             >
               {firstQueryLine}

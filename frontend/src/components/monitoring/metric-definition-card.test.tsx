@@ -326,12 +326,28 @@ describe('MetricDefinitionCard filters', () => {
   it('shows an explicit next update for active scheduled metrics', () => {
     renderCard(
       factDefinition({
-        next_collection_at: '2026-07-15T12:30:00Z',
+        next_collection_at: '2099-07-15T12:30:00Z',
         collection_due: false,
       }),
     )
 
-    expect(screen.getByText(/Next update/)).toHaveTextContent('2026')
+    // Relative, like the scan rows; the clock time stays in the tooltip.
+    const next = screen.getByText(/Next update/)
+    expect(next).toHaveTextContent(/Next update in \d+d/)
+    expect(next).toHaveAttribute('title', expect.stringContaining('2099'))
+  })
+
+  it('words a lagging schedule with the due state\'s warning weight', () => {
+    renderCard(
+      factDefinition({ next_collection_at: '2020-01-01T00:00:00Z', collection_due: false }),
+    )
+    expect(screen.getByText(/Update overdue by/)).toHaveClass('text-warning')
+  })
+
+  it('falls back to Not scheduled on an unparseable next update', () => {
+    renderCard(factDefinition({ next_collection_at: 'not-a-date', collection_due: false }))
+    expect(screen.getByText('Not scheduled')).toBeInTheDocument()
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
   })
 
   it('shows due and unscheduled states explicitly', () => {

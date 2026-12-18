@@ -8,11 +8,12 @@ import { alertingApi } from '@/api/alerting'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/settings/kit'
 import { useDirtySinceOpen } from '@/hooks/useUnsavedChangesGuard'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { FieldError } from '@/components/forms/FieldError'
 import { examplePlaceholder } from '@/components/forms/placeholders'
 import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria, missingSummary } from '@/components/forms/validation'
@@ -696,29 +697,22 @@ export function DestinationDialog({
               />
             )}
           </DialogBody>
-          <DialogFooter>
-            {/* Left of the pair, and secondary: a check, not the action the
-                dialog is for. It sends one real message, so it
-                waits for nothing but the channel's own fields. */}
-            {form.type !== 'demo_sink' && (
-              <Button
-                type="button"
-                variant="outline"
-                className="sm:mr-auto"
-                disabled={testMut.isPending}
-                onClick={sendTest}
-              >
-                <Send aria-hidden="true" className="size-3.5" />
-                {testMut.isPending ? 'Sending…' : 'Send test'}
-              </Button>
-            )}
-            <DialogClose asChild>
-              <Button type="button" variant="outline">Cancel</Button>
-            </DialogClose>
-            <Button type="submit" disabled={mutation.isPending}>
-              {existing ? 'Save' : 'Create destination'}
-            </Button>
-          </DialogFooter>
+          <DialogFormFooter
+            onCancel={onClose}
+            submitLabel={existing ? 'Save' : 'Create destination'}
+            pending={mutation.isPending}
+            // Left of the pair, and secondary: a check, not the action the
+            // dialog is for. It sends one real message, so it waits for
+            // nothing but the channel's own fields.
+            leading={
+              form.type !== 'demo_sink' ? (
+                <Button type="button" variant="outline" disabled={testMut.isPending} onClick={sendTest}>
+                  <Send aria-hidden="true" className="size-3.5" />
+                  {testMut.isPending ? 'Sending…' : 'Send test'}
+                </Button>
+              ) : undefined
+            }
+          />
         </form>
       </DialogContent>
     </Dialog>

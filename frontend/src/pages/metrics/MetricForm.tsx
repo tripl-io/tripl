@@ -615,7 +615,7 @@ export function MetricForm({
   const errorEntries = Object.entries(fieldErrors)
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full">
       {/* The shell pads the page; the form adds none of its own. */}
       <PageContainer width="narrow">
       {/* `noValidate`: every rule is checked by `validateDraft` and named inline

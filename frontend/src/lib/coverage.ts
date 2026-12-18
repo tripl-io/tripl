@@ -25,7 +25,7 @@ import { COVERAGE_GOOD_PCT } from '@/lib/statusLexicon'
  * Look-back window for "dead" (implemented but silent) events, shared by every
  * surface that asks the question.
  *
- * Coverage's "Instrumentation gaps" panel links straight into Reconciliation's
+ * Coverage's "Missing events" panel links straight into Reconciliation's
  * "Dead events" panel with "Triage in Reconciliation". While the two pages held
  * their own copies (30 here, 14 there) that hand-off silently changed the
  * question: a shorter window is a WEAKER silence test, so Reconciliation listed

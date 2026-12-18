@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom'
 import { ArrowUpRight } from 'lucide-react'
 import type { Variable } from '@/types'
+import { DialogFormFooter } from '@/components/forms/DialogFormFooter'
 import { Button } from '@/components/ui/button'
 import { ImpactNotice } from '@/components/dependencies/ImpactNotice'
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -98,19 +99,24 @@ export function VariablesEditDialog({
           />
           <VariableObservedSection slug={slug} branchId={branchId} variable={variable} canWrite={canWrite} />
         </DialogBody>
-        <DialogFooter>
-          {/* In the footer, not the header: the dialog's first focus belongs
-              to the Name field, not to a way out of the dialog. */}
-          {inRouter && <OpenPropertyPageLink to={variableDetailPath(slug, variable.id)} />}
-          <DialogClose asChild>
-            <Button type="button" variant="outline">{canWrite ? 'Cancel' : 'Close'}</Button>
-          </DialogClose>
-          {canWrite && (
-            <Button type="submit" form={formId} disabled={draft.updateMut.isPending || draft.typeChangeBlocked || draft.schemaIssues.length > 0}>
-              Save
-            </Button>
-          )}
-        </DialogFooter>
+        {canWrite ? (
+          <DialogFormFooter
+            onCancel={onClose}
+            formId={formId}
+            pending={draft.updateMut.isPending}
+            submitDisabled={draft.typeChangeBlocked || draft.schemaIssues.length > 0}
+            /* In the footer, not the header: the dialog's first focus belongs
+               to the Name field, not to a way out of the dialog. */
+            leading={inRouter ? <OpenPropertyPageLink to={variableDetailPath(slug, variable.id)} /> : undefined}
+          />
+        ) : (
+          <DialogFooter>
+            {inRouter && <OpenPropertyPageLink to={variableDetailPath(slug, variable.id)} />}
+            <DialogClose asChild>
+              <Button type="button" variant="outline">Close</Button>
+            </DialogClose>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   )

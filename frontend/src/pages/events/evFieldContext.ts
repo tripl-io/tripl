@@ -19,3 +19,10 @@ export function useEvDescribedBy(...own: (string | undefined | null | false)[]):
   const ids = [describedBy, ...own].filter((id): id is string => !!id)
   return ids.length > 0 ? ids.join(' ') : undefined
 }
+
+/**
+ * True inside the read-only view's `<fieldset disabled>`. A native control
+ * picks that up through `:disabled`, but the kit's NativeSelect paints itself
+ * inline and only looks locked when its own `disabled` prop is set.
+ */
+export const EvFormDisabledContext = createContext(false)

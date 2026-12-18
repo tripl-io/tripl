@@ -573,7 +573,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
   const busy = saveMut.isPending || previewMut.isPending
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full">
       {unsaved.dialog}
       {confirmDialog}
       {/* The metric editor's width and heading, so the two sibling editors

@@ -456,7 +456,7 @@ export function applyNote(section: SectionKey): string {
 
 /** The highest-consequence fields each section reset nulls, named in the confirm. */
 const RESET_STAKES: Record<SectionKey, string> = {
-  runtime: 'including the app base URL used in invitation links and the ingest endpoint',
+  runtime: 'including the app base URL used in invite links and the ingest endpoint',
   ai: 'including both stored API keys and all three system prompts',
   email: 'including the stored SMTP password',
   security:

@@ -3,6 +3,8 @@ import { CLI_INSTALL_DOCS_URL, JOURNEY_CAPTURE_DOCS_URL, REPRODUCE_DOCS_URL } fr
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
+import { INBOX_INLINE_PANEL_CLASS, InboxLinkButton } from './InboxLinkButton'
 
 const verdicts = ['reproduced', 'verified', 'still_failing', 'inconclusive', 'no_regression']
 
@@ -78,9 +80,10 @@ function reportNote(text: string, event: string, links: ArtifactLinks) {
 }
 
 /** Existing incident-note permissions and save flow govern the final attachment. */
-export function IncidentReproduction({ initialEvent, append }: {
+export function IncidentReproduction({ initialEvent, append, className }: {
   initialEvent: string
   append: (note: string) => void
+  className?: string
 }) {
   const [open, setOpen] = useState(false)
   const [event, setEvent] = useState(initialEvent)
@@ -98,18 +101,11 @@ export function IncidentReproduction({ initialEvent, append }: {
     }
   }
   return (
-    <div className="mt-2 text-body-sm">
-      {/* A quiet link like Summary / Add note beside it: a bordered button here
-          made a fourth heavy control per card, next to the real actions. */}
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="inline-flex min-h-9 items-center text-body-sm underline underline-offset-2 text-fg-tertiary hover:text-foreground sm:min-h-0"
-      >
+    <div className={cn('mt-2 text-body-sm', className)}>
+      <InboxLinkButton aria-expanded={open} onClick={() => setOpen(!open)}>
         Reproduce tracking regression
-      </button>
-      {open && <div className="mt-2 grid gap-2">
+      </InboxLinkButton>
+      {open && <div className={cn(INBOX_INLINE_PANEL_CLASS, 'mt-2 grid gap-2')}>
         <label>Tracked event<Input value={event} maxLength={200} onChange={e => setEvent(e.target.value)} /></label>
         <p>
           Run the same synthetic journey on both builds. Save the captures as healthy.json and suspect.json

@@ -16,6 +16,7 @@ import { DatePicker } from '@/components/ui/date-time-picker'
 import { Label } from '@/components/ui/label'
 import { OffsetPager } from '@/components/ui/offset-pager'
 import { Skeleton } from '@/components/ui/skeleton'
+import { NativeSelect } from '@/components/settings/kit'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useOffsetPaging } from '@/hooks/useOffsetPaging'
 import { displayUser, useUsersById } from '@/hooks/useUsersById'
@@ -378,38 +379,29 @@ export function AuditLog({ source }: { source: AuditSource }) {
           />
           {/* A native select: the action vocabulary is grouped, which the
               filter chip's Radix select cannot show, and the kit NativeSelect
-              has a form field's look, not a chip's. Styled as the bar's chip: dashed while unset, accent once
-              set. Options read as the row chips do; the code is the value.
+              takes the bar's accent chip look through `active` once set. Options read as the row chips do; the code is the value.
               It and the dates fold into the phone "Filters (n)" sheet. */}
           <FilterBarItem active={!!action}>
-            <select
+            <NativeSelect
               id="audit-action"
               aria-label="Action"
+              size="sm"
+              active={!!action}
               value={action}
-              onChange={(e) => applyAction(e.target.value)}
-              className={
-                'h-7 max-w-[16rem] rounded-control border px-2 text-caption ' +
-                (action
-                  ? 'border-accent bg-accent-soft text-fg'
-                  : 'border-input bg-transparent text-fg-muted')
-              }
-            >
-              <option value="">Action: Any</option>
-              {offeredGroups.map((group) => (
-                <optgroup key={group.label} label={group.label}>
-                  {group.actions.map((a) => (
-                    <option key={a} value={a}>{optionLabels.get(a) ?? a}</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+              onChange={applyAction}
+              options={[{ value: '', label: 'Action: Any' }]}
+              groups={offeredGroups.map((group) => ({
+                label: group.label,
+                options: group.actions.map((a) => ({ value: a, label: optionLabels.get(a) ?? a })),
+              }))}
+            />
           </FilterBarItem>
           {/* The app's own calendar, not <input type="date">: the native
               control rendered in the browser's locale (mm/dd/yyyy) and theme,
               unlike every other date in the app. */}
           <FilterBarItem active={!!sinceDate}>
             <div className="flex items-center gap-1.5">
-              <Label htmlFor="audit-since" className="text-caption font-normal text-fg-muted">
+              <Label htmlFor="audit-since" className="text-caption font-normal text-fg-muted max-sm:w-9 max-sm:shrink-0">
                 From
               </Label>
               <DatePicker
@@ -427,7 +419,7 @@ export function AuditLog({ source }: { source: AuditSource }) {
           </FilterBarItem>
           <FilterBarItem active={!!untilDate}>
             <div className="flex items-center gap-1.5">
-              <Label htmlFor="audit-until" className="text-caption font-normal text-fg-muted">
+              <Label htmlFor="audit-until" className="text-caption font-normal text-fg-muted max-sm:w-9 max-sm:shrink-0">
                 To
               </Label>
               <DatePicker
