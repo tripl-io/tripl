@@ -188,6 +188,97 @@ async def test_project_activity_feed_uses_real_backend_records(client: AsyncClie
 
 
 @pytest.mark.asyncio
+async def test_activity_feed_failed_rows_carry_a_next_step(client: AsyncClient):
+    slug = "activity-failed"
+    await client.post("/api/v1/projects", json={"name": "Activity Failed", "slug": slug})
+    data_source_resp = await client.post(
+        "/api/v1/data-sources",
+        json={
+            "name": "Warehouse",
+            "db_type": "clickhouse",
+            "host": "localhost",
+            "port": 8123,
+            "database_name": "analytics",
+            "username": "default",
+            "password": "",
+        },
+    )
+    scan_resp = await client.post(
+        f"/api/v1/projects/{slug}/scans",
+        json={
+            "data_source_id": data_source_resp.json()["id"],
+            "name": "Failing scan",
+            "base_query": "SELECT 1",
+        },
+    )
+    scan_config_id = scan_resp.json()["id"]
+    destination_resp = await client.post(
+        f"/api/v1/projects/{slug}/alert-destinations",
+        json={
+            "type": "slack",
+            "name": "Ops",
+            "webhook_url": "https://hooks.slack.com/services/T000/B000/XXX",
+        },
+    )
+    destination_id = destination_resp.json()["id"]
+    rule_resp = await client.post(
+        f"/api/v1/projects/{slug}/alert-destinations/{destination_id}/rules",
+        json={"name": "Failing rule"},
+    )
+    rule_id = rule_resp.json()["id"]
+    project_id = destination_resp.json()["project_id"]
+
+    now = datetime.now(UTC)
+    async with TestSessionLocal() as session:
+        for status, age in (("failed", 1), ("running", 2), ("cancelled", 3)):
+            stamp = now - timedelta(minutes=age)
+            session.add(
+                ScanJob(
+                    id=uuid.uuid4(),
+                    scan_config_id=uuid.UUID(scan_config_id),
+                    status=status,
+                    started_at=stamp,
+                    error_message="boom" if status == "failed" else None,
+                    created_at=stamp,
+                    updated_at=stamp,
+                )
+            )
+        session.add(
+            AlertDelivery(
+                id=uuid.uuid4(),
+                project_id=uuid.UUID(project_id),
+                scan_config_id=uuid.UUID(scan_config_id),
+                scan_job_id=None,
+                destination_id=uuid.UUID(destination_id),
+                rule_id=uuid.UUID(rule_id),
+                status="failed",
+                channel="slack",
+                matched_count=1,
+                payload_snapshot={},
+                error_message="timeout",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    resp = await client.get(f"/api/v1/activity/projects/{slug}?limit=20")
+    assert resp.status_code == 200
+    items = resp.json()
+
+    scans = {item["action"]: item for item in items if item["type"] == "scan"}
+    assert set(scans) == {"failed", "running", "cancelled"}
+    assert scans["failed"]["next_step"] == "Fix scan"
+    assert scans["running"]["next_step"] is None
+    assert scans["cancelled"]["next_step"] is None
+    assert all(
+        item["target_path"].endswith(f"/p/{slug}/scans/{scan_config_id}") for item in scans.values()
+    )
+    alert = next(item for item in items if item["type"] == "alert")
+    assert (alert["action"], alert["next_step"]) == ("failed", "Check delivery")
+
+
+@pytest.mark.asyncio
 async def test_activity_feed_excludes_stale_anomalies(client: AsyncClient):
     """A week-old anomaly must drop off the rail while a fresh one stays.
 

@@ -12,8 +12,16 @@ land in the **Notifications** tab of the bell in the top bar, and can also reach
 you by email, one at a time or as a daily or weekly digest.
 
 The bell holds two more things besides your notifications, and the activity
-rail is a third, separate surface. Which one shows what is in the table
-[Where things show up](./feature-reference.md#where-things-show-up).
+rail is a third, separate surface. Each has one owner, so the same event is not
+listed twice:
+
+| Surface | What it shows |
+|---------|---------------|
+| Bell › **Notifications** | What happened to things you watch, or that mention you, with read and unread |
+| Bell › **Incidents** | Open incidents, Significant signals and failed alert deliveries (with Retry) |
+| Activity rail | The project's most recent activity, newest first, with no read state |
+
+The full table is in [Where things show up](./feature-reference.md#where-things-show-up).
 
 This page covers what you watch and why, what notifies you, how to quiet a
 thread, how @mentions work and how email delivery is set. Alert rules are a

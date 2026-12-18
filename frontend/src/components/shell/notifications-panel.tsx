@@ -117,10 +117,10 @@ export default function NotificationsPanel({
           </TabsTrigger>
         </TabsList>
       </div>
-      <TabsContent value="notifications" className="mt-0 h-[360px] overflow-y-auto">
+      <TabsContent value="notifications" className="mt-0 flex h-[360px] flex-col data-[state=inactive]:hidden">
         <NotificationsInbox unreadCount={unreadCount} onNavigate={onNavigate} />
       </TabsContent>
-      <TabsContent value="incidents" className="mt-0 h-[360px] overflow-y-auto">
+      <TabsContent value="incidents" className="mt-0 flex h-[360px] flex-col data-[state=inactive]:hidden">
         <AlertsPanel
           projectSlug={projectSlug}
           projects={projects}
@@ -185,6 +185,7 @@ function WorkspaceNotifications({ projects }: { projects: Project[] | undefined 
   const shown = needing.slice(0, PROJECT_PREVIEW_LIMIT)
   return (
     <>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       {needing.length === 0 ? (
         <EmptyNotifications message="No open incidents, signals or property drifts in any project." />
       ) : (
@@ -204,7 +205,8 @@ function WorkspaceNotifications({ projects }: { projects: Project[] | undefined 
           </NotificationSection>
         </div>
       )}
-      <div className="border-t px-3.5 py-2 border-border-subtle">
+      </div>
+      <div className="shrink-0 border-t px-3.5 py-2 border-border-subtle">
         <Link
           to={workspacePath()}
           className="text-caption font-medium no-underline hover:underline text-fg-secondary"
@@ -301,6 +303,7 @@ function ProjectNotifications({
 
   return (
     <>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       {isError ? (
         <div className="p-2">
           <ErrorState
@@ -385,9 +388,10 @@ function ProjectNotifications({
           )}
         </div>
       )}
+      </div>
 
       <div
-        className="border-t px-3.5 py-2 border-border-subtle"
+        className="shrink-0 border-t px-3.5 py-2 border-border-subtle"
       >
         {/* The two lists this popover previews, each in full. */}
         <div className="flex items-center justify-between gap-3">

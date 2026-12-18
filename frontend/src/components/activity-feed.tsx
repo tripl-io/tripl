@@ -148,6 +148,9 @@ function rowDetail(item: ActivityItem): string {
 }
 
 function burstKey(item: ActivityItem): string {
+  // An anomaly's title carries its direction ("Spike on X" / "Drop on X"), so
+  // only repeats of the same scope and direction collapse.
+  if (item.type === 'anomaly') return `${item.type}::${item.title}`
   return `${item.type}::${item.action}`
 }
 
@@ -351,7 +354,7 @@ function ActivityRow({ item, ...context }: RowContext & { item: ActivityItem }) 
         </div>
         {item.next_step && (
           <div className="mt-0.5 text-caption font-medium leading-[1.3] text-accent">
-            {item.next_step} →
+            {item.next_step} <span aria-hidden="true">→</span>
           </div>
         )}
         {!panel && when}

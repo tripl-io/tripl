@@ -71,8 +71,7 @@ not a page, so its crumb stays plain text, and a main page has none. While the p
 plan branch, a **branch strip** under the top bar names the branch and its
 status, offers **New event** on that branch (to editors, until it is merged or
 closed), and the way back to main. The top bar's **Activity** button opens
-and closes the activity rail, the project's log of what happened in the last
-7 days (see [Where things show up](#where-things-show-up)). The **Search or jump** palette also finds every
+and closes the activity rail, the project's most recent activity, newest first (see [Where things show up](#where-things-show-up)). The **Search or jump** palette also finds every
 settings section by what it holds ("timezone", "api key", "dark mode") and
 offers create actions. Collapsed to an icon rail, the
 sidebar keeps the project and branch switchers, Project settings, Concepts and an
@@ -1786,7 +1785,7 @@ Three surfaces, one owner each, so the same event is not listed twice.
 |---------|------------|---------------|
 | Bell › **Notifications** | Yours, with read and unread | What happened to things you watch, or that mention you |
 | Bell › **Incidents** | Open work for the project now | Open incidents, Significant signals and failed alert deliveries (with Retry) |
-| Activity rail, and Home's **Recent activity** | A log of everything that happened in the last 7 days, newest first, with no read state | Anomalies detected, scan runs, alert deliveries and event changes; a few rows carry a next step (**Review**, **Fix scan**, **Check delivery**) that names what is owed, and the row opens the item |
+| Activity rail, and Home's **Recent activity** | The project's most recent activity, newest first, with no read state (anomalies only from the last 7 days) | Anomalies detected, scan runs, alert deliveries and event changes; a few rows carry a next step (**Review**, **Fix scan**, **Check delivery**) that names what is owed, and the row opens the item |
 
 ### Alert rules
 
