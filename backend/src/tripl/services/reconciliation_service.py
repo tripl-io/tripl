@@ -128,6 +128,7 @@ async def list_shadow_events(
     status: str | None = None,
     limit: int = 100,
     offset: int = 0,
+    search: str | None = None,
 ) -> ShadowEventListResponse:
     project_id = await resolve_project_id(session, slug)
     # A ``new`` candidate an event now holds is not unmapped any more: the
@@ -159,6 +160,13 @@ async def list_shadow_events(
     )
     if status:
         query = query.where(ShadowEventCandidate.status == status)
+    # Narrows the page and the total, never ``new_count``: that is the tab badge.
+    needle = search.strip() if search else ""
+    name_match = (
+        (ShadowEventCandidate.event_name.icontains(needle, autoescape=True),) if needle else ()
+    )
+    if name_match:
+        query = query.where(*name_match)
 
     rows = (await session.execute(query)).all()
     total = (
@@ -167,6 +175,7 @@ async def list_shadow_events(
                 ShadowEventCandidate.project_id == project_id,
                 not_archived,
                 *((ShadowEventCandidate.status == status,) if status else ()),
+                *name_match,
             )
         )
     ) or 0

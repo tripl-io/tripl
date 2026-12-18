@@ -80,6 +80,9 @@ interface MockOpts {
   deadFails?: boolean
   /** The data-sources request answers 500. */
   sourcesFail?: boolean
+  signalsFail?: boolean
+  /** The project request (and its summary) answers 500. */
+  projectFail?: boolean
   drifts?: { items: unknown[]; total: number }
   ownedEvents?: Array<{ id: string; name: string }>
   watchedEvents?: Array<{ id: string; name: string }>
@@ -117,7 +120,10 @@ function mockFetch(opts?: MockOpts) {
     // No branch for the metrics catalog, the event-type list or the per-id event
     // lookup: every signal carries its own `scope_name`, so those three requests
     // are gone and any survivor lands on the throw below.
-    if (url.includes('/anomalies/signals')) return jsonResponse(opts?.signals ?? [])
+    if (url.includes('/anomalies/signals')) {
+      if (opts?.signalsFail) return new Response('{"detail":"boom"}', { status: 500 })
+      return jsonResponse(opts?.signals ?? [])
+    }
     // Home's three buckets and its "Mine" block.
     if (url.includes('/reconciliation/shadow-events')) {
       return jsonResponse(opts?.shadow ?? { items: [], total: 0, new_count: 0 })
@@ -176,6 +182,7 @@ function mockFetch(opts?: MockOpts) {
     }
     // A working branch asks for the project with its branch in the query.
     if (url.endsWith('/projects/demo') || url.includes('/projects/demo?')) {
+      if (opts?.projectFail) return new Response('{"detail":"boom"}', { status: 500 })
       return jsonResponse({
         ...PROJECT,
         ...opts?.project,
@@ -1604,7 +1611,7 @@ describe('OverviewPage — layout', () => {
     expect(screen.queryByRole('link', { name: /Check data source|Check \d+ data sources/ })).not.toBeInTheDocument()
   })
 
-  it('sends several attention sources to the data sources list and keeps the banner that names them', async () => {
+  it('sends several attention sources to the data sources list with no banner', async () => {
     mockFetch({
       sources: [
         makeSource({ id: 's-a', name: 'Warehouse A', project_id: null }),
@@ -1617,12 +1624,31 @@ describe('OverviewPage — layout', () => {
       'href',
       '/settings/data-sources',
     )
-    const banner = await screen.findByRole('region', { name: 'Data sources need attention' })
-    // Above the buckets, not under eight panels.
-    const buckets = screen.getByRole('region', { name: 'What disagrees' })
+    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the Start here source row when the signals query fails', async () => {
+    mockFetch({
+      signalsFail: true,
+      sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
+    })
+    renderOverview()
+
     expect(
-      banner.compareDocumentPosition(buckets) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+      await screen.findByRole('link', { name: /Check data source Old warehouse/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the Start here source row when the project summary fails', async () => {
+    mockFetch({
+      projectFail: true,
+      sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
+    })
+    renderOverview()
+
+    expect(
+      await screen.findByRole('link', { name: /Check data source Old warehouse/ }),
+    ).toBeInTheDocument()
   })
 
   it('says what each headline number counts next to its caption', async () => {
@@ -1634,28 +1660,32 @@ describe('OverviewPage — layout', () => {
     expect(screen.getByText('· any scope')).toBeInTheDocument()
   })
 
-  it('uses the danger tone and a plural title when several sources need attention', async () => {
+  it('lists a failing source before a stale one in Source health', async () => {
     mockFetch({
       sources: [
-        makeSource({ id: 's-bad', name: 'Broken warehouse', project_id: null, last_test_status: 'failed' }),
-        makeSource({ id: 's-old', name: 'Old warehouse', project_id: null }),
+        makeSource({ id: 's-ok', name: 'Aaa stale', project_id: null }),
+        makeSource({ id: 's-bad', name: 'Zzz broken', project_id: null, last_test_status: 'failed' }),
       ],
     })
     renderOverview()
 
-    const banner = await screen.findByRole('region', { name: 'Data sources need attention' })
-    expect(within(banner).getByRole('link', { name: /Broken warehouse/ })).toBeInTheDocument()
-    expect(within(banner).getByRole('link', { name: /Old warehouse/ })).toBeInTheDocument()
+    const panel = await screen.findByRole('region', { name: 'Source health' })
+    await within(panel).findByText('Zzz broken')
+    const text = panel.textContent ?? ''
+    expect(text.indexOf('Zzz broken')).toBeLessThan(text.indexOf('Aaa stale'))
+    expect(within(panel).getByText('Failing')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
   })
 
-  it('keeps another project\'s stale source out of the banner', async () => {
+  it("keeps another project's stale source out of Start here and Source health", async () => {
     mockFetch({
       sources: [makeSource({ id: 's-other', name: 'Other project source', project_id: 'project-2' })],
     })
     renderOverview()
 
     await screen.findByRole('region', { name: 'What disagrees' })
-    expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Other project source')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Check data source|Check \d+ data sources/ })).not.toBeInTheDocument()
   })
 
   it('puts the stat strip above the lists it summarises', async () => {

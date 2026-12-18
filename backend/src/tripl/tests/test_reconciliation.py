@@ -143,6 +143,47 @@ async def test_list_shadow_events_orders_by_volume_and_counts_new(client: AsyncC
 
 
 @pytest.mark.asyncio
+async def test_list_shadow_events_search_covers_whole_list(client: AsyncClient):
+    await _setup_project(client, "rec-search")
+    project_id = await _project_id("rec-search")
+    scan_id = await _insert_scan_config(project_id)
+    await _insert_candidate(project_id, scan_id, event_name="Checkout_Done", observed_count=30)
+    await _insert_candidate(project_id, scan_id, event_name="checkout_start", observed_count=20)
+    await _insert_candidate(project_id, scan_id, event_name="page_view", observed_count=10)
+    await _insert_candidate(project_id, scan_id, event_name="100%_done", observed_count=5)
+    await _insert_candidate(project_id, scan_id, event_name="100x_done", observed_count=4)
+    base = "/api/v1/projects/rec-search/reconciliation/shadow-events?status=new"
+
+    data = (await client.get(f"{base}&search=CHECKOUT")).json()
+    assert [i["event_name"] for i in data["items"]] == ["Checkout_Done", "checkout_start"]
+    assert data["total"] == 2
+    # The tab badge is not narrowed by the search.
+    assert data["new_count"] == 5
+
+    # Paging applies after the search: the second match sits on page two.
+    data = (await client.get(f"{base}&search=checkout&limit=1&offset=1")).json()
+    assert [i["event_name"] for i in data["items"]] == ["checkout_start"]
+    assert data["total"] == 2
+
+
+@pytest.mark.asyncio
+async def test_list_shadow_events_search_treats_wildcards_literally(client: AsyncClient):
+    await _setup_project(client, "rec-search-lit")
+    project_id = await _project_id("rec-search-lit")
+    scan_id = await _insert_scan_config(project_id)
+    await _insert_candidate(project_id, scan_id, event_name="100%_done", observed_count=5)
+    await _insert_candidate(project_id, scan_id, event_name="100x_done", observed_count=4)
+    base = "/api/v1/projects/rec-search-lit/reconciliation/shadow-events"
+
+    pct = (await client.get(f"{base}?search=%25")).json()
+    assert [i["event_name"] for i in pct["items"]] == ["100%_done"]
+    under = (await client.get(f"{base}?search=_")).json()
+    assert [i["event_name"] for i in under["items"]] == ["100%_done", "100x_done"]
+    none = (await client.get(f"{base}?search=0_d")).json()
+    assert none["total"] == 0
+
+
+@pytest.mark.asyncio
 async def test_accept_shadow_event_creates_event_with_source_identity(client: AsyncClient):
     et_id, _ = await _setup_project(client, "rec-accept")
     project_id = await _project_id("rec-accept")

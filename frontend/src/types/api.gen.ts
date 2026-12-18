@@ -39428,6 +39428,7 @@ export interface operations {
                 limit?: number;
                 /** @description How many items to skip, for paging. */
                 offset?: number;
+                search?: string | null;
             };
             header?: never;
             path: {

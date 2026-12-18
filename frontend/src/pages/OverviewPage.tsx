@@ -202,6 +202,14 @@ export default function OverviewPage() {
     return tone === 'danger' || tone === 'warning'
   })
 
+  // Source health lists attention sources first (danger, then warning), stable by name.
+  const toneRank: Record<string, number> = { danger: 0, warning: 1 }
+  // Each source's tone is read once, not twice per comparison.
+  const sortedSources = sources
+    .map((source) => ({ source, rank: toneRank[sourceHealth(source).tone] ?? 2 }))
+    .sort((a, b) => a.rank - b.rank || a.source.name.localeCompare(b.source.name))
+    .map((entry) => entry.source)
+
   // "Open signals" comes from the SAME array the "Changed sharply" bucket renders —
   // now the significant, all-scope signals — so the headline equals the sidebar
   // badge (monitoring_signal_count) and the Anomalies page.
@@ -290,13 +298,18 @@ export default function OverviewPage() {
   const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown && !(checklistVisible && !newcomerRole)
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
+  // When the project summary failed, the source row still shows (the other
+  // counts default to 0): a failing source must not lose its warning because
+  // another request failed. The signals query is gated on the project, so it
+  // never settles in that case and is not waited on.
   const showStartHere = Boolean(
-    slug && !isBlankProject && summary && signalsQuery.data && sourcesQuery.isSuccess,
+    slug &&
+      !isBlankProject &&
+      sourcesQuery.isSuccess &&
+      (summary
+        ? signalsQuery.data || signalsQuery.isError
+        : projectQuery.isError && attentionSources.length > 0),
   )
-  // One source needing attention is already named by the first Start here row;
-  // the banner would say the same thing twice. Several sources keep it, since
-  // it names each one and the row only counts them.
-  const startHereNamesSource = showStartHere && attentionSources.length === 1
   // The status line leaves out each clause whose Start here action is on screen
   // (the action names the same count), so Home does not say it twice. With
   // Start here hidden, or an action cut by START_HERE_MAX, the clause stays.
@@ -492,12 +505,6 @@ export default function OverviewPage() {
             </>
           )}
         </MiniStatStrip>
-      )}
-
-      {/* A source that is stale or failing, said before the lists: its health
-          sat at the very bottom of the page, under eight other panels. */}
-      {projectQuery.isSuccess && !sourcesQuery.isError && attentionSources.length > 0 && !startHereNamesSource && (
-        <SourceAttentionBanner sources={attentionSources} />
       )}
 
       {/* Where the plan and the warehouse disagree, first: undocumented,
@@ -804,7 +811,7 @@ export default function OverviewPage() {
         )}
         {sources.length > 0 && (
           <div className="divide-y border-border-subtle">
-            {sources.map((source) => (
+            {sortedSources.map((source) => (
               <SourceRow
                 key={source.id}
                 source={source}
@@ -962,43 +969,6 @@ function OverviewStatus({
         </Fragment>
       ))}
     </span>
-  )
-}
-
-/**
- * Sources that are failing or whose last good check is stale, as a warning
- * ahead of the lists. Each row opens the source.
- */
-function SourceAttentionBanner({ sources }: { sources: DataSource[] }) {
-  return (
-    <Panel
-      tone={sources.some((source) => sourceHealth(source).tone === 'danger') ? 'danger' : 'warning'}
-      title={sources.length === 1 ? 'A data source needs attention' : 'Data sources need attention'}
-    >
-      <ul className="m-0 list-none divide-y p-0 border-border-subtle">
-        {sources.map((source) => {
-          const { label } = sourceHealth(source)
-          return (
-            <li key={source.id}>
-              <Link
-                to={settingsPath(`/settings/data-sources/${source.id}`)}
-                className="flex min-h-(--row-h) flex-wrap items-center gap-x-2 px-4 py-2 text-body-sm no-underline hover:bg-[var(--surface-hover)] text-inherit"
-              >
-                <span className="min-w-0 flex-1 basis-32 truncate font-medium" title={source.name}>
-                  {source.name}
-                </span>
-                <span className="text-caption text-fg-tertiary">
-                  {label} ·{' '}
-                  {source.last_test_at
-                    ? `last tested ${formatRelativeTime(source.last_test_at)}`
-                    : 'never tested'}
-                </span>
-              </Link>
-            </li>
-          )
-        })}
-      </ul>
-    </Panel>
   )
 }
 

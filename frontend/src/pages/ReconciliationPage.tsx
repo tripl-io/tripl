@@ -39,6 +39,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { DEAD_EVENT_DAYS, dataMatchHelp } from '@/lib/coverage'
 import { formatRelativeTime } from '@/lib/datetime'
 import { formatNumber } from '@/lib/format'
@@ -58,6 +59,7 @@ import {
   projectQueryOptions,
   projectShadowEventsKey,
   reconciliationCoverageKey,
+  shadowEventsKey,
   shadowEventsPagesKey,
 } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -83,12 +85,10 @@ const SHADOW_TAB_LABEL: Record<ShadowEventStatus, string> = {
   accepted: 'Accepted',
   dismissed: 'Dismissed',
 }
-// The inbox reads one page at a time, and "Show more" asks for the next one by
-// offset, so every row of a large inbox is reachable.
-const SHADOW_PAGE_SIZE = 100
-// Dead events arrive as one unpaginated list. Rendering every row (each with a
-// Radix checkbox) froze large plans, so the panel shows them a page at a time.
-const DEAD_PAGE_SIZE = 50
+// Both panels show 50 rows at a time and ask for the next page with the same
+// "Show N more": the inbox by offset on the server, the missing list over the
+// array it already holds. One size keeps the two lists the same height.
+const PAGE_SIZE = 50
 
 type BulkAction = 'accept' | 'dismiss'
 interface BulkProgress {
@@ -194,11 +194,13 @@ export default function ReconciliationPage() {
   // A Set, not an array: select-all used `includes` over arrays, O(n²) on a
   // large plan.
   const [selectedDead, setSelectedDead] = useState<ReadonlySet<string>>(() => new Set())
-  const [deadShown, setDeadShown] = useState(DEAD_PAGE_SIZE)
+  const [deadShown, setDeadShown] = useState(PAGE_SIZE)
   const [deadError, setDeadError] = useState<string | null>(null)
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null)
-  // Narrows both lists by name (client side, over the rows already loaded).
+  // Narrows both lists by name over the whole list: the inbox asks the server
+  // (debounced), the missing list already holds every row.
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search.trim())
   const [groupByType, setGroupByType] = useState(false)
 
   const coverageQuery = useQuery({
@@ -208,17 +210,26 @@ export default function ReconciliationPage() {
   })
 
   const shadowQuery = useInfiniteQuery({
-    queryKey: shadowEventsPagesKey(slug, branchId, shadowStatus),
+    queryKey: shadowEventsPagesKey(slug, branchId, shadowStatus, debouncedSearch),
     queryFn: ({ pageParam }) =>
       reconciliationApi.shadowEvents(
         slug!,
-        { status: shadowStatus, limit: SHADOW_PAGE_SIZE, offset: pageParam },
+        { status: shadowStatus, limit: PAGE_SIZE, offset: pageParam, search: debouncedSearch },
         branchId,
       ),
     initialPageParam: 0,
     getNextPageParam: (lastPage, pages) => {
       const loaded = pages.reduce((sum, page) => sum + page.items.length, 0)
       return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined
+    },
+    // Keep the rows on screen while a new search loads, but only within the
+    // same status tab and branch: another tab's rows must never stand in.
+    placeholderData: (previous, previousQuery) => {
+      const prefix = shadowEventsKey(slug, branchId, shadowStatus)
+      const sameTab =
+        !!previousQuery &&
+        prefix.every((part, index) => previousQuery.queryKey[index] === part)
+      return sameTab ? previous : undefined
     },
     enabled: !!slug,
   })
@@ -388,10 +399,13 @@ export default function ReconciliationPage() {
   const shadowPages = shadowQuery.data?.pages
   const lastShadowPage = shadowPages?.[shadowPages.length - 1]
   const needle = search.trim().toLowerCase()
+  // The Missing list matches the label shown ('(unnamed event)' for a blank
+  // name); the inbox matches the raw name on the server, so a blank name is
+  // found only by the Missing list. Accepted: a blank name has nothing to search.
   const matchesSearch = (name: string) => !needle || eventNameLabel(name).toLowerCase().includes(needle)
   const shadow = shadowPages && lastShadowPage
     ? {
-        items: shadowPages.flatMap((page) => page.items).filter((item) => matchesSearch(item.event_name)),
+        items: shadowPages.flatMap((page) => page.items),
         total: lastShadowPage.total,
         new_count: lastShadowPage.new_count,
       }
@@ -399,8 +413,9 @@ export default function ReconciliationPage() {
   const dead = deadQuery.data
   const eventTypes = eventTypesQuery.data ?? []
   const loadedShadowCount = shadowPages?.reduce((sum, page) => sum + page.items.length, 0) ?? 0
-  const shadowIsEmpty = !!shadow && loadedShadowCount === 0 && !shadowQuery.isError
-  const shadowNoMatch = !!shadow && loadedShadowCount > 0 && shadow.items.length === 0
+  const shadowSearching = debouncedSearch !== ''
+  const shadowIsEmpty = !!shadow && loadedShadowCount === 0 && !shadowQuery.isError && !shadowSearching
+  const shadowNoMatch = !!shadow && loadedShadowCount === 0 && !shadowQuery.isError && shadowSearching
   // No scan has ever run, and so nothing read, nothing unexpected, nothing
   // silent: every panel would only report an absence of data. Keyed on an
   // executed scan, not on empty panels alone: a project whose shadow
@@ -530,7 +545,6 @@ export default function ReconciliationPage() {
     shownDeadIds.length > 0 && shownDeadIds.every((id) => selectedDead.has(id))
   const hasDeadSelection = selectedDeadIds.length > 0
   const someDeadSelected = shownDeadIds.some((id) => selectedDead.has(id))
-  const hiddenDeadCount = deadItems.length - shownDeadItems.length
 
   const toggleDeadSelection = (id: string) =>
     setSelectedDead((prev) => {
@@ -647,7 +661,12 @@ export default function ReconciliationPage() {
           </Panel>
 
           <FilterBar>
-            <FilterSearch things="events" value={search} onValueChange={setSearch} />
+            <FilterSearch things="events" value={search} onValueChange={(value) => {
+                setSearch(value)
+                setDeadShown(PAGE_SIZE)
+                setSelectedShadow(new Set())
+                setSelectedDead(new Set())
+              }} />
           </FilterBar>
 
           <div
@@ -725,7 +744,7 @@ export default function ReconciliationPage() {
                   <EmptyState size="sm" headingLevel={3} title={`No ${shadowStatus} events`} />
                 ))}
               {shadowNoMatch && (
-                <EmptyState size="sm" headingLevel={3} title={`No loaded event matches “${search.trim()}”`} />
+                <EmptyState size="sm" headingLevel={3} title={`No undocumented event matches “${debouncedSearch}”`} />
               )}
               {shadowSelectable && newShadowItems.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2.5 px-4 py-2">
@@ -743,7 +762,7 @@ export default function ReconciliationPage() {
                       )
                     }
                     disabled={bulkRunning}
-                    aria-label="Select all new undocumented events"
+                    aria-label="Select all shown undocumented events"
                   />
                   {/* The inbox's one primary; the rows' own Accept is outline. */}
                   <Button
@@ -829,28 +848,17 @@ export default function ReconciliationPage() {
                   />
                 )
               })}
-              {/* The inbox is paged; it used to stop at 100 rows without saying so,
-                  and then at 500 with no way past them. */}
-              {shadow && shadow.total > loadedShadowCount && (
-                <div
-                  className="flex flex-wrap items-center gap-2.5 border-t px-4 py-2 text-caption border-border-subtle text-fg-tertiary"
-                >
-                  <span>
-                    Showing {formatNumber(loadedShadowCount)} of {formatNumber(shadow.total)}
-                  </span>
-                  {shadowQuery.hasNextPage && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={bulkRunning || shadowQuery.isFetching}
-                      onClick={() => {
-                        void shadowQuery.fetchNextPage()
-                      }}
-                    >
-                      {shadowQuery.isFetchingNextPage ? 'Loading…' : 'Show more'}
-                    </Button>
-                  )}
-                </div>
+              {shadow && (
+                <ListFooter
+                  shown={loadedShadowCount}
+                  total={shadow.total}
+                  pageSize={PAGE_SIZE}
+                  loading={shadowQuery.isFetchingNextPage}
+                  disabled={bulkRunning || shadowQuery.isFetching || !shadowQuery.hasNextPage}
+                  onMore={() => {
+                    void shadowQuery.fetchNextPage()
+                  }}
+                />
               )}
             </Panel>
 
@@ -896,7 +904,10 @@ export default function ReconciliationPage() {
                   </p>
                   {deadTypesDiffer && (
                     <label className="flex w-fit items-center gap-2 text-caption text-fg-secondary">
-                      <Switch checked={groupByType} onCheckedChange={setGroupByType} />
+                      <Switch checked={groupByType} onCheckedChange={(checked) => {
+                          setGroupByType(checked)
+                          setDeadShown(PAGE_SIZE)
+                        }} />
                       Group by event type
                     </label>
                   )}
@@ -908,7 +919,7 @@ export default function ReconciliationPage() {
                         // clears the selection.
                         checked={allDeadSelected ? true : someDeadSelected ? 'indeterminate' : false}
                         onCheckedChange={() => toggleSelectAllDead(!someDeadSelected)}
-                        aria-label="Select all missing events"
+                        aria-label="Select all shown missing events"
                       />
                       <label
                         htmlFor="dead-select-all"
@@ -976,23 +987,12 @@ export default function ReconciliationPage() {
                   />
                 </Fragment>
               ))}
-              {hiddenDeadCount > 0 && (
-                <div
-                  className="flex flex-wrap items-center gap-2.5 border-t px-4 py-2 text-caption border-border-subtle text-fg-tertiary"
-                >
-                  <span>
-                    Showing {formatNumber(shownDeadItems.length)} of{' '}
-                    {formatNumber(deadItems.length)}
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setDeadShown((shown) => shown + DEAD_PAGE_SIZE)}
-                  >
-                    Show {formatNumber(Math.min(hiddenDeadCount, DEAD_PAGE_SIZE))} more
-                  </Button>
-                </div>
-              )}
+              <ListFooter
+                shown={shownDeadItems.length}
+                total={deadItems.length}
+                pageSize={PAGE_SIZE}
+                onMore={() => setDeadShown((shown) => shown + PAGE_SIZE)}
+              />
             </Panel>
           </div>
         </>
@@ -1001,6 +1001,35 @@ export default function ReconciliationPage() {
   )
 }
 
+
+/** "Showing X of Y" and, while rows are hidden, "Show N more". Same in both panels. */
+function ListFooter({
+  shown,
+  total,
+  pageSize,
+  onMore,
+  loading = false,
+  disabled = false,
+}: {
+  shown: number
+  total: number
+  pageSize: number
+  onMore: () => void
+  loading?: boolean
+  disabled?: boolean
+}) {
+  if (shown >= total) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2.5 border-t px-4 py-2 text-caption border-border-subtle text-fg-tertiary">
+      <span>
+        Showing {formatNumber(shown)} of {formatNumber(total)}
+      </span>
+      <Button size="xs" variant="outline" disabled={disabled} onClick={onMore}>
+        {loading ? 'Loading…' : `Show ${formatNumber(Math.min(total - shown, pageSize))} more`}
+      </Button>
+    </div>
+  )
+}
 
 // Coverage is "steady" when every bucket has data and rounds to the same
 // whole percent — the histogram then carries no signal worth its visual

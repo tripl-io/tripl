@@ -22,6 +22,7 @@ from tripl.schemas.reconciliation import (
     ShadowEventDismissResponse,
     ShadowEventListResponse,
 )
+from tripl.schemas.text_filters import FreeTextFilter
 from tripl.services import audit_service, reconciliation_service
 from tripl.services.reconciliation_service import (
     DeadEventArchiveRequest,
@@ -42,6 +43,8 @@ async def list_shadow_events(
     # True paging for the inbox; rows are ordered busiest first, ties
     # by id, so consecutive pages neither repeat nor skip a row.
     offset: Offset = 0,
+    # Matches the event name anywhere in it, over the whole list (not a page).
+    search: Annotated[FreeTextFilter | None, Query(max_length=200)] = None,
 ) -> ShadowEventListResponse:
     return await reconciliation_service.list_shadow_events(
         session,
@@ -49,6 +52,7 @@ async def list_shadow_events(
         status=status,
         limit=limit,
         offset=offset,
+        search=search,
     )
 
 
