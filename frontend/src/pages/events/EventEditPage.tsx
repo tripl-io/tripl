@@ -88,8 +88,14 @@ export default function EventEditPage() {
   // went back to Archived). Its URL already names the tab and carries the
   // filters, so the list is derived from the URL, not from history.
   const viaEventsList = (location.state as { viaEventsList?: boolean } | null)?.viaEventsList === true
+  // A cold-opened legacy URL (`/p/...`) is redirected inside the router, so its
+  // key is not 'default' although nothing in-app sits below it. BrowserRouter
+  // stores the entry's index in history.state: index 0 means stepping back
+  // would leave the app. (MemoryRouter in tests has no such state.)
+  const historyIdx = (window.history.state as { idx?: number } | null)?.idx
+  const hasInAppHistory = location.key !== 'default' && (historyIdx === undefined || historyIdx > 0)
   const goBack = () => {
-    if (location.key !== 'default' && !(isNew && viaEventsList)) {
+    if (hasInAppHistory && !(isNew && viaEventsList)) {
       navigate(-1)
       return
     }

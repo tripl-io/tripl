@@ -326,6 +326,34 @@ describe('EventEditPage layout and exits', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     expect(await screen.findByTestId('list-location')).toHaveTextContent('branch:/p/demo/branches/br-1')
   })
+
+  it('Cancel on a cold-opened legacy URL goes to the list, not out of the app', async () => {
+    // A legacy /p/ link is redirected inside the router: the key is not
+    // 'default', but the browser entry is the first one (history.state.idx 0).
+    window.history.replaceState({ idx: 0, key: 'cold' }, '')
+    function Here({ name }: { name: string }) {
+      const location = useLocation()
+      return <div data-testid="list-location">{`${name}:${location.pathname}${location.search}`}</div>
+    }
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/p/demo/branches/br-1', '/p/demo/events/all/new?q=zz']} initialIndex={1}>
+            <Routes>
+              <Route path="/p/:slug/events/:tab/new" element={<EventEditPage />} />
+              <Route path="/p/:slug/events" element={<Here name="list" />} />
+              <Route path="/o/:org/p/:slug/events" element={<Here name="list" />} />
+              <Route path="/p/:slug/branches/:id" element={<Here name="branch" />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+      expect(await screen.findByTestId('list-location')).toHaveTextContent(/^list:.*\/events\?q=zz$/)
+    } finally {
+      window.history.replaceState(null, '')
+    }
+  })
 })
 
 describe('EventEditPage branch banner', () => {
