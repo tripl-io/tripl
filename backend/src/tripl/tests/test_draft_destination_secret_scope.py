@@ -9,6 +9,8 @@
   never collects (no time column).
 * F11 — a data source's "Used by" list is capped per source in SQL.
 * F12 — a shadow sample is capped by key count and size.
+* a data source reports when a scan reading it last completed (failed jobs
+  are ignored).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from sqlalchemy import select
 
 from tripl.models.audit_log import AuditLog
 from tripl.models.event_metric import EventMetric
+from tripl.models.scan_job import ScanJob
 from tripl.services import datasource_service
 from tripl.services.metric_preview_service import (
     FACT_SERIES_PREVIEW_MAX_SPAN,
@@ -353,8 +356,6 @@ async def test_drilldown_has_no_next_collection_without_a_time_column(
 
 @pytest.mark.asyncio
 async def test_data_source_reports_last_successful_scan(client: AsyncClient) -> None:
-    from tripl.models.scan_job import ScanJob
-
     await _project(client, "lane-lastscan")
     read = await _data_source(client, "Scanned warehouse")
     idle = await _data_source(client, "Unscanned warehouse")

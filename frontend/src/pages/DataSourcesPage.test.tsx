@@ -442,7 +442,7 @@ describe('DataSourcesPage', () => {
     expect(await screen.findByText('Warehouse')).toBeInTheDocument()
     expect(healthLabels('Stale')).toHaveLength(1)
     expect(healthLabels('Healthy')).toHaveLength(0)
-    expect(screen.getByText(/Last checked/)).toBeInTheDocument()
+    expect(screen.getByText(/Last tested or scanned/)).toBeInTheDocument()
     expect(screen.getByText('re-test to confirm')).toBeInTheDocument()
   })
 

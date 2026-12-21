@@ -74,7 +74,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { dataSourceHealthLexeme, isDataSourceStale } from '@/lib/statusLexicon'
+import { dataSourceHealthLexeme, dataSourceLastSeenAt, isDataSourceStale } from '@/lib/statusLexicon'
 import { getErrorMessage } from '@/lib/utils'
 import { formatDate, formatRelativeTime } from '@/lib/datetime'
 import { dataSourcesKey } from '@/lib/queryKeys'
@@ -864,6 +864,7 @@ function DataSourceCard({
   deleteError?: string
 }) {
   const lastTestAt = ds.last_test_at
+  const lastSeenAt = dataSourceLastSeenAt(ds)
   const stale = isHealthCheckStale(ds)
   // Canonical {label, tone} from the status lexicon: a failed test reads red
   // (an error — matching the inline failure banner below), a stale "healthy"
@@ -1002,7 +1003,7 @@ function DataSourceCard({
             <span className="shrink-0 font-semibold">{statusLabel}</span>
             <span aria-hidden="true">·</span>
             <span className="truncate" title={stale ? ds.last_test_message ?? undefined : undefined}>
-              {stale && lastTestAt ? `Last checked ${formatDate(lastTestAt)}` : ds.last_test_message}
+              {stale && lastSeenAt ? `Last tested or scanned ${formatDate(lastSeenAt)}` : ds.last_test_message}
             </span>
             {lastTestAt && (
               <span
