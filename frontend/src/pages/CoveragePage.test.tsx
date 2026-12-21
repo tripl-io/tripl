@@ -306,6 +306,21 @@ describe('CoveragePage', () => {
 
     expect(await screen.findByText(/1 implemented event with no data/)).toBeInTheDocument()
     expect(screen.queryByText('${action}')).not.toBeInTheDocument()
+    expect(screen.getByText(/1 event with placeholder names hidden/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'see Reconciliation' })).toHaveAttribute(
+      'href',
+      '/p/acme-ios/reconciliation',
+    )
+  })
+
+  it('says nothing about hidden events when none are hidden', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue(dead)
+
+    renderPage()
+
+    await screen.findByText('legacy_banner_shown')
+    expect(screen.queryByText(/placeholder names/)).not.toBeInTheDocument()
   })
 
   it('pages the gap list with Show more and names the type only when rows differ', async () => {

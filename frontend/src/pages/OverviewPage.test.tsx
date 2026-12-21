@@ -1443,6 +1443,37 @@ describe('OverviewPage — what disagrees', () => {
     expect(shadowCalls).toEqual(['/api/v1/projects/demo/reconciliation/shadow-events?status=new&limit=5'])
   })
 
+  // Coverage (CoveragePage.test.tsx) reads "1 implemented event" for this shape.
+  it('counts Missing as Coverage does, and says what it leaves out', async () => {
+    mockFetch({
+      dead: {
+        items: [makeDead(0), { ...makeDead(1), name: '${action}' }],
+        total: 2,
+        days: 30,
+      },
+    })
+    renderOverview()
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByRole('link', { name: /^missing_0/ })).toBeInTheDocument()
+    expect(within(missing).getByRole('heading')).toHaveTextContent(/^Missing1$/)
+    expect(within(missing).queryByText('${action}')).not.toBeInTheDocument()
+    expect(within(missing).getByText(/1 event with placeholder names hidden/)).toBeInTheDocument()
+    expect(within(missing).getByRole('link', { name: 'see Reconciliation' })).toHaveAttribute(
+      'href',
+      '/p/demo/reconciliation',
+    )
+  })
+
+  it('says nothing about hidden events when none are hidden', async () => {
+    mockFetch({ dead: { items: [makeDead(0)], total: 1, days: 30 } })
+    renderOverview()
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByRole('link', { name: /^View all/ })).toBeInTheDocument()
+    expect(screen.queryByText(/placeholder names/)).not.toBeInTheDocument()
+  })
+
   it('says a broken property as "event X lost property Y", ahead of the signals', async () => {
     mockFetch({
       drifts: {

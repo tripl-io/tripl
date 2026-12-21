@@ -40,7 +40,7 @@ import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
-import { DEAD_EVENT_DAYS, dataMatchHelp } from '@/lib/coverage'
+import { DEAD_EVENT_DAYS, dataMatchHelp, splitDeadEvents } from '@/lib/coverage'
 import { formatRelativeTime } from '@/lib/datetime'
 import { formatNumber } from '@/lib/format'
 import { countOf } from '@/lib/plural'
@@ -526,6 +526,8 @@ export default function ReconciliationPage() {
   }
 
   const allDeadItems = dead?.items ?? []
+  // Listed here, but left out of the Home and Coverage counts.
+  const deadPlaceholders = dead ? splitDeadEvents(dead).hiddenPlaceholders : 0
   // One type on every row ("Old") tells rows nothing apart; show it when it does.
   const deadTypesDiffer = new Set(allDeadItems.map((item) => item.event_type_name ?? '')).size > 1
   const grouped = groupByType && deadTypesDiffer
@@ -870,9 +872,19 @@ export default function ReconciliationPage() {
               // made two adjacent surfaces look like they disagreed about the same
               // question. Both now compute over DEAD_EVENT_DAYS, so
               // this subtitle and Coverage's report the same number.
-              subtitle={`Implemented events with no data in the last ${DEAD_DAYS} days${
-                onFeatureBranch ? ' · main branch' : ''
-              }`}
+              subtitle={
+                <>
+                  <span className="block">{`Implemented events with no data in the last ${DEAD_DAYS} days${
+                    onFeatureBranch ? ' · main branch' : ''
+                  }`}</span>
+                  {deadPlaceholders > 0 && (
+                    <span className="block">
+                      Includes {countOf(deadPlaceholders, 'event', 'events')} with placeholder names,
+                      not counted on Home or Coverage.
+                    </span>
+                  )}
+                </>
+              }
               right={
                 canArchive && deadItems.length > 0 ? (
                   <Button
