@@ -41,7 +41,12 @@ describe('useAlertingTabCounts', () => {
     await waitFor(() => expect(result.current).toEqual({ openIncidents: 3, failedDeliveries: 2 }))
     // A page of one: the count is the server's `total`, not a list to fetch.
     expect(listInbox).toHaveBeenCalledWith('demo', { status: 'open', limit: 1 })
-    expect(listDeliveries).toHaveBeenCalledWith('demo', { status: 'failed', limit: 1 })
+    // Last 30 days only: the bound is the same instant the log's own filter writes.
+    expect(listDeliveries).toHaveBeenCalledWith('demo', {
+      status: 'failed',
+      date_from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      limit: 1,
+    })
   })
 
   it('asks nothing while disabled', () => {

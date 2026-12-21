@@ -27,6 +27,7 @@ export interface TestFailureText {
 }
 
 // "HTTP Error 404" from urllib, "HTTP 403 from <host>" from the channel client.
+const NO_URL_UNREACHABLE = "Couldn't reach the mail server (network or firewall blocked the request)."
 const HTTP_STATUS = /HTTP(?: Error)? (\d{3})\b/i
 
 /**
@@ -41,10 +42,16 @@ const HTTP_STATUS = /HTTP(?: Error)? (\d{3})\b/i
  */
 export function describeTestFailure(
   raw: string | null | undefined,
-  structured?: { error_kind?: DestinationTestErrorKind | null; http_status?: number | null },
+  structured?: {
+    error_kind?: DestinationTestErrorKind | null
+    http_status?: number | null
+    // An email destination has no URL: its transport wording names the mail server.
+    channel?: string
+  },
 ): TestFailureText {
   const text = (raw ?? '').trim()
   if (!text) return { summary: 'no reason given', detail: null }
+  const noUrl = structured?.channel === 'email'
   const mapped = (summary: string): TestFailureText => ({ summary, detail: text })
   const httpSummary = (code: number): string => {
     if (code === 401 || code === 403) {
@@ -63,13 +70,13 @@ export function describeTestFailure(
       if (typeof structured.http_status === 'number') return mapped(httpSummary(structured.http_status))
       break
     case 'dns':
-      return mapped("Couldn't find that host. Check the URL.")
+      return mapped(noUrl ? "Couldn't find the mail server. Check its host name." : "Couldn't find that host. Check the URL.")
     case 'timeout':
       return mapped("The channel didn't answer in time.")
     case 'tls':
       return mapped("The channel's TLS certificate couldn't be verified.")
     case 'network':
-      return mapped("Couldn't reach the URL (network or firewall blocked the request).")
+      return mapped(noUrl ? NO_URL_UNREACHABLE : "Couldn't reach the URL (network or firewall blocked the request).")
     default:
       // config, policy, smtp and other already read as sentences: shown as sent.
       break
@@ -78,7 +85,7 @@ export function describeTestFailure(
   const status = HTTP_STATUS.exec(text)
   if (status) return mapped(httpSummary(Number(status[1])))
   if (/name or service not known|nodename nor servname|temporary failure in name resolution|getaddrinfo|could not be resolved/i.test(text)) {
-    return mapped("Couldn't find that host. Check the URL.")
+    return mapped(noUrl ? "Couldn't find the mail server. Check its host name." : "Couldn't find that host. Check the URL.")
   }
   if (/timed out|timeout/i.test(text)) {
     return mapped("The channel didn't answer in time.")
@@ -87,10 +94,10 @@ export function describeTestFailure(
     return mapped("The channel's TLS certificate couldn't be verified.")
   }
   if (/tunnel connection failed|proxy/i.test(text)) {
-    return mapped("Couldn't reach the URL: a network proxy blocked the request.")
+    return mapped(noUrl ? NO_URL_UNREACHABLE : "Couldn't reach the URL: a network proxy blocked the request.")
   }
   if (/connection refused|urlopen error|network is unreachable|connection reset/i.test(text)) {
-    return mapped("Couldn't reach the URL (network or firewall blocked the request).")
+    return mapped(noUrl ? NO_URL_UNREACHABLE : "Couldn't reach the URL (network or firewall blocked the request).")
   }
   return { summary: text, detail: null }
 }

@@ -34,6 +34,7 @@ import { invalidateAlertingConfig } from './alerting/alertingCache'
 import {
   DELIVERY_FILTER_PARAM_KEYS,
   DELIVERY_OFFSET_PARAM,
+  FAILED_WINDOW_DAYS,
   readDeliveryFilters,
   readDeliveryOffset,
   writeDeliveryFilters,
@@ -1267,9 +1268,11 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
                     out-of-pill name the trigger gives its number. */}
                 {countWord && count !== undefined && (
                   <>
-                    <CountBadge count={`${formatCompactNumber(count)} ${countWord}`} urgent />
+                    <span title={`${count} ${countWord} in the last ${FAILED_WINDOW_DAYS} days`}>
+                      <CountBadge count={`${formatCompactNumber(count)} ${countWord}`} urgent />
+                    </span>
                     {' '}
-                    <span className="sr-only">{`(${count} ${countWord})`}</span>
+                    <span className="sr-only">{`(${count} ${countWord} in the last ${FAILED_WINDOW_DAYS} days)`}</span>
                   </>
                 )}
               </TabsTrigger>
@@ -1453,6 +1456,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           deliveryOffset={deliveryOffset}
           onDeliveryOffsetChange={setDeliveryOffset}
           deliveryLimit={DELIVERY_PAGE_SIZE}
+          failedCount={tabCounts.failedDeliveries}
           destinations={destinations}
           allRules={allRules}
           scans={scans}

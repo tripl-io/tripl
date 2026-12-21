@@ -1934,6 +1934,10 @@ describe('ProjectAlertingTab — per-scan focus via ?scan=', () => {
 // dates and the page in component state, so opening a scope link from a
 // delivery and pressing Back lost all of them.
 describe('ProjectAlertingTab — the delivery log remembers where it was', () => {
+  afterEach(() => {
+    tabCounts.value = { openIncidents: undefined, failedDeliveries: undefined }
+  })
+
   function mockDeliveryLog() {
     const deliveryUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -2042,6 +2046,32 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
     const probe = await screen.findByText(/delivery-location:.*delivery_status=failed/)
     expect(probe.textContent).toContain('section=audit')
     expect(probe.textContent).not.toContain('delivery_offset')
+  })
+
+  it('offers "Show N failed" until a status filter is set, and applies status with the 30-day bound', async () => {
+    tabCounts.value = { openIncidents: undefined, failedDeliveries: 4 }
+    const deliveryUrls = mockDeliveryLog()
+    renderLog('/p/demo/alerting?section=audit')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 4 failed' }))
+
+    const probe = await screen.findByText(/delivery-location:.*delivery_status=failed/)
+    expect(probe.textContent).toMatch(/delivery_from=\d{4}-\d{2}-\d{2}/)
+    await waitFor(() => {
+      const last = deliveryUrls.filter(url => url.includes('limit=50')).at(-1)
+      expect(last).toContain('status=failed')
+      expect(last).toContain('date_from=')
+    })
+    expect(screen.queryByRole('button', { name: /^Show \d+ failed$/ })).toBeNull()
+  })
+
+  it('does not offer "Show N failed" when a status filter is already set', async () => {
+    tabCounts.value = { openIncidents: undefined, failedDeliveries: 4 }
+    mockDeliveryLog()
+    renderLog('/p/demo/alerting?section=audit&delivery_status=sent')
+
+    await screen.findByRole('combobox', { name: /^Status filter/ })
+    expect(screen.queryByRole('button', { name: /^Show \d+ failed$/ })).toBeNull()
   })
 
   it('keeps the reader on the log when the ?scan= that opened it is cleared', async () => {
@@ -3042,7 +3072,7 @@ describe('ProjectAlertingTab — counts on the section tabs', () => {
     expect(await screen.findByRole('tab', { name: 'Inbox (3)' })).toBeInTheDocument()
     // Worded, on screen and in the name: a bare red "2" beside "Inbox 3" read as
     // more incidents, and it counts deliveries that failed.
-    const deliveryLog = screen.getByRole('tab', { name: 'Delivery log (2 failed)' })
+    const deliveryLog = screen.getByRole('tab', { name: 'Delivery log (2 failed in the last 30 days)' })
     expect(deliveryLog).toHaveTextContent('2 failed')
     // Rules and Destinations carry no count of their own.
     expect(screen.getByRole('tab', { name: 'Rules' })).toBeInTheDocument()
