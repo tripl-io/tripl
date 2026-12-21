@@ -511,8 +511,8 @@ export default function OverviewPage() {
                   : undefined
               }
               delta={
-                summary
-                  ? `${summary.implemented_event_count} of ${summary.active_event_count} active events implemented`
+                summary && summary.active_event_count > 0
+                  ? `${formatNumber(summary.implemented_event_count)} of ${formatNumber(summary.active_event_count)} active events implemented`
                   : undefined
               }
             />

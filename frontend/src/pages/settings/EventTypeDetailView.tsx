@@ -46,13 +46,12 @@ import {
   SInput,
   STextarea,
   SaveFooter,
+  requiredFieldCount,
 } from './EventTypesTab'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 const sensitiveFieldCount = (et: EventType): number =>
   et.field_definitions.filter((f) => f.sensitivity !== 'none').length
-const requiredFieldCount = (et: EventType): number =>
-  et.field_definitions.filter((f) => f.is_required).length
 
 type DetailTab = 'events' | 'summary' | 'settings'
 

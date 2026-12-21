@@ -257,34 +257,59 @@ describe('EventTypesTab list', () => {
     expect(within(table).getByRole('columnheader', { name: 'Required' })).toBeInTheDocument()
     expect(within(table).queryByRole('columnheader', { name: 'Req' })).not.toBeInTheDocument()
   })
-})
 
-describe('FieldsEditor fields table', () => {
-  it('counts a field the event name is built from as required, like the event page', async () => {
+  async function requiredCellFor(types: unknown[], name: string): Promise<string | null> {
     renderWithRoutes('/p/demo/event-types', async (input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/projects/demo/event-types')) {
-        return mockJsonResponse([
-          {
-            ...CHECKOUT,
-            event_name_format: 'checkout:{email}',
-            field_definitions: [
-              field({ id: 'f-1', name: 'order_id', display_name: 'Order ID', order: 0 }),
-              field({ id: 'f-2', name: 'email', display_name: 'Email', order: 1 }),
-            ],
-          },
-        ])
-      }
+      if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse(types)
       if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([])
       throw new Error(`Unhandled fetch: ${url}`)
     })
+    const row = (await screen.findByText(name)).closest('tr') as HTMLElement
+    const table = screen.getByRole('table', { name: 'Event types' })
+    const headers = within(table).getAllByRole('columnheader')
+    const at = headers.findIndex((h) => h.textContent?.trim() === 'Required')
+    return within(row).getAllByRole('cell')[at].textContent
+  }
 
-    const row = (await screen.findByText('Checkout')).closest('tr') as HTMLElement
+  it('counts a field the event name is built from as required, like the event page', async () => {
     // Neither field is flagged required; the name is built from email, so 1
     // (the flag alone would say 0).
-    expect(within(row).getByText('1')).toBeInTheDocument()
+    const cell = await requiredCellFor(
+      [
+        {
+          ...CHECKOUT,
+          event_name_format: 'checkout:{email}',
+          field_definitions: [
+            field({ id: 'f-1', name: 'order_id', display_name: 'Order ID', order: 0 }),
+            field({ id: 'f-2', name: 'email', display_name: 'Email', order: 1 }),
+          ],
+        },
+      ],
+      'Checkout',
+    )
+    expect(cell).toBe('1')
   })
 
+  it('counts the flagged field when the type has no name format', async () => {
+    const cell = await requiredCellFor(
+      [
+        {
+          ...CHECKOUT,
+          event_name_format: null,
+          field_definitions: [
+            field({ id: 'f-1', name: 'order_id', display_name: 'Order ID', is_required: true, order: 0 }),
+            field({ id: 'f-2', name: 'email', display_name: 'Email', order: 1 }),
+          ],
+        },
+      ],
+      'Checkout',
+    )
+    expect(cell).toBe('1')
+  })
+})
+
+describe('FieldsEditor fields table', () => {
   it('labels the required column with the full word, not "Req"', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -422,6 +447,28 @@ describe('EventTypeDetail tabbed page', () => {
     expect(screen.getByRole('tab', { name: 'Settings' })).toBeInTheDocument()
     // summary stats
     expect(await screen.findByText('Required fields')).toBeInTheDocument()
+  })
+
+  it('counts a name-built field in Required fields, like the list row', async () => {
+    renderWithRoutes('/p/demo/event-types/type-1', async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects/demo/event-types')) {
+        return mockJsonResponse([
+          {
+            ...CHECKOUT,
+            event_name_format: 'checkout:{email}',
+            field_definitions: [
+              field({ id: 'f-1', name: 'order_id', display_name: 'Order ID', order: 0 }),
+              field({ id: 'f-2', name: 'email', display_name: 'Email', order: 1 }),
+            ],
+          },
+        ])
+      }
+      return detailFetch(input)
+    })
+
+    const label = await screen.findByText('Required fields')
+    expect(label.parentElement).toHaveTextContent(/Required fields\s*1/)
   })
 
   it('renders settings tab with page-style cards and no dialogs', async () => {

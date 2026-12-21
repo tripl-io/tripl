@@ -124,7 +124,7 @@ function sensitiveFieldCount(eventType: EventType): number {
   return eventType.field_definitions.filter((f) => f.sensitivity !== 'none').length
 }
 
-function requiredFieldCount(eventType: EventType): number {
+export function requiredFieldCount(eventType: EventType): number {
   // Same reading as the event page's Fields table: a field the event name is
   // built from counts even when the type leaves it optional.
   return countRequired(eventType.field_definitions, nameFormatBaseColumns(eventType.event_name_format))
