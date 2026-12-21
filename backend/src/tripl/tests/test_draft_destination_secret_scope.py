@@ -347,6 +347,47 @@ async def test_drilldown_has_no_next_collection_without_a_time_column(
 
 
 # --------------------------------------------------------------------------- #
+# Last successful scan per data source
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_data_source_reports_last_successful_scan(client: AsyncClient) -> None:
+    from tripl.models.scan_job import ScanJob
+
+    await _project(client, "lane-lastscan")
+    read = await _data_source(client, "Scanned warehouse")
+    idle = await _data_source(client, "Unscanned warehouse")
+    scan_id = await _scan(client, "lane-lastscan", read, "Hourly")
+    older = datetime(2026, 4, 18, 10, 5, tzinfo=UTC)
+    newer = datetime(2026, 4, 19, 10, 5, tzinfo=UTC)
+    async with TestSessionLocal() as session:
+        for status, done in (
+            ("completed", older),
+            ("completed", newer),
+            ("failed", newer + timedelta(days=1)),
+        ):
+            session.add(
+                ScanJob(
+                    id=uuid.uuid4(),
+                    scan_config_id=uuid.UUID(scan_id),
+                    status=status,
+                    started_at=done,
+                    completed_at=done,
+                )
+            )
+        await session.commit()
+
+    response = await client.get("/api/v1/data-sources")
+    assert response.status_code == 200, response.text
+    by_id = {source["id"]: source for source in response.json()}
+
+    # The newest COMPLETED job, not the newer failed one; null without scans.
+    assert by_id[read]["last_successful_scan_at"].startswith("2026-04-19T10:05")
+    assert by_id[idle]["last_successful_scan_at"] is None
+
+
+# --------------------------------------------------------------------------- #
 # F11: "Used by" capped per source in SQL
 # --------------------------------------------------------------------------- #
 

@@ -9762,6 +9762,8 @@ export interface components {
             is_synthetic: boolean;
             /** Json Path Discovery */
             json_path_discovery?: ("all" | "dynamic") | null;
+            /** Last Successful Scan At */
+            last_successful_scan_at?: string | null;
             /** Last Test At */
             last_test_at: string | null;
             /** Last Test Message */

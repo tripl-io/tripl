@@ -74,7 +74,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { dataSourceHealthLexeme } from '@/lib/statusLexicon'
+import { dataSourceHealthLexeme, isDataSourceStale } from '@/lib/statusLexicon'
 import { getErrorMessage } from '@/lib/utils'
 import { formatDate, formatRelativeTime } from '@/lib/datetime'
 import { dataSourcesKey } from '@/lib/queryKeys'
@@ -84,15 +84,10 @@ import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 
 const EMPTY_DATA_SOURCES: DataSource[] = []
 
-// A successful connection test older than this is no longer a trustworthy
-// "healthy" signal — connections can silently break between manual checks, so
-// we surface staleness instead of a confident green status.
-const HEALTH_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
-
-function isHealthCheckStale(ds: DataSource, now: number = Date.now()): boolean {
-  if (ds.last_test_status !== 'success' || !ds.last_test_at) return false
-  return now - new Date(ds.last_test_at).getTime() > HEALTH_STALE_AFTER_MS
-}
+// A source not seen working (successful test or scan) within the shared window
+// is no longer a trustworthy "healthy" signal, so we surface staleness instead
+// of a confident green status.
+const isHealthCheckStale = isDataSourceStale
 
 /**
  * Inline validation for the connection dialogs: a malformed service-account

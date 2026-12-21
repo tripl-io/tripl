@@ -234,6 +234,8 @@ export interface DataSource {
   timeout_seconds: number | null
   json_path_discovery: JsonPathDiscovery | null
   connection_settings: ConnectionSettingsResponse
+  // When a scan reading this source last completed; null when none has.
+  last_successful_scan_at?: string | null
   last_test_at: string | null
   last_test_status: DataSourceTestStatus | null
   last_test_message: string | null

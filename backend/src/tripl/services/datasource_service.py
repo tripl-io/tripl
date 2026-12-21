@@ -19,7 +19,7 @@ from tripl.middleware.org_context import require_org_id
 from tripl.models.data_source import DEMO_DB_TYPES, DataSource, DBType, TestStatus
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.models.scan_job import ScanJob
+from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.schemas.data_source import (
     DATA_SOURCE_SCAN_REFS_LIMIT,
     SSLKEY_STORAGE_KEY,
@@ -169,6 +169,18 @@ async def _with_usage(
         .tuples()
         .all()
     )
+    last_scan_ok = dict(
+        (
+            await session.execute(
+                select(ScanConfig.data_source_id, func.max(ScanJob.completed_at))
+                .join(ScanJob, ScanJob.scan_config_id == ScanConfig.id)
+                .where(in_scope, ScanJob.status == ScanJobStatus.completed.value)
+                .group_by(ScanConfig.data_source_id)
+            )
+        )
+        .tuples()
+        .all()
+    )
     # Capped per source in SQL, not in the loop: this runs on every data-source
     # list and detail response, and a source shared by many projects would
     # otherwise ship all its scans over the wire to keep twenty.
@@ -217,6 +229,7 @@ async def _with_usage(
             update={
                 "scan_count": int(scan_counts.get(source.id, 0) or 0),
                 "scan_run_count": int(run_counts.get(source.id, 0) or 0),
+                "last_successful_scan_at": last_scan_ok.get(source.id),
                 "scans": scan_refs.get(source.id, []),
             }
         )

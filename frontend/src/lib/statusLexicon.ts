@@ -141,8 +141,8 @@ export const DATA_SOURCE_HEALTH = {
 
 /**
  * Canonical {label, tone} for a data source. `isStale` is supplied by the
- * caller because each surface owns its own staleness window; the colour/word
- * decision is centralised so the two never disagree.
+ * caller (see {@link isDataSourceStale}, the one shared window); the
+ * colour/word decision is centralised so the two never disagree.
  */
 export function dataSourceHealthLexeme(
   lastTestStatus: string | null | undefined,
@@ -153,6 +153,41 @@ export function dataSourceHealthLexeme(
     return isStale ? DATA_SOURCE_HEALTH.stale : DATA_SOURCE_HEALTH.healthy
   }
   return DATA_SOURCE_HEALTH.untested
+}
+
+/**
+ * How long a data source may go unseen working before its green turns amber.
+ * One window for Home and the Data sources page, so they cannot disagree.
+ */
+export const DATA_SOURCE_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+
+interface DataSourceSeen {
+  last_test_at: string | null
+  last_test_status?: string | null
+  last_successful_scan_at?: string | null
+}
+
+/**
+ * When a source was last seen working: the later of its last successful
+ * connection test and the last successful scan that read from it. Nothing
+ * re-tests a source on its own, so a source whose scans succeed would
+ * otherwise look unchecked from the second day. Null when neither exists.
+ */
+export function dataSourceLastSeenAt(ds: DataSourceSeen): number | null {
+  const times = [
+    ds.last_test_status === 'success' ? ds.last_test_at : null,
+    ds.last_successful_scan_at,
+  ]
+    .map((value) => (value ? Date.parse(value) : NaN))
+    .filter((time) => !Number.isNaN(time))
+  return times.length > 0 ? Math.max(...times) : null
+}
+
+/** A source whose last test passed but that has not been seen working within the window. */
+export function isDataSourceStale(ds: DataSourceSeen, now: number = Date.now()): boolean {
+  if (ds.last_test_status !== 'success') return false
+  const seen = dataSourceLastSeenAt(ds)
+  return seen !== null && now - seen > DATA_SOURCE_STALE_AFTER_MS
 }
 
 // ---------------------------------------------------------------------------
