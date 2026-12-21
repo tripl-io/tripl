@@ -268,6 +268,57 @@ describe('IncidentSummary (F14, #267)', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
+  const STALE: IncidentSummaryResponse = {
+    ...READY,
+    state: 'stale',
+    current_facts_hash: 'h2',
+  }
+  const FIRST_SENTENCE = 'Checkout completions dropped 42% below the expected count.'
+  const OUTDATED = /^Outdated: written .+\. The incident has changed since\.$/
+
+  function bodyWrapper() {
+    return screen.getByText(FIRST_SENTENCE).closest('div')
+  }
+
+  it('marks a stale body as outdated and mutes it once the refresh has failed', async () => {
+    vi.mocked(aiApi.status).mockResolvedValue({ enabled: true })
+    vi.mocked(incidentSummaryApi.get).mockResolvedValue(STALE)
+    vi.mocked(incidentSummaryApi.ensure).mockResolvedValue({
+      ...STALE,
+      state: 'failed',
+      summary: null,
+    })
+    wrap(<IncidentSummary slug="demo-shop" correlationGroupId={GID} canWrite defaultOpen />)
+
+    expect(
+      await screen.findByText('Could not update the summary; showing the previous one.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(OUTDATED)).toBeInTheDocument()
+    expect(bodyWrapper()).toHaveClass('text-fg-tertiary')
+    expect(screen.getByText(/It describes the figures at that time\.$/)).toBeInTheDocument()
+  })
+
+  it('does not mark a fresh summary', async () => {
+    vi.mocked(aiApi.status).mockResolvedValue({ enabled: true })
+    vi.mocked(incidentSummaryApi.get).mockResolvedValue(READY)
+    wrap(<IncidentSummary slug="demo-shop" correlationGroupId={GID} canWrite defaultOpen />)
+
+    await screen.findByText(FIRST_SENTENCE)
+    expect(screen.queryByText(OUTDATED)).toBeNull()
+    expect(bodyWrapper()).not.toHaveClass('text-fg-tertiary')
+  })
+
+  it('does not mark a stale summary while it is regenerating', async () => {
+    vi.mocked(aiApi.status).mockResolvedValue({ enabled: true })
+    vi.mocked(incidentSummaryApi.get).mockResolvedValue(STALE)
+    vi.mocked(incidentSummaryApi.ensure).mockReturnValue(new Promise(() => {}))
+    wrap(<IncidentSummary slug="demo-shop" correlationGroupId={GID} canWrite defaultOpen />)
+
+    expect(await screen.findByText('Updating…')).toBeInTheDocument()
+    expect(screen.queryByText(OUTDATED)).toBeNull()
+    expect(bodyWrapper()).not.toHaveClass('text-fg-tertiary')
+  })
+
   it('lets an editor regenerate', async () => {
     vi.mocked(aiApi.status).mockResolvedValue({ enabled: true })
     vi.mocked(incidentSummaryApi.get).mockResolvedValue(READY)

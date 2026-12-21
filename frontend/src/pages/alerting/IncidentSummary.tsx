@@ -109,11 +109,23 @@ function SummaryContent({
   }
 
   const updating = data.state === 'stale' && summary.isEnsuring
+  // Stale with nothing in flight: a failed refresh, or one already tried for
+  // these facts. The body on screen stays old, so say it.
+  const outdated = data.state === 'stale' && !summary.isEnsuring && !summary.isRegenerating
   return (
     <div className="space-y-2">
-      <SummaryBody body={body} correlationGroupId={correlationGroupId} />
-      <div className="flex flex-wrap items-center gap-2 text-micro text-fg-tertiary">
-        <span>Generated {formatDateTime(body.generated_at)}</span>
+      {outdated && (
+        <p className="text-body-sm font-medium text-warning">
+          Outdated: written {formatDateTime(body.generated_at)}. The incident has changed since.
+        </p>
+      )}
+      <div className={cn('space-y-2', outdated && 'text-fg-tertiary')}>
+        <SummaryBody body={body} correlationGroupId={correlationGroupId} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-caption text-fg-secondary">
+        <span>
+          Generated {formatDateTime(body.generated_at)}. It describes the figures at that time.
+        </span>
         {(updating || summary.isRegenerating) && (
           <span role="status">{summary.isRegenerating ? 'Regenerating…' : 'Updating…'}</span>
         )}
