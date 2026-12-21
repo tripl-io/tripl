@@ -295,7 +295,7 @@ describe('IncidentSummary (F14, #267)', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(OUTDATED)).toBeInTheDocument()
     expect(bodyWrapper()).toHaveClass('text-fg-tertiary')
-    expect(screen.getByText(/It describes the figures at that time\.$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Generated .+, from the figures at that time\.$/)).toBeInTheDocument()
   })
 
   it('does not mark a fresh summary', async () => {

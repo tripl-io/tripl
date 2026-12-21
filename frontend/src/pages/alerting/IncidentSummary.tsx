@@ -124,7 +124,7 @@ function SummaryContent({
       </div>
       <div className="flex flex-wrap items-center gap-2 text-caption text-fg-secondary">
         <span>
-          Generated {formatDateTime(body.generated_at)}. It describes the figures at that time.
+          Generated {formatDateTime(body.generated_at)}, from the figures at that time.
         </span>
         {(updating || summary.isRegenerating) && (
           <span role="status">{summary.isRegenerating ? 'Regenerating…' : 'Updating…'}</span>
