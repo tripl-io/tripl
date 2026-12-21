@@ -50,7 +50,11 @@ import type {
 
 import { noteBudgetLabel } from './constants'
 import { InboxFilterBar } from './InboxFilterBar'
-import { FROM_MESSAGE_LINE, INBOX_ACTION_CAPTIONS } from './inboxActionCopy'
+import {
+  FROM_MESSAGE_LINE,
+  INBOX_ACTION_CAPTIONS,
+  INBOX_CONSEQUENCES_LINE,
+} from './inboxActionCopy'
 import { liveInboxActionError, type InboxActionFailure } from './inboxActionErrors'
 import { incidentDeltaBadge, incidentHeadline, incidentItemsLabel } from './inboxCardLabels'
 import { IncidentScopeNames } from './IncidentScopeNames'
@@ -423,9 +427,10 @@ export function AlertingInbox({
     // message called an alert, and what to do with it.
     return (
       <Fragment key={group.correlation_group_id}>
-        <p className="mb-1 text-body-sm text-fg-secondary" data-testid="incident-from-message">
-          {FROM_MESSAGE_LINE}
-        </p>
+        <div className="mb-1 text-body-sm text-fg-secondary" data-testid="incident-from-message">
+          <p>{FROM_MESSAGE_LINE}</p>
+          {canWrite && <p>{INBOX_CONSEQUENCES_LINE}</p>}
+        </div>
         {card}
       </Fragment>
     )
@@ -1182,11 +1187,9 @@ const IncidentCard = memo(function IncidentCard({
               turned a snooze into the destructive action. Every
               slot now renders on every row; the inapplicable one is disabled.
 
-              Each slot is a fixed-width column holding its button and, under
-              it, what the action does in a few words. The words used to live
-              only in `title`, which a phone and a reader who never hovers
-              both miss. The width is the slot's, not its caption's, so the
-              buttons still sit at the same x on every row. */}
+              Each slot is a fixed-width column holding its button, so the
+              buttons sit at the same x on every row. What the action does is
+              the button's `title` and accessible description. */}
           <ActionSlot caption={INBOX_ACTION_CAPTIONS.acknowledge} captionId={`${captionId}-ack`}>
             <Button
               size="sm"
@@ -1212,6 +1215,7 @@ const IncidentCard = memo(function IncidentCard({
               size="sm"
               variant="ghost"
               className="max-sm:h-9 max-sm:px-3"
+              title={INBOX_ACTION_CAPTIONS.resolve}
               aria-label={`Resolve ${target}`}
               aria-describedby={`${captionId}-resolve`}
               disabled={isPending || group.status === 'resolved'}
@@ -1268,11 +1272,7 @@ const IncidentCard = memo(function IncidentCard({
             variant="outline"
             aria-label={isMuted ? unmuteName(target) : `Reopen ${target}`}
             aria-describedby={`${captionId}-reopen`}
-            title={
-              isMuted
-                ? 'Lifts the mute now — alerts for this resume immediately.'
-                : 'Puts this back in the open queue. Alerts resume.'
-            }
+            title={isMuted ? INBOX_ACTION_CAPTIONS.unmute : INBOX_ACTION_CAPTIONS.reopen}
             disabled={isPending || group.status === 'open'}
             // On an open card the slot is KEPT, so False positive stays at the
             // same x on every row, but not drawn: a greyed
@@ -1305,7 +1305,7 @@ const IncidentCard = memo(function IncidentCard({
               className="text-destructive max-sm:h-9 max-sm:px-3"
               aria-label={`Mark ${target} as a false positive`}
               aria-describedby={`${captionId}-fp`}
-              title="Closes this incident and permanently makes detection stricter on its scopes only. Asks first, and reports how many scopes it actually changed."
+              title={INBOX_ACTION_CAPTIONS.false_positive}
               disabled={isPending || group.status === 'false_positive'}
               onClick={() => runAction('false_positive')}
             >
@@ -1402,9 +1402,8 @@ function ActionSlot({
     <div className={cn('flex flex-col items-start sm:min-w-[6.5rem]', hidden && 'invisible max-sm:hidden')}>
       {children}
       {/* sr-only, not drawn: a hint under every button of every card was a wall
-          of grey text, and the buttons' own words now say the difference
-          ("Mute incident", "Resolve"). The caption stays the button's
-          accessible description. */}
+          of grey text. The caption is the button's tooltip and accessible
+          description; the linked card also gets one visible line above it. */}
       <span id={captionId} className="sr-only">
         {caption}
       </span>

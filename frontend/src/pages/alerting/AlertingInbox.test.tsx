@@ -8,6 +8,7 @@ import { formatDateTime } from '@/lib/datetime'
 import type { AlertInboxGroup, AlertInboxListResponse, Role } from '@/types'
 
 import { AlertingInbox, type InboxActionVariables } from './AlertingInbox'
+import { INBOX_ACTION_CAPTIONS, INBOX_CONSEQUENCES_LINE } from './inboxActionCopy'
 import {
   EMPTY_INBOX_FILTERS,
   earliestReachableDay,
@@ -1520,33 +1521,28 @@ describe('AlertingInbox — owners (F07, #260)', () => {
 })
 
 describe('AlertingInbox — the reader who came from a message', () => {
-  it('says under each action what it does, not only in a tooltip', () => {
+  it('gives every action its consequence as tooltip and description', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ status: 'acknowledged' })] }) })
 
     const captions: ReadonlyArray<[RegExp, string]> = [
-      [/^Acknowledge /, "I'm on it"],
-      [/^Resolve /, 'Filed as handled'],
-      [/^Mute /, "Don't notify for a set time"],
-      [/^Reopen /, 'Back to open'],
-      [/as a false positive$/, 'Wrong alert: detection gets stricter for good'],
+      [/^Acknowledge /, INBOX_ACTION_CAPTIONS.acknowledge],
+      [/^Resolve /, INBOX_ACTION_CAPTIONS.resolve],
+      [/^Mute /, INBOX_ACTION_CAPTIONS.mute],
+      [/^Reopen /, INBOX_ACTION_CAPTIONS.reopen],
+      [/as a false positive$/, INBOX_ACTION_CAPTIONS.false_positive],
     ]
     for (const [name, caption] of captions) {
       const button = screen.getByRole('button', { name })
-      // Visible text beside the button, and the button's description.
-      expect(screen.getByText(caption)).toBeVisible()
+      expect(button).toHaveAttribute('title', caption)
       expect(button).toHaveAccessibleDescription(caption)
     }
-    // Resolve no longer explains itself as "a different bucket in the filter".
-    expect(screen.getByRole('button', { name: /^Resolve / })).not.toHaveAttribute(
-      'title',
-      expect.stringMatching(/bucket/),
-    )
+    expect(screen.queryByText(INBOX_CONSEQUENCES_LINE)).toBeNull()
   })
 
   it('captions the Unmute slot on a muted incident', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ status: 'muted', muted: true })] }) })
 
-    expect(screen.getByRole('button', { name: /^Unmute / })).toHaveAccessibleDescription('Notify again now')
+    expect(screen.getByRole('button', { name: /^Unmute / })).toHaveAccessibleDescription(INBOX_ACTION_CAPTIONS.unmute)
   })
 
   it('maps the words above the incident a message linked to, and only that one', () => {
@@ -1563,6 +1559,7 @@ describe('AlertingInbox — the reader who came from a message', () => {
     expect(lines[0]).toHaveTextContent(
       'Messages call this an alert; here it is an incident. Check what changed, then say below what it was.',
     )
+    expect(lines[0]).toHaveTextContent(INBOX_CONSEQUENCES_LINE)
     // Directly above the linked card.
     expect(lines[0]!.nextElementSibling).toHaveAttribute('id', 'incident-grp-2')
   })

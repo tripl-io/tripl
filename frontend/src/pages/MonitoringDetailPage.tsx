@@ -655,7 +655,6 @@ export default function MonitoringDetailPage() {
             selectSection('monitoring')
             searchActions.setTab('volume', 'monitoring')
           }}
-          onOpenSpec={() => selectSection('spec')}
           section={search.section}
           onSelectSection={selectSection}
           discussionCount={discussionQuery.data?.length}

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   CheckCheck, Copy, Link2, MessageSquare, MoreHorizontal,
-  FileText, Pencil, TrendingUp,
+  Pencil,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
@@ -39,7 +39,6 @@ export function EventDetailHero({
   metrics,
   onEdit,
   onOpenCharts,
-  onOpenSpec,
   section,
   onSelectSection,
   discussionCount,
@@ -56,7 +55,6 @@ export function EventDetailHero({
   /** Brings the page's chart tabs into view, on the Volume chart. */
   onOpenCharts: () => void
   /** Jumps to the specification card, which sits below the fold. */
-  onOpenSpec?: () => void
   /** The section the URL names; the switch marks it. */
   section?: EventSection
   onSelectSection?: (section: EventSection) => void
@@ -81,8 +79,6 @@ export function EventDetailHero({
         eventType={eventType}
         signal={signal}
         onEdit={onEdit}
-        onOpenCharts={onOpenCharts}
-        onOpenSpec={onOpenSpec}
         discussionCount={discussionCount}
         onDiscuss={onDiscuss}
         onMarkVerified={onMarkVerified}
@@ -119,8 +115,6 @@ function EventDetailHeader({
   eventType,
   signal,
   onEdit,
-  onOpenCharts,
-  onOpenSpec,
   discussionCount,
   onDiscuss,
   onMarkVerified,
@@ -131,8 +125,6 @@ function EventDetailHeader({
   eventType: EventType | undefined
   signal: MonitoringSignal | null
   onEdit?: () => void
-  onOpenCharts: () => void
-  onOpenSpec?: () => void
   discussionCount?: number
   onDiscuss?: () => void
   onMarkVerified?: () => void
@@ -204,19 +196,6 @@ function EventDetailHeader({
           {/* One watch per event (#259): a branch copy watches its twin on
               main when the payload names it, as the discussion is shared. */}
           {slug && <WatchButton slug={slug} entityType="event" entityId={event.main_event_id ?? event.id} />}
-          {/* Named for what it opens, the chart tabs below: "Metrics" is the
-              catalog under More › Quality, which this page lists under "Used by". */}
-          <Button variant="outline" onClick={onOpenCharts} title="Charts">
-            <TrendingUp aria-hidden="true" />
-            <span className="max-sm:sr-only">Charts</span>
-          </Button>
-          {/* The spec sat past the charts and the fields: one screen of scrolling. */}
-          {onOpenSpec && (
-            <Button variant="outline" onClick={onOpenSpec} title="Spec">
-              <FileText aria-hidden="true" />
-              <span className="max-sm:sr-only">Spec</span>
-            </Button>
-          )}
           {onEdit && (
             <Button onClick={onEdit}>
               <Pencil aria-hidden="true" />
