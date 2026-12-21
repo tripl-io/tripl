@@ -269,7 +269,8 @@ describe('EventTypesTab list', () => {
     const table = screen.getByRole('table', { name: 'Event types' })
     const headers = within(table).getAllByRole('columnheader')
     const at = headers.findIndex((h) => h.textContent?.trim() === 'Required')
-    return within(row).getAllByRole('cell')[at].textContent
+    expect(at).toBeGreaterThanOrEqual(0)
+    return within(row).getAllByRole('cell')[at]?.textContent ?? null
   }
 
   it('counts a field the event name is built from as required, like the event page', async () => {

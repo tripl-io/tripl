@@ -46,8 +46,8 @@ import {
   SInput,
   STextarea,
   SaveFooter,
-  requiredFieldCount,
 } from './EventTypesTab'
+import { requiredFieldCount } from '@/pages/events/utils'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 
 const sensitiveFieldCount = (et: EventType): number =>
