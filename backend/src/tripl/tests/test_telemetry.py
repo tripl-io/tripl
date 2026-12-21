@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -231,3 +232,21 @@ def test_it_runs_daily() -> None:
     entry = celery_app.conf.beat_schedule["send-telemetry"]
     assert entry["task"] == "tripl.worker.tasks.telemetry.send_telemetry"
     assert entry["schedule"].hour == {7}
+
+
+def test_startup_off_by_do_not_track_stays_silent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings, "do_not_track", True)
+    with caplog.at_level(logging.INFO, logger=telemetry_service.__name__):
+        telemetry_service.log_startup_notice()
+    assert caplog.records == []
+
+
+def test_the_tried_it_link_is_the_same_in_the_readme_and_quick_start() -> None:
+    root = Path(__file__).resolve().parents[4]
+    for doc in ("README.md", "website/docs/quick-start.md"):
+        path = root / doc
+        if not path.exists():
+            pytest.skip(f"{doc} is not in this checkout")
+        assert telemetry_service.TRIED_IT_URL in path.read_text()
