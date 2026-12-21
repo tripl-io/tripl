@@ -175,7 +175,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Anomalies',
         definition:
-          'The page that lists the open volume signals in the project, spikes and drops, newest first. It is the signal inbox — the sidebar badge beside it counts open signals. Drifts, late sources and lifecycle findings are not listed on it.',
+          'The page that lists the open volume signals in the project, spikes and drops, newest first. It is the signal inbox — the sidebar badge beside it counts open signals. Drifts, release regressions, late sources and lifecycle findings are not listed on it.',
         path: '/anomalies',
       },
       {

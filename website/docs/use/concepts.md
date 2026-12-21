@@ -454,8 +454,8 @@ count falls after a release. The numbers are made up.
    mark it a false positive there.
 7. **Delivered message.** Slack receives a message that names the event, the
    direction, and the actual and expected counts. With the default **Immediately**
-   schedule it is sent after that collection. A digest schedule holds it until the
-   next send.
+   schedule it is sent after that collection. A digest schedule holds the message
+   until the next send; the incident appears in the Inbox at that send too.
    *Where you see it:* your Slack channel, and **Alerts → Delivery log**.
 
 If no rule matches, the chain stops at step 4: the signal is on the Anomalies
