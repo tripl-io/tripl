@@ -279,7 +279,7 @@ export function EventPropertiesGrid({
             ? referenced.length > 0
               ? 'None listed yet'
               : 'No properties on this event yet.'
-            : `${entries.length} on this event · ${requiredCount} required${
+            : `${entries.length} on this event · ${requiredCount} required ${requiredCount === 1 ? 'property' : 'properties'}${
               referenced.length > 0 ? ` · ${referenced.length} more used in field values` : ''
             }`
       }

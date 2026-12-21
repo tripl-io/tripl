@@ -3,7 +3,7 @@ import { Chip } from '@/components/primitives/chip'
 import { SensitivityChip } from '@/components/primitives/sensitivity-chip'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { VariableValueContextTrigger } from '@/components/variable-value-contexts'
-import { countRequired, fieldRequirement } from '@/lib/eventSpec'
+import { countRequired, fieldRequirement, REQUIRED_BY_NAME_HELP } from '@/lib/eventSpec'
 import { nameFormatBaseColumns } from '@/pages/events/utils'
 import type { Event as TEvent, EventType, FieldDefinition } from '@/types'
 import { FieldObservedValues } from '@/pages/events/FieldObservedValues'
@@ -66,7 +66,7 @@ export function EventFieldsTable({
                     {fieldRequirement(def, naming) === 'by-name' && (
                       <span
                         className="ml-1.5 text-micro text-danger"
-                        title="Optional in the event type, but the event name is built from it"
+                        title={REQUIRED_BY_NAME_HELP}
                       >
                         required by name
                       </span>

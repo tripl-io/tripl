@@ -75,6 +75,9 @@ describe('EventFieldsTable', () => {
       />,
     )
     expect(screen.getByText('2 · 2 required')).toBeInTheDocument()
-    expect(screen.getByText('required by name')).toBeInTheDocument()
+    expect(screen.getByText('required by name')).toHaveAttribute(
+      'title',
+      expect.stringContaining("required by name when the event's name is built from it"),
+    )
   })
 })

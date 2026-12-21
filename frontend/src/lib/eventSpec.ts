@@ -27,6 +27,10 @@ export function fieldRequirement(
   return namingColumns.has(field.name) ? 'by-name' : 'optional'
 }
 
+/** The one explanation of the "required by name" tag, wherever it is shown. */
+export const REQUIRED_BY_NAME_HELP =
+  "A field is required by name when the event's name is built from it. The event type leaves it optional."
+
 export function countRequired(
   fields: readonly Pick<FieldDefinition, 'name' | 'is_required'>[],
   namingColumns: ReadonlySet<string>,
