@@ -114,9 +114,9 @@ def log_startup_notice() -> None:
         if reason != "disabled":
             return
         logger.info(
-            "Telemetry is off, so tripl cannot tell anyone you tried it. "
-            "Tried it? Tell us in one line: %s (or set TELEMETRY_ENABLED=true to "
-            "send the anonymous daily ping).",
+            "Telemetry is off: nothing is sent. Trying tripl? You can tell us in one "
+            "line, if you like: %s (or set TELEMETRY_ENABLED=true to send the "
+            "anonymous daily ping).",
             TRIED_IT_URL,
         )
         return
