@@ -21,6 +21,8 @@ every guide ends with a link to the reference page for it.
    on realistic data, with nothing to connect.
 2. [Connect your warehouse](./connect-your-warehouse.md): point tripl at
    ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena or PostgreSQL. It only ever reads.
+   Using the GA4 or Firebase export in BigQuery? Follow
+   [Connect a GA4 or Firebase BigQuery export](./connect-ga4-bigquery-export.md) after it.
 3. [Draft your tracking plan from a scan](./draft-your-plan-from-a-scan.md): turn
    the events already in your warehouse into a written plan.
 4. [Get a message when the numbers move](./get-alerted.md): send alerts to Slack,
