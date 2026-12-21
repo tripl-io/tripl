@@ -71,6 +71,7 @@ import { countOf } from '@/lib/plural'
 import { getMonitoringPath } from '@/lib/monitoring'
 import { selectSignificantSignals } from '@/lib/signalMagnitude'
 import { useExpandedSignals } from '@/hooks/useExpandedSignals'
+import { useNow } from '@/hooks/useNow'
 import { useSourceFreshness } from '@/hooks/useSourceFreshness'
 import { FreshnessChip } from '@/components/source-freshness/freshness-chip'
 import { dataSourceFreshness } from '@/components/data-sources/data-source-freshness-model'
@@ -215,7 +216,7 @@ export default function OverviewPage() {
     : allSources
 
   // Failing or stale sources (a source never tested is not a warning, it is new).
-  const now = Date.now()
+  const now = useNow(60_000)
   const attentionSources = sources
     .filter((source) => {
       const { tone } = sourceHealth(source, now)
