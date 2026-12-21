@@ -49,13 +49,14 @@ See
 **Warehouse-native and SDK-free.** tripl reads from the warehouse you already
 have and never writes to it. There is nothing to ship or re-instrument.
 
-- **Proven** (value suites run against the real engine in CI):
-  **ClickHouse**, **PostgreSQL**, **Greenplum** and **BigQuery** (values on
-  release tags; the latest, v0.4.1, passed).
-- **Preview** (not yet proven against a live warehouse on a current release): **Databricks** (last
-  verified at v0.3.2), **Snowflake**, **Amazon Redshift**, **Amazon Athena**
-  and **Trino** (its value suite runs in CI against upstream Trino, but not
-  against the connectors behind a production catalog).
+- **Proven:**
+  **ClickHouse**, **PostgreSQL**, **Greenplum** and **BigQuery** (real
+  BigQuery values are checked on each release tag).
+- **Preview:** **Snowflake**, **Amazon Redshift** and **Amazon Athena** (not
+  yet run against a live warehouse), **Trino** (its value suite runs in CI
+  against upstream Trino, but not against the connectors behind a production
+  catalog) and **Databricks** (passed against a live warehouse up to v0.3.2;
+  not checked on later releases).
 
 Details per engine:
 [proven versus believed](website/docs/develop/warehouse-parity.md#read-this-first-proven-versus-believed).

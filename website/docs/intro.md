@@ -19,11 +19,13 @@ tripl is warehouse-native and SDK-free: it connects to the data warehouse you
 already have, reads the events that are already landing there, and never writes
 to it. There's no new SDK to ship and nothing to re-instrument.
 
-- **Proven:** ClickHouse, PostgreSQL, Greenplum and BigQuery (values on release
-  tags; the latest, v0.4.1, passed).
-- **Preview:** Databricks (last verified at v0.3.2), Snowflake, Amazon Redshift,
-  Amazon Athena and Trino. Trino's value suite runs in CI against upstream
-  Trino, but not against the connectors behind a production catalog.
+- **Proven:** ClickHouse, PostgreSQL, Greenplum and BigQuery (real BigQuery
+  values are checked on each release tag).
+- **Preview:** Snowflake, Amazon Redshift and Amazon Athena (not yet run against
+  a live warehouse), Trino (its value suite runs in CI against upstream Trino,
+  but not against the connectors behind a production catalog) and Databricks
+  (passed against a live warehouse up to v0.3.2; not checked on later
+  releases).
 
 See [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed).
 
