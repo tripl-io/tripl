@@ -7,19 +7,25 @@ sidebar_position: 1
 
 # tripl
 
-**Keep your product analytics honest.**
+**Alerts when your tracking plan and your warehouse disagree. Read-only, no SDK, self-hosted.**
+
+Built for the analytics engineer or analytics lead at a product company that lands its own events in BigQuery, ClickHouse or PostgreSQL.
 
 tripl is the single place where your team writes down what you *intend* to
 track, checks it against what your apps are *actually* sending, and gets a
 heads-up the moment the numbers start to look wrong.
 
-tripl works with the analytics data you already have. It connects to your
-existing data warehouse — **ClickHouse**, **BigQuery**, **Databricks**, **Snowflake**, **Amazon Redshift**, **Greenplum**, **Trino**, **Amazon Athena**, or **PostgreSQL** — and
-reads the events that are already landing there. There's no new SDK to ship and
-nothing to re-instrument. Snowflake, Amazon Redshift, Amazon Athena and Trino
-are in **preview**: their connectors have not yet passed the value suite against
-a live warehouse (see
-[proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
+tripl is warehouse-native and SDK-free: it connects to the data warehouse you
+already have, reads the events that are already landing there, and never writes
+to it. There's no new SDK to ship and nothing to re-instrument.
+
+- **Proven:** ClickHouse, PostgreSQL, Greenplum and BigQuery (values on release
+  tags; the latest, v0.4.1, passed).
+- **Preview:** Databricks (last verified at v0.3.2), Snowflake, Amazon Redshift,
+  Amazon Athena and Trino. Trino's value suite runs in CI against upstream
+  Trino, but not against the connectors behind a production catalog.
+
+See [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed).
 
 ![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.light.webp#gh-light-mode-only)
 ![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.dark.webp#gh-dark-mode-only)
