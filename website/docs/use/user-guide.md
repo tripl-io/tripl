@@ -214,10 +214,10 @@ ClickHouse, PostgreSQL, Greenplum and Trino are verified by **executing**
 tripl's generated SQL against real servers in CI. BigQuery's SQL is checked on
 every pull request by Google's own ZetaSQL analyzer, and its computed values are
 proven on real BigQuery for release tags. Databricks is checked against a mocked
-driver on pull requests and executed against a real SQL warehouse for release
-tags. **Snowflake, Amazon Redshift, Amazon Athena and Trino are in preview**: the
+driver on pull requests; its live suite passed on release tags up to v0.3.2 and
+is not run now. **Snowflake, Amazon Redshift, Amazon Athena, Trino and Databricks are in preview**: the
 Type picker lists them as *&lt;name&gt; (preview)* and a connected source shows a
-**Preview** chip on its card, until their live value-conformance suites pass
+**Preview** chip on its card, until their live value-conformance suites pass on current releases
 (see [proven versus believed](../develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
 There are also real differences in supported time-column types, nested
 JSON behavior, TLS defaults and minimum versions.

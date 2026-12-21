@@ -41,11 +41,14 @@ export interface DbTypeOption {
   label: string
   defaultPort: number
   /**
-   * Not yet verified against a live warehouse: its live conformance suite has
-   * not passed. The type picker and the source's card say so. Removed once the
-   * suite passes.
+   * Not verified against a live warehouse: either its live conformance suite
+   * has not passed yet, or it passed once and is no longer run (see
+   * {@link DbTypeOption.previewNote}). The type picker and the source's card say
+   * so. Removed once the suite passes on current releases.
    */
   preview?: boolean
+  /** Replaces the default preview sentence for a type whose reason differs. */
+  previewNote?: string
 }
 
 export const DB_TYPE_OPTIONS: DbTypeOption[] = [
@@ -53,7 +56,13 @@ export const DB_TYPE_OPTIONS: DbTypeOption[] = [
   { value: 'postgres', label: 'PostgreSQL', defaultPort: 5432 },
   { value: 'bigquery', label: 'BigQuery', defaultPort: 0 },
   // Always HTTPS on 443; the form does not show a port for it.
-  { value: 'databricks', label: 'Databricks', defaultPort: 443 },
+  {
+    value: 'databricks',
+    label: 'Databricks',
+    defaultPort: 443,
+    preview: true,
+    previewNote: 'Databricks support is in preview. Current releases are not verified against a live warehouse.',
+  },
   // Always HTTPS on 443, like Databricks.
   { value: 'snowflake', label: 'Snowflake', defaultPort: 443, preview: true },
   // Greenplum and Redshift speak the PostgreSQL protocol and take its settings.

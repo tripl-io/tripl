@@ -21,8 +21,9 @@ This guide takes you from nothing to a working tripl setup:
 Steps 1–3 need nothing but Docker and take about fifteen minutes. Steps 4–8 need
 read access to a warehouse (**ClickHouse**, **BigQuery**, **Databricks**, **Snowflake**, **Amazon Redshift**, **Greenplum**, **Trino**, **Amazon Athena**, or **PostgreSQL**)
 where analytics events already land; budget half an hour the first time.
-Snowflake, Amazon Redshift, Amazon Athena and Trino are in **preview**: their
-connectors have not yet passed the value suite against a live warehouse (see
+Snowflake, Amazon Redshift, Amazon Athena, Trino and Databricks are in **preview**:
+the first four have not yet passed the value suite against a live warehouse, and
+current releases are not verified against a live Databricks one (see
 [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
 
 If a term is unfamiliar along the way, [Concepts](./use/concepts.md) defines
@@ -190,8 +191,8 @@ See **[Project templates](./use/project-templates.md)**.
 
 :::info Warehouses are not interchangeable
 They support the same features with different guarantees and dialect details,
-and the preview ones (Snowflake, Amazon Redshift, Amazon Athena, Trino) have not
-yet passed their value suite against a live warehouse.
+and the preview ones (Snowflake, Amazon Redshift, Amazon Athena, Trino, Databricks)
+are not verified against a live warehouse on current releases.
 Before committing to one, skim the
 **[warehouse capability matrix](./develop/warehouse-parity.md#the-matrix)** — it states
 per capability what is proven, what is believed, and what is bounded, plus

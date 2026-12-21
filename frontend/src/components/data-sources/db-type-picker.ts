@@ -13,5 +13,8 @@ export const DB_TYPE_PICKER_OPTIONS: readonly SelectOption[] = DB_TYPE_OPTIONS.m
 
 /** What "preview" means for a warehouse connector, said the same way everywhere. */
 export function dbTypePreviewText(dbType: DbType): string {
-  return `${dbTypeLabel(dbType)} support is in preview. It has not yet been verified against a live warehouse.`
+  return (
+    DB_TYPE_OPTIONS.find(option => option.value === dbType)?.previewNote
+    ?? `${dbTypeLabel(dbType)} support is in preview. It has not yet been verified against a live warehouse.`
+  )
 }
