@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -29,14 +29,17 @@ vi.mock('./useEventTypesHealth', () => ({
 }))
 
 describe('EventTypeHealthSummary', () => {
-  it('explains the aggregate and links to the docs page', () => {
+  it('explains the aggregate and links to the docs page', async () => {
     render(
       <MemoryRouter>
         <EventTypeHealthSummary slug="acme" eventTypeId="type-1" onMain />
       </MemoryRouter>,
     )
 
-    expect(screen.getByRole('button', { name: 'About this score' })).toBeInTheDocument()
+    fireEvent.focus(screen.getByRole('button', { name: 'About this score' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Each component average covers only the events it applies to.',
+    )
     expect(
       screen.getByRole('link', { name: 'How it is scored (opens in a new tab)' }),
     ).toHaveAttribute('href', 'https://docs.tripl.io/use/health-score#event-types-and-the-plan')

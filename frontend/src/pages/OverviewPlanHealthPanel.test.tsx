@@ -117,7 +117,7 @@ describe('OverviewPlanHealthPanel', () => {
     const tip = await screen.findByRole('button', { name: 'About this score' })
     fireEvent.focus(tip)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      "The mean of the events' scores, rounded. An event's score uses only the components that apply to it, with their weights rescaled. Each component average covers only the events it applies to.",
+      "The mean of the events' scores, rounded. An event's score uses only the components that apply to it, with their weights rescaled.",
     )
     expect(
       screen.getByRole('link', { name: 'How it is scored (opens in a new tab)' }),

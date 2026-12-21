@@ -17,13 +17,18 @@ import { countOf } from '@/lib/plural'
 import { HEALTH_SCORE_DOCS_URL } from '@/lib/docsSite'
 
 const AGGREGATE_SCORE_HELP =
-  "The mean of the events' scores, rounded. An event's score uses only the components that apply to it, with their weights rescaled. Each component average covers only the events it applies to."
+  "The mean of the events' scores, rounded. An event's score uses only the components that apply to it, with their weights rescaled."
+const COMPONENT_AVERAGES_HELP = 'Each component average covers only the events it applies to.'
 
 /** How an aggregate score is made: a tip, and the docs page that says it in full. */
-export function HealthScoreHelp() {
+export function HealthScoreHelp({ withAverages = false }: { withAverages?: boolean }) {
+  // The last sentence is only for a panel that shows the component averages.
+  const help = withAverages
+    ? `${AGGREGATE_SCORE_HELP} ${COMPONENT_AVERAGES_HELP}`
+    : AGGREGATE_SCORE_HELP
   return (
     <span className="inline-flex items-center gap-1 align-middle">
-      <InfoTip help={AGGREGATE_SCORE_HELP} label="About this score" />
+      <InfoTip help={help} label="About this score" />
       <a
         href={HEALTH_SCORE_DOCS_URL}
         target="_blank"

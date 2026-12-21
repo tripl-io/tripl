@@ -38,7 +38,7 @@ export function EventTypeHealthSummary({
       subtitle={
         <>
           Mean of {countOf(health.scored_events, 'scored event', 'scored events')} on the main plan{' '}
-          <HealthScoreHelp />
+          <HealthScoreHelp withAverages />
         </>
       }
       right={
