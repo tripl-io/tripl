@@ -1,7 +1,7 @@
 ---
 title: Connect your warehouse
 sidebar_position: 2
-description: Add a read-only connection to ClickHouse, BigQuery, Databricks, PostgreSQL or Greenplum (or, in preview, Databricks, Snowflake, Redshift, Trino or Athena) and check that tripl can reach it.
+description: Add a read-only connection to ClickHouse, BigQuery, PostgreSQL or Greenplum (or, in preview, Databricks, Snowflake, Redshift, Trino or Athena) and check that tripl can reach it.
 ---
 
 # Connect your warehouse
