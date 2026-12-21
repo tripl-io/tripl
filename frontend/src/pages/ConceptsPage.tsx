@@ -168,14 +168,14 @@ const AREAS: readonly Area[] = [
       {
         term: 'Signals',
         definition:
-          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Signals are raised automatically by detection on every scan; no alert rule has to exist for one to appear.',
+          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Signals are raised automatically by detection on every scan; no alert rule has to exist for one to appear. Alert rules use the word more widely: they also route drifts, release regressions, late sources and lifecycle findings.',
         path: '/anomalies',
         surface: 'Anomalies',
       },
       {
         term: 'Anomalies',
         definition:
-          'The page that lists every open signal in the project, newest first. It is the signal inbox — the sidebar badge beside it counts the same open signals.',
+          'The page that lists the open volume signals in the project, spikes and drops, newest first. It is the signal inbox — the sidebar badge beside it counts open signals. Drifts, late sources and lifecycle findings are not listed on it.',
         path: '/anomalies',
       },
       {
@@ -210,7 +210,7 @@ const AREAS: readonly Area[] = [
         // Named as the sidebar names the page; it was "Alerting".
         term: 'Alerts',
         definition:
-          'Everything that turns a signal into a notification somebody owes an answer on: the incident Inbox, the rules that route, the destinations (Slack, Microsoft Teams, Telegram, PagerDuty, email, webhooks, Jira, Linear) they route to, and the delivery log behind them.',
+          'Everything that turns a signal into a notification somebody owes an answer on: the incident Inbox, the rules that route, the destinations (Slack, Microsoft Teams, Telegram, PagerDuty, email, webhooks, Jira, Linear) they route to, and the delivery log behind them. One alert is something else: a single message sent to a destination.',
         path: '/alerting',
       },
     ],
@@ -292,6 +292,51 @@ const AREAS: readonly Area[] = [
         path: '/audit',
       },
     ],
+  },
+]
+
+/** One drop followed end to end; the docs' Concepts page tells it at length. */
+const EXAMPLE_STEPS: ReadonlyArray<{ step: string; text: string }> = [
+  { step: 'Scan', text: 'A monitoring scan reads your events table every hour. See it on Scans.' },
+  {
+    step: 'Metric points',
+    text: 'Each run records the count per hour: about 400, then 100 after a release. See the chart in the event’s monitoring detail.',
+  },
+  { step: 'Detection', text: 'tripl finds the hour far below what it expects. No rule is needed. The chart marks it.' },
+  { step: 'Signal', text: 'The open anomaly is a drop. See it on Anomalies and in the open-signal count on Home.' },
+  { step: 'Alert rule', text: 'A rule for drops of 30% or more matches it. See it on Alerts, under Rules.' },
+  {
+    step: 'Incident',
+    text: 'The routed drop is now an incident: acknowledge, resolve or mute it on Alerts, under Inbox.',
+  },
+  {
+    step: 'Delivered message',
+    text: 'Slack receives the event, the direction and the actual and expected counts. It is also listed on Alerts, under Delivery log.',
+  },
+]
+
+/** Three words that look alike. */
+const DATA_WORDS: ReadonlyArray<{ word: string; what: string; where: string; sent: string; example: string }> = [
+  {
+    word: 'Field',
+    what: 'Data an event carries in its payload.',
+    where: 'Event types; values on each event',
+    sent: 'Yes',
+    example: 'price',
+  },
+  {
+    word: 'Meta field',
+    what: 'A note your team keeps about an event.',
+    where: 'Meta fields; filled in on each event',
+    sent: 'No',
+    example: 'owner team',
+  },
+  {
+    word: 'Property',
+    what: 'A described placeholder for a changing value inside a field value.',
+    where: 'Properties',
+    sent: 'Not as such: your app sends the value in its place',
+    example: '${product_id}',
   },
 ]
 
@@ -441,6 +486,45 @@ export default function ConceptsPage() {
           ))}
         </div>
       </section>
+
+      <Panel
+        title="From an event to a notification"
+        subtitle="Your app sends checkout_completed, and the count falls after a release."
+        headingLevel={2}
+      >
+        <ol className="list-decimal space-y-2 py-3 pl-9 pr-4 text-body-sm leading-relaxed text-fg-tertiary">
+          {EXAMPLE_STEPS.map(({ step, text }) => (
+            <li key={step}>
+              <span className="font-medium text-fg">{step}.</span> {text}
+            </li>
+          ))}
+        </ol>
+      </Panel>
+
+      <Panel title="Field, meta field and property" headingLevel={2}>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Word</TableHead>
+              <TableHead scope="col">What it is</TableHead>
+              <TableHead scope="col">Where you edit it</TableHead>
+              <TableHead scope="col">Does your app send it?</TableHead>
+              <TableHead scope="col">Example</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {DATA_WORDS.map((row) => (
+              <TableRow key={row.word}>
+                <TableCell className="font-medium">{row.word}</TableCell>
+                <TableCell className="whitespace-normal text-fg-tertiary">{row.what}</TableCell>
+                <TableCell className="whitespace-normal text-fg-tertiary">{row.where}</TableCell>
+                <TableCell className="whitespace-normal text-fg-tertiary">{row.sent}</TableCell>
+                <TableCell className="text-fg-tertiary">{row.example}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Panel>
 
       {/* Glossary — grouped by the same three jobs so the vocabulary maps onto
           the model above. Each term links to where it lives, when it has a home. */}
