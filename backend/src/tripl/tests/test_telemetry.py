@@ -129,7 +129,20 @@ def test_startup_says_it_is_on_and_how_to_turn_it_off(
     caplog.clear()
     monkeypatch.setattr(settings, "telemetry_enabled", False)
     telemetry_service.log_startup_notice()
-    assert caplog.records == []
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_startup_with_telemetry_off_logs_one_info_line_with_the_tried_it_link(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings, "telemetry_enabled", False)
+    with caplog.at_level(logging.INFO, logger=telemetry_service.__name__):
+        telemetry_service.log_startup_notice()
+    (record,) = caplog.records
+    assert record.levelno == logging.INFO
+    message = record.getMessage()
+    assert telemetry_service.TRIED_IT_URL in message
+    assert "TELEMETRY_ENABLED=true" in message
 
 
 async def test_a_ping_names_nobody_and_is_kept_for_the_operator(

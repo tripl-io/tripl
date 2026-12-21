@@ -23,6 +23,10 @@ setting.
   Anonymous usage telemetry is ON: one small ping a day to https://telemetry.tripl.io/v1/ping - no names, emails, hosts, queries or data. What it holds: https://docs.tripl.io/run/telemetry. Turn it off with TELEMETRY_ENABLED=false (or DO_NOT_TRACK=1) and restart.
   ```
 
+- When it is off, the API logs one INFO line at startup instead, with an
+  optional link to tell us in one line that you tried tripl, and the
+  `TELEMETRY_ENABLED=true` opt-in. It sends nothing.
+
 - **Turn it off:** set `TELEMETRY_ENABLED=false` in the server's environment
   (the `.env` next to `compose.yaml`) and restart. `DO_NOT_TRACK=1`, the
   cross-tool opt-out, turns it off too, whatever `TELEMETRY_ENABLED` says.

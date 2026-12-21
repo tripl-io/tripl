@@ -78,6 +78,12 @@ def edition() -> str:
 
 
 TELEMETRY_DOCS_URL = "https://docs.tripl.io/run/telemetry"
+# Where a trial with telemetry off can say it tried tripl. Owner may later pin one
+# thread and swap this constant.
+TRIED_IT_URL = (
+    "https://github.com/tripl-io/tripl/discussions/new"
+    "?category=show-and-tell&title=I%20tried%20tripl"
+)
 
 
 def inactive_reason() -> str | None:
@@ -96,8 +102,17 @@ def inactive_reason() -> str | None:
 
 
 def log_startup_notice() -> None:
-    """Say plainly, once at startup, that the ping is on and how to turn it off."""
+    """Say plainly, once at startup, that the ping is on and how to turn it off.
+
+    With it off, one INFO line points to the opt-in "I tried it" link instead.
+    """
     if inactive_reason() is not None:
+        logger.info(
+            "Telemetry is off, so tripl cannot tell anyone you tried it. "
+            "Tried it? Tell us in one line: %s (or set TELEMETRY_ENABLED=true to "
+            "send the anonymous daily ping).",
+            TRIED_IT_URL,
+        )
         return
     logger.warning(
         "Anonymous usage telemetry is ON: one small ping a day to %s - no names, "
