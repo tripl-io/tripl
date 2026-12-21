@@ -1465,6 +1465,19 @@ describe('OverviewPage — what disagrees', () => {
     )
   })
 
+  it('gives no all-clear when the only missing event is hidden', async () => {
+    mockFetch({ dead: { items: [{ ...makeDead(0), name: '${action}' }], total: 1, days: 30 } })
+    renderOverview()
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(
+      await within(missing).findByText(/1 event with placeholder names hidden/),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Nothing undocumented, missing or changed sharply.'),
+    ).not.toBeInTheDocument()
+  })
+
   it('says nothing about hidden events when none are hidden', async () => {
     mockFetch({ dead: { items: [makeDead(0)], total: 1, days: 30 } })
     renderOverview()

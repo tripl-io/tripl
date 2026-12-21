@@ -870,8 +870,9 @@ export default function ReconciliationPage() {
               // Name the window and the population. Coverage links here from its
               // "Missing events" panel, so leaving this as "not seen recently"
               // made two adjacent surfaces look like they disagreed about the same
-              // question. Both now compute over DEAD_EVENT_DAYS, so
-              // this subtitle and Coverage's report the same number.
+              // question. Both now compute over DEAD_EVENT_DAYS. This list
+              // also keeps placeholder-named events, which Coverage and Home leave
+              // out, so the subtitle says how many.
               subtitle={
                 <>
                   <span className="block">{`Implemented events with no data in the last ${DEAD_DAYS} days${

@@ -136,7 +136,7 @@ export function OverviewBuckets({
             loading={loading}
             allClear={[
               shadow?.total,
-              dead?.shown,
+              deadQuery.data?.total,
               signalsError ? undefined : signals.length,
               driftTotal,
             ].every((count) => count === 0)}
@@ -297,7 +297,7 @@ function Bucket({
           )}
         </h3>
         {note}
-        <span className="text-caption text-fg-tertiary sm:flex-1">
+        <span className="text-caption text-fg-tertiary sm:min-w-60 sm:flex-1">
           {isEmpty ? empty : caption}
         </span>
         {extraLink}

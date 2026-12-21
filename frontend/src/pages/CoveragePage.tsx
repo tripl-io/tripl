@@ -249,7 +249,9 @@ export default function CoveragePage() {
               headingLevel={3}
               icon={ShieldCheck}
               title={`No missing events in the last ${DEAD_DAYS} days`}
-              description="Every implemented event has recent data."
+              description={
+                hiddenPlaceholders > 0 ? undefined : 'Every implemented event has recent data.'
+              }
             />
           ) : (
             <div className="divide-y border-border-subtle">

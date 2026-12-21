@@ -313,6 +313,20 @@ describe('CoveragePage', () => {
     )
   })
 
+  it('does not claim all events have data when the only missing one is hidden', async () => {
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
+    vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue({
+      days: 30,
+      total: 1,
+      items: [{ ...dead.items[0]!, name: '${action}' }],
+    })
+
+    renderPage()
+
+    expect(await screen.findByText(/1 event with placeholder names hidden/)).toBeInTheDocument()
+    expect(screen.queryByText('Every implemented event has recent data.')).not.toBeInTheDocument()
+  })
+
   it('says nothing about hidden events when none are hidden', async () => {
     vi.spyOn(projectsApi, 'get').mockResolvedValue(project())
     vi.spyOn(reconciliationApi, 'deadEvents').mockResolvedValue(dead)
