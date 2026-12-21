@@ -459,10 +459,9 @@ describe('a batch says what it did, in the plural', () => {
   })
 
   it('makes no per-incident promise about what happens next', () => {
-    // "It stays quiet until the scope goes quiet, then reopens" is true of each
-    // member individually and, over a batch, reads as a promise about the batch
-    // — which is not a thing that exists: there is no group object, so there is
-    // nothing to reopen as a unit.
+    // What happens next is decided per incident. Over a batch, a sentence about
+    // it reads as a promise about the batch, which is not a thing that exists:
+    // there is no group object.
     const message = bulkInboxActionSuccessMessage('acknowledge', 12, null)
     expect(message).not.toMatch(/scope goes quiet/i)
     expect(message).not.toMatch(/reopens/i)

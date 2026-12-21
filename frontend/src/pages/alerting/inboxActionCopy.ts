@@ -21,9 +21,9 @@ export const FROM_MESSAGE_LINE =
  */
 export const INBOX_ACTION_CAPTIONS = {
   acknowledge:
-    "I'm on it. Stops repeat alerts for this incident. If it fires again later, the rule can alert again.",
+    "I'm on it. Stops repeat alerts for this incident. If it stops and fires again, the rule can alert again.",
   resolve:
-    'Filed as handled. Stops repeat alerts for this incident and closes its PagerDuty page, if any. If it fires again later, the rule can alert again.',
+    'Filed as handled. Stops repeat alerts for this incident and closes its PagerDuty page, if any. If it stops and fires again, the rule can alert again.',
   mute: "Don't notify for a set time, or until you unmute. Holds even if this incident fires again.",
   unmute: 'Notify again now. Lifts the mute.',
   reopen: 'Back to open. Alerts resume.',
@@ -36,4 +36,4 @@ export const INBOX_ACTION_CAPTIONS = {
  * Only that card: a hint under every button of every card was a wall of text.
  */
 export const INBOX_CONSEQUENCES_LINE =
-  'Acknowledge (someone is on it) and Resolve (handled) stop repeat alerts; a new firing can alert again. Mute holds for its time, even through a new firing.'
+  'Acknowledge (someone is on it) and Resolve (handled) stop repeat alerts; if it stops and fires again, the rule can alert again. Mute holds for its time, even if it fires again.'

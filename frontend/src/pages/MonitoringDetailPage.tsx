@@ -732,11 +732,11 @@ export default function MonitoringDetailPage() {
         <MetricDefinitionCard slug={slug} definition={metricDefinition} />
       )}
 
-      {/* The hero's "Charts" action scrolls here. The anchor used to be a
+      {/* The section nav's Monitoring entry and the mini chart's full-chart link scroll here. The anchor used to be a
           separate span with -mt-5, which cancelled the page gap and glued the
           tab strip to the card above it. */}
       <div ref={chartsRef} className="min-w-0 scroll-mt-16">
-        {/* Inside the anchor, so the hero's "Charts" jump lands on why a demo's
+        {/* Inside the anchor, so that jump lands on why a demo's
             chart is still short, not just below it. */}
         <DemoHistoryFillNotice className="mb-3" />
         <Tabs value={selectedTab} onValueChange={value => selectTab(value as MonitoringDetailTab)}>

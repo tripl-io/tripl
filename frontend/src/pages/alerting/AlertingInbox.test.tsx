@@ -1587,4 +1587,27 @@ describe('AlertingInbox — the reader who came from a message', () => {
       /you have the viewer role in this project/,
     )
   })
+
+  it('does not show a viewer the consequences line on the opened incident', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      const body = url.includes('/users')
+        ? [{ id: 'u-o', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' }]
+        : url.includes('/projects/demo/members')
+          ? [{ user_id: 'u-e', name: 'Ed', email: 'ed@example.com', role: 'editor', added_at: '2026-01-01T00:00:00Z' }]
+          : null
+      if (body === null) throw new Error(`Unhandled fetch: ${url}`)
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    renderInbox(
+      {
+        inbox: makeInbox({ items: [makeGroup()] }),
+        focusIncidentId: makeGroup().correlation_group_id,
+      },
+      'viewer',
+    )
+
+    expect(await screen.findByTestId('incident-from-message')).toBeInTheDocument()
+    expect(screen.queryByText(INBOX_CONSEQUENCES_LINE)).toBeNull()
+  })
 })

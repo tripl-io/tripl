@@ -484,9 +484,9 @@ export function inboxActionSuccessMessage(
 ): string {
   switch (action) {
     case 'acknowledge':
-      return 'Acknowledged. It stays quiet until the scope goes quiet, then reopens.'
+      return 'Acknowledged. No repeat alerts unless it stops and fires again.'
     case 'resolve':
-      return 'Resolved. It stays quiet until the scope goes quiet, then reopens.'
+      return 'Resolved. No repeat alerts unless it stops and fires again.'
     // A NULL `muted_until` on a mute that just succeeded is the open-ended
     // mute, not a missing value — the branch used to be an
     // unreachable bare "Muted." because the API required a timestamp. Left as

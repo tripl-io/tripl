@@ -54,7 +54,6 @@ export function EventDetailHero({
   onEdit?: () => void
   /** Brings the page's chart tabs into view, on the Volume chart. */
   onOpenCharts: () => void
-  /** Jumps to the specification card, which sits below the fold. */
   /** The section the URL names; the switch marks it. */
   section?: EventSection
   onSelectSection?: (section: EventSection) => void
