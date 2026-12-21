@@ -4,6 +4,8 @@ import { alertingApi } from '@/api/alerting'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { alertDeliveriesKey, alertInboxKey } from '@/lib/queryKeys'
 
+import { failedWindowFrom } from './deliveryFilters'
+
 /**
  * Keys for the two tab counts. Under the inbox and delivery-log prefixes, so
  * `invalidateAlertingConfig`, a triage action and the realtime stream refresh
@@ -17,7 +19,7 @@ export const failedDeliveryCountKey = (slug: string) =>
 export interface AlertingTabCounts {
   /** Open incidents, every other filter off; undefined until answered. */
   openIncidents: number | undefined
-  /** Failed deliveries in the whole log; undefined until answered. */
+  /** Failed deliveries in the last 30 days; undefined until answered. */
   failedDeliveries: number | undefined
 }
 
@@ -27,9 +29,9 @@ export interface AlertingTabCounts {
  *
  * Neither can come from the section queries: those carry the reader's filters
  * and only run on their own section. Each is one page-of-one request that the
- * server answers with its `total`, and the failed count is exactly what the
- * log's own "Status: Failed" filter lists, so the number and the list it
- * leads to agree.
+ * server answers with its `total`, and the failed count (last 30 days only) is
+ * exactly what the log lists under Status: Failed with the same start date, so the number and the
+ * list it leads to agree.
  */
 export function useAlertingTabCounts(
   slug: string,
@@ -45,7 +47,7 @@ export function useAlertingTabCounts(
   const failedQuery = useQuery({
     meta: SILENT_ERROR_META,
     queryKey: failedDeliveryCountKey(slug),
-    queryFn: () => alertingApi.listDeliveries(slug, { status: 'failed', limit: 1 }),
+    queryFn: () => alertingApi.listDeliveries(slug, { status: 'failed', date_from: failedWindowFrom(), limit: 1 }),
     enabled,
     refetchInterval,
   })

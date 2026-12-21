@@ -21,6 +21,7 @@ import { CHANNEL_META } from './channelMeta'
 import { DateRangeFilter } from './inboxDateFilter'
 import {
   NO_DELIVERY_FILTERS,
+  failedWindowFrom,
   hasActiveDeliveryFilters,
   newerDeliveryOffset,
   type DeliveryFilters,
@@ -71,6 +72,8 @@ interface AlertAuditPanelProps {
   deliveryOffset: number
   onDeliveryOffsetChange: (next: number) => void
   deliveryLimit: number
+  // Failed deliveries in the last 30 days, as the tab's pill counts them.
+  failedCount?: number
   destinations: AlertDestination[]
   allRules: (AlertRule & { destination_name: string })[]
   scans: ScanConfig[]
@@ -99,6 +102,7 @@ export function AlertAuditPanel({
   deliveryOffset,
   onDeliveryOffsetChange,
   deliveryLimit,
+  failedCount,
   destinations,
   allRules,
   scans,
@@ -227,6 +231,19 @@ export function AlertAuditPanel({
           </p>
           {!canWrite && (
             <ReadOnlyNotice>{VIEWER_READ_ONLY_NOTICE}</ReadOnlyNotice>
+          )}
+          {/* The tab's "N failed" pill counts the last 30 days; this applies the
+              same Failed filter and start date, so the list is what it counted.
+              Here, not on the tab: the tab strip selects on focus. */}
+          {!!failedCount && !deliveryFilters.status && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onDeliveryFiltersChange({ ...NO_DELIVERY_FILTERS, status: 'failed', date_from: failedWindowFrom() })}
+            >
+              Show {failedCount} failed
+            </Button>
           )}
           {/* The app's one filter bar, the same as the Inbox's beside
               it: "{Label}: {value}" chips that apply instantly, then "Clear

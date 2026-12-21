@@ -21,6 +21,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { invalidateAlertingConfig } from "./alertingCache"
 import { TICKET_CHANNELS } from "@/lib/alertChannels"
+import { describeTestFailure } from "./destinationCardLabels"
 import { ChannelGlyph, channelLabel } from "./channelMeta"
 import { alertDeliveryKey } from "@/lib/queryKeys"
 import { watchRetriedDelivery, type RetryWatchOptions } from "./retryWatch"
@@ -340,6 +341,10 @@ export function AlertDeliveryRow({
   const errorMessage = retryMut.data && retryMut.data.updated_at > delivery.updated_at
     ? retryMut.data.error_message
     : delivery.error_message
+  // In words for the row; the raw text stays in the expanded detail.
+  const failureSummary = errorMessage
+    ? describeTestFailure(errorMessage, { channel: delivery.channel }).summary
+    : null
   // What actually fired, from the frozen payload. The cell used to show the
   // first 87 characters of `rendered_message`, whose first four lines are a
   // fixed template header repeating the five cells to its left — the widest
@@ -456,8 +461,8 @@ export function AlertDeliveryRow({
               expanded row, where touch and screen-reader users can reach it
               too — a `title` alone reaches neither. */}
           {errorMessage ? (
-            <span className="block truncate text-destructive" title={errorMessage}>
-              {errorMessage}
+            <span className="block truncate text-destructive" title={failureSummary ?? errorMessage}>
+              {failureSummary}
             </span>
           ) : firedSummary ? (
             <div className="min-w-0">
