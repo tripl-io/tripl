@@ -4,7 +4,9 @@
   <img src="assets/tripl-logo.svg" alt="tripl" width="220" />
 </p>
 
-<p align="center"><strong>Keep your product analytics honest.</strong></p>
+<p align="center"><strong>Alerts when your tracking plan and your warehouse disagree. Read-only, no SDK, self-hosted.</strong></p>
+
+<p align="center">Built for the analytics engineer or analytics lead at a product company that lands its own events in BigQuery, ClickHouse or PostgreSQL.</p>
 
 <p align="center">
   <a href="https://docs.tripl.io/">Docs</a> ·
@@ -44,15 +46,20 @@ See
 - **Alerts where your team works.** Slack, Microsoft Teams, Telegram,
   PagerDuty, email, webhooks, Jira and Linear.
 
-**No SDK.** tripl reads from the warehouse you already have — **ClickHouse**,
-**BigQuery**, **Databricks**, **Snowflake**, **Amazon Redshift**, **Greenplum**, **Trino**,
-**Amazon Athena**, or **PostgreSQL** — and never writes to it. Snowflake,
-Amazon Redshift, Amazon Athena and Trino are in **preview**: their connectors
-have not yet passed the value suite against a live warehouse
-([proven versus believed](website/docs/develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
+**Warehouse-native and SDK-free.** tripl reads from the warehouse you already
+have and never writes to it. There is nothing to ship or re-instrument.
 
-Built for product managers, analysts, and data engineers who own a tracking
-plan.
+- **Proven:**
+  **ClickHouse**, **PostgreSQL**, **Greenplum** and **BigQuery** (real
+  BigQuery values are checked on each release tag).
+- **Preview:** **Snowflake**, **Amazon Redshift** and **Amazon Athena** (not
+  yet run against a live warehouse), **Trino** (its value suite runs in CI
+  against upstream Trino, but not against the connectors behind a production
+  catalog) and **Databricks** (passed against a live warehouse up to v0.3.2;
+  not checked on later releases).
+
+Details per engine:
+[proven versus believed](website/docs/develop/warehouse-parity.md#read-this-first-proven-versus-believed).
 
 ---
 

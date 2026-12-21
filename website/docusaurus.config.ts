@@ -5,7 +5,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 // Project site published at https://docs.tripl.io/
 const config: Config = {
   title: 'tripl',
-  tagline: 'Keep your product analytics honest.',
+  tagline: 'Alerts when your tracking plan and your warehouse disagree. Read-only, no SDK, self-hosted.',
   favicon: 'img/logo.svg',
 
   url: 'https://docs.tripl.io',
@@ -70,6 +70,10 @@ const config: Config = {
   ],
 
   themeConfig: {
+    metadata: [
+      {name: 'description', content: 'tripl: tracking plan vs warehouse checker. Alerts when your tracking plan and your warehouse disagree. Read-only, no SDK, self-hosted.'},
+      {property: 'og:description', content: 'tripl: tracking plan vs warehouse checker. Alerts when your tracking plan and your warehouse disagree. Read-only, no SDK, self-hosted.'},
+    ],
     navbar: {
       title: 'tripl',
       // The logo and title lead to the product site; "Docs" in the navbar
