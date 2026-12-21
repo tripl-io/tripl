@@ -5,8 +5,9 @@ import { DB_TYPE_PICKER_OPTIONS, dbTypePreviewText } from './db-type-picker'
 import { DbTypePreviewChip, DbTypePreviewNote } from './db-type-preview'
 
 describe('warehouse connectors in preview', () => {
-  it('are the four whose live conformance suite has not passed yet', () => {
+  it('are the five not verified against a live warehouse', () => {
     expect(DB_TYPE_OPTIONS.filter(option => option.preview).map(option => option.value)).toEqual([
+      'databricks',
       'snowflake',
       'redshift',
       'trino',
@@ -19,6 +20,7 @@ describe('warehouse connectors in preview', () => {
 
   it('say so in the picker option, while the label stays the bare name', () => {
     expect(DB_TYPE_PICKER_OPTIONS).toContainEqual({ value: 'redshift', label: 'Amazon Redshift (preview)' })
+    expect(DB_TYPE_PICKER_OPTIONS).toContainEqual({ value: 'databricks', label: 'Databricks (preview)' })
     expect(DB_TYPE_PICKER_OPTIONS).toContainEqual({ value: 'postgres', label: 'PostgreSQL' })
     expect(dbTypeLabel('redshift')).toBe('Amazon Redshift')
   })
@@ -31,6 +33,11 @@ describe('warehouse connectors in preview', () => {
       ),
     ).toBeInTheDocument()
 
+    rerender(<DbTypePreviewNote dbType="databricks" />)
+    expect(
+      screen.getByText('Databricks support is in preview. Current releases are not verified against a live warehouse.'),
+    ).toBeInTheDocument()
+
     rerender(<DbTypePreviewNote dbType="bigquery" />)
     expect(container).toBeEmptyDOMElement()
   })
@@ -40,6 +47,9 @@ describe('warehouse connectors in preview', () => {
     expect(screen.getByText('Preview')).toHaveAttribute('title', dbTypePreviewText('snowflake'))
 
     rerender(<DbTypePreviewChip dbType="databricks" />)
+    expect(screen.getByText('Preview')).toHaveAttribute('title', dbTypePreviewText('databricks'))
+
+    rerender(<DbTypePreviewChip dbType="bigquery" />)
     expect(container).toBeEmptyDOMElement()
   })
 })

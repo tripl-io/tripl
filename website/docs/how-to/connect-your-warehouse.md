@@ -1,7 +1,7 @@
 ---
 title: Connect your warehouse
 sidebar_position: 2
-description: Add a read-only connection to ClickHouse, BigQuery, Databricks, PostgreSQL or Greenplum (or, in preview, Snowflake, Redshift, Trino or Athena) and check that tripl can reach it.
+description: Add a read-only connection to ClickHouse, BigQuery, Databricks, PostgreSQL or Greenplum (or, in preview, Databricks, Snowflake, Redshift, Trino or Athena) and check that tripl can reach it.
 ---
 
 # Connect your warehouse
@@ -34,7 +34,7 @@ Press **New data source**, give it a name your team will recognize, and pick the
 | **ClickHouse** | Host, port (8123), database, username, password. |
 | **PostgreSQL** | Host, port (5432), database, username, password. Version 14 or newer. |
 | **BigQuery** | GCP project ID, a default dataset, and a service-account JSON key pasted into the form. |
-| **Databricks** | Server hostname, catalog, the SQL warehouse's HTTP path, and an access token (or a service principal's OAuth client ID and secret). See [Databricks](#databricks) below. |
+| **Databricks** (preview) | Server hostname, catalog, the SQL warehouse's HTTP path, and an access token (or a service principal's OAuth client ID and secret). See [Databricks](#databricks) below. |
 | **Snowflake** (preview) | Account identifier, database, user, the virtual warehouse, and a password or the user's private key. See [Snowflake](#snowflake) below. |
 | **Amazon Redshift** (preview) | Endpoint host, port (5439), database, username, password. Serverless and provisioned clusters. No JSON columns. See [Amazon Redshift](#amazon-redshift) below. |
 | **Greenplum** | Coordinator host, port (5432), database, username, password. Greenplum 6 or 7, and the Cloudberry, Greengage and WarehousePG forks. See [Greenplum](#greenplum) below. |
@@ -42,10 +42,12 @@ Press **New data source**, give it a name your team will recognize, and pick the
 | **Amazon Athena** (preview) | AWS region, Glue database, an access key ID and secret access key, and optionally a workgroup and S3 result location. See [Amazon Athena](#amazon-athena) below. |
 
 :::note Preview warehouses
-Snowflake, Amazon Redshift, Trino and Amazon Athena are in **preview** until
-their live value-conformance suites pass. The **Type** picker lists them as
-*&lt;name&gt; (preview)* and says under it that support is in preview and has not
-yet been verified against a live warehouse; a connected source of one of these
+Databricks, Snowflake, Amazon Redshift, Trino and Amazon Athena are in
+**preview**. For Snowflake, Redshift, Trino and Athena, that lasts until their
+live value-conformance suites pass. Databricks passed its suite up to v0.3.2;
+current releases are not verified against a live warehouse. The **Type** picker
+lists them as *&lt;name&gt; (preview)* and says under it that support is in
+preview and not verified against a live warehouse; a connected source of one of these
 types carries a **Preview** chip on its card. See
 [proven versus believed](../develop/warehouse-parity.md#read-this-first-proven-versus-believed)
 for what is and is not proven for each.
