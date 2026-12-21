@@ -14,6 +14,28 @@ import {
 import type { ComponentAverage, HealthGrade } from '@/types/health'
 import { formatNumber } from '@/lib/format'
 import { countOf } from '@/lib/plural'
+import { HEALTH_SCORE_DOCS_URL } from '@/lib/docsSite'
+
+const AGGREGATE_SCORE_HELP =
+  "The mean of the events' scores, rounded. An event's score uses only the components that apply to it, with their weights rescaled. Each component average covers only the events it applies to."
+
+/** How an aggregate score is made: a tip, and the docs page that says it in full. */
+export function HealthScoreHelp() {
+  return (
+    <span className="inline-flex items-center gap-1 align-middle">
+      <InfoTip help={AGGREGATE_SCORE_HELP} label="About this score" />
+      <a
+        href={HEALTH_SCORE_DOCS_URL}
+        target="_blank"
+        rel="noreferrer"
+        aria-label="How it is scored (opens in a new tab)"
+        className="text-accent hover:underline underline-offset-4"
+      >
+        How it is scored
+      </a>
+    </span>
+  )
+}
 
 export type GradeCountsValue = {
   healthy_count: number

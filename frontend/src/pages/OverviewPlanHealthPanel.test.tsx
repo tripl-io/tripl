@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -107,6 +107,31 @@ describe('OverviewPlanHealthPanel', () => {
     expect(screen.getByRole('link', { name: 'Least healthy first' })).toHaveAttribute(
       'href',
       '/p/acme/events?sort=health',
+    )
+  })
+
+  it('explains the aggregate and links to the docs page', async () => {
+    vi.mocked(healthApi.project).mockResolvedValue(HEALTH)
+    renderPanel()
+
+    const tip = await screen.findByRole('button', { name: 'About this score' })
+    fireEvent.focus(tip)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      "The mean of the events' scores, rounded. An event's score uses only the components that apply to it, with their weights rescaled. Each component average covers only the events it applies to.",
+    )
+    expect(
+      screen.getByRole('link', { name: 'How it is scored (opens in a new tab)' }),
+    ).toHaveAttribute('href', 'https://docs.tripl.io/use/health-score#event-types-and-the-plan')
+  })
+
+  it('says where the per-event breakdown is', async () => {
+    vi.mocked(healthApi.project).mockResolvedValue(HEALTH)
+    renderPanel()
+
+    expect(await screen.findByText('Open an event for its breakdown.')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'checkout_started' })).toHaveAttribute(
+      'href',
+      '/p/acme/monitoring/event/event-2',
     )
   })
 
