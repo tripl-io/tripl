@@ -93,7 +93,7 @@ SELECT
     WHERE p.key = 'ga_session_id') AS ga_session_id,
   -- Every parameter in one JSON column, so tripl can discover them all:
   JSON_OBJECT(
-    ARRAY(SELECT p.key FROM UNNEST(event_params) AS p),
+    ARRAY(SELECT p.key FROM UNNEST(event_params) AS p WITH OFFSET AS o ORDER BY o),
     ARRAY(
       SELECT
         CASE
@@ -101,7 +101,8 @@ SELECT
           WHEN p.value.int_value IS NOT NULL THEN TO_JSON(p.value.int_value)
           WHEN p.value.double_value IS NOT NULL THEN TO_JSON(p.value.double_value)
         END
-      FROM UNNEST(event_params) AS p
+      FROM UNNEST(event_params) AS p WITH OFFSET AS o
+      ORDER BY o
     )
   ) AS params
 FROM `my-project.analytics_123456789.events_*`
@@ -161,7 +162,8 @@ links GA4.
    the wrong location fails; the location of a GA4 export is chosen once, when
    the property is linked.
 2. Open **Scans → New scan**. Pick the data source and the view as the **Table**,
-   so **Base query** reads ``SELECT * FROM `my-project.tripl_views.ga4_events` ``.
+   so **Base query** reads `SELECT * FROM ga4_events` (the picker leaves the
+   dataset out because it is the Default dataset).
 3. Press **Load preview**. Under **How events are stored** choose **Event +
    properties**, with **Event column** `event_name` and **Properties column**
    `params`.
@@ -170,6 +172,14 @@ links GA4.
 5. Set the **Schedule** to **Every day**: the daily table lands in the
    afternoon, so more frequent runs mostly read the same finished days again.
    Press **Create scan** and **Run now**.
+
+:::note Time zones and the newest day
+tripl counts by UTC day, while GA4 daily tables follow the property's time
+zone. For a property east of UTC, or when the export runs late, the newest
+scored day can be incomplete and show a drop that goes away on the next run. Run
+the scan late in the UTC day, and treat a drop on the newest day with care until
+it is confirmed on a real property.
+:::
 
 The full walkthrough of the scan form is in
 [Draft your tracking plan from a scan](./draft-your-plan-from-a-scan.md).
@@ -205,7 +215,7 @@ SELECT
   device.category AS device_category,
   geo.country AS country,
   JSON_OBJECT(
-    ARRAY(SELECT p.key FROM UNNEST(event_params) AS p),
+    ARRAY(SELECT p.key FROM UNNEST(event_params) AS p WITH OFFSET AS o ORDER BY o),
     ARRAY(
       SELECT
         CASE
@@ -213,14 +223,19 @@ SELECT
           WHEN p.value.int_value IS NOT NULL THEN TO_JSON(p.value.int_value)
           WHEN p.value.double_value IS NOT NULL THEN TO_JSON(p.value.double_value)
         END
-      FROM UNNEST(event_params) AS p
+      FROM UNNEST(event_params) AS p WITH OFFSET AS o
+      ORDER BY o
     )
   ) AS params
 FROM `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
 WHERE _TABLE_SUFFIX BETWEEN '20210101' AND '20210131';
 ```
 
-Use the same scan settings as above, with a lookback of 72 hours or more. The
+Use the same scan settings as above, with a lookback of 72 hours or more. Set
+the source's **Default dataset** to `tripl_demo` (or type
+``SELECT * FROM `my-project.tripl_demo.ga4_sample_events` `` as the **Base
+query**), because the Table picker lists only the default dataset and the
+allowlist. The
 sample's last day maps to today, so events later in that day's clock time sit in
 the future and appear on the next day.
 
