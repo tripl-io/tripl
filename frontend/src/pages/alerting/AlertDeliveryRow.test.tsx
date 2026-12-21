@@ -219,6 +219,17 @@ describe('AlertDeliveryRow failure text', () => {
   })
 })
 
+describe('AlertDeliveryRow failure text, fixed-host channels', () => {
+  it('does not send a Telegram delivery looking for a URL', () => {
+    renderRow(
+      mockDelivery({ status: 'failed', channel: 'telegram', error_message: 'HTTP 404 from https://api.telegram.org/bot***/sendMessage' }),
+    )
+
+    expect(screen.getByText(/Check the token and IDs/)).toBeInTheDocument()
+    expect(screen.queryByText(/URL/)).toBeNull()
+  })
+})
+
 describe('AlertDeliveryRow retry', () => {
   it('repeats the scan and count under the rule for the phone card, which hides those cells', () => {
   renderRow(mockDelivery({ scan_name: 'Pageviews scan', matched_count: 7 }))

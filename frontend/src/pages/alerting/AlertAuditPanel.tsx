@@ -240,7 +240,7 @@ export function AlertAuditPanel({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => updateFilters({ status: 'failed', date_from: failedWindowFrom() })}
+              onClick={() => onDeliveryFiltersChange({ ...NO_DELIVERY_FILTERS, status: 'failed', date_from: failedWindowFrom() })}
             >
               Show {failedCount} failed
             </Button>

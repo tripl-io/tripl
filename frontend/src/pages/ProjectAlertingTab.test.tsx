@@ -9,6 +9,7 @@ import { formatDateTime } from '@/lib/datetime'
 import type { Role } from '@/types'
 
 import ProjectAlertingTab from './ProjectAlertingTab'
+import { failedWindowFrom } from './alerting/deliveryFilters'
 import { at } from '@/test/at'
 import { viewerProject, type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
@@ -2049,20 +2050,30 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
   })
 
   it('offers "Show N failed" until a status filter is set, and applies status with the 30-day bound', async () => {
-    tabCounts.value = { openIncidents: undefined, failedDeliveries: 4 }
-    const deliveryUrls = mockDeliveryLog()
-    renderLog('/p/demo/alerting?section=audit')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 21, 15, 30))
+    try {
+      tabCounts.value = { openIncidents: undefined, failedDeliveries: 4 }
+      const deliveryUrls = mockDeliveryLog()
+      renderLog('/p/demo/alerting?section=audit&delivery_channel=slack&delivery_to=2026-12-01')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Show 4 failed' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Show 4 failed' }))
 
-    const probe = await screen.findByText(/delivery-location:.*delivery_status=failed/)
-    expect(probe.textContent).toMatch(/delivery_from=\d{4}-\d{2}-\d{2}/)
-    await waitFor(() => {
-      const last = deliveryUrls.filter(url => url.includes('limit=50')).at(-1)
-      expect(last).toContain('status=failed')
-      expect(last).toContain('date_from=')
-    })
-    expect(screen.queryByRole('button', { name: /^Show \d+ failed$/ })).toBeNull()
+      const probe = await screen.findByText(/delivery-location:.*delivery_status=failed/)
+      expect(probe.textContent).toContain('delivery_from=2026-11-21')
+      // The list must be what the pill counted: other filters are replaced, not merged.
+      expect(probe.textContent).not.toContain('delivery_channel')
+      expect(probe.textContent).not.toContain('delivery_to')
+      await waitFor(() => {
+        const last = deliveryUrls.filter(url => url.includes('limit=50')).at(-1)
+        expect(last).toContain('status=failed')
+        expect(last).toContain(`date_from=${encodeURIComponent(failedWindowFrom())}`)
+        expect(last).not.toContain('channel=')
+      })
+      expect(screen.queryByRole('button', { name: /^Show \d+ failed$/ })).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not offer "Show N failed" when a status filter is already set', async () => {

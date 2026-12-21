@@ -8,6 +8,7 @@ import { alertDeliveriesKey, alertInboxKey } from '@/lib/queryKeys'
 import type { AlertDeliveryListResponse, AlertInboxListResponse } from '@/types'
 
 import { invalidateAlertingConfig } from './alertingCache'
+import { failedWindowFrom } from './deliveryFilters'
 import { failedDeliveryCountKey, openIncidentCountKey, useAlertingTabCounts } from './useAlertingTabCounts'
 
 function wrapper(client: QueryClient) {
@@ -21,11 +22,14 @@ function newClient() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 describe('useAlertingTabCounts', () => {
   it('asks for one open incident and one failed delivery, and reads their totals', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 21, 15, 30))
     const listInbox = vi
       .spyOn(alertingApi, 'listInbox')
       .mockResolvedValue({ items: [], total: 3, window_truncated_at: null } as unknown as AlertInboxListResponse)
@@ -44,7 +48,7 @@ describe('useAlertingTabCounts', () => {
     // Last 30 days only: the bound is the same instant the log's own filter writes.
     expect(listDeliveries).toHaveBeenCalledWith('demo', {
       status: 'failed',
-      date_from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      date_from: failedWindowFrom(),
       limit: 1,
     })
   })

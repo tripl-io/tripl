@@ -1268,7 +1268,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
                     out-of-pill name the trigger gives its number. */}
                 {countWord && count !== undefined && (
                   <>
-                    <span title={`${count} ${countWord} in the last ${FAILED_WINDOW_DAYS} days`}>
+                    <span aria-hidden="true" title={`${count} ${countWord} in the last ${FAILED_WINDOW_DAYS} days`}>
                       <CountBadge count={`${formatCompactNumber(count)} ${countWord}`} urgent />
                     </span>
                     {' '}
