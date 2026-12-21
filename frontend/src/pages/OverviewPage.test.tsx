@@ -194,6 +194,13 @@ function mockFetch(opts?: MockOpts) {
         summary: { ...PROJECT.summary, ...opts?.summary },
       })
     }
+    // The first-scan block's scan and its jobs: one hourly scan, one finished read.
+    if (url.includes('/projects/demo/scans/scan-1/jobs')) {
+      return jsonResponse([{ id: 'job-1', status: 'completed', result_summary: {} }])
+    }
+    if (url.endsWith('/projects/demo/scans')) {
+      return jsonResponse([{ id: 'scan-1', name: 'Warehouse scan', time_column: 'event_time', interval: '1h' }])
+    }
     throw new Error(`Unhandled fetch: ${url}`)
   })
 }
@@ -1732,5 +1739,44 @@ describe('OverviewPage — layout', () => {
 
     expect(await screen.findByText(/Watch an event or an event type/)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Mine' })).not.toBeInTheDocument()
+  })
+})
+
+describe('OverviewPage — first scan block', () => {
+  it('sits above the checklist after a scan and opens the replay flow from its prompt', async () => {
+    mockFetch({
+      summary: { latest_scan_job: SCANNED_JOB },
+      shadow: { items: [], total: 4, new_count: 4 },
+      dead: { items: [], total: 2, days: 30 },
+    })
+    renderOverview()
+    const block = (await screen.findByRole('heading', { name: 'Your first scan' })).closest('section')!
+    const checklistNode = await screen.findByRole('heading', { name: 'Get started' })
+    expect(
+      block.compareDocumentPosition(checklistNode) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: /Replay the last 30 days/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('is not shown before a scan has run', async () => {
+    mockFetch()
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
+  })
+
+  it.each(['failed', 'running'] as const)('is not shown while the latest scan is %s', async (status) => {
+    mockFetch({ summary: { latest_scan_job: { ...SCANNED_JOB, status } } })
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
+  })
+
+  it('is not shown in a demo project, whose welcome panel covers it', async () => {
+    mockFetch({ summary: { latest_scan_job: SCANNED_JOB }, project: { is_demo: true } })
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
   })
 })

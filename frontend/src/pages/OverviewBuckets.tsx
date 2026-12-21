@@ -24,7 +24,7 @@ import { MiddleTruncatedName } from './OverviewMiddleName'
 import { SignalRow } from './OverviewSignalRow'
 
 /** Rows a bucket shows before its "View all" link takes over. */
-const BUCKET_ROWS = 5
+export const BUCKET_ROWS = 5
 /** Of those, the rows held for broken properties when there are some. */
 const DRIFT_ROWS = 2
 
