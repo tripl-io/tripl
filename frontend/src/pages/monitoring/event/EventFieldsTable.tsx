@@ -66,7 +66,7 @@ export function EventFieldsTable({
                     {fieldRequirement(def, naming) === 'by-name' && (
                       <span
                         className="ml-1.5 text-micro text-danger"
-                        title="Optional in the event type, but the event name is built from it"
+                        title="A field is required by name when the event's name is built from it. The event type leaves it optional."
                       >
                         required by name
                       </span>

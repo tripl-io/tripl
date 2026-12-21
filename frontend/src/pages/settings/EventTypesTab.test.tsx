@@ -260,6 +260,31 @@ describe('EventTypesTab list', () => {
 })
 
 describe('FieldsEditor fields table', () => {
+  it('counts a field the event name is built from as required, like the event page', async () => {
+    renderWithRoutes('/p/demo/event-types', async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects/demo/event-types')) {
+        return mockJsonResponse([
+          {
+            ...CHECKOUT,
+            event_name_format: 'checkout:{email}',
+            field_definitions: [
+              field({ id: 'f-1', name: 'order_id', display_name: 'Order ID', order: 0 }),
+              field({ id: 'f-2', name: 'email', display_name: 'Email', order: 1 }),
+            ],
+          },
+        ])
+      }
+      if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+
+    const row = (await screen.findByText('Checkout')).closest('tr') as HTMLElement
+    // Neither field is flagged required; the name is built from email, so 1
+    // (the flag alone would say 0).
+    expect(within(row).getByText('1')).toBeInTheDocument()
+  })
+
   it('labels the required column with the full word, not "Req"', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
