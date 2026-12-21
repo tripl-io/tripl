@@ -13,9 +13,9 @@ be fetched or does not state a fact, the table says so instead of guessing.
 
 The one claim tripl makes here is narrow: it is **warehouse-native and
 SDK-free**. It reads the events that already landed in your warehouse, never
-writes to it, and needs no new SDK. Other tools below compare a plan with
-arriving events too, but in the data path (an SDK or a pipeline) rather than in
-the warehouse.
+writes to it, and needs no new SDK. RudderStack also checks events against a
+tracking plan, in the pipeline before the warehouse. dbt tests and your own SQL
+run in the warehouse, against assertions you write rather than a tracking plan.
 
 ## At a glance
 
@@ -24,8 +24,8 @@ the warehouse.
 | What it reads | Your warehouse (read-only) | Not checked | Not checked | Events passing through its sources (SDK or pipeline) | Models, sources, seeds and snapshots in your warehouse | Your warehouse |
 | Who writes the plan | Your team, in tripl; or imported ([plan CSV](./import-plan-csv.md)) | Not checked | Not checked | Your team, as a tracking plan in RudderStack | You, as YAML or SQL assertions | You, as a query |
 | Alerts | Rules to your channels ([alerting](./alerting.md)) | Not checked | Not checked | Violations are flagged on events; events can be dropped or passed on with violation metadata | `dbt test` reports pass or fail when it runs | Whatever the webhook posts |
-| Self-hosting | Yes, self-hosted | Not checked | Not checked | Not checked | dbt Core runs where you run it | Yours |
-| Price, as published (checked 2026-12-21) | AGPL-3.0 licensed; no price | Not published: page could not be fetched on 2026-12-21 | Not published: page could not be fetched on 2026-12-21 | USD: Free $0 (250K events/month); Growth $265/month (1M events/month); Enterprise custom | Not applicable to the `dbt test` command itself; see dbt's page | Your own time |
+| Self-hosting | Yes, self-hosted | Not checked | Not checked | Yes, a self-hosted edition under the Elastic 2.0 licence (pricing page FAQ) | dbt Core runs where you run it | Yours |
+| Price, as published (checked 2026-12-21) | AGPL-3.0 licensed; no price | Not checked: the page could not be reached on 2026-12-21 | Not checked: the page could not be reached on 2026-12-21 | USD: Free $0 (250K events/month); Growth $265/month (1M events/month); Enterprise custom | Not applicable to the `dbt test` command itself; see dbt's page | Your own time |
 
 "Not checked" means the vendor page was unreachable or silent on 2026-12-21. It
 does not mean the tool lacks the feature. Read the vendor's page.
@@ -62,7 +62,8 @@ cheap, you own it, and for a handful of events it is often enough.
   plan says they may be.
 - **Plan review in branches**: changing the plan goes through a branch you can
   review and merge, with the impact on other events visible before it lands (see
-  [Concepts](./concepts.md)).
+  [Concepts](./concepts.md#branches-changing-the-plan-safely) and
+  [Dependencies & impact](./dependencies-and-impact.md)).
 - **Seasonal baselines**: volume is compared with past buckets at the same
   hour of the week, so a quiet night or a weekend dip is not an alert (see
   [anomaly detection](./anomaly-detection.md)).
@@ -80,7 +81,8 @@ read-only; Trackingplan captures traffic on the client side.
 Fetched 2026-12-21; the facts above are taken only from these pages.
 
 - RudderStack pricing, https://www.rudderstack.com/pricing/: USD prices and event
-  limits for Free, Growth and Enterprise; tracking plans on every plan.
+  limits for Free, Growth and Enterprise; tracking plans on every plan;
+  self-hosted edition (Elastic 2.0).
 - RudderStack tracking plans, https://www.rudderstack.com/docs/data-governance/tracking-plans/:
   each event is validated against a plan version; violations can be dropped or
   carried as metadata.
@@ -91,5 +93,7 @@ Fetched 2026-12-21; the facts above are taken only from these pages.
   https://docs.datadoghq.com/real_user_monitoring/ and
   https://docs.datadoghq.com/product_analytics/: neither page mentions a tracking
   plan, so nothing is claimed about Datadog.
+- Trackingplan: described from public product material, not re-fetched on
+  2026-12-21.
 - Avo (avo.app) and Amplitude (amplitude.com) pricing and docs pages: the
   connection was refused on 2026-12-21, so no fact is taken from them.
