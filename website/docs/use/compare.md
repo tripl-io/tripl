@@ -51,8 +51,8 @@ does not mean the tool lacks the feature. Read the vendor's page.
   where value validation is on, and alerts to Slack. Amplitude's Observe checks
   the stream that reaches Amplitude against the plan you keep there. If that
   is your stack, using the checker that comes with it avoids a second plan to
-  maintain. tripl fits when the
-  warehouse is where you want the check against a plan, with no new SDK.
+  maintain. tripl fits when the warehouse is where you want the check against a
+  plan, with no new SDK.
 
 ## What a SQL check plus a Slack webhook already covers
 
@@ -80,8 +80,9 @@ Which warehouses are proven and which are preview is on the
 
 ## FAQ
 
-**How is tripl different from Trackingplan?** tripl works warehouse-side and
-read-only; Trackingplan captures traffic on the client side.
+**Is tripl the same as Trackingplan?** No. They are separate products from
+different companies with similar names. tripl is the open-source, warehouse-side
+tool described on this page. This page makes no claim about Trackingplan.
 
 ## Sources
 
@@ -103,7 +104,7 @@ Fetched 2026-12-21; the facts above are taken only from these pages.
 - Avo pricing, https://www.avo.app/pricing: Team and Enterprise plans; one yearly
   package priced from your sources, gateways and destinations, quoted through
   "Talk to us"; no figure published; unlimited members; Inspector reads event
-  names, property names and types, never values.
+  names, property names and types, not values.
 - Avo Inspector issue types, https://www.avo.app/docs/inspector/issue-types-in-inspector:
   issue types (event or property not in the plan, type mismatch, required
   property sometimes missing, value constraints, gateway setup); value issues
