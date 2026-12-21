@@ -452,3 +452,5 @@ numbers move. From here:
   stack to a real deployment.
 - **[Troubleshooting & FAQ](./use/troubleshooting.md)** — when something looks
   wrong.
+
+Tried it? [Tell us in one line](https://github.com/tripl-io/tripl/discussions/new?category=show-and-tell&title=I%20tried%20tripl).
