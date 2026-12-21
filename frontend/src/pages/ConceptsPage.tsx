@@ -168,7 +168,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Signals',
         definition:
-          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Signals are raised automatically by detection on every scan; no alert rule has to exist for one to appear. Alert rules use the word more widely: they also route drifts, release regressions, late sources and lifecycle findings.',
+          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Once an admin turns detection on in Project settings → Monitoring, signals are raised on every scan; no alert rule has to exist for one to appear. Alert rules use the word more widely: they also route drifts, release regressions, late sources and lifecycle findings.',
         path: '/anomalies',
         surface: 'Anomalies',
       },
@@ -302,7 +302,7 @@ const EXAMPLE_STEPS: ReadonlyArray<{ step: string; text: string }> = [
     step: 'Metric points',
     text: 'Each run records the count per hour: about 400, then 100 after a release. See the chart in the event’s monitoring detail.',
   },
-  { step: 'Detection', text: 'tripl finds the hour far below what it expects. No rule is needed. The chart marks it.' },
+  { step: 'Detection', text: 'With detection on in Project settings → Monitoring, tripl finds the hour far below what it expects. No rule is needed. The chart marks it.' },
   { step: 'Signal', text: 'The open anomaly is a drop. See it on Anomalies and in the open-signal count on Home.' },
   { step: 'Alert rule', text: 'A rule for drops of 30% or more matches it. See it on Alerts, under Rules.' },
   {
