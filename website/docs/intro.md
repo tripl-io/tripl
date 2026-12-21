@@ -7,7 +7,9 @@ sidebar_position: 1
 
 # tripl
 
-**Alerts when your tracking plan and your warehouse disagree. Read-only, no SDK, self-hosted.**
+**Your tracking plan, checked against your warehouse.**
+
+Read-only, no SDK, self-hosted.
 
 Built for the analytics engineer or analytics lead at a product company that lands its own events in BigQuery, ClickHouse or PostgreSQL.
 
