@@ -192,3 +192,52 @@ describe('PropertyDriftList (F23)', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 })
+
+describe('PropertyDriftList nested drift', () => {
+  it('lists every changed key and offers Update schema', async () => {
+    list.mockResolvedValue({
+      items: [
+        drift({
+          kind: 'type_change',
+          event_id: null,
+          event_name: null,
+          detail: {
+            expected_type: 'json',
+            observed_type: 'json',
+            scans_checked: 7,
+            scans_disagreed: 3,
+            nested_changes: [
+              { path: 'seats', change: 'new_key' },
+              { path: 'plan_id', change: 'missing_required' },
+              { path: 'price', change: 'type_change', expected_type: 'number', observed_type: 'string' },
+              { path: 'coupon', change: 'new_key' },
+            ],
+          },
+        }),
+      ],
+      total: 1,
+    })
+    renderList()
+    const keys = await screen.findByRole('list', { name: 'Changed keys of plan' })
+    expect(within(keys).getAllByRole('listitem').map(li => li.textContent)).toEqual([
+      'seats new',
+      'plan_id missing though required',
+      'price number→string',
+      'coupon new',
+    ])
+    expect(screen.getByText(/in 3 of 7 scans/)).toBeInTheDocument()
+    expect(screen.queryByText(/typed json/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update schema' })).toBeInTheDocument()
+  })
+
+  it('leaves a plain type change as it was', async () => {
+    list.mockResolvedValue({
+      items: [drift({ kind: 'type_change', detail: { expected_type: 'number', observed_type: 'string' } })],
+      total: 1,
+    })
+    renderList()
+    expect(await screen.findByText('Typed number, but the scan saw string values.')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: /Changed keys/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retype to string' })).toBeInTheDocument()
+  })
+})

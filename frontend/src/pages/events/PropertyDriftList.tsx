@@ -7,8 +7,10 @@ import { Chip } from '@/components/primitives/chip'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import {
   acceptLabel,
+  describeNestedChange,
   describePropertyDrift,
   isActivePropertyDrift,
+  nestedChangesOf,
   PROPERTY_DRIFT_KIND_LABEL,
   sortPropertyDrifts,
 } from '@/lib/propertyDrift'
@@ -129,6 +131,15 @@ export function PropertyDriftList({
                   )}
                 </div>
                 <div className="mt-0.5 text-body-sm text-fg-secondary">{describePropertyDrift(drift)}</div>
+                {nestedChangesOf(drift).length > 0 && (
+                  <ul aria-label={`Changed keys of ${drift.variable_name}`} className="mt-0.5 list-disc pl-4 text-body-sm text-fg-secondary">
+                    {nestedChangesOf(drift).map(change => (
+                      <li key={`${change.path}:${change.change}`} className="font-mono">
+                        {describeNestedChange(change)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
               {!readOnly && (
                 <div className="flex shrink-0 flex-wrap gap-1">
