@@ -515,10 +515,17 @@ export default function OverviewPage() {
                   <StatValueSkeleton />
                 )
               }
-              tone={
+              // The counts behind the percentage, printed with it. The delta
+              // slot takes the tone off the figure, so the figure keeps it.
+              valueTone={
                 summary
                   ? planCoverageTone(summary.implemented_event_count, summary.active_event_count)
-                  : 'neutral'
+                  : undefined
+              }
+              delta={
+                summary && summary.active_event_count > 0
+                  ? `${formatNumber(summary.implemented_event_count)} of ${formatNumber(summary.active_event_count)} active events implemented`
+                  : undefined
               }
             />
           </KpiLink>

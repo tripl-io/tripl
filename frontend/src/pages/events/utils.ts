@@ -8,6 +8,7 @@ import type {
   MonitoringSignal,
   Variable,
 } from '@/types'
+import { countRequired } from '@/lib/eventSpec'
 import { GRANULARITY_OPTIONS, RANGE_OPTIONS } from '@/lib/metrics'
 
 export const TAB_METRICS_RANGE_DAYS_DEFAULT = 7
@@ -540,6 +541,14 @@ export function nameFormatBaseColumns(fmt: string | null | undefined): Set<strin
       return column === undefined ? [] : [column]
     }),
   )
+}
+
+/**
+ * How many fields of an event type are required: flagged required, or used to
+ * build the event name. One count for Settings and the event page's Fields table.
+ */
+export function requiredFieldCount(eventType: Pick<EventType, 'field_definitions' | 'event_name_format'>): number {
+  return countRequired(eventType.field_definitions, nameFormatBaseColumns(eventType.event_name_format))
 }
 
 /**

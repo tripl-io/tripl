@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { eventTypeOwnersApi } from '@/api/eventTypeOwners'
 import { eventTypesApi } from '@/api/eventTypes'
+import { requiredFieldCount } from '@/pages/events/utils'
 import { fieldsApi } from '@/api/fields'
 import { usersApi } from '@/api/users'
 import { useActiveBranchId } from '@/hooks/useBranch'
@@ -120,10 +121,6 @@ const PATTERN_FIELD_TYPES = new Set(['string', 'url'])
 
 function sensitiveFieldCount(eventType: EventType): number {
   return eventType.field_definitions.filter((f) => f.sensitivity !== 'none').length
-}
-
-function requiredFieldCount(eventType: EventType): number {
-  return eventType.field_definitions.filter((f) => f.is_required).length
 }
 
 // ─────────────────────────── Event types list ───────────────────────────

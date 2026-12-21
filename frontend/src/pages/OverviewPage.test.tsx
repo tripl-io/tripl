@@ -283,6 +283,8 @@ describe('OverviewPage', () => {
     expect(await screen.findByText('99.1%')).toBeInTheDocument()
     // Named as on the Coverage page the tile opens.
     expect(screen.getByText('Plan coverage')).toBeInTheDocument()
+    // ...and the counts behind the percentage, printed with it.
+    expect(screen.getByText('320 of 323 active events implemented')).toBeInTheDocument()
   })
 
   it('names the scan the volume card charts, not "project total"', async () => {

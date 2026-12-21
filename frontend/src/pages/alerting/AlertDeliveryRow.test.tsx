@@ -200,6 +200,36 @@ afterEach(() => {
   toastError.mockClear()
 })
 
+describe('AlertDeliveryRow failure text', () => {
+  it('shows the summary in the row and keeps the raw text in the expanded detail', async () => {
+    const raw = '<urlopen error [Errno 101] Network is unreachable>'
+    expandRow({ ...mockDelivery({ status: 'failed', error_message: raw }), items: [] })
+
+    expect(screen.getByText(/Couldn't reach the URL/)).toBeInTheDocument()
+    expect(await screen.findByText(raw)).toBeInTheDocument()
+  })
+
+  it('does not say "URL" for an email delivery', () => {
+    renderRow(
+      mockDelivery({ status: 'failed', channel: 'email', error_message: '[Errno 101] Network is unreachable' }),
+    )
+
+    expect(screen.getByText(/Couldn't reach the mail server/)).toBeInTheDocument()
+    expect(screen.queryByText(/URL/)).toBeNull()
+  })
+})
+
+describe('AlertDeliveryRow failure text, fixed-host channels', () => {
+  it('does not send a Telegram delivery looking for a URL', () => {
+    renderRow(
+      mockDelivery({ status: 'failed', channel: 'telegram', error_message: 'HTTP 404 from https://api.telegram.org/bot***/sendMessage' }),
+    )
+
+    expect(screen.getByText(/Check the token and IDs/)).toBeInTheDocument()
+    expect(screen.queryByText(/URL/)).toBeNull()
+  })
+})
+
 describe('AlertDeliveryRow retry', () => {
   it('repeats the scan and count under the rule for the phone card, which hides those cells', () => {
   renderRow(mockDelivery({ scan_name: 'Pageviews scan', matched_count: 7 }))
