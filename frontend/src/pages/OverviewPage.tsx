@@ -33,6 +33,7 @@ import { Sparkline } from '@/components/primitives/sparkline'
 import { Panel } from '@/components/settings/kit'
 import { OverviewPlanHealthPanel } from './OverviewPlanHealthPanel'
 import { OverviewBuckets } from './OverviewBuckets'
+import { OverviewFirstScan } from './OverviewFirstScan'
 import { PanelLink } from './OverviewPanelLink'
 import { MiddleTruncatedName } from './OverviewMiddleName'
 import { OverviewMine } from './OverviewMine'
@@ -316,6 +317,16 @@ export default function OverviewPage() {
   const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown && !(checklistVisible && !newcomerRole)
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
+  // Right after the first scan, while the checklist is still up: the counts
+  // and the 30-day fill-in sit above it. Not in a demo (its welcome panel
+  // covers this, and its history is generated in full) and not for a newcomer.
+  const showFirstScan =
+    !!slug &&
+    !newcomerRole &&
+    !projectQuery.data?.is_demo &&
+    checklistVisible &&
+    !!summary &&
+    hasExecutedScanJob(summary)
   // When the project summary failed, the source row still shows (the other
   // counts default to 0): a failing source must not lose its warning because
   // another request failed. The signals query is gated on the project, so it
@@ -378,6 +389,14 @@ export default function OverviewPage() {
           projectId={projectQuery.data.id}
           projectName={projectQuery.data.name}
           role={newcomerRole}
+        />
+      )}
+
+      {showFirstScan && slug && (
+        <OverviewFirstScan
+          slug={slug}
+          branchId={branchId}
+          scanConfigId={summary?.latest_scan_job?.scan_config_id ?? null}
         />
       )}
 
