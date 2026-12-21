@@ -93,7 +93,7 @@ you connect a real warehouse.
 To use your own data, add a warehouse under **Settings → Data sources** and
 follow the **[Quick Start guide](website/docs/quick-start.md)**.
 
-Tried it? [Tell us in one line](https://github.com/tripl-io/tripl/discussions/new?category=show-and-tell&title=I%20tried%20tripl).
+Tried it? [Tell us in one line](https://github.com/tripl-io/tripl/discussions/666).
 
 | Local dev stack | URL |
 |---|---|

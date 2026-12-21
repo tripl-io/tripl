@@ -78,13 +78,10 @@ def edition() -> str:
 
 
 TELEMETRY_DOCS_URL = "https://docs.tripl.io/run/telemetry"
-# Where a trial with telemetry off can say it tried tripl. Owner may later pin one
-# thread and swap this constant, and the same literal in README.md and
-# website/docs/quick-start.md (a test checks they match).
-TRIED_IT_URL = (
-    "https://github.com/tripl-io/tripl/discussions/new"
-    "?category=show-and-tell&title=I%20tried%20tripl"
-)
+# Where a trial with telemetry off can say it tried tripl: one Discussions thread,
+# answered with a comment. README.md and website/docs/quick-start.md hold the same
+# literal (a test checks they match).
+TRIED_IT_URL = "https://github.com/tripl-io/tripl/discussions/666"
 
 
 def inactive_reason() -> str | None:
