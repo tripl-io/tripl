@@ -1003,7 +1003,7 @@ function DataSourceCard({
             <span className="shrink-0 font-semibold">{statusLabel}</span>
             <span aria-hidden="true">·</span>
             <span className="truncate" title={stale ? ds.last_test_message ?? undefined : undefined}>
-              {stale && lastSeenAt ? `Last tested or scanned ${formatDate(lastSeenAt)}` : ds.last_test_message}
+              {stale && lastSeenAt ? `Last tested or scanned ${formatDate(new Date(lastSeenAt).toISOString())}` : ds.last_test_message}
             </span>
             {lastTestAt && (
               <span
