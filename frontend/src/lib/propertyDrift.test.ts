@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { PropertyDrift } from '@/api/propertyDrifts'
 import {
   acceptLabel,
+  describeNestedChange,
+  describeNestedChanges,
   describePropertyDrift,
+  intermittentSuffix,
   isActivePropertyDrift,
+  joinWords,
   sortPropertyDrifts,
+  typeChangeSentence,
 } from './propertyDrift'
 
 function drift(overrides: Partial<PropertyDrift>): PropertyDrift {
@@ -93,5 +98,86 @@ describe('property drift words, every kind (F23)', () => {
     expect(isActivePropertyDrift(drift({ status: 'snoozed', snoozed_until: '2026-10-01T00:00:00Z' }), now)).toBe(true)
     expect(isActivePropertyDrift(drift({ status: 'snoozed', snoozed_until: '2026-10-03T00:00:00Z' }), now)).toBe(false)
     expect(isActivePropertyDrift(drift({ status: 'false_positive' }), now)).toBe(false)
+  })
+})
+
+describe('nested and intermittent type changes', () => {
+  const nested = [
+    { path: 'seats', change: 'new_key' },
+    { path: 'plan_id', change: 'missing_required' },
+    { path: 'price', change: 'type_change', expected_type: 'number', observed_type: 'string' },
+  ] as const
+
+  it('names the changed keys, never json to json', () => {
+    const row = drift({
+      kind: 'type_change',
+      detail: { expected_type: 'json', observed_type: 'json', nested_changes: [...nested] },
+    })
+    expect(typeChangeSentence(row)).toBe(
+      'Property plan: keys changed: seats new, plan_id missing though required, price number→string',
+    )
+    expect(describePropertyDrift(row)).not.toContain('json')
+  })
+
+  it('names three keys and counts the rest', () => {
+    const extra = [{ path: 'a', change: 'new_key' }, { path: 'b', change: 'new_key' }] as const
+    const row = drift({ kind: 'type_change', detail: { observed_type: 'json', nested_changes: [...nested, ...extra] } })
+    expect(describeNestedChanges(row)).toBe(
+      'keys changed: seats new, plan_id missing though required, price number→string (+2 more)',
+    )
+  })
+
+  it('says how many scans saw an intermittent drift, and only then', () => {
+    const detail = { expected_type: 'number', observed_type: 'string' }
+    const some = drift({ kind: 'type_change', detail: { ...detail, scans_checked: 7, scans_disagreed: 3 } })
+    expect(describePropertyDrift(some)).toBe('Typed number, but the scan saw string values in 3 of 7 scans.')
+    expect(typeChangeSentence(some)).toBe('Property plan changed type from number to string in 3 of 7 scans')
+    const every = drift({ kind: 'type_change', detail: { ...detail, scans_checked: 7, scans_disagreed: 7 } })
+    expect(typeChangeSentence(every)).toBe('Property plan changed type from number to string')
+    const old = drift({ kind: 'type_change', detail })
+    expect(intermittentSuffix(old)).toBe('')
+  })
+
+  it('labels Accept "Update schema" only for json with nested changes', () => {
+    expect(acceptLabel(drift({ kind: 'type_change', detail: { observed_type: 'json', nested_changes: [...nested] } })))
+      .toBe('Update schema')
+    expect(acceptLabel(drift({ kind: 'type_change', detail: { observed_type: 'json', nested_changes: [] } })))
+      .toBe('Retype to json')
+  })
+
+  it('describes a row with leftover nested changes but another observed type as a retype', () => {
+    const row = drift({
+      kind: 'type_change',
+      detail: { expected_type: 'json', observed_type: 'array', nested_changes: [...nested] },
+    })
+    expect(acceptLabel(row)).toBe('Retype to array')
+    expect(describePropertyDrift(row)).toBe('Typed json, but the scan saw array values.')
+    expect(typeChangeSentence(row)).toBe('Property plan changed type from json to array')
+  })
+
+  it('joins a list in words', () => {
+    expect(joinWords(['string'])).toBe('string')
+    expect(joinWords(['string', 'boolean'])).toBe('string and boolean')
+    expect(joinWords(['string', 'boolean', 'date'])).toBe('string, boolean and date')
+  })
+
+  it('names every observed type when scans saw more than one', () => {
+    const detail = { expected_type: 'number', observed_type: 'boolean', observed_types: ['string', 'boolean'] }
+    const some = drift({ kind: 'type_change', detail: { ...detail, scans_checked: 7, scans_disagreed: 3 } })
+    expect(describePropertyDrift(some)).toBe('Typed number, but scans saw string and boolean values in 3 of 7 scans.')
+    expect(typeChangeSentence(some)).toBe('Property plan changed type from number to string and boolean in 3 of 7 scans')
+    expect(describePropertyDrift(drift({ kind: 'type_change', detail })))
+      .toBe('Typed number, but scans saw string and boolean values.')
+    const one = drift({ kind: 'type_change', detail: { ...detail, observed_types: ['boolean'] } })
+    expect(describePropertyDrift(one)).toBe('Typed number, but the scan saw boolean values.')
+  })
+
+  it('words an empty path and a type change without types like the alert', () => {
+    expect(describeNestedChange({ path: '', change: 'new_key' })).toBe('(value) new')
+    expect(describeNestedChange({ path: '', change: 'type_change', expected_type: 'number', observed_type: 'string' }))
+      .toBe('(value) number→string')
+    expect(describeNestedChange({ path: 'price', change: 'type_change', observed_type: 'string' }))
+      .toBe('price changed type')
+    expect(describeNestedChange({ path: '', change: 'type_change' })).toBe('(value) changed type')
   })
 })

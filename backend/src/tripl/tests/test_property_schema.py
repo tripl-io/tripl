@@ -460,3 +460,68 @@ def test_every_inferred_type_passes_the_agreement_check() -> None:
             validate_property_schema(schema)
             assert is_scan_inferred_schema(schema)
         check_schema_matches_type(variable_type, schema)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"at": "2026-01-01"}, {"at": "2026-01-01T10:00:00Z"}),
+        ({"plan": "pro", "seats": None}, {"plan": "2026-01-01", "seats": 2}),
+        ({"tags": [1, 2]}, {"tags": ["a"]}),
+        ({"tags": []}, {"tags": [{"a": 1}]}),
+        ({"meta": {}}, {"meta": {"source": "web"}}),
+        ({"items": [{"sku": "a", "qty": 1}]}, {"items": [{"sku": "b"}, {"sku": "c"}]}),
+        ({"a": {"b": {"c": 1}}}, {"a": {"b": {"c": 2}, "d": [1]}}),
+    ],
+)
+def test_union_object_schemas_admits_every_sample_of_either(
+    first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    """The union admits what both schemas admit: no sample behind either is news to it."""
+    from tripl.core.property_schema import object_schema_changes, union_object_schemas
+
+    schemas = []
+    for sample in (first, second):
+        inferred = infer_property_type([sample])
+        assert inferred is not None and inferred[1] is not None
+        assert object_schema_changes(inferred[1], [sample])[0] == []
+        schemas.append(inferred[1])
+    for stored, observed in (schemas, schemas[::-1]):
+        union = union_object_schemas(stored, observed)
+        assert union is not None
+        validate_property_schema(union)
+        for sample in (first, second):
+            assert object_schema_changes(union, [sample])[0] == [], (union, sample)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "path"),
+    [
+        ({"id": "u1", "seats": 2}, {"id": 7, "seats": 3}, "id"),
+        ({"geo": {"lat": 1.5, "lon": 2}}, {"geo": {"lat": "north"}, "seats": 3}, "geo.lat"),
+        ({"a": {"b": {"c": 1}}}, {"a": {"b": {"c": True}, "d": [1]}}, "a.b.c"),
+        ({"price": 9.99, "plan": "pro"}, {"price": {"amount": 9.99}}, "price"),
+    ],
+)
+def test_union_object_schemas_keeps_the_latest_type_of_a_key_no_type_covers(
+    first: dict[str, Any], second: dict[str, Any], path: str
+) -> None:
+    """A number beside a string has no one node: the key follows the latest scan.
+
+    Only that key disagrees with the older sample, and its sibling keys stay
+    listed, so accepting the union does not erase the rest of the schema.
+    """
+    from tripl.core.property_schema import object_schema_changes, union_object_schemas
+
+    stored = infer_property_type([first])
+    observed = infer_property_type([second])
+    assert stored is not None and stored[1] is not None
+    assert observed is not None and observed[1] is not None
+    union = union_object_schemas(stored[1], observed[1])
+    assert union is not None
+    validate_property_schema(union)
+    assert object_schema_changes(union, [second])[0] == []
+    changes = object_schema_changes(union, [first])[0]
+    assert [(change["path"], change["change"]) for change in changes] == [(path, "type_change")]
+    # Every key of either sample is still described.
+    assert set(union["properties"]) == set(first) | set(second)

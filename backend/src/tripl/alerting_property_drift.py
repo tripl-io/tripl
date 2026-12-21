@@ -11,7 +11,13 @@ The mapping rides the shared drift columns:
 * ``drift_field``  — the property (variable) name;
 * ``drift_type``   — the drift kind (``AlertDriftType.new_property`` /
   ``missing_required`` / ``type_change``, the ``PropertyDriftKind`` values);
-* ``sample_value`` — what the scan saw, as a short clause;
+* ``sample_value`` — what the scan saw, as a short clause. A type change adds
+  " in 3 of 7 scans" when only some scans disagreed, an object property
+  names the keys that changed instead of "observed json, typed json", and a
+  property that scans saw as several types names all of them ("observed string
+  and boolean, typed number");
+* ``scope_ref``    — the row id, which is stable: a type change keeps one row
+  across scans;
 * ``event_id``     — the event, so event and event-type filters apply. NULL for
   a type change, which is per property: such a candidate passes an event
   filter like the event-less schema drift does;
@@ -35,15 +41,22 @@ from typing import Any
 
 from sqlalchemy.sql.elements import ColumnElement
 
-from tripl.alerting_matching import SCOPE_PROPERTY_DRIFT, DriftAlertCandidate
+from tripl.alerting_matching import (
+    SCOPE_PROPERTY_DRIFT,
+    DriftAlertCandidate,
+)
 from tripl.core.drift_activity import active_drift_clauses
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
+from tripl.services.alerting_rendering import trim_alert_text
 
 # Property drift is always reported as a spike: "something the plan did not
 # say", like the other drift scopes, so a rule's direction toggle reads the
 # same for all of them.
 PROPERTY_DRIFT_DIRECTION = "spike"
+
+# Keys an alert names for a nested change; the rest are counted.
+_NESTED_NAMED = 3
 
 
 def active_property_drift_filters(now: datetime) -> list[ColumnElement[bool]]:
@@ -71,12 +84,62 @@ def _format_percent(value: float) -> str:
     return f"{value:.0f}%" if float(value).is_integer() else f"{value:.1f}%"
 
 
+def _nested_change_text(change: Mapping[str, Any]) -> str:
+    """One nested entry; the property drift list in the UI words it the same way."""
+    path = change.get("path") or "(value)"
+    kind = change.get("change")
+    if kind == "new_key":
+        return f"{path} new"
+    if kind == "missing_required":
+        return f"{path} missing though required"
+    expected = change.get("expected_type")
+    observed = change.get("observed_type")
+    if not expected or not observed:
+        return f"{path} changed type"
+    return f"{path} {expected}\u2192{observed}"
+
+
+def _nested_clause(changes: list[Any]) -> str:
+    """Name the first few keys that changed: an object property has no one type to quote."""
+    shown = [_nested_change_text(c) for c in changes[:_NESTED_NAMED] if isinstance(c, Mapping)]
+    clause = "keys changed: " + ", ".join(shown)
+    if len(changes) > _NESTED_NAMED:
+        clause += f" (+{len(changes) - _NESTED_NAMED} more)"
+    return clause
+
+
+def _scans_suffix(detail: Mapping[str, Any]) -> str:
+    """ " in 3 of 7 scans" when the finding comes and goes; nothing when it is steady or unknown."""
+    try:
+        checked = int(detail.get("scans_checked") or 0)
+        disagreed = int(detail.get("scans_disagreed") or 0)
+    except TypeError, ValueError:
+        return ""
+    if 0 < disagreed < checked:
+        return f" in {disagreed} of {checked} scans"
+    return ""
+
+
+def _join_types(types: list[str]) -> str:
+    """ "string and boolean", "string, boolean and date"."""
+    if len(types) < 2:
+        return "".join(types)
+    return f"{', '.join(types[:-1])} and {types[-1]}"
+
+
 def property_drift_sample(kind: str, detail: Mapping[str, Any]) -> str:
     """What the scan saw, as the clause an alert quotes after the property name."""
     if kind == PropertyDriftKind.type_change.value:
-        observed = detail.get("observed_type") or "?"
-        expected = detail.get("expected_type") or "?"
-        return f"observed {observed}, typed {expected}"
+        nested = detail.get("nested_changes")
+        if isinstance(nested, list) and nested:
+            clause = _nested_clause(nested)
+        else:
+            seen = detail.get("observed_types")
+            types = [str(t) for t in seen] if isinstance(seen, list) else []
+            observed = _join_types(types) if len(types) > 1 else detail.get("observed_type") or "?"
+            expected = detail.get("expected_type") or "?"
+            clause = f"observed {observed}, typed {expected}"
+        return clause + _scans_suffix(detail)
     rate = _format_percent(_percent(detail.get("presence_rate")))
     if kind == PropertyDriftKind.missing_required.value:
         threshold = _format_percent(_percent(detail.get("threshold")))
@@ -116,7 +179,7 @@ def property_drift_candidate(
         expected_count=expected,
         drift_field=variable_name,
         drift_type=kind,
-        sample_value=property_drift_sample(kind, detail),
+        sample_value=trim_alert_text(property_drift_sample(kind, detail)),
     )
 
 

@@ -40,14 +40,17 @@ from tripl.core.analyzers.event_plan import OBJECT_PROPERTY_SCHEMA
 from tripl.core.intervals import INTERVALS
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
-from tripl.core.property_drift import clear_stale_findings, type_findings, upsert_findings
+from tripl.core.property_drift import (
+    is_typed_by_hand_or_scan,
+    settle_type_findings,
+    type_findings,
+)
 from tripl.core.property_schema import infer_property_type
 from tripl.core.scan_setup_preset import is_event_properties_preset
 from tripl.json_paths import decode_json_path_value, format_json_path_value
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
-from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
@@ -855,20 +858,21 @@ def _detect_type_drifts(
             for path, values in paths.items()
         },
     )
-    checked = [
+    # Only what ``type_findings`` judges: an agreeing scan counts toward
+    # clearing a row, so a variable it skips must not read as agreeing.
+    checked = {
         variable.id
         for variable in variables
-        if any(token in observed for token in VariableIndex.source_tokens_of(variable))
-    ]
-    clear_stale_findings(
+        if not variable.excluded_from_scans
+        and is_typed_by_hand_or_scan(variable)
+        and any(token in observed for token in VariableIndex.source_tokens_of(variable))
+    }
+    return settle_type_findings(
         session,
         project_id=project_id,
-        kinds=(PropertyDriftKind.type_change,),
-        scope=PropertyDrift.variable_id.in_(checked),
-        still_found={(f.variable_id, f.event_id, f.kind.value) for f in findings},
-    )
-    return upsert_findings(
-        session, project_id=project_id, scan_config_id=scan_config_id, findings=findings
+        scan_config_id=scan_config_id,
+        findings=findings,
+        checked=checked,
     )
 
 

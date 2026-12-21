@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { reconciliationApi } from '@/api/reconciliation'
 import { propertyDriftsApi, type PropertyDrift } from '@/api/propertyDrifts'
+import { typeChangeSentence } from '@/lib/propertyDrift'
 import { cn } from '@/lib/utils'
 import { Dot } from '@/components/primitives/dot'
 import { Panel } from '@/components/settings/kit'
@@ -42,12 +43,8 @@ function propertyDriftSentence(drift: PropertyDrift): string {
       return `${event} lost property ${drift.variable_name}`
     case 'new_property':
       return `${event} sends a new property ${drift.variable_name}`
-    case 'type_change': {
-      const { expected_type: from, observed_type: to } = drift.detail
-      return from && to
-        ? `Property ${drift.variable_name} changed type from ${from} to ${to}`
-        : `Property ${drift.variable_name} changed type`
-    }
+    case 'type_change':
+      return typeChangeSentence(drift)
   }
 }
 

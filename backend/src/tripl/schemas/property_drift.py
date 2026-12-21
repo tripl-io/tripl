@@ -26,7 +26,16 @@ class PropertyDriftResponse(BaseModel):
         " For an object property whose sampled objects disagree with its sub-schema,"
         " type_change also carries nested_changes (each a path, a change of new_key,"
         " missing_required or type_change, and for a type change the expected and observed"
-        " types), and observed_schema is the stored sub-schema with those changes applied.",
+        " types), and observed_schema is the stored sub-schema with those changes applied."
+        " A type_change row stays across scans and keeps their evidence: observed_type is the"
+        " latest type that disagreed, observed_types every distinct one in first-seen order,"
+        " scans_checked and scans_disagreed count the scans that checked the property since"
+        " the row was opened and how many of them disagreed, last_disagreed is the ISO-8601"
+        " UTC instant of the latest disagreeing scan, nested_changes is the union over those"
+        " scans (one entry per path and change, at most 50), and observed_schema merges"
+        " every scan's schema. When a finding turns from key changes into a whole-value"
+        " type change or back, nested_changes, observed_schema and observed_types start"
+        " again. Rows written before these keys existed lack them.",
     )
     status: SchemaDriftStatus = SchemaDriftStatus.open
     resolution_note: str | None = None

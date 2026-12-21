@@ -1021,16 +1021,34 @@ the rule editor — which is off by default.
     (only for events whose list names at least one property).
 - **The message.** The drift line reads, for example,
   `Missing required property ${plan}: on 40% of rows, required on 95%`,
-  `Property type changed ${price}: observed number, typed string` or
+  `Property type changed ${price}: observed number, typed string in 3 of 7
+  scans`, `Property type changed ${details}: keys changed: seats new, plan_id
+  missing though required, price number→string (+2 more)` or
   `New property ${coupon}: on 12% of rows, not on the event's property list`.
   The item is named `<event>.<property>` (`All events.<property>` for a type
   change). `${drift_field}` is the property, `${sample_value}` what the scan
   saw; `${actual_count}` / `${expected_count}` hold the presence rate and the
   threshold in percent, for the delivery's item table only.
 - **Cooldown and incidents per drift**, like value drift: a drift that stays
-  open is not re-sent inside the rule's cooldown, and each drift is its own
+  open is not re-sent inside the rule's cooldown, and each one is its own
   incident in the [Inbox](#the-inbox), which links to the event page, where the
-  drift can be accepted, snoozed or dismissed.
+  drift can be accepted, snoozed or dismissed. A type or key drift keeps one
+  finding while its samples come and go, so it does not alert again on every
+  scan; the rule's "don't re-alert" period applies to it like any other drift.
+  A drift that clears and returns later is a new finding and alerts again.
+- **How a type or key drift clears.** A scan sees only a small sample, so one
+  scan that agrees with the declared type does not end the drift. An open
+  drift that nobody has annotated clears at the first agreeing scan once 7
+  days have passed since the last scan that disagreed. Snoozed,
+  false-positive or annotated findings stay until someone resolves them.
+  `new_property` and `missing_required` findings disappear as soon as a scan
+  no longer finds them. While a type drift is open, scans that disagree add to
+  it, and the message says how many (`in 3 of 7 scans`) once some, but not
+  all, did. When scans saw more than one other type, the message names them
+  (`observed string and boolean, typed number`). An object property's message
+  names up to three changed keys and counts the rest (`+2 more`). A property
+  that genuinely carries two kinds of value keeps reporting: mark it false
+  positive, or type it to match.
 - **Spike, no thresholds.** Property drift is reported as a spike and bypasses
   the count thresholds; filters apply. The
   [simulator](#replaying-a-what-if-without-saving-it) replays it.

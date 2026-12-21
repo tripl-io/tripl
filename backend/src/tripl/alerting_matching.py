@@ -51,7 +51,9 @@ SCOPE_LIFECYCLE = MetricScopeType.lifecycle.value
 # Property drift (F23, #306): an event's property list against what a scan
 # saw. One candidate per open ``property_drifts`` row, ``scope_ref`` = the row
 # id, partitioned by the scan that detected it like value drift
-# (``alerting_property_drift`` holds the mapping).
+# (``alerting_property_drift`` holds the mapping). A type change keeps its one
+# row across scans, even while samples flap, so the row id stays a stable
+# identity for the alert's cooldown and incident.
 SCOPE_PROPERTY_DRIFT = MetricScopeType.property_drift.value
 # Scopes that belong to the PROJECT rather than to the scan that observed them.
 # Their alert state, digest buffer row and incident handle carry a NULL scan
