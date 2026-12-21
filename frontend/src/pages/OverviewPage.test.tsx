@@ -1766,6 +1766,13 @@ describe('OverviewPage — first scan block', () => {
     expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
   })
 
+  it.each(['failed', 'running'] as const)('is not shown while the latest scan is %s', async (status) => {
+    mockFetch({ summary: { latest_scan_job: { ...SCANNED_JOB, status } } })
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
+  })
+
   it('is not shown in a demo project, whose welcome panel covers it', async () => {
     mockFetch({ summary: { latest_scan_job: SCANNED_JOB }, project: { is_demo: true } })
     renderOverview()

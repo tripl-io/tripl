@@ -326,7 +326,9 @@ export default function OverviewPage() {
     !projectQuery.data?.is_demo &&
     checklistVisible &&
     !!summary &&
-    hasExecutedScanJob(summary)
+    hasExecutedScanJob(summary) &&
+    // Counts of a scan that failed or is still running compare nothing.
+    summary.latest_scan_job?.status === 'completed'
   // When the project summary failed, the source row still shows (the other
   // counts default to 0): a failing source must not lose its warning because
   // another request failed. The signals query is gated on the project, so it

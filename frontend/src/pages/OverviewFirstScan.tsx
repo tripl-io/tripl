@@ -15,11 +15,29 @@ import { ReplayDialog } from './settings/scans/ReplayDialog'
 import { ScanBackfillOffer } from './settings/scans/ScanBackfillOffer'
 import { BACKFILL_DAYS, JOBS_PAGE_SIZE } from './settings/scans/scanBackfill'
 
-function Count({ value, pending, children }: { value: number | undefined; pending: boolean; children: string }) {
+function Count({
+  value,
+  pending,
+  error,
+  children,
+}: {
+  value: number | undefined
+  pending: boolean
+  error: boolean
+  children: string
+}) {
   return (
     <div className="px-4 py-3">
       <div className="tnum text-title font-semibold">
-        {pending ? <Skeleton className="h-6 w-10" /> : value === undefined ? '–' : formatNumber(value)}
+        {pending ? (
+          <Skeleton className="h-6 w-10" />
+        ) : error ? (
+          <span className="text-body-sm font-normal text-fg-tertiary">Could not load this count.</span>
+        ) : value === undefined ? (
+          '–'
+        ) : (
+          formatNumber(value)
+        )}
       </div>
       <div className="text-body-sm text-fg-secondary">{children}</div>
     </div>
@@ -81,10 +99,10 @@ export function OverviewFirstScan({
         }
       >
         <div className="grid grid-cols-1 divide-y border-border-subtle sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-          <Count value={deadQuery.data?.total} pending={deadQuery.isPending}>
+          <Count value={deadQuery.data?.total} pending={deadQuery.isPending} error={deadQuery.isError}>
             documented events missing from your warehouse
           </Count>
-          <Count value={shadowQuery.data?.total} pending={shadowQuery.isPending}>
+          <Count value={shadowQuery.data?.total} pending={shadowQuery.isPending} error={shadowQuery.isError}>
             events arriving that are not documented
           </Count>
         </div>

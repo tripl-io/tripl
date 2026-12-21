@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
+import { scansApi } from '@/api/scans'
 import type { ScanConfig, ScanJob } from '@/types'
 
 import { OverviewFirstScan } from './OverviewFirstScan'
@@ -76,6 +77,14 @@ describe('OverviewFirstScan', () => {
     renderBlock()
     fireEvent.click(await screen.findByRole('button', { name: /Replay the last 30 days/ }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('keeps the counts but drops the fill-in prompt for a daily scan', async () => {
+    vi.mocked(scansApi.list).mockResolvedValueOnce([{ ...scan, interval: '1d' } as unknown as ScanConfig])
+    renderBlock()
+    expect(await screen.findByText('7')).toBeInTheDocument()
+    await waitFor(() => expect(scansApi.listJobs).toHaveBeenCalled())
+    expect(screen.queryByText('Fill in the last 30 days?')).not.toBeInTheDocument()
   })
 
   it('hands a non-owner the owner instructions instead of a replay button', async () => {
