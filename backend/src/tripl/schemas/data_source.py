@@ -714,6 +714,12 @@ class DataSourceResponse(BaseModel):
     # is counted.
     scan_count: int = 0
     scan_run_count: int = 0
+    # When a scan that reads this source last completed (over the same scans as
+    # ``scan_count``); None when none has. With ``last_test_at`` it gives "last
+    # seen working", so a source whose scans succeed is not reported stale just
+    # because nobody pressed Test. Only scans in the caller's projects count, so
+    # the same source can read stale for one member and healthy for another.
+    last_successful_scan_at: datetime | None = None
     # The scans behind ``scan_count``, for the card's "Used by" links: ids and
     # names only, capped at ``DATA_SOURCE_SCAN_REFS_LIMIT`` (``scan_count``
     # keeps the total). Only scans in projects the caller is a member of; a

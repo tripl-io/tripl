@@ -74,7 +74,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { dataSourceHealthLexeme } from '@/lib/statusLexicon'
+import { dataSourceHealthLexeme, dataSourceLastSeenAt, isDataSourceStale } from '@/lib/statusLexicon'
 import { getErrorMessage } from '@/lib/utils'
 import { formatDate, formatRelativeTime } from '@/lib/datetime'
 import { dataSourcesKey } from '@/lib/queryKeys'
@@ -84,15 +84,10 @@ import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 
 const EMPTY_DATA_SOURCES: DataSource[] = []
 
-// A successful connection test older than this is no longer a trustworthy
-// "healthy" signal — connections can silently break between manual checks, so
-// we surface staleness instead of a confident green status.
-const HEALTH_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
-
-function isHealthCheckStale(ds: DataSource, now: number = Date.now()): boolean {
-  if (ds.last_test_status !== 'success' || !ds.last_test_at) return false
-  return now - new Date(ds.last_test_at).getTime() > HEALTH_STALE_AFTER_MS
-}
+// A source not seen working (successful test or scan) within the shared window
+// is no longer a trustworthy "healthy" signal, so we surface staleness instead
+// of a confident green status.
+const isHealthCheckStale = isDataSourceStale
 
 /**
  * Inline validation for the connection dialogs: a malformed service-account
@@ -869,6 +864,7 @@ function DataSourceCard({
   deleteError?: string
 }) {
   const lastTestAt = ds.last_test_at
+  const lastSeenAt = dataSourceLastSeenAt(ds)
   const stale = isHealthCheckStale(ds)
   // Canonical {label, tone} from the status lexicon: a failed test reads red
   // (an error — matching the inline failure banner below), a stale "healthy"
@@ -1007,7 +1003,7 @@ function DataSourceCard({
             <span className="shrink-0 font-semibold">{statusLabel}</span>
             <span aria-hidden="true">·</span>
             <span className="truncate" title={stale ? ds.last_test_message ?? undefined : undefined}>
-              {stale && lastTestAt ? `Last checked ${formatDate(lastTestAt)}` : ds.last_test_message}
+              {stale && lastSeenAt ? `Last tested or scanned ${formatDate(new Date(lastSeenAt).toISOString())}` : ds.last_test_message}
             </span>
             {lastTestAt && (
               <span

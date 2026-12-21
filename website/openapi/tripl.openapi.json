@@ -47247,6 +47247,18 @@
           "connection_settings": {
             "$ref": "#/components/schemas/ConnectionSettingsResponse"
           },
+          "last_successful_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Successful Scan At"
+          },
           "last_test_at": {
             "anyOf": [
               {

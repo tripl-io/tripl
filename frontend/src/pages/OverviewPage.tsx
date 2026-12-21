@@ -58,7 +58,12 @@ import { useWelcomeDismissed } from '@/demo/welcomeDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
 import { formatPlanCoverage, planCoverageTone } from '@/lib/coverage'
-import { dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
+import {
+  dataSourceHealthLexeme,
+  dataSourceLastSeenAt,
+  isDataSourceStale,
+  type StatusLexeme,
+} from '@/lib/statusLexicon'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import { APP_LOCALE, formatNumber } from '@/lib/format'
 import { formatRatioDelta } from '@/lib/percentDelta'
@@ -66,6 +71,7 @@ import { countOf } from '@/lib/plural'
 import { getMonitoringPath } from '@/lib/monitoring'
 import { selectSignificantSignals } from '@/lib/signalMagnitude'
 import { useExpandedSignals } from '@/hooks/useExpandedSignals'
+import { useNow } from '@/hooks/useNow'
 import { useSourceFreshness } from '@/hooks/useSourceFreshness'
 import { FreshnessChip } from '@/components/source-freshness/freshness-chip'
 import { dataSourceFreshness } from '@/components/data-sources/data-source-freshness-model'
@@ -97,9 +103,6 @@ const ACTIVITY_LIMIT = 8
 // signals" headline on it keeps the number equal to the sidebar badge (project
 // summary monitoring_signal_count) and the Anomalies page's default
 // "Significant" view.
-// A successful source connection test older than this is shown as "stale" rather
-// than a confident "healthy" — an old green check is misleading.
-const SOURCE_HEALTH_STALE_MS = 24 * 60 * 60 * 1000
 // The volume card asked for the scan's ENTIRE metric history — the endpoint's
 // from/to simply were never passed — so it was still fetching 2.2 s after every
 // other panel on the page had rendered. Seven days matches the
@@ -213,10 +216,18 @@ export default function OverviewPage() {
     : allSources
 
   // Failing or stale sources (a source never tested is not a warning, it is new).
-  const attentionSources = sources.filter((source) => {
-    const { tone } = sourceHealth(source)
-    return tone === 'danger' || tone === 'warning'
-  })
+  const now = useNow(60_000)
+  const attentionSources = sources
+    .filter((source) => {
+      const { tone } = sourceHealth(source, now)
+      return tone === 'danger' || tone === 'warning'
+    })
+    .map((source) => ({
+      id: source.id,
+      name: source.name,
+      failed: source.last_test_status === 'failed',
+      lastSeenAt: dataSourceLastSeenAt(source),
+    }))
 
   // Source health lists attention sources first (danger, then warning), stable by name.
   const toneRank: Record<string, number> = { danger: 0, warning: 1 }
@@ -232,6 +243,7 @@ export default function OverviewPage() {
   const signalCount = signals.length
   const startHereActions = buildStartHere({
     attentionSources,
+    now,
     failingScans: summary?.failing_scan_config_count ?? 0,
     failingDestinations: summary?.failing_alert_destination_count ?? 0,
     openIncidents: summary?.open_incident_count ?? 0,
@@ -1099,13 +1111,11 @@ function newEventsTrendLabel(counts: number[]): string {
   return `New events added per day over the last 14 days. Latest ${formatNumber(latest)}, range ${formatNumber(min)} to ${formatNumber(max)}.`
 }
 
-// A green "healthy" badge over a months-old check is misleading. When the last
-// successful test is stale we downgrade the label to "stale" and the recency is
+// A green "healthy" badge over a months-old check is misleading. When the source
+// was not seen working (test or scan) within the shared window we downgrade the label to "stale" and the recency is
 // always made explicit ("checked 2mo ago" + an absolute timestamp tooltip) (M1).
 function sourceHealth(source: DataSource, now: number = Date.now()): StatusLexeme {
-  const checkedAt = source.last_test_at ? Date.parse(source.last_test_at) : NaN
-  const isStale = Number.isNaN(checkedAt) || now - checkedAt > SOURCE_HEALTH_STALE_MS
-  return dataSourceHealthLexeme(source.last_test_status, isStale)
+  return dataSourceHealthLexeme(source.last_test_status, isDataSourceStale(source, now))
 }
 
 function SourceRow({

@@ -47,6 +47,27 @@ describe('buildStartHere', () => {
     expect(a?.target).toEqual({ kind: 'sources' })
   })
 
+  it('says the last test failed, in plain words, for a failed source', () => {
+    const [a] = buildStartHere({
+      ...none,
+      attentionSources: [{ id: 's1', name: 'Warehouse', failed: true }],
+    })
+    expect(a?.why).toContain('The last test of this data source failed.')
+    expect(a?.why).not.toContain('out of date')
+  })
+
+  it('says how long a source has gone untested and unscanned', () => {
+    const now = Date.parse('2026-12-21T12:00:00Z')
+    const [a] = buildStartHere({
+      ...none,
+      now,
+      attentionSources: [{ id: 's1', name: 'Warehouse', lastSeenAt: now - 9.5 * 24 * 3600_000 }],
+    })
+    expect(a?.why).toContain('It has not been tested or scanned for 9 days.')
+    expect(a?.why).not.toContain('failed')
+    expect(a?.why).not.toContain('out of date')
+  })
+
   it('gives failing scans and broken destinations their own ids', () => {
     expect(buildStartHere({ ...none, failingScans: 2 }).map((a) => a.id)).toEqual(['scans'])
     expect(buildStartHere({ ...none, failingDestinations: 1 }).map((a) => a.id)).toEqual([

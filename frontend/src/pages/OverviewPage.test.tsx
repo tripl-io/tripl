@@ -975,6 +975,8 @@ function makeSource(overrides: {
   name: string
   project_id: string | null
   last_test_status?: string
+  last_test_at?: string
+  last_successful_scan_at?: string | null
 }) {
   return {
     db_type: 'clickhouse',
@@ -1637,6 +1639,54 @@ describe('OverviewPage — layout', () => {
     const link = await screen.findByRole('link', { name: /Check data source Old warehouse/ })
     expect(link).toHaveAttribute('href', '/settings/data-sources/s-old')
     expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
+  })
+
+  it('raises no Start here row for a source whose scans are fresh, however old its test', async () => {
+    mockFetch({
+      sources: [
+        makeSource({
+          id: 's-scanned',
+          name: 'Scanned warehouse',
+          project_id: null,
+          last_successful_scan_at: new Date(Date.now() - 3600_000).toISOString(),
+        }),
+      ],
+    })
+    renderOverview()
+
+    await screen.findByRole('region', { name: 'What disagrees' })
+    expect(screen.queryByRole('link', { name: /Check data source|Check \d+ data sources/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Stale')).not.toBeInTheDocument()
+  })
+
+  it('says the last test failed when it did', async () => {
+    mockFetch({
+      sources: [
+        makeSource({
+          id: 's-bad',
+          name: 'Broken warehouse',
+          project_id: null,
+          last_test_status: 'failed',
+          last_successful_scan_at: new Date(Date.now() - 3600_000).toISOString(),
+        }),
+      ],
+    })
+    renderOverview()
+
+    const link = await screen.findByRole('link', { name: /Check data source Broken warehouse/ })
+    expect(link).toHaveTextContent('The last test of this data source failed.')
+    expect(link).not.toHaveTextContent('out of date')
+  })
+
+  it('says not tested or scanned when nothing has seen the source for longer than the window', async () => {
+    mockFetch({
+      sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
+    })
+    renderOverview()
+
+    const link = await screen.findByRole('link', { name: /Check data source Old warehouse/ })
+    expect(link).toHaveTextContent(/has not been tested or scanned for \d+ days/)
+    expect(link).not.toHaveTextContent('failed')
   })
 
   it('keeps the data-source banner and Start here row hidden when the sources query errors', async () => {

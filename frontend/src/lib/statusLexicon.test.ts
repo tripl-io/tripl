@@ -14,6 +14,9 @@ import {
   SIGNAL_LEVEL,
   coverageTone,
   dataSourceHealthLexeme,
+  dataSourceLastSeenAt,
+  DATA_SOURCE_STALE_AFTER_MS,
+  isDataSourceStale,
   rowSignalLevel,
   signalDirectionColor,
   signalDirectionTone,
@@ -136,5 +139,37 @@ describe('signal direction', () => {
     expect(signalDirectionColor('drop')).toBe('var(--warning)')
     expect(SIGNAL_DIRECTION.spike).toEqual({ label: 'Spike', tone: 'danger' })
     expect(SIGNAL_DIRECTION.drop).toEqual({ label: 'Drop', tone: 'warning' })
+  })
+})
+
+describe('data source staleness', () => {
+  const now = Date.parse('2026-12-21T12:00:00Z')
+  const ago = (days: number) => new Date(now - days * 24 * 3600_000).toISOString()
+
+  it('uses one 7-day window', () => {
+    expect(DATA_SOURCE_STALE_AFTER_MS).toBe(7 * 24 * 3600_000)
+  })
+
+  it('is not stale while a test inside the window passed', () => {
+    expect(isDataSourceStale({ last_test_status: 'success', last_test_at: ago(3) }, now)).toBe(false)
+  })
+
+  it('counts a successful scan as the source being seen working', () => {
+    const ds = {
+      last_test_status: 'success',
+      last_test_at: ago(30),
+      last_successful_scan_at: ago(1),
+    }
+    expect(isDataSourceStale(ds, now)).toBe(false)
+    expect(dataSourceLastSeenAt(ds)).toBe(now - 24 * 3600_000)
+  })
+
+  it('is stale when neither the test nor any scan is inside the window', () => {
+    const ds = { last_test_status: 'success', last_test_at: ago(30), last_successful_scan_at: ago(10) }
+    expect(isDataSourceStale(ds, now)).toBe(true)
+  })
+
+  it('ignores the time of a failed test', () => {
+    expect(dataSourceLastSeenAt({ last_test_status: 'failed', last_test_at: ago(1) })).toBeNull()
   })
 })
