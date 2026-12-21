@@ -28,6 +28,8 @@ to it. There's no new SDK to ship and nothing to re-instrument.
   releases).
 
 See [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed).
+Weighing tripl against other tools? See the
+[comparison](./use/compare.md).
 
 ![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.light.webp#gh-light-mode-only)
 ![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.dark.webp#gh-dark-mode-only)
