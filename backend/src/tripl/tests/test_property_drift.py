@@ -825,3 +825,39 @@ def test_a_scalar_array_keeps_an_open_object_finding(db, seats: Variable, observ
     assert after.detail["observed_type"] == observed
     assert after.detail["observed_types"] == ["json", observed]
     assert after.detail["scans_disagreed"] == 2
+
+
+def test_mixed_objects_leave_a_scalar_property_alone(seats: Variable) -> None:
+    assert type_findings([seats], {}, mixed_objects={"payload.seats": ("string", None)}) == []
+
+
+def _array_of_objects_property(variable: Variable) -> Variable:
+    variable.variable_type = "json"
+    variable.json_schema = {"type": "array", "items": {"type": "object"}}
+    return variable
+
+
+@pytest.mark.parametrize("observed", ["string_array", "number_array"])
+def test_a_scalar_array_against_an_array_of_objects_is_a_type_change(observed: str) -> None:
+    variable = _array_of_objects_property(
+        Variable(id=V1, name="a", bindings=["payload.a"], excluded_from_scans=False)
+    )
+    [finding] = type_findings([variable], {"payload.a": (observed, None)})
+    assert finding.detail["observed_type"] == observed
+
+
+@pytest.mark.parametrize("kind", ["scalar", "object"])
+def test_an_empty_array_sample_is_neither_counted_nor_cleared(
+    db, seats: Variable, kind: str
+) -> None:
+    """The scalar rule: a sample that types nothing leaves the variable unchecked."""
+    if kind == "object":
+        _object_property(seats)
+        db.commit()
+    from tripl.core.property_schema import infer_property_type
+
+    assert infer_property_type([[], []]) is None
+    _scan(db, seats, "string", T0)
+    _scan(db, seats, None, T0 + timedelta(days=8))
+    [row] = _rows(db, seats)
+    assert row.detail["scans_checked"] == 1

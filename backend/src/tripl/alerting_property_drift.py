@@ -127,6 +127,22 @@ def _join_types(types: list[str]) -> str:
     return f"{', '.join(types[:-1])} and {types[-1]}"
 
 
+def _observed_words(detail: Mapping[str, Any]) -> str:
+    """The observed types as words, never naming the declared one among them."""
+    latest = detail.get("observed_type")
+    seen = detail.get("observed_types")
+    types = [str(t) for t in seen] if isinstance(seen, list) else []
+    if len(types) < 2:
+        types = [str(latest)] if latest else []
+    others = [t for t in types if t != detail.get("expected_type")]
+    if others:
+        return _join_types(others)
+    # A mixed array is sampled as ``json``: its schema says it is an array.
+    schema = detail.get("observed_schema")
+    kind = schema.get("type") if isinstance(schema, Mapping) else None
+    return str(kind or latest or "?")
+
+
 def property_drift_sample(kind: str, detail: Mapping[str, Any]) -> str:
     """What the scan saw, as the clause an alert quotes after the property name."""
     if kind == PropertyDriftKind.type_change.value:
@@ -134,9 +150,7 @@ def property_drift_sample(kind: str, detail: Mapping[str, Any]) -> str:
         if isinstance(nested, list) and nested:
             clause = _nested_clause(nested)
         else:
-            seen = detail.get("observed_types")
-            types = [str(t) for t in seen] if isinstance(seen, list) else []
-            observed = _join_types(types) if len(types) > 1 else detail.get("observed_type") or "?"
+            observed = _observed_words(detail)
             expected = detail.get("expected_type") or "?"
             clause = f"observed {observed}, typed {expected}"
         return clause + _scans_suffix(detail)

@@ -759,3 +759,18 @@ async def test_summary_and_health_share_the_open_count(client: AsyncClient) -> N
     # Only the per-event drift is charged to the event; the type change is per property.
     assert drifts["counts"]["property"] == 1
     assert drifts["detail"] == "1 property drift"
+
+
+def test_the_declared_type_is_not_named_as_observed() -> None:
+    kept = {
+        "expected_type": "json",
+        "observed_type": "string_array",
+        "observed_types": ["json", "string_array"],
+    }
+    assert property_drift_sample("type_change", kept) == "observed string_array, typed json"
+    array = {
+        "expected_type": "json",
+        "observed_type": "json",
+        "observed_schema": {"type": "array"},
+    }
+    assert property_drift_sample("type_change", array) == "observed array, typed json"

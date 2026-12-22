@@ -45,7 +45,7 @@ from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
-from tripl.models.property_drift import PropertyDriftKind
+from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
@@ -1151,6 +1151,59 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     session.commit()
     assert detected == 1
     assert user.json_schema == expected_schema
+
+
+@pytest.mark.parametrize(
+    ("others", "observed"),
+    [
+        (['"none"'], "string"),
+        (['["a","b"]'], "string_array"),
+        (['["a"]', '"none"'], "string"),
+    ],
+)
+def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
+    session: Session, catalog, others: list[str], observed: str
+) -> None:
+    from tripl.worker.tasks.metrics.catalog_sync import (
+        _collect_json_path_samples,
+        _detect_type_drifts,
+    )
+
+    project, event_type, fields = catalog
+    config = _scan_config(session, project)
+    generate_events(session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
+    session.commit()
+
+    class _Adapter:
+        json_path_samples_are_text = True
+
+        def get_json_path_samples(self, *args: object, **kwargs: object):
+            return {"payload": {"user": ['{"id":"u1"}', *others]}}
+
+    sampling = _collect_json_path_samples(
+        session,
+        adapter=_Adapter(),
+        config=config,
+        columns=[ColumnInfo("payload", "JSON")],
+        catalog_scan_window=None,
+        time_from_dt=datetime(2026, 9, 1, tzinfo=UTC),
+        time_to_dt=datetime(2026, 9, 1, 1, tzinfo=UTC),
+    )
+    detected = _detect_type_drifts(
+        session,
+        project_id=project.id,
+        branch_id=None,
+        scan_config_id=config.id,
+        types=sampling.types,
+        objects=sampling.objects,
+        # getattr: so the test fails on the finding, not on the field.
+        **({"mixed_objects": sampling.mixed_objects} if hasattr(sampling, "mixed_objects") else {}),
+    )
+    session.commit()
+    assert detected == 1
+    row = session.execute(select(PropertyDrift)).scalar_one()
+    assert row.detail["expected_type"] == "json"
+    assert row.detail["observed_type"] == observed
 
 
 def test_a_person_typed_object_property_is_never_refined(session: Session, catalog) -> None:

@@ -172,6 +172,21 @@ describe('nested and intermittent type changes', () => {
     expect(describePropertyDrift(one)).toBe('Typed number, but the scan saw boolean values.')
   })
 
+  it('never names the declared type among the observed ones', () => {
+    const kept = drift({
+      kind: 'type_change',
+      detail: { expected_type: 'json', observed_type: 'string_array', observed_types: ['json', 'string_array'] },
+    })
+    expect(describePropertyDrift(kept)).toBe('Typed json, but scans saw string_array values.')
+    expect(typeChangeSentence(kept)).toBe('Property plan changed type from json to string_array')
+    const array = drift({
+      kind: 'type_change',
+      detail: { expected_type: 'json', observed_type: 'json', observed_schema: { type: 'array' } },
+    })
+    expect(describePropertyDrift(array)).toBe('Typed json, but the scan saw array values.')
+    expect(typeChangeSentence(array)).toBe('Property plan changed type from json to array')
+  })
+
   it('words an empty path and a type change without types like the alert', () => {
     expect(describeNestedChange({ path: '', change: 'new_key' })).toBe('(value) new')
     expect(describeNestedChange({ path: '', change: 'type_change', expected_type: 'number', observed_type: 'string' }))

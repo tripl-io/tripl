@@ -483,7 +483,11 @@ def _object_finding(
     kinds = {expected_kind, observed_kind}
     # A scalar array infers as its own type, with no schema to read a kind off.
     scalar_array = inferred[0] in ("string_array", "number_array")
-    if kinds == {"object", "array"} or (expected_kind == "object" and scalar_array):
+    # An array of objects, too, is no longer one when its items are scalars.
+    holds_objects = expected_kind == "object" or (
+        expected_kind == "array" and (schema.get("items") or {}).get("type") == "object"
+    )
+    if kinds == {"object", "array"} or (holds_objects and scalar_array):
         return Finding(
             variable.id,
             None,
@@ -512,28 +516,55 @@ def _object_finding(
     )
 
 
+def judged_token(
+    variable: Variable,
+    observed: Collection[str],
+    mixed_objects: Collection[str],
+) -> str | None:
+    """The token ``type_findings`` judges *variable* on, or ``None``.
+
+    A mixed sample is judged for an object property alone.
+    """
+    holds_object = (
+        variable.variable_type == "json" and (variable.json_schema or {}).get("type") == "object"
+    )
+    return next(
+        (
+            token
+            for token in VariableIndex.source_tokens_of(variable)
+            if token in observed or (holds_object and token in mixed_objects)
+        ),
+        None,
+    )
+
+
 def type_findings(
     variables: Iterable[Variable],
     observed: Mapping[str, tuple[str, dict[str, Any] | None]],
     *,
     object_samples: Mapping[str, Sequence[object]] | None = None,
+    mixed_objects: Mapping[str, tuple[str, dict[str, Any] | None]] | None = None,
 ) -> list[Finding]:
     """``type_change`` findings for variables whose samples disagree. Pure.
 
     ``observed``: raw token (``column.path``) -> the inferred type pair.
     ``object_samples``: raw token -> the decoded objects sampled for it, which
-    an object property's sub-schema is checked against.
+    an object property's sub-schema is checked against. ``mixed_objects``: raw
+    token -> the type pair of what was sampled beside objects, in a sample that
+    mixes the two and so has no type in ``observed``.
     """
     object_samples = object_samples or {}
+    mixed_objects = mixed_objects or {}
     findings: list[Finding] = []
     for variable in variables:
         if variable.excluded_from_scans or not is_typed_by_hand_or_scan(variable):
             continue
-        token = next((t for t in VariableIndex.source_tokens_of(variable) if t in observed), None)
+        token = judged_token(variable, observed, mixed_objects)
         if token is None:
             continue
-        inferred = observed[token]
-        if type_admits(variable.variable_type, inferred[0]):
+        # The declared type is no surprise in a mixed sample: report the rest.
+        inferred = observed.get(token) or mixed_objects[token]
+        if token in observed and type_admits(variable.variable_type, inferred[0]):
             nested = _object_finding(variable, inferred, object_samples.get(token, ()))
             if nested is not None:
                 findings.append(nested)
