@@ -1,0 +1,91 @@
+"""A demo shows an open signal whatever the wall clock says.
+
+A build scores up to the earliest incident hour at most 22 hours old
+(``pipeline._alert_split``), and later hours wait for the next scheduled
+collection, hours away. Under a 24-hour open-signal window that signal closed at
+13:00, 14:00 or 15:00 UTC the next day, before today's incident was scored, and
+the Anomalies page was empty. One example: a demo built at 13:55 on 2026-12-22,
+the day after a two-hour incident, was empty from 14:00.
+
+One build, read at several instants: a build per instant would be far too slow.
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import UTC, datetime, timedelta, tzinfo
+
+import pytest
+from httpx import AsyncClient
+
+from tripl.core.demo_warehouse import incidents_between
+
+#: The day after a two-hour incident, five minutes before its signals turned a
+#: day old.
+BUILT_AT = datetime(2026, 12, 22, 13, 55, tzinfo=UTC)
+
+READ_AT = (
+    BUILT_AT,
+    # Across the hour boundary that emptied the page.
+    datetime(2026, 12, 22, 14, 0, 1, tzinfo=UTC),
+    datetime(2026, 12, 22, 14, 4, 55, tzinfo=UTC),
+    # Six hours of collection cooldown after today's incident became scorable.
+    datetime(2026, 12, 22, 20, 0, tzinfo=UTC),
+    # Across the day boundary.
+    datetime(2026, 12, 22, 23, 59, tzinfo=UTC),
+    datetime(2026, 12, 23, 0, 1, tzinfo=UTC),
+)
+
+
+class _Now:
+    instant = BUILT_AT
+
+
+class _ClockMeta(type):
+    def __instancecheck__(cls, instance: object) -> bool:
+        return isinstance(instance, datetime)
+
+
+class _Clock(datetime, metaclass=_ClockMeta):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        return _Now.instant if tz is not None else _Now.instant.replace(tzinfo=None)
+
+
+def _pin_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``datetime.now`` in every loaded ``tripl`` module answers ``_Now.instant``."""
+    for name, module in list(sys.modules.items()):
+        ours = name == "tripl" or (name.startswith("tripl.") and ".tests" not in name)
+        if ours and getattr(module, "datetime", None) is datetime:
+            monkeypatch.setattr(module, "datetime", _Clock)
+
+
+async def test_a_demo_shows_an_open_signal_across_hour_and_day_boundaries(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The premise of BUILT_AT: yesterday's incident ran for two hours.
+    yesterday = BUILT_AT.replace(hour=0, minute=0) - timedelta(days=1)
+    (incident,) = incidents_between(yesterday, yesterday + timedelta(days=1))
+    assert incident.end - incident.start == timedelta(hours=2)
+
+    _Now.instant = BUILT_AT
+    # The build imports these lazily: load them first, so they are pinned too.
+    import tripl.core.adapters.demo_memory
+    import tripl.worker.tasks.lifecycle
+    import tripl.worker.tasks.metrics.tasks
+    import tripl.worker.tasks.scan  # noqa: F401
+
+    _pin_the_clock(monkeypatch)
+    created = await client.post("/api/v1/projects/demo")
+    assert created.status_code == 202, created.text
+    assert created.json()["generation_status"] == "ready", created.json()
+    url = f"/api/v1/projects/{created.json()['slug']}/anomalies/signals?expanded=true"
+
+    empty: list[str] = []
+    for instant in READ_AT:
+        _Now.instant = instant
+        response = await client.get(url)
+        assert response.status_code == 200, response.text
+        if not response.json():
+            empty.append(instant.isoformat())
+    assert not empty, f"no open signal at {empty}"
