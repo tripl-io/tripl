@@ -1,7 +1,11 @@
-"""A demo shows an open signal whatever the wall clock says.
+"""A demo that keeps collecting shows an open signal at any hour.
 
-A build scores up to the earliest incident hour at most 22 hours old
-(``pipeline._alert_split``), and later hours wait for the next scheduled
+A demo paused for two days, or one with ``DEMO_RUNTIME_ENABLED=false``, can
+still run out of open signals until its next collection.
+
+A build scores up to the earliest incident hour at most 22 hours old, or a
+23-hour-old one when there is none (``pipeline._alert_split``), and later hours
+wait for the next scheduled
 collection, hours away. Under a 24-hour open-signal window that signal closed at
 13:00, 14:00 or 15:00 UTC the next day, before today's incident was scored, and
 the Anomalies page was empty. One example: a demo built at 13:55 on 2026-12-22,
@@ -79,7 +83,9 @@ async def test_a_demo_shows_an_open_signal_across_hour_and_day_boundaries(
     created = await client.post("/api/v1/projects/demo")
     assert created.status_code == 202, created.text
     assert created.json()["generation_status"] == "ready", created.json()
-    url = f"/api/v1/projects/{created.json()['slug']}/anomalies/signals?expanded=true"
+    # needs_verdict=true is what the Anomalies page lists by default.
+    slug = created.json()["slug"]
+    url = f"/api/v1/projects/{slug}/anomalies/signals?expanded=true&needs_verdict=true"
 
     empty: list[str] = []
     for instant in READ_AT:
