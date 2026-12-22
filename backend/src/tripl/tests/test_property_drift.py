@@ -223,6 +223,69 @@ async def test_accepting_a_type_change_retypes_the_variable(client: AsyncClient)
     assert items[0]["variable_type"] == "string"
 
 
+async def _type_drift(var_id: str, observed_types: list[str]) -> str:
+    latest = observed_types[-1]
+    schema: dict = {"type": "string"}
+    if latest == "date":
+        schema["format"] = "date"
+    elif latest == "number":
+        schema = {"type": "number"}
+    return await _drift(
+        var_id,
+        None,
+        "type_change",
+        {
+            "expected_type": "number",
+            "observed_type": latest,
+            "observed_types": observed_types,
+            "observed_schema": schema,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_type_history_cannot_be_accepted(client: AsyncClient) -> None:
+    slug = "pdrift-mixed"
+    var_id, _, _ = await _seed(client, slug)
+    drift_id = await _type_drift(var_id, ["string", "boolean"])
+
+    resp = await _act(client, slug, drift_id, {"action": "accept"})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == (
+        "The warehouse sends this property as more than one type (string, boolean), so no"
+        " single type can be accepted. Dismiss it as a false positive or exclude the"
+        " property from scans."
+    )
+    [variable] = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    assert variable["variable_type"] == "number"
+    [drift] = (await client.get(f"/api/v1/projects/{slug}/variables/property-drifts")).json()[
+        "items"
+    ]
+    assert drift["status"] == "open"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("observed_types", "written", "schema"),
+    [
+        (["string", "date"], "string", {"type": "string"}),
+        (["datetime", "date"], "datetime", {"type": "string", "format": "date-time"}),
+        (["string_array", "number_array"], "json", None),
+    ],
+)
+async def test_accepting_writes_the_type_that_admits_the_whole_history(
+    client: AsyncClient, observed_types: list[str], written: str, schema: dict | None
+) -> None:
+    slug = f"pdrift-admits-{written}"
+    var_id, _, _ = await _seed(client, slug)
+    drift_id = await _type_drift(var_id, observed_types)
+
+    resp = await _act(client, slug, drift_id, {"action": "accept"})
+    assert resp.status_code == 200, resp.text
+    [variable] = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    assert (variable["variable_type"], variable["json_schema"]) == (written, schema)
+
+
 @pytest.mark.asyncio
 async def test_snooze_needs_a_future_instant(client: AsyncClient) -> None:
     slug = "pdrift-snooze"

@@ -44,7 +44,7 @@ from tripl.core.property_schema import (
 from tripl.models.event import Event
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
-from tripl.models.variable import Variable
+from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 
 # Owner decision 6 sets the threshold per event; this is what an event that
@@ -74,6 +74,18 @@ def effective_threshold(event_threshold: float | None) -> float:
 
 def type_admits(expected: str, observed: str) -> bool:
     return expected == observed or observed in _ALSO_ADMITS.get(expected, frozenset())
+
+
+def admitting_type(observed_types: Sequence[str]) -> str | None:
+    """The one variable type admitting every observed type, or ``None``.
+
+    An observed type is preferred over a wider one nobody saw: a date beside a
+    date-time is ``datetime``, not ``string``.
+    """
+    for candidate in (*observed_types, *(kind.value for kind in VariableType)):
+        if all(type_admits(candidate, observed) for observed in observed_types):
+            return candidate
+    return None
 
 
 def is_typed_by_hand_or_scan(variable: Variable) -> bool:
