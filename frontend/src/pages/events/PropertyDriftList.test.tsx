@@ -241,3 +241,35 @@ describe('PropertyDriftList nested drift', () => {
     expect(screen.getByRole('button', { name: 'Retype to string' })).toBeInTheDocument()
   })
 })
+
+describe('PropertyDriftList mixed type history', () => {
+  const mixed = (observed_types: string[]) =>
+    drift({
+      kind: 'type_change',
+      event_id: null,
+      event_name: null,
+      detail: { expected_type: 'number', observed_type: observed_types.at(-1), observed_types },
+    })
+
+  it('disables Accept with the reason when no one type admits them all', async () => {
+    list.mockResolvedValue({ items: [mixed(['string', 'boolean'])], total: 1 })
+    renderList({ eventId: undefined })
+    const accept = await screen.findByRole('button', { name: 'Retype' })
+    expect(accept).toBeDisabled()
+    expect(accept).toHaveAccessibleDescription(
+      'The warehouse sends this property as more than one type (string, boolean), so no single type can be accepted. Dismiss it as a false positive or exclude the property from scans.',
+    )
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled()
+  })
+
+  it.each([
+    [['string', 'date'], 'Retype to string'],
+    [['datetime', 'date'], 'Retype to datetime'],
+    [['string_array', 'number_array'], 'Retype to json'],
+  ])('names the type that admits %j', async (types, label) => {
+    list.mockResolvedValue({ items: [mixed(types)], total: 1 })
+    renderList({ eventId: undefined })
+    expect(await screen.findByRole('button', { name: label })).toBeEnabled()
+    expect(screen.queryByText(/no single type can be accepted/)).toBeNull()
+  })
+})

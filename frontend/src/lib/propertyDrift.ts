@@ -132,15 +132,48 @@ export function typeChangeSentence(drift: PropertyDrift): string {
     : `Property ${drift.variable_name} changed type${suffix}`
 }
 
+/**
+ * The observed types a property type admits besides its own. Mirrors the
+ * backend's `_ALSO_ADMITS` (`core/property_drift.py`), which refuses the
+ * Accept this disables.
+ */
+const ALSO_ADMITS: Partial<Record<string, readonly string[]>> = {
+  string: ['date', 'datetime'],
+  datetime: ['date'],
+  json: ['string_array', 'number_array'],
+}
+
+/**
+ * The type Accept writes for a type change: the latest observed one, or, when
+ * the scans saw several, the one that admits them all. `null` when none does.
+ */
+function retypeTarget(drift: PropertyDrift): string | undefined | null {
+  const types = drift.detail.observed_types ?? []
+  if (types.length < 2) return drift.detail.observed_type
+  // An observed type first; `json` is the only one that admits types unseen beside it.
+  return [...types, 'json'].find(candidate =>
+    types.every(type => type === candidate || ALSO_ADMITS[candidate]?.includes(type)),
+  ) ?? null
+}
+
+/** Why Accept is disabled on this drift; `null` when it is not. */
+export function acceptBlockedReason(drift: PropertyDrift): string | null {
+  if (drift.kind !== 'type_change' || retypeTarget(drift) !== null) return null
+  const types = (drift.detail.observed_types ?? []).join(', ')
+  return `The warehouse sends this property as more than one type (${types}), so no single type can be accepted. Dismiss it as a false positive or exclude the property from scans.`
+}
+
 /** What "Accept" changes in the plan, as the button says it. */
 export function acceptLabel(drift: PropertyDrift): string {
   switch (drift.kind) {
     case 'missing_required':
       return 'Make optional'
-    case 'type_change':
+    case 'type_change': {
       // A nested change (latest scan saw json) writes the merged schema, not one new type.
       if (nestedChangesOf(drift).length > 0) return 'Update schema'
-      return drift.detail.observed_type ? `Retype to ${drift.detail.observed_type}` : 'Retype'
+      const target = retypeTarget(drift)
+      return target ? `Retype to ${target}` : 'Retype'
+    }
     case 'new_property':
       return 'Add to list'
   }

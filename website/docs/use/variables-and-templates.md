@@ -560,6 +560,10 @@ Triage works like value drift: accept, snooze, mark as a false positive, or
 reopen.
 
 - An accepted drift reopens if the scan sees it again.
+- A `type_change` that saw several types is accepted as the one type that admits
+  them all (a date and a date-time: `datetime`). If none does (a string and a
+  number), **Accept** is disabled: dismiss the drift or exclude the property from
+  scans.
 - An open `new_property` or `missing_required` drift with no note disappears
   once a later scan no longer finds it, for example when the property is back
   above the threshold or you added it to the list yourself. A `type_change`
