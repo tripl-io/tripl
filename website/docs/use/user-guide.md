@@ -435,8 +435,7 @@ A few more things about the Events page:
 - Clicking a row opens the event's page. Its header's **Discussion (n)** chip
   jumps to the event's comment thread, and while the event is unverified the
   **⋯** menu offers editors **Mark as verified**, the list's bulk action for
-  this one event. The header's **Charts** button brings the chart tabs into view
-  on the Volume chart and **Spec** jumps to the specification. Under the header,
+  this one event. Under the header,
   an **Overview / Specification / Monitoring / History** switch scrolls to each
   section and writes the choice to the URL (`?section=`), so a link reopens on
   it. The signal's chart leads with the flagged bucket and its own period (for
