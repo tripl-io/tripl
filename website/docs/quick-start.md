@@ -343,11 +343,22 @@ changes on **plan branches** with review, like pull requests.
 
 ## Step 6 — Watch detection come to life {#step-6--watch-the-monitors}
 
-Detection is off by default. With a scan collecting on a schedule, an admin
-turns it on in **Project settings → Monitoring**. tripl then learns every
-event's normal rhythm (including time-of-day and day-of-week patterns) and
-raises a **signal** on an unexpected spike or drop. It needs no alert rule, but
-it does need some collected history before it flags anything.
+Detection is on for a new project. A project created before this change keeps
+its setting, off until an admin turns it on in **Project settings →
+Monitoring**. With a scan collecting on a schedule, tripl learns every event's
+normal rhythm (including time-of-day and day-of-week patterns) and raises a
+**signal** on an unexpected spike or drop. It needs no alert rule.
+
+After the first scan, do not expect signals for everything at once. A series is
+scored only once it has 7 intervals of history (the first collection reaches
+back 30) and, by default, an expected count of at least 50 per interval, and the
+newest two hours, rounded up to whole intervals (a full day on a daily scan),
+wait for your warehouse to finish delivering them.
+
+No alert goes to a channel until you add an alert destination and a rule. People
+who watch an event, event type or metric are notified in tripl about its
+signals, and by email if the instance can send email (a daily digest by
+default); see [Notifications](./use/notifications.md).
 
 - **Home** — the whole project at a glance.
 - **Alerts → Rules** — each **alert rule** here is attached to a

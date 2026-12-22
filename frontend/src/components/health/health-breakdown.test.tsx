@@ -45,7 +45,7 @@ describe('HealthBreakdown', () => {
     expect(drifts).toHaveTextContent('Not covered by any scan')
     expect(drifts).toHaveTextContent('(excluded)')
     expect(rowFor('freshness')).toHaveTextContent('No scheduled source')
-    expect(rowFor('signals')).toHaveTextContent('Anomaly detection is off for its scans')
+    expect(rowFor('signals')).toHaveTextContent('Not covered by any scan')
   })
 
   it('says the weights were renormalized over the applicable components', () => {

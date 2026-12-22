@@ -31,6 +31,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.user import User
 from tripl.services._alerting_deliveries import InboxFilters
+from tripl.tests._anomaly_settings import set_anomaly_settings
 from tripl.tests._sunset_findings import open_sunset_finding
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
@@ -174,13 +175,14 @@ async def test_alert_inbox_false_positive_updates_state_and_thresholds(
             min_expected_count=0,
             cooldown_minutes=60,
         )
-        settings = ProjectAnomalySettings(
-            project_id=project_id,
+        await set_anomaly_settings(
+            session,
+            project_id,
             anomaly_detection_enabled=True,
             sigma_threshold=3.0,
             min_expected_count=10,
         )
-        session.add_all([rule, settings])
+        session.add(rule)
         await session.flush()
         delivery = AlertDelivery(
             project_id=project_id,
@@ -366,13 +368,14 @@ async def test_alert_inbox_false_positive_ratchets_only_the_marked_scope(
             min_expected_count=0,
             cooldown_minutes=60,
         )
-        settings = ProjectAnomalySettings(
-            project_id=project_id,
+        await set_anomaly_settings(
+            session,
+            project_id,
             anomaly_detection_enabled=True,
             sigma_threshold=3.0,
             min_expected_count=10,
         )
-        session.add_all([rule, settings])
+        session.add(rule)
         await session.flush()
         delivery = AlertDelivery(
             project_id=project_id,
@@ -5884,13 +5887,14 @@ async def _seed_inbox_fixture(
             enabled=True,
             webhook_url_encrypted="secret",
         )
-        settings = ProjectAnomalySettings(
-            project_id=project_id,
+        await set_anomaly_settings(
+            session,
+            project_id,
             anomaly_detection_enabled=True,
             sigma_threshold=3.0,
             min_expected_count=10,
         )
-        session.add_all([scan_config, destination, settings])
+        session.add_all([scan_config, destination])
         await session.flush()
         rules = [
             AlertRule(destination_id=destination.id, name=name, enabled=True) for name in rule_names
@@ -8185,9 +8189,9 @@ async def _seed_simulate_fixture(
     thin             5.0      20.0     300%      8.0
     ==========  ========  ========  =======  =======
 
-    No ``ProjectAnomalySettings`` row is seeded, so every replay driven from this
-    fixture quotes ``DEFAULT_SIGMA_THRESHOLD`` as its saved sigma — the value
-    that row is born holding. Sigma is a PROJECT setting and the replay reads it
+    The project keeps the ``ProjectAnomalySettings`` row it was created with, so
+    every replay driven from this fixture quotes ``DEFAULT_SIGMA_THRESHOLD`` as
+    its saved sigma. Sigma is a PROJECT setting and the replay reads it
     from there alone; the ``ScanConfig.sigma_threshold`` column
     is a per-scan copy nothing scores against and no API writes. That is why the
     ``second_scan_sigma`` knob this fixture used to carry is gone: a second scan
@@ -8383,8 +8387,8 @@ async def test_simulate_sigma_override_re_reads_what_the_detector_recorded(
     assert baseline["anomalies_considered"] == 3
     # No override: `used` mirrors the SAVED threshold, and saved is the
     # PROJECT's Detection setting, never the scan's column.
-    # This fixture seeds no ``ProjectAnomalySettings`` row, so both numbers are
-    # ``DEFAULT_SIGMA_THRESHOLD`` — the value that row would be born holding —
+    # This fixture keeps the row the project was created with, so both numbers
+    # are ``DEFAULT_SIGMA_THRESHOLD``,
     # and this test cannot tell the two sources apart, because the scan column's
     # own default happens to be the same number. The ones that can are in
     # test_alerting_service_regressions.py, which seeds a project sigma and a scan column that

@@ -2,9 +2,11 @@
 
 Branch merge policy, the issue tracker config and anomaly detection each keep at
 most one row per project, under a unique constraint on ``project_id``. The row
-is written the first time a project saves the settings. Only a write path may
-call this: a read of a project without a row answers with the defaults instead,
-because GETs must not mutate the database.
+is written the first time a project saves the settings, except anomaly
+detection's, which a new project gets at creation
+(``project_anomaly_settings_service.enable_for_new_project``). Only a write path
+may call this: a read of a project without a row answers with the defaults
+instead, because GETs must not mutate the database.
 """
 
 from __future__ import annotations

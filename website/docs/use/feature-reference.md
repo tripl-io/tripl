@@ -2755,8 +2755,9 @@ it cannot have:
   (contract violations are found only by a scan; a scan covers
   an event when it wrote volume for it in the last 30 days or is bound to its
   event type);
-- Signals is excluded when anomaly detection is off on every covering scan, and
-  Freshness when no covering scan runs on a schedule.
+- Signals is excluded when anomaly detection is off for the project or its
+  **Events** scope is unchecked in **Detection settings**;
+- Signals and Freshness are excluded when no covering scan runs on a schedule.
 
 The breakdown lists each component with its weight, its effective weight after
 renormalization, its value, the points it contributes and a one-line reason;

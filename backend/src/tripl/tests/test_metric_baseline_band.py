@@ -41,6 +41,7 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.event_metric import EventMetricPoint
 from tripl.services.metrics_service import _build_metric_points
+from tripl.tests._anomaly_settings import set_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_alert_digest_concurrency_pg import _engine_or_skip
 from tripl.worker.tasks.metrics import detect as metrics_detect
@@ -405,9 +406,9 @@ async def test_project_total_route_serves_the_stored_baseline(client: AsyncClien
             [
                 data_source,
                 config,
-                ProjectAnomalySettings(project_id=project_id, anomaly_detection_enabled=True),
             ]
         )
+        await set_anomaly_settings(session, project_id, anomaly_detection_enabled=True)
         await session.flush()
         session.add_all(
             [
@@ -514,9 +515,9 @@ async def _seed_route_scope(client: AsyncClient, prefix: str) -> dict[str, objec
             [
                 data_source,
                 config,
-                ProjectAnomalySettings(project_id=project_id, anomaly_detection_enabled=True),
             ]
         )
+        await set_anomaly_settings(session, project_id, anomaly_detection_enabled=True)
         await session.flush()
         session.add_all(
             [

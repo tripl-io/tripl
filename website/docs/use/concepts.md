@@ -275,8 +275,9 @@ A catalog-only scan has no schedule, so it contributes none of this history.
 tripl itself learns what "normal" looks like for every event — including the
 fact that traffic is higher at lunchtime than at 3am, and higher on weekdays
 than weekends — and raises a **signal** when the real numbers stray too far
-from that expectation. Detection is off until an admin turns it on in
-**Project settings → Monitoring**. From then on it runs on every monitoring
+from that expectation. Detection is on for a new project. A project created
+before this change keeps its setting, off until an admin turns it on in
+**Project settings → Monitoring**. While it is on, it runs on every monitoring
 scan: no alert rule is needed for a signal to appear, and the other Detection
 settings only tune its sensitivity.
 
@@ -440,8 +441,9 @@ count falls after a release. The numbers are made up.
    *Where you see it:* the chart in the event's monitoring detail.
 3. **Detection.** tripl compares the new hour with what it expects and finds it
    far too low. A release marker on the chart, if you added one, shows what
-   changed at that time. This needs detection turned on in **Project settings →
-   Monitoring** (it is off by default), but no alert rule.
+   changed at that time. This needs detection on, but no alert rule. It is on for
+   a new project. A project created before this change keeps its setting, off
+   until an admin turns it on in **Project settings → Monitoring**.
    *Where you see it:* the same chart, where the hour is marked as an anomaly.
 4. **Signal.** The open anomaly is a signal: a drop, 100 against 400 expected.
    *Where you see it:* **More › Quality › Anomalies**, and the open-signal count

@@ -27,6 +27,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
 from tripl.services._open_event_signals import open_unverdicted_event_signals
+from tripl.tests._anomaly_settings import drop_anomaly_settings, set_anomaly_settings
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 
@@ -68,7 +69,7 @@ async def _event(
 
 
 async def _scan_config(
-    project_id: uuid.UUID, event_type_id: uuid.UUID, *, detection: bool = False
+    project_id: uuid.UUID, event_type_id: uuid.UUID, *, interval: str | None = "1h"
 ) -> uuid.UUID:
     async with TestSessionLocal() as session:
         data_source = DataSource(
@@ -90,8 +91,9 @@ async def _scan_config(
             base_query="SELECT time, event_name FROM events",
             time_column="time",
             cardinality_threshold=100,
-            interval="1h",
-            anomaly_detection_enabled=detection,
+            # anomaly_detection_enabled stays at its default, as on every real
+            # scan: the project's settings row is the switch.
+            interval=interval,
         )
         session.add(config)
         await session.commit()
@@ -175,6 +177,9 @@ async def test_contract_violation_counts_only_active_matching_drifts(client: Asy
     )
     # Contract applies only to an event a scan covers.
     await _scan_config(project_id, event_type_id)
+    async with TestSessionLocal() as session:
+        await set_anomaly_settings(session, project_id, anomaly_detection_enabled=False)
+        await session.commit()
     now = datetime.now(UTC)
     async with TestSessionLocal() as session:
         session.add_all(
@@ -243,8 +248,8 @@ async def test_contract_violation_counts_only_active_matching_drifts(client: Asy
     assert contract["counts"] == {"violated": 1, "total": 3}
     assert contract["detail"] == "1 of 3 contract rules failing: amount (range)"
     assert contract["value"] == pytest.approx(2 / 3, abs=1e-3)
-    # The covering scan makes drifts apply; it has no detection and no schedule,
-    # so signals and freshness stay excluded.
+    # The covering scan makes drifts apply; detection is off and no freshness is
+    # known, so signals and freshness stay excluded.
     assert set(health["excluded"]) == {"signals", "freshness"}
     assert health["renormalized"] is True
     assert project_id  # the event belongs to the seeded project
@@ -261,7 +266,7 @@ async def test_verdicted_signal_is_not_counted(client: AsyncClient) -> None:
         status=EventStatus.live,
         last_seen_at=datetime.now(UTC),
     )
-    config_id = await _scan_config(project_id, event_type_id, detection=True)
+    config_id = await _scan_config(project_id, event_type_id)
     bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     async with TestSessionLocal() as session:
         session.add(
@@ -307,6 +312,94 @@ async def test_verdicted_signal_is_not_counted(client: AsyncClient) -> None:
     assert _component(after, "signals")["counts"] == {"open": 0}
     assert _component(after, "signals")["value"] == 1.0
     assert after["score"] > before["score"]
+
+
+async def _event_with_open_signal(
+    client: AsyncClient, slug: str, *, interval: str | None = "1h"
+) -> tuple[uuid.UUID, str]:
+    """A live event with one open event-scope signal; returns (project id, health url)."""
+    project_id, base, event_type_id = await _project(client, slug)
+    event_id = await _event(
+        client,
+        base,
+        event_type_id,
+        "checkout_completed",
+        status=EventStatus.live,
+        last_seen_at=datetime.now(UTC),
+    )
+    config_id = await _scan_config(project_id, event_type_id, interval=interval)
+    bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    async with TestSessionLocal() as session:
+        session.add(
+            EventMetric(scan_config_id=config_id, event_id=event_id, bucket=bucket, count=100)
+        )
+        session.add(
+            MetricAnomaly(
+                scan_config_id=config_id,
+                scope_type="event",
+                scope_ref=str(event_id),
+                event_id=event_id,
+                event_type_id=event_type_id,
+                bucket=bucket,
+                actual_count=100,
+                expected_count=20,
+                stddev=5,
+                z_score=16,
+                direction="spike",
+            )
+        )
+        await session.commit()
+    return project_id, f"{base}/events/{event_id}/health"
+
+
+@pytest.mark.asyncio
+async def test_project_switch_turns_detection_on_for_events(client: AsyncClient) -> None:
+    _project_id, url = await _event_with_open_signal(client, "hs-project-on")
+    signals = _component((await client.get(url)).json(), "signals")
+    assert signals["applies"] is True
+    assert signals["counts"] == {"open": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("off", ["master", "events_scope", "no_row"])
+async def test_signals_excluded_when_events_are_not_scored(client: AsyncClient, off: str) -> None:
+    project_id, url = await _event_with_open_signal(client, f"hs-off-{off.replace('_', '-')}")
+    async with TestSessionLocal() as session:
+        if off == "no_row":
+            await drop_anomaly_settings(session, project_id)
+        else:
+            column = "anomaly_detection_enabled" if off == "master" else "detect_events"
+            await set_anomaly_settings(session, project_id, **{column: False})
+            await session.commit()
+    signals = _component((await client.get(url)).json(), "signals")
+    assert signals["applies"] is False
+    assert signals["excluded_reason"] == (
+        "Anomaly detection is off for events. Turn it on in Detection settings"
+    )
+    assert signals["counts"] == {}
+
+
+@pytest.mark.asyncio
+async def test_signals_excluded_when_no_covering_scan_is_scheduled(client: AsyncClient) -> None:
+    # The detector never scores a scan without an interval.
+    _project_id, url = await _event_with_open_signal(client, "hs-unscheduled", interval=None)
+    signals = _component((await client.get(url)).json(), "signals")
+    assert signals["applies"] is False
+    assert signals["excluded_reason"] == "No scheduled source"
+
+
+@pytest.mark.asyncio
+async def test_demo_project_events_keep_their_signals_component(client: AsyncClient) -> None:
+    created = await client.post("/api/v1/projects/demo")
+    assert created.status_code in (201, 202), created.text
+    base = f"/api/v1/projects/{created.json()['slug']}"
+    events = (await client.get(f"{base}/events", params={"status": "live"})).json()["items"]
+    ids = [("ids", event["id"]) for event in events[:100]]
+    items = (await client.get(f"{base}/health/events", params=ids)).json()["items"]
+    applying = [item for item in items if _component(item, "signals")["applies"]]
+    assert applying
+    covered = [item for item in items if _component(item, "drifts")["applies"]]
+    assert len(applying) == len(covered)
 
 
 @pytest.mark.asyncio
@@ -416,7 +509,7 @@ async def test_health_signal_counts_agree_with_the_badge_event_scope(
     event_ids = [
         await _event(client, base, event_type_id, name, status=EventStatus.live) for name in names
     ]
-    config_id = await _scan_config(project_id, event_type_id, detection=True)
+    config_id = await _scan_config(project_id, event_type_id)
     bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     old_bucket = bucket - timedelta(days=3)
     shape = {
@@ -479,7 +572,7 @@ async def test_scan_liveness_ignores_rows_without_event_or_type(client: AsyncCli
     """
     project_id, base, event_type_id = await _project(client, "hs-liveness")
     event_id = await _event(client, base, event_type_id, "gone_quiet", status=EventStatus.live)
-    config_id = await _scan_config(project_id, event_type_id, detection=True)
+    config_id = await _scan_config(project_id, event_type_id)
     fresh = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     anchor = fresh - timedelta(days=3)
     async with TestSessionLocal() as session:

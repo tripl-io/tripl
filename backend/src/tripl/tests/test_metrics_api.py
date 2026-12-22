@@ -11,9 +11,9 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
-from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.release_regression import ReleaseComparability, ReleaseRegression
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._anomaly_settings import set_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_project_lookup_perf import captured_sql
 
@@ -189,12 +189,9 @@ async def _seed_monitoring_metrics(
             [
                 data_source,
                 scan_config,
-                ProjectAnomalySettings(
-                    project_id=uuid.UUID(project_id),
-                    anomaly_detection_enabled=True,
-                ),
             ]
         )
+        await set_anomaly_settings(session, uuid.UUID(project_id), anomaly_detection_enabled=True)
         # Flush parents before their metric/anomaly children (see _seed_group_metrics).
         await session.flush()
         session.add_all(
@@ -305,12 +302,9 @@ async def _seed_recent_monitoring_metrics(
             [
                 data_source,
                 scan_config,
-                ProjectAnomalySettings(
-                    project_id=uuid.UUID(project_id),
-                    anomaly_detection_enabled=True,
-                ),
             ]
         )
+        await set_anomaly_settings(session, uuid.UUID(project_id), anomaly_detection_enabled=True)
         # Flush parents before their metric/anomaly children (see _seed_group_metrics).
         await session.flush()
         session.add_all(

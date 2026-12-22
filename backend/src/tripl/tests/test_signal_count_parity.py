@@ -36,10 +36,10 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
-from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.event_metric import MetricSignalResponse
 from tripl.services.metrics_insights_service import get_active_signals, is_significant_signal
+from tripl.tests._anomaly_settings import set_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_project_lookup_perf import captured_sql
 
@@ -884,12 +884,11 @@ async def _seed_catalog_metric_signal(
     metric_id = uuid.uuid4()
     async with TestSessionLocal() as session:
         if recent_signal_window_hours is not None:
-            session.add(
-                ProjectAnomalySettings(
-                    project_id=project_id,
-                    anomaly_detection_enabled=True,
-                    recent_signal_window_hours=recent_signal_window_hours,
-                )
+            await set_anomaly_settings(
+                session,
+                project_id,
+                anomaly_detection_enabled=True,
+                recent_signal_window_hours=recent_signal_window_hours,
             )
         session.add(
             MetricDefinition(

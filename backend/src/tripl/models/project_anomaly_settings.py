@@ -29,9 +29,11 @@ DEFAULT_RECENT_SIGNAL_WINDOW_HOURS = 24
 # 0 disables the hold-back entirely (score every collected bucket immediately).
 DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES = 120
 
-# The remaining dials. Detection itself is opt-in; once on, every scope is
-# scored. The columns take their defaults from here, and so does the settings
-# read of a project that never saved a row of its own.
+# The remaining dials; once detection is on, every scope is scored. The columns
+# take their defaults from here, and so does the settings read of a project with
+# no row. A new project gets a row with detection on at creation
+# (``project_anomaly_settings_service.enable_for_new_project``); the False below
+# is what a project created before that, and never saved, still reads as.
 DEFAULT_ANOMALY_DETECTION_ENABLED = False
 DEFAULT_DETECT_SCOPE = True
 DEFAULT_BASELINE_WINDOW_BUCKETS = 14

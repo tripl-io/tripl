@@ -84,7 +84,9 @@ something it cannot have:
 | Contract | No scan covers the event: violations are found only by a scan, so nothing has checked the rules. | *Not covered by any scan* |
 | Contract | A scan covers the event, but its event type has no contract rules. | *No contract rules on this event type* |
 | Drifts | No scan covers the event. | *Not covered by any scan* |
-| Signals | No scan covers the event, or anomaly detection is off on every scan that covers it. | *Anomaly detection is off for its scans* |
+| Signals | No scan covers the event. | *Not covered by any scan* |
+| Signals | Anomaly detection is off for the project, or its events scope is off. Turn it on in **Detection settings**. | *Anomaly detection is off for events. Turn it on in Detection settings* |
+| Signals | No scan that covers the event runs on a schedule (it needs an interval and a time column). | *No scheduled source* |
 | Freshness | No scan that covers the event runs on a schedule (a scan with no interval or no time column has unknown freshness and is ignored). | *No scheduled source* |
 
 Documentation always applies.
@@ -119,7 +121,7 @@ points; on a tie the heavier component, in the table order above, wins.
 
 A `live` event last seen 10 days ago. Its event type has 4 contract rules and
 one of them is failing. One scan covers it: that scan has one open schema drift,
-its freshness is late, and anomaly detection is off. The event has a
+its freshness is late, and the project's anomaly detection is off. The event has a
 description but no owner.
 
 | Component | Weight | Value | Effective weight | Points |

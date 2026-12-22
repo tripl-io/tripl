@@ -20,6 +20,7 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.services import search_service
 from tripl.services._project_settings_rows import get_or_create_project_row
 from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.tests._anomaly_settings import drop_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 
 
@@ -51,6 +52,8 @@ async def test_a_lost_first_write_race_returns_the_winners_row(
     """Two first saves both miss the row; the loser's insert trips the unique
     constraint and must hand back the winner's row instead of a 500."""
     project_id = await _create_project(client, "settings-race")
+    async with TestSessionLocal() as session:
+        await drop_anomaly_settings(session, project_id)
     async with TestSessionLocal() as winner:
         winner.add(ProjectAnomalySettings(project_id=project_id, sigma_threshold=6.0))
         await winner.commit()
@@ -97,6 +100,9 @@ async def test_unsaved_anomaly_settings_read_exactly_what_a_first_save_stores(
     """The defaults a GET builds by hand must be the column defaults a first save
     writes, or a project's settings would change the moment anyone saved them."""
     project_id = await _create_project(client, "anomaly-parity")
+    # A new project has a row; this is the project from before that.
+    async with TestSessionLocal() as session:
+        await drop_anomaly_settings(session, project_id)
     url = "/api/v1/projects/anomaly-parity/anomaly-settings"
 
     before = await client.get(url)
