@@ -36,6 +36,7 @@ from tripl.core.property_contracts import (
     property_contract_expectations,
     typed_properties_by_type,
 )
+from tripl.event_monitoring import events_are_scored
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand, enum_text
 from tripl.models.event import Event, EventStatus
@@ -44,6 +45,7 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.lifecycle_finding import LifecycleFinding
+from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
@@ -111,7 +113,11 @@ class _Config:
     time_column: str | None
     last_event_at: datetime | None
     last_collection_at: datetime | None
-    anomaly_detection_enabled: bool
+
+    @property
+    def scheduled(self) -> bool:
+        """Collected on a schedule; the detector scores no other scan."""
+        return self.interval is not None and self.time_column is not None
 
 
 def _row(values: Sequence[Any]) -> EventHealthRow:
@@ -226,7 +232,6 @@ async def _load_configs(session: AsyncSession, project_id: uuid.UUID) -> list[_C
             ScanConfig.time_column,
             ScanConfig.last_event_at,
             ScanConfig.last_collection_at,
-            ScanConfig.anomaly_detection_enabled,
         ).where(ScanConfig.project_id == project_id)
     )
     return [
@@ -238,7 +243,6 @@ async def _load_configs(session: AsyncSession, project_id: uuid.UUID) -> list[_C
             time_column=row[4],
             last_event_at=row[5],
             last_collection_at=row[6],
-            anomaly_detection_enabled=bool(row[7]),
         )
         for row in result.all()
     ]
@@ -382,11 +386,19 @@ async def load_facts(
             (config_by_id[config_id] for config_id in ids), key=lambda c: (c.name, str(c.id))
         )
 
+    detection_enabled = events_are_scored(
+        await session.scalar(
+            select(ProjectAnomalySettings).where(ProjectAnomalySettings.project_id == project_id)
+        )
+    )
+    scheduled = {
+        event.id for event in events if any(config.scheduled for config in covering[event.id])
+    }
+
     signal_candidates = [
         event.id
         for event in events
-        if event.status in hw.SHIPPED_STATUSES
-        and any(config.anomaly_detection_enabled for config in covering[event.id])
+        if detection_enabled and event.status in hw.SHIPPED_STATUSES and event.id in scheduled
     ]
     open_signals = await open_unverdicted_event_signals(
         session, project_id, signal_candidates, now=now
@@ -421,7 +433,8 @@ async def load_facts(
             property_drifts=property_drifts.get(event.id, 0),
             distribution_drifts=distribution.get(event.event_type_id, 0),
             covered=bool(event_configs),
-            detection_enabled=any(config.anomaly_detection_enabled for config in event_configs),
+            detection_enabled=detection_enabled,
+            scheduled=event.id in scheduled,
             open_signals=open_signals.get(event.id, 0),
             freshness=tuple(
                 (
