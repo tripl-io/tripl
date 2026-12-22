@@ -1068,7 +1068,7 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
     await waitFor(() => expect(container.querySelector('[data-slot="skeleton"]')).toBeNull())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryByText('Keep your product analytics honest')).not.toBeInTheDocument()
+    expect(screen.queryByText('Your tracking plan, checked against your warehouse.')).not.toBeInTheDocument()
   })
 
   it('enters the new project after creating it instead of staying on the workspace', async () => {
@@ -1153,7 +1153,7 @@ describe('ProjectsPage', () => {
     )
 
     // Wait for the empty workspace welcome to settle, then open the create dialog.
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     fireEvent.click(at(screen.getAllByRole('button', { name: /New project/i }), 0))
 
     // Filling the name auto-derives the slug; submit the form.
@@ -1201,7 +1201,7 @@ describe('ProjectsPage', () => {
 
     renderProjectsPage('owner')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     // The h1 stays, but the duplicate header CTA pair is gone — each CTA now
     // exists exactly once, inside the hero.
     expect(screen.getByRole('heading', { level: 1, name: 'All projects' })).toBeInTheDocument()
@@ -1238,7 +1238,7 @@ describe('ProjectsPage', () => {
 
     renderProjectsPage('member')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     // A member reads who to ask first; the demo and a project of their own
     // are still offered, as the two links under that note.
     expect(await screen.findByRole('button', { name: /Try a demo project/i })).toBeInTheDocument()
@@ -1251,7 +1251,7 @@ describe('ProjectsPage', () => {
     renderProjectsPage('owner')
 
     expect(await screen.findByText('Beta')).toBeInTheDocument()
-    expect(screen.queryByText('Keep your product analytics honest')).not.toBeInTheDocument()
+    expect(screen.queryByText('Your tracking plan, checked against your warehouse.')).not.toBeInTheDocument()
     // Stat band is back.
     expect(screen.getByText('Coverage')).toBeInTheDocument()
     expect(screen.getByText('In review', { selector: 'dt' })).toBeInTheDocument()
