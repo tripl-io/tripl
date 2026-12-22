@@ -377,6 +377,8 @@ def _type_change_detail(
             if seen not in observed_types:
                 observed_types.append(seen)
         detail["observed_types"] = observed_types
+        if not shape_changed and previous.get("mixed_sample"):
+            detail["mixed_sample"] = True
         detail["scans_checked"] = int(previous.get("scans_checked") or 0) + 1
         detail["scans_disagreed"] = int(previous.get("scans_disagreed") or 0) + 1
     if nested:

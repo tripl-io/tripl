@@ -28,7 +28,7 @@ export interface PropertyDrift {
     expected_type?: string
     observed_type?: string
     observed_schema?: Record<string, unknown> | null
-    /** Every distinct type that disagreed, first seen first. Old rows lack it. */
+    /** Every distinct type that disagreed (plus json for a mixed sample's objects), first seen first. Old rows lack it. */
     observed_types?: string[]
     /** Scans that checked the property since the row was (re)opened. Old rows lack it. */
     scans_checked?: number

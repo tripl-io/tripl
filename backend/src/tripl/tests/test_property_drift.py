@@ -888,3 +888,14 @@ def test_accepting_a_mixed_sample_writes_a_type_that_fits_or_is_refused(
         assert refused.value.status_code == status
     else:
         assert _retype_target(detail) == written
+
+
+def test_a_later_array_only_scan_keeps_the_mixed_sample(seats: Variable) -> None:
+    from tripl.services.property_drift_service import _retype_target
+
+    _object_property(seats)
+    array = ("json", {"type": "array"})
+    [mixed] = type_findings([seats], {}, mixed_objects={"payload.seats": [array]})
+    [plain] = type_findings([seats], {"payload.seats": array})
+    detail = _type_change_detail(_type_change_detail(None, mixed.detail, T0), plain.detail, T0)
+    assert _retype_target(detail) == ("json", None)
