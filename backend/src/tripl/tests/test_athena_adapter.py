@@ -10,6 +10,7 @@ against an account yet.
 
 from __future__ import annotations
 
+import re
 import threading
 from datetime import UTC, datetime
 
@@ -256,6 +257,30 @@ def test_the_host_resolves_to_a_region_and_its_athena_endpoint(
 def test_anything_but_a_region_or_its_endpoint_is_refused(host: str) -> None:
     with pytest.raises(WarehouseCapabilityError, match="AWS region"):
         athena_sql.resolve_endpoint(host)
+
+
+# The outer strip() runs first, so the newline has to sit before a character
+# that is removed after it.
+@pytest.mark.parametrize(
+    "host",
+    ["eu-west-1\n.", "https://eu-west-1\n/", "https://athena.eu-west-1.amazonaws.com\n/"],
+)
+def test_a_host_with_a_newline_left_after_trimming_is_refused(host: str) -> None:
+    with pytest.raises(WarehouseCapabilityError, match="AWS region"):
+        athena_sql.resolve_endpoint(host)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "value"),
+    [
+        (athena_sql._REGION_RE, "eu-west-1"),
+        (athena_sql._ATHENA_HOST_RE, "athena.eu-west-1.amazonaws.com"),
+        (athena_sql._ATHENA_HOST_RE, "athena.cn-north-1.amazonaws.com.cn"),
+    ],
+)
+def test_the_host_patterns_refuse_a_trailing_newline(pattern: re.Pattern[str], value: str) -> None:
+    assert pattern.match(value)
+    assert pattern.match(value + "\n") is None
 
 
 def test_public_hosts_only_vets_the_athena_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
