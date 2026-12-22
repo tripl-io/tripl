@@ -21,6 +21,14 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
 
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([
+      { user_id: 'u-in', name: 'In I.', email: 'in@example.com', role: 'editor', added_at: '' },
+    ]),
+  },
+}))
+
 import { toast } from 'sonner'
 import { at } from '@/test/at'
 import { personaAuth } from '@/test/persona'
@@ -1315,6 +1323,19 @@ describe('EventsPage current view', () => {
       expect(screen.getByTestId('location')).toHaveTextContent('/p/demo/events/all/ev-1/edit'),
     )
     expect(listUrls.filter((url) => url.includes('limit=200'))).toEqual([])
+  })
+
+  it('offers project members only in the bulk owner picker', async () => {
+    mockCatalogFetch({ events: [screenEvent('event-1', 'checkout_view', 'checkout')] })
+
+    renderEventsPage()
+
+    expect(await screen.findByText('checkout_view')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select checkout_view'))
+    fireEvent.keyDown(await screen.findByRole('combobox', { name: 'Assign owner' }), { key: 'Enter' })
+
+    expect(await screen.findByRole('option', { name: 'In I.' })).toBeInTheDocument()
+    expect(screen.getAllByRole('option')).toHaveLength(2)
   })
 
   it('reports a bulk status change and offers to undo it', async () => {

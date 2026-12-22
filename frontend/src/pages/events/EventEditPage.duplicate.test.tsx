@@ -35,6 +35,7 @@ vi.mock('@/api/eventComments', () => ({
 vi.mock('@/api/eventTypes', () => ({ eventTypesApi: { list: vi.fn() } }))
 vi.mock('@/api/metaFields', () => ({ metaFieldsApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/variables', () => ({ variablesApi: { list: vi.fn().mockResolvedValue([]) } }))
+vi.mock('@/api/projectMembers', () => ({ projectMembersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/users', () => ({ usersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/planBranches', () => ({
   planBranchesApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },

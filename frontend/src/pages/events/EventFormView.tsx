@@ -63,6 +63,7 @@ import {
   scansKey,
 } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { createWithCopiedOwner } from '@/lib/createWithCopiedOwner'
 import { useCanWriteProject } from '@/lib/permissions'
 import { ReadOnlyNotice } from '@/components/states'
 import {
@@ -248,18 +249,11 @@ export function EventForm({
   // event existed; the form is where the analyst is when they know who it is
   // for. Only project members can be picked; both lists are open to viewers.
   const owners = useOwnerCandidates(slug)
-  // A duplicate's source may be owned by someone who has since left the
-  // project: the server refuses them on a new event, so they are not sent.
-  const seedOwnerLeft = !event && !!seed?.ownerId && ownerId === seed.ownerId && owners.hasLeft(ownerId)
-  const pickedOwnerId = seedOwnerLeft ? '' : ownerId
   // With no owner picked, the type's owners answer for the event and the
   // health score counts them, so the hint names them. Only main's types have
   // owners.
-  const { owners: typeOwners } = useEventTypeOwners(slug, etId, { enabled: branchId === null && !pickedOwnerId })
-  const fieldHint = ownerFieldHint(pickedOwnerId, eventTypes.find(et => et.id === etId)?.display_name, typeOwners)
-  const ownerHint = seedOwnerLeft
-    ? `The source's owner is no longer a member of this project, so it is not copied. ${fieldHint}`
-    : fieldHint
+  const { owners: typeOwners } = useEventTypeOwners(slug, etId, { enabled: branchId === null && !ownerId })
+  const ownerHint = ownerFieldHint(ownerId, eventTypes.find(et => et.id === etId)?.display_name, typeOwners)
 
   // A branch named after a ticket pre-fills the meta field that links to it,
   // once, on a new event; a field the reader has touched — typed into, or
@@ -728,7 +722,7 @@ export function EventForm({
         title: title.trim(),
         description,
         status,
-        owner_id: pickedOwnerId || null,
+        owner_id: ownerId || null,
         sunset_at: status === 'deprecated' ? sunsetIsoValue(sunsetAt) : null,
         metric_breakdown_columns: breakdownColumns,
         tags: sentTags,
@@ -769,8 +763,8 @@ export function EventForm({
             },
             branchId,
           )
-        : eventsApi.create(
-            slug,
+        : createWithCopiedOwner(
+            body => eventsApi.create(slug, body, branchId),
             {
               ...payload,
               // A duplicate inherits the source's presence threshold (F23).
@@ -780,8 +774,13 @@ export function EventForm({
                 ? { required_presence_threshold: seed.requiredPresenceThreshold }
                 : {}),
             },
-            branchId,
-          )
+            seed?.ownerId,
+          ).then(({ created, ownerDropped }) => {
+            if (ownerDropped) {
+              toast.success("The source's owner is no longer a member of this project, so it is not copied.")
+            }
+            return created
+          })
     },
     onSuccess: async (_data, { closeAfterSave, snapshot }) => {
       // The draft is saved: nothing below may be stopped by the leave guard,
@@ -1266,9 +1265,9 @@ export function EventForm({
             >
               <SelectControl
                 id="form-owner"
-                value={pickedOwnerId}
+                value={ownerId}
                 onChange={setOwnerId}
-                options={owners.options(seedOwnerLeft ? null : event ? event.owner_id : seed?.ownerId)}
+                options={owners.options(event ? event.owner_id : seed?.ownerId)}
               />
             </EvField>
 

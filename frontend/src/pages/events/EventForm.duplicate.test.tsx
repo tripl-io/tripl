@@ -10,6 +10,8 @@ import { BranchContext } from '@/components/branch-context-internal'
 import { EventForm } from './EventForm'
 import type { EventDuplicate } from './duplicateEvent'
 
+import { ApiError } from '@/api/client'
+import { toast } from 'sonner'
 vi.mock('@/api/duplicates', () => ({
   MAX_DUPLICATE_CANDIDATES: 500,
   duplicatesApi: {
@@ -167,19 +169,25 @@ describe('EventForm filled in from a duplicate (tripl-4zzc.7)', () => {
     expect(body).not.toHaveProperty('superseded_by_event_id')
   })
 
-  it('drops an owner who is no longer a project member, and says so', async () => {
+  it('drops the copied owner only once the server refuses them, and says so', async () => {
+    vi.mocked(eventsApi.create)
+      .mockRejectedValueOnce(new ApiError('Owner must be a member of this project', 422))
+      .mockResolvedValueOnce({} as never)
     const duplicate = duplicateOf('checkout_started')
     renderForm({ duplicate: { ...duplicate, seed: { ...duplicate.seed, ownerId: 'u-gone' } } })
 
-    expect(
-      await screen.findByText(/no longer a member of this project, so it is not copied/),
-    ).toBeInTheDocument()
-    expect(screen.getByLabelText(/^Owner/)).toHaveValue('')
+    expect(await screen.findByRole('option', { name: 'Current owner' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'checkout_completed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create event' }))
 
-    await waitFor(() => expect(eventsApi.create).toHaveBeenCalled())
-    expect(vi.mocked(eventsApi.create).mock.calls[0]?.[1]).toMatchObject({ owner_id: null })
+    await waitFor(() => expect(eventsApi.create).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(eventsApi.create).mock.calls[0]?.[1]).toMatchObject({ owner_id: 'u-gone' })
+    expect(vi.mocked(eventsApi.create).mock.calls[1]?.[1]).toMatchObject({ owner_id: null })
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "The source's owner is no longer a member of this project, so it is not copied.",
+      ),
+    )
   })
 
   it('copies an owner who is still a member', async () => {

@@ -32,7 +32,7 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { factTablesApi } from '@/api/factTables'
-import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
+import { createWithCopiedOwner } from '@/lib/createWithCopiedOwner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -1270,9 +1270,6 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
   const navigate = useNavigate()
   const { notifyMetricCollectStarted } = useDemoScenarioActions()
   const isArchived = metric.status === 'archived'
-  // A copy cannot keep an owner who has left the project: the server refuses it.
-  const owners = useOwnerCandidates(slug, { enabled: !!metric.owner_id, meta: SILENT_ERROR_META })
-
   const duplicateMut = useMutation({
     mutationFn: async () => {
       const def = await metricsCatalogApi.get(slug, metric.id)
@@ -1284,12 +1281,11 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
         const name = copyName(def.name, taken)
         try {
           const payload = buildDuplicatePayload(def, `${def.display_name} (copy)`, name)
-          const ownerDropped = !!payload.owner_id && owners.hasLeft(payload.owner_id)
-          const created = await metricsCatalogApi.create(
-            slug,
-            ownerDropped ? { ...payload, owner_id: null } : payload,
+          return await createWithCopiedOwner(
+            body => metricsCatalogApi.create(slug, body),
+            payload,
+            payload.owner_id,
           )
-          return { created, ownerDropped }
         } catch (error) {
           const nameTaken = error instanceof ApiError && error.status === 409
           if (!nameTaken || attempt >= MAX_COPY_NAME_ATTEMPTS) throw error

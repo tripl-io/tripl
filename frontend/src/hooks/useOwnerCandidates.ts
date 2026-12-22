@@ -2,15 +2,16 @@ import { useMemo } from 'react'
 import { useQuery, type QueryMeta } from '@tanstack/react-query'
 
 import { usersApi } from '@/api/users'
-import { useOrgDefaultProjectRoleQuery } from '@/hooks/useOrgDefaultProjectRole'
+import { useOrgDefaultProjectRole } from '@/hooks/useOrgDefaultProjectRole'
 import { projectCandidates } from '@/lib/projectCandidates'
 import { projectMembersQueryOptions, usersKey } from '@/lib/queryKeys'
 
 /**
- * Who may be picked as the owner of an event or a metric in a project: the
- * people `GET /projects/{slug}/members` lists with access, plus those the
- * server also counts as members without a row ({@link projectCandidates}).
- * The server refuses anyone else.
+ * Who the pickers offer as the owner of an event or a metric in a project: the
+ * people `GET /projects/{slug}/members` lists with access, plus those who have
+ * it without a row ({@link projectCandidates}). The server also accepts people
+ * whose only access is a group grant; no list the app reads names them, so do
+ * not take absence from this list to mean an owner has left.
  */
 export function useOwnerCandidates(
   slug: string | undefined,
@@ -22,26 +23,23 @@ export function useOwnerCandidates(
     meta,
   })
   const usersQuery = useQuery({ queryKey: usersKey(), queryFn: () => usersApi.list(), enabled, meta })
-  const defaultRole = useOrgDefaultProjectRoleQuery({ enabled })
+  const defaultRole = useOrgDefaultProjectRole({ enabled })
 
-  const members = membersQuery.data
+  // As in the comment thread: an answer that is not a list names nobody.
+  const members = Array.isArray(membersQuery.data) ? membersQuery.data : undefined
   const users = usersQuery.data
   const candidates = useMemo(
-    () => projectCandidates(members, users, defaultRole.role),
-    [members, users, defaultRole.role],
+    () => projectCandidates(members, users, defaultRole),
+    [members, users, defaultRole],
   )
-  // Only a complete answer can say that somebody is NOT a member.
-  const isReady = membersQuery.isSuccess && usersQuery.isSuccess && defaultRole.isSettled
-
   return useMemo(() => {
     const ids = new Set(candidates.map(c => c.user_id))
     return {
-      /** True once the lists show this person cannot be picked. */
-      hasLeft: (userId: string) => isReady && !ids.has(userId),
+      /** The same people, as the bulk bar takes them. */
+      people: candidates.map(c => ({ id: c.user_id, name: c.name, email: c.email })),
       /**
-       * The picker's options. `keptId` is an owner already stored: it stays
-       * listed, by name, when that person is no longer a member, because the
-       * server accepts an unchanged owner.
+       * The picker's options. `keptId` is an owner already stored or copied:
+       * it stays listed, by name, when the candidates do not include them.
        */
       options: (keptId?: string | null) => {
         const list = [
@@ -55,5 +53,5 @@ export function useOwnerCandidates(
         return list
       },
     }
-  }, [candidates, users, isReady])
+  }, [candidates, users])
 }

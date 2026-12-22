@@ -570,13 +570,17 @@ describe('MetricsCatalog — duplicate as draft', () => {
     vi.mocked(metricsCatalogApi.create).mockResolvedValue(
       { id: 'm-copy' } as Awaited<ReturnType<typeof metricsCatalogApi.create>>,
     )
+    vi.mocked(metricsCatalogApi.create).mockRejectedValueOnce(
+      new ApiError('Owner must be a member of this project', 422),
+    )
     renderCatalog(NOT_A_DEMO)
 
     await openRowMenu('Signups')
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate as draft' }))
 
-    await waitFor(() => expect(metricsCatalogApi.create).toHaveBeenCalled())
-    expect(at(vi.mocked(metricsCatalogApi.create).mock.calls, 0)[1]).toMatchObject({ owner_id: null })
+    await waitFor(() => expect(metricsCatalogApi.create).toHaveBeenCalledTimes(2))
+    expect(at(vi.mocked(metricsCatalogApi.create).mock.calls, 0)[1]).toMatchObject({ owner_id: 'user-gone' })
+    expect(at(vi.mocked(metricsCatalogApi.create).mock.calls, 1)[1]).toMatchObject({ owner_id: null })
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
         'Metric duplicated as a draft. The owner is not copied: they are no longer a member of this project.',
