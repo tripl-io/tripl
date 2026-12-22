@@ -481,7 +481,9 @@ def _object_finding(
     observed_schema = inferred[1] or {}
     expected_kind, observed_kind = schema.get("type"), observed_schema.get("type")
     kinds = {expected_kind, observed_kind}
-    if kinds == {"object", "array"}:
+    # A scalar array infers as its own type, with no schema to read a kind off.
+    scalar_array = inferred[0] in ("string_array", "number_array")
+    if kinds == {"object", "array"} or (expected_kind == "object" and scalar_array):
         return Finding(
             variable.id,
             None,

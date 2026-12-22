@@ -25,6 +25,7 @@ vi.mock('@/api/dependencies', () => ({
   dependenciesApi: { impact: vi.fn().mockResolvedValue({ items: [] }), get: vi.fn() },
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/api/projectMembers', () => ({ projectMembersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/users', () => ({ usersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/planBranches', () => ({
   planBranchesApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },

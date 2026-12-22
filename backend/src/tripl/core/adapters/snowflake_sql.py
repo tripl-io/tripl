@@ -27,7 +27,7 @@ _ACCOUNT_RE = re.compile(r"[a-z0-9](?:[a-z0-9_-]{0,253}[a-z0-9])?(?:\.[a-z0-9][a
 
 #: An unquoted Snowflake identifier. Such a name resolves case-insensitively, so
 #: it is spelled bare; anything else is double-quoted and matches exactly.
-_UNQUOTED_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_UNQUOTED_IDENTIFIER_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_$]*\Z")
 
 
 def quote_ident(name: str) -> str:

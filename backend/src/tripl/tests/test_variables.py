@@ -382,6 +382,63 @@ async def test_create_variable_invalid_binding_path(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("binding", "status"),
+    [("props.plan", 201), ("a-b.c-d", 201), ("props.plan\n", 422)],
+)
+async def test_create_variable_binding_trailing_newline(
+    client: AsyncClient, binding: str, status: int
+):
+    await _setup_project(client, "var-bindnl")
+    resp = await client.post(
+        "/api/v1/projects/var-bindnl/variables",
+        json={"name": "v_nl", "bindings": [binding]},
+    )
+    assert resp.status_code == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("binding", "status"),
+    [
+        ("props.plan", 200),
+        ("a-b.c-d", 200),
+        ("props.plan\n", 422),
+    ],
+)
+async def test_update_variable_binding_trailing_newline(
+    client: AsyncClient, binding: str, status: int
+):
+    await _setup_project(client, "var-updnl")
+    created = await client.post("/api/v1/projects/var-updnl/variables", json={"name": "v_nl"})
+    resp = await client.patch(
+        f"/api/v1/projects/var-updnl/variables/{created.json()['id']}",
+        json={"bindings": [binding]},
+    )
+    assert resp.status_code == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("binding", "status"),
+    [("props.$os", 200), ("props.utm source", 200), ("props.plan\n", 422)],
+)
+async def test_update_variable_resends_stored_binding(
+    client: AsyncClient, binding: str, status: int
+):
+    await _setup_project(client, "var-storednl")
+    created = await client.post("/api/v1/projects/var-storednl/variables", json={"name": "v_nl"})
+    async with TestSessionLocal() as session, session.begin():
+        var = await session.get(Variable, uuid.UUID(created.json()["id"]))
+        var.bindings = [binding]
+    resp = await client.patch(
+        f"/api/v1/projects/var-storednl/variables/{created.json()['id']}",
+        json={"bindings": [binding]},
+    )
+    assert resp.status_code == status
+
+
+@pytest.mark.asyncio
 async def test_binding_conflict_returns_409(client: AsyncClient):
     await _setup_project(client, "var-binddup")
     await client.post(

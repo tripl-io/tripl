@@ -343,10 +343,11 @@ changes on **plan branches** with review, like pull requests.
 
 ## Step 6 — Watch detection come to life {#step-6--watch-the-monitors}
 
-With a scan collecting on a schedule, detection comes to life on its own — tripl
-learns every event's normal rhythm (including time-of-day and day-of-week
-patterns) and raises a **signal** on an unexpected spike, drop, or change of
-shape. There is nothing to set up.
+Detection is off by default. With a scan collecting on a schedule, an admin
+turns it on in **Project settings → Monitoring**. tripl then learns every
+event's normal rhythm (including time-of-day and day-of-week patterns) and
+raises a **signal** on an unexpected spike or drop. It needs no alert rule, but
+it does need some collected history before it flags anything.
 
 - **Home** — the whole project at a glance.
 - **Alerts → Rules** — each **alert rule** here is attached to a

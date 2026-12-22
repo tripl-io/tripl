@@ -1,3 +1,4 @@
+import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { PageHeader } from '@/components/primitives/page-header'
 import { PageContainer } from '@/components/primitives/page-container'
 import { Button } from '@/components/ui/button'
@@ -27,7 +28,6 @@ import { aiApi } from '@/api/ai'
 import { eventsApi } from '@/api/events'
 import { scansApi } from '@/api/scans'
 import { planBranchesApi } from '@/api/planBranches'
-import { usersApi } from '@/api/users'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
@@ -61,9 +61,9 @@ import {
   projectEventKey,
   projectHealthRootKey,
   scansKey,
-  usersKey,
 } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { createWithCopiedOwner } from '@/lib/createWithCopiedOwner'
 import { useCanWriteProject } from '@/lib/permissions'
 import { ReadOnlyNotice } from '@/components/states'
 import {
@@ -247,9 +247,8 @@ export function EventForm({
 
   // The owner used to be settable only from the list's bulk bar, after the
   // event existed; the form is where the analyst is when they know who it is
-  // for. GET /users is open to any signed-in user.
-  const usersQuery = useQuery({ queryKey: usersKey(), queryFn: () => usersApi.list() })
-  const users = usersQuery.data ?? []
+  // for. Only project members can be picked; both lists are open to viewers.
+  const owners = useOwnerCandidates(slug)
   // With no owner picked, the type's owners answer for the event and the
   // health score counts them, so the hint names them. Only main's types have
   // owners.
@@ -764,8 +763,8 @@ export function EventForm({
             },
             branchId,
           )
-        : eventsApi.create(
-            slug,
+        : createWithCopiedOwner(
+            body => eventsApi.create(slug, body, branchId),
             {
               ...payload,
               // A duplicate inherits the source's presence threshold (F23).
@@ -775,8 +774,13 @@ export function EventForm({
                 ? { required_presence_threshold: seed.requiredPresenceThreshold }
                 : {}),
             },
-            branchId,
-          )
+            seed?.ownerId,
+          ).then(({ created, ownerDropped }) => {
+            if (ownerDropped) {
+              toast.success("The source's owner is no longer a member of this project, so it is not copied.")
+            }
+            return created
+          })
     },
     onSuccess: async (_data, { closeAfterSave, snapshot }) => {
       // The draft is saved: nothing below may be stopped by the leave guard,
@@ -1263,10 +1267,7 @@ export function EventForm({
                 id="form-owner"
                 value={ownerId}
                 onChange={setOwnerId}
-                options={[
-                  { value: '', label: 'No owner' },
-                  ...users.map(u => ({ value: u.id, label: u.name || u.email })),
-                ]}
+                options={owners.options(event ? event.owner_id : seed?.ownerId)}
               />
             </EvField>
 

@@ -442,7 +442,7 @@ export default function AnomaliesPage() {
         description={
           slug ? (
             <>
-              Signals are the changes (spikes, drops and drifts) detection found. Give each a verdict from its row’s
+              Signals are the changes in volume (spikes and drops) detection found. Give each a verdict from its row’s
               menu; the ones an alert rule routed to your team are incidents in{' '}
               <Link to={getAlertingPath(slug)} className="text-accent">
                 Alerts
