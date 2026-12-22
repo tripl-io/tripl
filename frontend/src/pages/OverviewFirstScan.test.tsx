@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
+import { reconciliationApi } from '@/api/reconciliation'
 import { scansApi } from '@/api/scans'
 import type { ScanConfig, ScanJob } from '@/types'
 
@@ -71,6 +72,18 @@ describe('OverviewFirstScan', () => {
       'href',
       '/p/demo/reconciliation',
     )
+  })
+
+  it('leaves placeholder-named events out of the missing count and says so', async () => {
+    const event = { event_id: 'd1', event_type_id: 't', event_type_name: 'Screen', last_seen_at: null, created_at: '2026-01-01T00:00:00Z' }
+    vi.mocked(reconciliationApi.deadEvents).mockResolvedValueOnce({
+      items: [{ ...event, name: 'gone' }, { ...event, event_id: 'd2', name: '${action}' }],
+      total: 2,
+      days: 30,
+    })
+    renderBlock()
+    expect(await screen.findByText(/1 event with placeholder names hidden/)).toBeInTheDocument()
+    expect(screen.getByText('1')).toBeInTheDocument()
   })
 
   it('opens the existing replay dialog, seeded with 30 days, from the fill-in prompt', async () => {
