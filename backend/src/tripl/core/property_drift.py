@@ -60,7 +60,9 @@ TYPE_CHANGE_CLEAR_GRACE = timedelta(days=7)
 
 # The observed type a variable type admits besides its own: a string may hold
 # dates, a date-time may be sampled as a bare date, and ``json`` is any
-# container.
+# container. The frontend mirrors this table (``ALSO_ADMITS`` in
+# ``frontend/src/lib/propertyDrift.ts``) to name the type Accept writes: change
+# both together.
 _ALSO_ADMITS: dict[str, frozenset[str]] = {
     "string": frozenset({"date", "datetime"}),
     "datetime": frozenset({"date"}),
