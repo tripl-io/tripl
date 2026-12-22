@@ -168,7 +168,7 @@ const AREAS: readonly Area[] = [
       {
         term: 'Signals',
         definition:
-          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Once an admin turns detection on in Project settings → Monitoring, signals are raised on every scan; no alert rule has to exist for one to appear. Alert rules use the word more widely: they also route drifts, release regressions, late sources and lifecycle findings.',
+          'An open anomaly at a given scope — a spike or drop tripl found in the volume. Home and the sidebar count them as open signals. Detection is on for a new project. A project created before this change keeps its setting, off until an admin turns it on in Project settings → Monitoring. While it is on, signals are raised on every scan; no alert rule has to exist for one to appear. Alert rules use the word more widely: they also route drifts, release regressions, late sources and lifecycle findings.',
         path: '/anomalies',
         surface: 'Anomalies',
       },

@@ -784,8 +784,9 @@ version of each, and links resolve against main. More in
 With a plan in place and metrics collecting, monitoring comes to life: tripl
 learns the normal rhythm of every event — including time-of-day and weekday
 patterns — and raises a **signal** on an unexpected spike or drop. Detection
-is off by default: an admin turns it on in **Project settings → Monitoring**.
-It needs no alert rule.
+is on for a new project. A project created before this change keeps its setting,
+off until an admin turns it on in **Project settings → Monitoring**. It needs no
+alert rule.
 
 - **Home** — start here for the state of the whole project.
 - **Alert rules** (Alerting › Rules) — the list of your alert rules, each attached to a scope, with
