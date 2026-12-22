@@ -624,7 +624,8 @@ async def test_platform_settings_are_platform_admin_only(hosted: Hosted) -> None
     assert resp.status_code == 200
     assert resp.json()["system"] is not None
     written = await hosted.operator.patch(
-        f"{API}/platform/settings", json={"email": {"smtp_host": "new-relay.example.com"}}
+        f"{API}/platform/settings",
+        json={"email": {"smtp_host": "new-relay.example.com", "smtp_password": "new-secret"}},
     )
     assert written.status_code == 200, written.text
     assert written.json()["email"]["smtp_host"] == "new-relay.example.com"

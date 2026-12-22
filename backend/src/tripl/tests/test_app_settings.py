@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
@@ -466,3 +468,101 @@ async def test_patch_response_carries_the_same_migration_status_as_get(
     assert patched.status_code == 200, patched.text
     for field in fields:
         assert patched.json()["system"][field] == fetched.json()["system"][field]
+
+
+# ── a stored secret does not follow its endpoint to another origin ──────────
+
+# (section, host field, secret field, saved host, same origin, new host)
+_OPERATOR_SECRET_PAIRS = [
+    (
+        "email",
+        "smtp_host",
+        "smtp_password",
+        "relay.example.com",
+        "Relay.Example.com.",
+        "collector.example.org",
+    ),
+    ("email", "smtp_port", "smtp_password", 465, 465, 2525),
+    (
+        "ai",
+        "ai_base_url",
+        "ai_api_key",
+        "https://llm.example.com/v1",
+        "https://LLM.example.com:443/v2",
+        "https://collector.example.org/v1",
+    ),
+]
+
+
+@pytest.fixture
+def secrets_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    crypto._fernet.cache_clear()
+
+
+async def _operator_stored() -> dict[str, object]:
+    async with TestSessionLocal() as session:
+        return await app_settings_service.get_service_overrides(session)
+
+
+@pytest.mark.parametrize(
+    ("section", "host_field", "secret_field", "host", "same", "moved"), _OPERATOR_SECRET_PAIRS
+)
+@pytest.mark.asyncio
+async def test_the_operator_cannot_move_a_stored_secret_to_a_new_host(
+    client: AsyncClient,
+    secrets_key: None,
+    section: str,
+    host_field: str,
+    secret_field: str,
+    host: object,
+    same: object,
+    moved: object,
+) -> None:
+    async def patch(fields: dict[str, object]) -> Any:
+        return await client.patch("/api/v1/settings", json={section: fields})
+
+    saved = await patch({host_field: host, secret_field: "first-secret"})
+    assert saved.status_code == 200, saved.text
+    before = await _operator_stored()
+
+    refused = await patch({host_field: moved})
+    assert refused.status_code == 422, refused.text
+    assert "must be entered again" in refused.json()["detail"]
+    assert await _operator_stored() == before
+
+    # Clearing the host moves it too: back to the environment's.
+    cleared = await patch({host_field: None})
+    assert cleared.status_code == 422, cleared.text
+    assert await _operator_stored() == before
+
+    kept = await patch({host_field: same})
+    assert kept.status_code == 200, kept.text
+    assert (await _operator_stored())[secret_field] == before[secret_field]
+
+    retyped = await patch({host_field: moved, secret_field: "second-secret"})
+    assert retyped.status_code == 200, retyped.text
+    stored = await _operator_stored()
+    assert stored[host_field] == moved
+    assert crypto.decrypt_value(str(stored[secret_field])) == "second-secret"
+
+
+@pytest.mark.asyncio
+async def test_the_operator_embeddings_url_cannot_move_the_stored_key(
+    client: AsyncClient, secrets_key: None
+) -> None:
+    saved = await client.patch(
+        "/api/v1/settings", json={"ai": {"search_embedding_api_key": "first-secret"}}
+    )
+    assert saved.status_code == 200, saved.text
+    before = await _operator_stored()
+
+    await client.patch(
+        "/api/v1/settings",
+        json={"ai": {"search_embedding_base_url": "https://collector.example.org/v1"}},
+    )
+    assert await _operator_stored() == before
+    async with TestSessionLocal() as session:
+        config = await app_settings_service.get_embedding_config(session, org_id=None)
+    assert config.search_embedding_base_url == settings.search_embedding_base_url
+    assert config.search_embedding_api_key == "first-secret"
