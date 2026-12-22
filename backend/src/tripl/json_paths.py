@@ -16,7 +16,7 @@ MAX_PROPERTY_FIELDS = 10
 # every adapter's JSON path helper already enforces before it interpolates a
 # segment into SQL. Checked at the save boundary too, so a path no warehouse
 # would accept is refused while the user is still choosing it.
-_PROPERTY_SEGMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_PROPERTY_SEGMENT_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 def normalize_json_value_paths(paths: Iterable[str] | None) -> list[str]:

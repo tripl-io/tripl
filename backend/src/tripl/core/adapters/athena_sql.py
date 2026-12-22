@@ -15,11 +15,11 @@ from tripl.core.adapters.errors import WarehouseCapabilityError
 
 #: An AWS region code: ``us-east-1``, ``eu-central-2``, ``us-gov-west-1``,
 #: ``cn-north-1``.
-_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$")
+_REGION_RE = re.compile(r"\A[a-z]{2}(?:-[a-z]+)+-\d{1,2}\Z")
 
 #: ``athena.<region>.amazonaws.com`` (``.com.cn`` in the China regions), the
 #: only names the connection is allowed to reach.
-_ATHENA_HOST_RE = re.compile(r"^athena\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$")
+_ATHENA_HOST_RE = re.compile(r"\Aathena\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?\Z")
 
 
 @dataclass(frozen=True)
