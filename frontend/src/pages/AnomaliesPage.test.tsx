@@ -1006,7 +1006,7 @@ describe('AnomaliesPage — page states', () => {
     renderAnomalies()
 
     await screen.findByRole('link', { name: 'Spike on Metric · A' })
-    expect(screen.getByText(/Signals are the changes \(spikes, drops and drifts\) detection found/)).toBeInTheDocument()
+    expect(screen.getByText(/Signals are the changes in volume \(spikes and drops\) detection found/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Alerts' })).toHaveAttribute(
       'href',
       '/p/demo/alerting',

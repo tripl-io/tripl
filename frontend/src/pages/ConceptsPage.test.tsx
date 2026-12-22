@@ -197,10 +197,40 @@ describe('ConceptsPage', () => {
 
   it('maps each renamed word to the name the API still uses', () => {
     renderConcepts()
-    const table = screen.getByRole('table')
+    // The wrapper and the panel inside it share the name; the outer one is first.
+    const [section] = screen.getAllByRole('region', { name: 'Word in the app, name in the API' })
+    const table = within(section!).getByRole('table')
     expect(table).toHaveTextContent(/Undocumented events\s*shadow events/)
     expect(table).toHaveTextContent(/Missing events\s*dead events/)
     expect(table).toHaveTextContent(/Alert rule\s*rule, monitor/)
+  })
+
+  it('walks one drop from the scan to the delivered message, in order', () => {
+    renderConcepts()
+
+    const example = screen.getByRole('region', { name: 'From an event to a notification' })
+    const steps = within(example)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent?.split('.')[0])
+    expect(steps).toEqual([
+      'Scan',
+      'Metric points',
+      'Detection',
+      'Signal',
+      'Alert rule',
+      'Incident',
+      'Delivered message',
+    ])
+  })
+
+  it('puts field, meta field and property side by side', () => {
+    renderConcepts()
+
+    const section = screen.getByRole('region', { name: 'Field, meta field and property' })
+    // The header row and one row per word.
+    expect(within(section).getAllByRole('row')).toHaveLength(4)
+    expect(section).toHaveTextContent(/Meta field.*No.*owner team/)
+    expect(section).toHaveTextContent(/Property.*\$\{product_id\}/)
   })
 
   it('teaches the scan chain in the glossary, not only on the scan screens', () => {
