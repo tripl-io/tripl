@@ -445,8 +445,10 @@ async def test_a_blank_embedding_base_url_clears_the_field(
 ) -> None:
     saved = await hosted.a_admin.patch(f"{API}/orgs/alpha/settings", json=_ALPHA_SEARCH)
     assert saved.status_code == 200, saved.text
+    # The default endpoint is another origin, so the key is entered again.
     resp = await hosted.a_admin.patch(
-        f"{API}/orgs/alpha/settings", json={"search": {"search_embedding_base_url": "  "}}
+        f"{API}/orgs/alpha/settings",
+        json={"search": {"search_embedding_base_url": "  ", "search_embedding_api_key": "sk-new"}},
     )
     assert resp.status_code == 200, resp.text
     async with TestSessionLocal() as session:

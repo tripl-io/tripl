@@ -32,11 +32,17 @@ vi.mock('@/api/eventTypes', () => ({
 vi.mock('@/api/dataSources', () => ({
   dataSourcesApi: { list: vi.fn() },
 }))
-// The Owner picker lists the workspace roster.
+// The Owner picker lists the project's members.
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([{ user_id: 'user-1', name: 'Ana', email: 'ana@example.com', role: 'editor', added_at: '' }]),
+  },
+}))
 vi.mock('@/api/users', () => ({
   usersApi: {
     list: vi.fn(async () => [
       { id: 'user-1', email: 'ana@example.com', name: 'Ana', role: 'editor', created_at: '2026-01-01T00:00:00Z' },
+      { id: 'user-out', email: 'out@example.com', name: 'Outsider', role: 'editor', created_at: '2026-01-01T00:00:00Z' },
     ]),
   },
 }))
@@ -1989,6 +1995,7 @@ describe('MetricForm owner', () => {
     })
     await pickEvent('metric-numerator', 'checkout:start')
     await pickOption('metric-owner', 'user-1')
+    expect(screen.queryByRole('option', { name: 'Outsider' })).not.toBeInTheDocument()
     submit()
 
     await waitFor(() => expect(metricsCatalogApi.create).toHaveBeenCalledTimes(1))

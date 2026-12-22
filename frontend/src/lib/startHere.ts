@@ -47,8 +47,17 @@ export function pickTopIncident<T extends IncidentCandidate>(
 }
 
 export interface StartHereInput {
-  /** Failing or stale sources, already scoped to this project. */
-  attentionSources: ReadonlyArray<{ id: string; name: string }>
+  /**
+   * Failing or stale sources, already scoped to this project. `failed` is a
+   * failed last test; otherwise the source was not seen working (tested or
+   * scanned) since `lastSeenAt`, epoch ms, null when never.
+   */
+  attentionSources: ReadonlyArray<{
+    id: string
+    name: string
+    failed?: boolean
+    lastSeenAt?: number | null
+  }>
   failingScans: number
   failingDestinations: number
   openIncidents: number
@@ -86,6 +95,36 @@ export interface StartHereAction {
 
 export const START_HERE_MAX = 3
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Plain words for why sources are on the list: the last test failed, or nothing has seen them working. */
+function sourceWhy(sources: StartHereInput['attentionSources'], now: number): string {
+  const [first] = sources
+  const many = sources.length > 1
+  const next = many
+    ? 'Source health below lists each one, the ones that need attention first.'
+    : 'Source health below shows its status.'
+  if (sources.some((source) => source.failed)) {
+    const failed = sources.filter((source) => source.failed).length
+    const lead =
+      failed === 1 && !many
+        ? 'The last test of this data source failed.'
+        : failed === sources.length
+          ? 'The last test of each of these data sources failed.'
+          : `The last test failed for ${countOf(failed, 'data source', 'data sources')}.`
+    return `${lead} ${next}`
+  }
+  const days =
+    first?.lastSeenAt == null ? null : Math.max(1, Math.floor((now - first.lastSeenAt) / DAY_MS))
+  const since =
+    !many && days !== null
+      ? `It has not been tested or scanned for ${countOf(days, 'day', 'days')}.`
+      : many
+        ? 'These have not been tested or scanned recently.'
+        : 'It has not been tested or scanned recently.'
+  return `${since} ${next}`
+}
+
 export function buildStartHere(input: StartHereInput): StartHereAction[] {
   const actions: StartHereAction[] = []
   const [firstSource] = input.attentionSources
@@ -96,11 +135,7 @@ export function buildStartHere(input: StartHereInput): StartHereAction[] {
       label: many
         ? `Check ${countOf(input.attentionSources.length, 'data source', 'data sources')}`
         : `Check data source ${firstSource.name}`,
-      why: `It is failing or has not been checked recently, so what Home shows may be out of date. ${
-        many
-          ? 'Source health below lists each one, the ones that need attention first.'
-          : 'Source health below shows its status.'
-      }`,
+      why: sourceWhy(input.attentionSources, input.now ?? Date.now()),
       target: many ? { kind: 'sources' } : { kind: 'source', sourceId: firstSource.id },
     })
   }

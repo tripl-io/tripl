@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { healthApi } from '@/api/health'
 import { ErrorState } from '@/components/error-state'
-import { HealthGradeCounts } from '@/components/health/health-averages'
+import { HealthGradeCounts, HealthScoreHelp } from '@/components/health/health-averages'
 import { HealthWorstList } from '@/components/health/health-worst-list'
 import { Chip } from '@/components/primitives/chip'
 import { Sparkline, type SparklineVariant } from '@/components/primitives/sparkline'
@@ -55,7 +55,11 @@ export function OverviewPlanHealthPanel({
     <Panel
       title="Plan health"
       className="h-full"
-      subtitle="Main plan, fixed weights."
+      subtitle={
+        <>
+          Main plan, fixed weights. <HealthScoreHelp />
+        </>
+      }
       right={
         data && data.scored_events > 0 ? (
           <PanelLink to={sortLink.to} onClick={sortLink.onClick}>
@@ -144,12 +148,8 @@ function PlanHealthBody({
       </div>
       <HealthGradeCounts counts={data} />
       <div>
-        <h3
-          className="mb-1 micro-label text-fg-tertiary"
-          title="Open an event for its breakdown"
-        >
-          Least healthy
-        </h3>
+        <h3 className="micro-label text-fg-tertiary">Least healthy</h3>
+        <p className="mb-1 text-caption text-fg-tertiary">Open an event for its breakdown.</p>
         <HealthWorstList slug={slug} items={data.worst ?? []} />
       </div>
     </div>

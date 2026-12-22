@@ -7,19 +7,31 @@ sidebar_position: 1
 
 # tripl
 
-**Keep your product analytics honest.**
+**Your tracking plan, checked against your warehouse.**
+
+Read-only, no SDK, self-hosted.
+
+Built for the analytics engineer or analytics lead at a product company that lands its own events in BigQuery, ClickHouse or PostgreSQL.
 
 tripl is the single place where your team writes down what you *intend* to
 track, checks it against what your apps are *actually* sending, and gets a
 heads-up the moment the numbers start to look wrong.
 
-tripl works with the analytics data you already have. It connects to your
-existing data warehouse — **ClickHouse**, **BigQuery**, **Databricks**, **Snowflake**, **Amazon Redshift**, **Greenplum**, **Trino**, **Amazon Athena**, or **PostgreSQL** — and
-reads the events that are already landing there. There's no new SDK to ship and
-nothing to re-instrument. Snowflake, Amazon Redshift, Amazon Athena and Trino
-are in **preview**: their connectors have not yet passed the value suite against
-a live warehouse (see
-[proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
+tripl is warehouse-native and SDK-free: it connects to the data warehouse you
+already have, reads the events that are already landing there, and never writes
+to it. There's no new SDK to ship and nothing to re-instrument.
+
+- **Proven:** ClickHouse, PostgreSQL, Greenplum and BigQuery (real BigQuery
+  values are checked on each release tag).
+- **Preview:** Snowflake, Amazon Redshift and Amazon Athena (not yet run against
+  a live warehouse), Trino (its value suite runs in CI against upstream Trino,
+  but not against the connectors behind a production catalog) and Databricks
+  (passed against a live warehouse up to v0.3.2; not checked on later
+  releases).
+
+See [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed).
+Weighing tripl against other tools? See the
+[comparison](./use/compare.md).
 
 ![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.light.webp#gh-light-mode-only)
 ![A tripl project's Home: what disagrees, in the Undocumented, Missing and Changed sharply buckets, then Mine and the plan's numbers](/img/screenshots/overview.dark.webp#gh-dark-mode-only)

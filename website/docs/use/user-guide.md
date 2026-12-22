@@ -214,10 +214,10 @@ ClickHouse, PostgreSQL, Greenplum and Trino are verified by **executing**
 tripl's generated SQL against real servers in CI. BigQuery's SQL is checked on
 every pull request by Google's own ZetaSQL analyzer, and its computed values are
 proven on real BigQuery for release tags. Databricks is checked against a mocked
-driver on pull requests and executed against a real SQL warehouse for release
-tags. **Snowflake, Amazon Redshift, Amazon Athena and Trino are in preview**: the
+driver on pull requests; its live suite passed on release tags up to v0.3.2 and
+is not run now. **Snowflake, Amazon Redshift, Amazon Athena, Trino and Databricks are in preview**: the
 Type picker lists them as *&lt;name&gt; (preview)* and a connected source shows a
-**Preview** chip on its card, until their live value-conformance suites pass
+**Preview** chip on its card, until their live value-conformance suites pass on current releases
 (see [proven versus believed](../develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
 There are also real differences in supported time-column types, nested
 JSON behavior, TLS defaults and minimum versions.
@@ -251,9 +251,10 @@ connection is tested as soon as you create it, and an edited one is re-tested
 when you change its host, credentials or TLS settings. The **Warnings** count at
 the top includes stale checks as well as failed ones.
 
-- **Green** — the last test succeeded recently.
-- **Amber** — the last successful test is now stale (older than seven days), so
-  tripl no longer treats it as a confident "healthy". Click **Re-test**
+- **Green** — the last test passed, or a scan read the source, within the last
+  seven days.
+- **Amber** — no successful test or scan has read the source for more than seven
+  days, so tripl no longer treats it as a confident "healthy". Click **Re-test**
   in the card footer to refresh it.
 - **Red** — the last test failed; the card shows the error message and offers
   **Re-test** and **Edit** in its footer.
@@ -782,8 +783,9 @@ version of each, and links resolve against main. More in
 
 With a plan in place and metrics collecting, monitoring comes to life: tripl
 learns the normal rhythm of every event — including time-of-day and weekday
-patterns — and raises a **signal** on an unexpected spike, drop, or change of
-shape. That detection is automatic and needs no setup.
+patterns — and raises a **signal** on an unexpected spike or drop. Detection
+is off by default: an admin turns it on in **Project settings → Monitoring**.
+It needs no alert rule.
 
 - **Home** — start here for the state of the whole project.
 - **Alert rules** (Alerting › Rules) — the list of your alert rules, each attached to a scope, with
@@ -1068,7 +1070,7 @@ If you're rolling tripl out on real data, this order tends to work well:
 | Symptom | Most likely cause | What to do |
 | --- | --- | --- |
 | Charts say "no metrics data" | No scan has collected counts yet | Connect a source, run a scan, wait for collection |
-| Data source card is amber | Last successful test is stale | Click **Re-test** on the card |
+| Data source card is amber | No successful test or scan in seven days | Click **Re-test** on the card |
 | Data source card is red | Connection failed | Fix credentials, **Edit** then **Re-test** |
 | "By version" tab missing | Scan has no app-version column | Set the version column on the scan (optional) |
 | A deleted scan property comes back | Its source binding is still present | Use **Exclude from scans**; restore it later if needed |

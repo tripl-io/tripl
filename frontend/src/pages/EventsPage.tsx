@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FileQuestion } from 'lucide-react'
 import { toast } from 'sonner'
 import { usersApi } from '@/api/users'
+import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { Button } from '@/components/ui/button'
@@ -142,6 +143,8 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   const canWrite = useCanWriteProject()
   const { search: locationSearch } = useLocation()
   const usersQuery = useQuery({ queryKey: usersKey(), queryFn: () => usersApi.list() })
+  // The bulk bar offers project members only; rows still name owners from the roster.
+  const owners = useOwnerCandidates(slug, { enabled: canWrite })
   const usersById = useMemo(
     () =>
       new Map(
@@ -849,7 +852,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
             onSetStatus={handleBulkSetStatus}
             onMarkReviewed={handleBulkMarkReviewed}
             onAssignOwner={handleBulkAssignOwner}
-            owners={usersQuery.data ?? []}
+            owners={owners.people}
             onDelete={() => { void handleBulkDelete() }}
             onClear={clearSelection}
           />

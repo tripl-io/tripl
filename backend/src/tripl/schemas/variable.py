@@ -10,7 +10,7 @@ from tripl.core.property_schema import check_schema_matches_type, validate_prope
 from tripl.schemas.not_null_update import reject_explicit_nulls
 
 # Warehouse column or dotted JSON path, e.g. "variant" or "page_data.extra.variant".
-BINDING_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$")
+BINDING_PATTERN = re.compile(r"\A[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*\Z")
 
 # The two list-row caps, declared where the contract is rather than where it is
 # applied, and imported from here by ``services.variable_value_service`` so the
@@ -42,7 +42,7 @@ def _validate_bindings(bindings: list[str] | None) -> list[str] | None:
 # such as ``props.$os`` or ``props.utm source``. An update resends the
 # variable's stored bindings, so the schema accepts that grammar and the
 # service applies ``BINDING_PATTERN`` only to bindings the update ADDS.
-_STORED_BINDING_PATTERN = re.compile(r"^[^}\x00-\x1f\x7f]+$")
+_STORED_BINDING_PATTERN = re.compile(r"\A[^}\x00-\x1f\x7f]+\Z")
 
 
 def _validate_update_bindings(bindings: list[str] | None) -> list[str] | None:

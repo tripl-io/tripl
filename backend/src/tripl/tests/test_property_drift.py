@@ -705,3 +705,60 @@ def test_event_findings_still_clear_immediately(db, seats: Variable) -> None:
     run(1.0, plan_seen=False)
     assert _rows(db, seats) == []
     assert _rows(db, plan) == []
+
+
+def _object_property(variable: Variable) -> Variable:
+    variable.variable_type = "json"
+    variable.json_schema = {"type": "object", "properties": {"tier": {"type": "string"}}}
+    return variable
+
+
+@pytest.mark.parametrize("observed", ["string_array", "number_array"])
+def test_a_scalar_array_against_an_object_schema_is_a_type_change(observed: str) -> None:
+    variable = _object_property(
+        Variable(id=V1, name="a", bindings=["payload.a"], excluded_from_scans=False)
+    )
+    [finding] = type_findings([variable], {"payload.a": (observed, None)})
+    assert finding.detail == {
+        "expected_type": "json",
+        "observed_type": observed,
+        "observed_schema": None,
+    }
+
+
+def test_an_object_sample_matching_the_object_schema_is_no_finding() -> None:
+    variable = _object_property(
+        Variable(id=V1, name="a", bindings=["payload.a"], excluded_from_scans=False)
+    )
+    findings = type_findings(
+        [variable],
+        {"payload.a": ("json", variable.json_schema)},
+        object_samples={"payload.a": [{"tier": "pro"}]},
+    )
+    assert findings == []
+
+
+@pytest.mark.parametrize("observed", ["string_array", "number_array"])
+def test_a_scalar_array_keeps_an_open_object_finding(db, seats: Variable, observed: str) -> None:
+    _object_property(seats)
+    db.commit()
+    from tripl.core.property_drift import settle_type_findings
+
+    # Opened by a mixed array, then a scalar array past the grace period.
+    settle_type_findings(
+        db,
+        project_id=seats.project_id,
+        scan_config_id=None,
+        findings=type_findings([seats], {"payload.seats": ("json", {"type": "array"})}),
+        checked={seats.id},
+        now=T0,
+    )
+    db.commit()
+    [before] = _rows(db, seats)
+    before_id = before.id
+    _scan(db, seats, observed, T0 + timedelta(days=8))
+    [after] = _rows(db, seats)
+    assert after.id == before_id
+    assert after.detail["observed_type"] == observed
+    assert after.detail["observed_types"] == ["json", observed]
+    assert after.detail["scans_disagreed"] == 2

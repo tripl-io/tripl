@@ -51,7 +51,7 @@ _VARIABLE_TEMPLATE_PATTERN = re.compile(r"\$\{[^}]+\}")
 # One ``${token}`` grammar for the codebase (``core.name_template``); the
 # non-capturing sibling above answers a different question and stays local.
 _VARIABLE_NAME_PATTERN = VARIABLE_TOKEN_PATTERN
-_JSON_PATH_PART_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_JSON_PATH_PART_PATTERN = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z")
 # The key filter already restricts the candidate set to ``run_scan`` rows, so
 # this bound exists only so a malformed or future-version payload at the head
 # of that list cannot cost the caller a good snapshot sitting one row behind it.

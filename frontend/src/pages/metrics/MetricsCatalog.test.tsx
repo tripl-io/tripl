@@ -51,6 +51,11 @@ vi.mock('@/api/metricsCatalog', () => ({
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([{ user_id: 'user-1', name: 'Ana Lima', email: 'ana@example.com', role: 'editor', added_at: '' }]),
+  },
+}))
 // Owned rows name their owner from the workspace roster.
 vi.mock('@/api/users', () => ({
   usersApi: {
@@ -543,6 +548,44 @@ describe('MetricsCatalog — duplicate as draft', () => {
     expect(first).toMatchObject({ name: 'signups_copy', order: 0, reviewed: false, status: 'draft' })
     expect(second).toMatchObject({ name: 'signups_copy_2' })
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Metric duplicated as a draft.'))
+  })
+
+  it('leaves out an owner who is no longer a project member, and says so', async () => {
+    vi.mocked(metricsCatalogApi.list).mockResolvedValue({
+      ...TWO_METRICS,
+      items: [makeItem({ id: 'm-2', name: 'signups', display_name: 'Signups', owner_id: 'user-gone' })],
+      total: 1,
+      active_total: 1,
+    })
+    vi.mocked(metricsCatalogApi.get).mockResolvedValue({
+      id: 'm-2',
+      name: 'signups',
+      display_name: 'Signups',
+      kind: 'sql',
+      owner_id: 'user-gone',
+      interval: '1h',
+      data_source_id: 'ds-1',
+      config: { metric_sql: 'SELECT 1', time_column: 'ts' },
+    } as unknown as MetricDefinitionDetailResponse)
+    vi.mocked(metricsCatalogApi.create).mockResolvedValue(
+      { id: 'm-copy' } as Awaited<ReturnType<typeof metricsCatalogApi.create>>,
+    )
+    vi.mocked(metricsCatalogApi.create).mockRejectedValueOnce(
+      new ApiError('Owner must be a member of this project', 422),
+    )
+    renderCatalog(NOT_A_DEMO)
+
+    await openRowMenu('Signups')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate as draft' }))
+
+    await waitFor(() => expect(metricsCatalogApi.create).toHaveBeenCalledTimes(2))
+    expect(at(vi.mocked(metricsCatalogApi.create).mock.calls, 0)[1]).toMatchObject({ owner_id: 'user-gone' })
+    expect(at(vi.mocked(metricsCatalogApi.create).mock.calls, 1)[1]).toMatchObject({ owner_id: null })
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        'Metric duplicated as a draft. The owner is not copied: they are no longer a member of this project.',
+      ),
+    )
   })
 })
 

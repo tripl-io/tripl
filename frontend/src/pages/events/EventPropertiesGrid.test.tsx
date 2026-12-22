@@ -105,7 +105,7 @@ describe('EventPropertiesGrid (F23)', () => {
     expect(screen.getByText('50%')).toBeInTheDocument()
     expect(screen.getByText('below threshold')).toBeInTheDocument()
     expect(screen.getByText('looks required')).toBeInTheDocument()
-    expect(screen.getByText('3 on this event · 1 required')).toBeInTheDocument()
+    expect(screen.getByText('3 on this event · 1 required property')).toBeInTheDocument()
   })
 
   it('toggles required in place, on the branch being edited', async () => {
@@ -263,7 +263,7 @@ describe('EventPropertiesGrid: properties the field values use', () => {
       entry({ variable_id: 'var-spot', name: 'spot_id', required: true }),
     ])
     renderWithTokens()
-    expect(await screen.findByText('1 on this event · 1 required · 2 more used in field values')).toBeInTheDocument()
+    expect(await screen.findByText('1 on this event · 1 required property · 2 more used in field values')).toBeInTheDocument()
     const list = screen.getByRole('list', { name: 'Properties the field values use' })
     expect(within(list).getAllByRole('link').map(l => l.textContent)).toEqual(['type', 'details_rank'])
     expect(screen.getByRole('button', { name: 'Add all (2)' })).toBeInTheDocument()

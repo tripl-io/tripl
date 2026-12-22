@@ -442,6 +442,23 @@ describe('ReconciliationPage', () => {
     expect(neverRows[0]).not.toHaveStyle({ color: 'var(--danger)' })
   })
 
+  it('labels the placeholder-named events the other pages do not count', async () => {
+    mockFetch()
+    const base = vi.mocked(globalThis.fetch).getMockImplementation()!
+    const event = { event_id: 'p1', name: '${action}', event_type_id: 't', event_type_name: 'Screen', last_seen_at: null, created_at: '2026-01-01T00:00:00Z' }
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) =>
+      String(input).includes('/reconciliation/dead-events')
+        ? jsonResponse({ items: [event], total: 1, days: 30 })
+        : base(input, init),
+    )
+    renderPage()
+
+    expect(await screen.findByText('${action}')).toBeInTheDocument()
+    expect(
+      screen.getByText('Includes 1 event with placeholder names, not counted on Home or Coverage.'),
+    ).toBeInTheDocument()
+  })
+
   // Coverage's "Missing events" panel links here with "Triage in
   // Reconciliation". This page used to ask for a 14-day window while Coverage
   // counted over 30, so the destination list was a SUPERSET of the count that

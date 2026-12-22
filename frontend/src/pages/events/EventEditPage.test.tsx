@@ -46,6 +46,7 @@ vi.mock('@/api/metaFields', () => ({
 vi.mock('@/api/variables', () => ({
   variablesApi: { list: vi.fn().mockResolvedValue([]) },
 }))
+vi.mock('@/api/projectMembers', () => ({ projectMembersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/users', () => ({
   usersApi: { list: vi.fn().mockResolvedValue([]) },
 }))

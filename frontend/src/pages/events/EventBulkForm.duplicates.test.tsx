@@ -21,6 +21,7 @@ vi.mock('@/api/duplicates', () => ({
   MAX_DUPLICATE_CANDIDATES: 500,
   duplicatesApi: { check: vi.fn(), clusters: vi.fn(), dismiss: vi.fn() },
 }))
+vi.mock('@/api/projectMembers', () => ({ projectMembersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/users', () => ({ usersApi: { list: vi.fn().mockResolvedValue([]) } }))
 
 // No naming rule: one free name per line.

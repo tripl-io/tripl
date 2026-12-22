@@ -1647,12 +1647,15 @@ Under the strip, **What disagrees** puts first where the tracking plan and the
 warehouse part ways, with three buckets of at most five
 rows each: **Undocumented** (events that arrive but are not in the tracking
 plan, the Reconciliation page's new undocumented events), **Missing** (events
-in the plan that have not arrived in the last 30 days, the same list as on
-Reconciliation) and **Changed sharply** (the open signals the Anomalies page
+in the plan that have not arrived in the last 30 days, the same count as on
+Coverage) and **Changed sharply** (the open signals the Anomalies page
 lists by default, biggest first, and open property drift said in words: *event
 X lost property Y*, *event X sends a new property Y*, *property Y changed
 type*). Each bucket's number is the total of the list its **View all** link
-opens, read through the same endpoint and filters, so the two always agree;
+opens, read through the same endpoint and filters, so the two always agree,
+except that **Missing** leaves out events with placeholder names (an unfilled
+template such as `${action}`), as Coverage does. A note next to the count says
+how many are hidden; Reconciliation still lists them.
 property drift has its own count and link to Properties, as it is not an
 anomaly, and is left out on a working branch, where Properties does not list
 it. Until a scan has run the panel says nothing has been compared yet instead
@@ -1667,7 +1670,7 @@ waited (marked once it passes 3 days, when a reminder is sent). Up to eight rows
 show, with a count of the rest. Only reviews asked of you by name appear; being
 able to approve a branch as an editor does not put it there.
 
-Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A data source that is failing or stale is the first Start here action (named when there is one, counted when there are several); the Source health panel lists every source with its status, the ones that need attention first. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
+Under the title, **Start here** lists up to three actions worked out from the project's state, most urgent first: a failing or stale data source, then failing scans or a broken destination, then open incidents, then significant deviations, then the review queue. Each has a line saying why (for a data source: whether the last test failed, or how many days it has gone without a test or scan) and links to where the work is. It is hidden when none apply. Once the other onboarding blocks (demo welcome, newcomer card, getting-started checklist) are gone, a **Start with six words** card shows the Concepts page's first words; each links to its row there, and closing it is remembered for that person on that browser. Each KPI caption carries a short note of what it counts. A data source that is failing or stale is the first Start here action (named when there is one, counted when there are several); the Source health panel lists every source with its status, the ones that need attention first. **Significant signals** counts deviations found by detection; the *open incidents from alert rules* in the status line are counted separately.
 
 The KPI strip, which sits above **What disagrees**, shows Active events, Implemented, **In review**, **Significant signals**
 and **Plan coverage** (on a working branch the plan counts are that branch's, so they
@@ -2800,7 +2803,9 @@ data in the last 30 days (the same dead-events signal Reconciliation acts on),
 excluding events created inside that window; each row shows the event, its type,
 and when it was last seen, with a link to Reconciliation to triage. The panel
 names that basis inline, because the Events page's "Silent &gt; 30d" filter spans
-every non-archived status and therefore reports a larger total.
+every non-archived status and therefore reports a larger total. Events with
+placeholder names are left out of the count and the list; a note under the count
+says how many and links to Reconciliation.
 
 ### Scans
 

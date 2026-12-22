@@ -442,8 +442,25 @@ describe('DataSourcesPage', () => {
     expect(await screen.findByText('Warehouse')).toBeInTheDocument()
     expect(healthLabels('Stale')).toHaveLength(1)
     expect(healthLabels('Healthy')).toHaveLength(0)
-    expect(screen.getByText(/Last checked/)).toBeInTheDocument()
+    expect(screen.getByText(/Last tested or scanned/)).toBeInTheDocument()
     expect(screen.getByText('re-test to confirm')).toBeInTheDocument()
+  })
+
+  it('reads a source whose scans succeed as healthy even when its last test is old', async () => {
+    const scanned: DataSource = {
+      ...DATA_SOURCE,
+      last_test_status: 'success',
+      last_test_message: 'Connection successful',
+      last_test_at: new Date(Date.now() - 60 * DAY_MS).toISOString(),
+      last_successful_scan_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(listFetchMock([scanned]))
+
+    renderDataSourcesPage('/settings/data-sources', 'owner')
+
+    expect(await screen.findByText('Warehouse')).toBeInTheDocument()
+    expect(healthLabels('Healthy')).toHaveLength(1)
+    expect(healthLabels('Stale')).toHaveLength(0)
   })
 
   it('hides the connection line entirely when the server redacted it', async () => {

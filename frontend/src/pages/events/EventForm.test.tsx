@@ -7,6 +7,7 @@ import type { Event as TEvent, EventType, MetaFieldDefinition, Project, Variable
 import { eventsApi } from '@/api/events'
 import { planBranchesApi } from '@/api/planBranches'
 import { scansApi } from '@/api/scans'
+import { projectMembersApi } from '@/api/projectMembers'
 import { usersApi } from '@/api/users'
 import { BranchContext } from '@/components/branch-context-internal'
 import { DemoScenarioProvider } from '@/demo/DemoScenarioProvider'
@@ -48,6 +49,11 @@ vi.mock('@/api/duplicates', () => ({
   },
 }))
 
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([]),
+  },
+}))
 vi.mock('@/api/users', () => ({
   usersApi: { list: vi.fn().mockResolvedValue([]) },
 }))
@@ -1053,10 +1059,15 @@ describe('EventForm — coached demo scenario', () => {
 })
 
 describe('EventForm owner', () => {
-  it('offers the roster next to Status and sends the chosen owner', async () => {
+  it('offers project members only next to Status and sends the chosen owner', async () => {
+    vi.mocked(projectMembersApi.list).mockResolvedValue([
+      { user_id: 'u-maya', name: 'Maya R.', email: 'maya@example.com', role: 'editor', added_at: '' },
+      { user_id: 'u-priya', name: null, email: 'priya@example.com', role: 'editor', added_at: '' },
+    ] as never)
     vi.mocked(usersApi.list).mockResolvedValue([
       { id: 'u-maya', email: 'maya@example.com', name: 'Maya R.', role: 'editor', created_at: '' },
       { id: 'u-priya', email: 'priya@example.com', name: null, role: 'editor', created_at: '' },
+      { id: 'u-out', email: 'out@example.com', name: 'Outsider', role: 'editor', created_at: '' },
     ] as never)
     vi.mocked(eventsApi.create).mockResolvedValue({} as never)
     renderForm(null)
@@ -1065,6 +1076,7 @@ describe('EventForm owner', () => {
     expect(await screen.findByRole('option', { name: 'Maya R.' })).toBeInTheDocument()
     // No name falls back to the email, as the roster does everywhere else.
     expect(screen.getByRole('option', { name: 'priya@example.com' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Outsider' })).not.toBeInTheDocument()
     fireEvent.change(owner, { target: { value: 'u-priya' } })
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'checkout:started' } })
@@ -1076,6 +1088,36 @@ describe('EventForm owner', () => {
         null,
       ),
     )
+  })
+
+  it('keeps naming a current owner who left the project, and saves it unchanged', async () => {
+    vi.mocked(projectMembersApi.list).mockResolvedValue([])
+    vi.mocked(usersApi.list).mockResolvedValue([
+      { id: 'u-gone', email: 'gone@example.com', name: 'Gone G.', role: 'editor', created_at: '' },
+    ] as never)
+    vi.mocked(eventsApi.update).mockResolvedValue({} as never)
+    renderForm({
+      id: 'ev-1',
+      event_type_id: EVENT_TYPE.id,
+      name: 'checkout:started',
+      title: '',
+      description: '',
+      status: 'draft',
+      sunset_at: null,
+      owner_id: 'u-gone',
+      metric_breakdown_columns: [],
+      tags: [],
+      field_values: [],
+      meta_values: [],
+    } as unknown as TEvent)
+
+    expect(await screen.findByRole('option', { name: 'Gone G.' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Owner', { exact: false })).toHaveValue('u-gone')
+    fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Started' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }))
+
+    await waitFor(() => expect(eventsApi.update).toHaveBeenCalled())
+    expect(vi.mocked(eventsApi.update).mock.calls[0]?.[2]).toMatchObject({ owner_id: 'u-gone' })
   })
 
   it('sends no owner when none is chosen', async () => {
