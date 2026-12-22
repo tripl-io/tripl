@@ -23,7 +23,7 @@ For tuning individual settings (logging, rate limits, metrics, AI/search feature
 - **A TLS terminator in front of the app.** The production stack forces secure session cookies on and refuses dev-default credentials, so it expects to sit behind HTTPS. Terminate TLS in front of port `8000` (reverse proxy, tunnel, load balancer, or platform ingress) and use an `https://` `APP_BASE_URL`. The stack publishes that port on `127.0.0.1` only, so a proxy on another host needs `APP_BIND_ADDRESS` (see [Running behind a proxy](#running-behind-a-proxy)). To preview the app over plain HTTP locally, use the dev stack instead (see [Local preview](#local-preview)).
 - **Files on the deploy host:** `compose.yaml`, your `.env`, and the `infra/rabbitmq/` directory (the RabbitMQ service mounts `infra/rabbitmq/rabbitmq.conf`). `tripl install` writes all three; place them by hand only on the "Without the CLI" path. The `rabbitmq.conf` is not optional — Docker's answer to a missing bind-mount source is to create a *directory* there, after which RabbitMQ fails to start with an error naming neither tripl nor the mount.
 - **[`uv`](https://docs.astral.sh/uv/getting-started/installation/) on the deploy host — only if you take the CLI path.** `uvx tripl install` fetches the CLI from PyPI at run time and brings its own Python, so `uv` is the whole prerequisite; `pip install tripl` needs Python 3.12+ instead. The **"Without the CLI"** paths below need neither, only Docker.
-- **Outbound access to GHCR** (`ghcr.io`) to pull the image. If the package is private you must `docker login ghcr.io` first; see [Registry access](#registry-access).
+- **Outbound access to GHCR** (`ghcr.io`) to pull the image. The Community image needs no login; the Enterprise image does (see [Registry access](#registry-access)).
 - **A data warehouse to monitor** — ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, or PostgreSQL. This is connected from the UI after the stack is up, not via environment variables (see [Connecting a warehouse](#connecting-a-warehouse)).
 
 ### Rough resource sizing
@@ -34,11 +34,15 @@ A modest single-host deployment is comfortable at roughly **2 vCPU / 4 GB RAM** 
 
 ## Registry access
 
-The image lives at `ghcr.io/tripl-io/tripl`. The first publish to a new GHCR package creates it as **private**, so anonymous pulls fail until it is made public (in the repo's *Packages → tripl → Package settings*). Until then, authenticate on the deploy host with a GitHub personal access token that has `read:packages`:
+The Community image, `ghcr.io/tripl-io/tripl`, is public. It pulls anonymously, with no `docker login`.
+
+The [Enterprise](../editions.md) image, `ghcr.io/tripl-io/tripl-enterprise`, is private. Before you pull it, log in on the deploy host with the credentials that come with your subscription, using a token that has `read:packages`:
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
 ```
+
+To install it with the CLI, pass `--edition enterprise` to `tripl install` (see the [CLI reference](./cli.md)).
 
 The image and tag are configurable via `.env`:
 
