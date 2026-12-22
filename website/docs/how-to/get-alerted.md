@@ -71,12 +71,11 @@ had a problem? Lower it.
 Alerts that belong to one problem are grouped into an **incident** in the
 **Inbox** tab. **Acknowledge** says someone is on it, **Resolve** files it as handled,
 **Mute** silences it for a while, and **False positive** tells the detector it
-was wrong, so it becomes a little less sensitive on that scope. Each button
-carries those few words under it (*I'm on it*, *Filed as handled*, *Don't
-notify for a set time*, *Wrong alert: detection gets stricter for good*), so a
-teammate who opens the incident from a Slack or Telegram message does not have
-to hover to find out. Opened from a link, the incident also gets one line above
-it: the message said *alert*, the Inbox says *incident*. A viewer, who cannot act on it,
+was wrong, so it becomes a little less sensitive on that scope. Hover a button
+to read what it does. Opened from a link, the incident also gets two short lines
+above it: the message said *alert*, the Inbox says *incident*, and, if you can
+act, what Acknowledge, Resolve and Mute do to further alerts. A viewer, who
+cannot act on it,
 reads the names of the owners and editors who can.
 **Delivery log** shows every message that went out and whether it arrived.
 

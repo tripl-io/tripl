@@ -14,14 +14,26 @@ export const FROM_MESSAGE_LINE =
   'Messages call this an alert; here it is an incident. Check what changed, then say below what it was. Left alone, it stays open and the rule can alert again.'
 
 /**
- * What each action does, in a few words, shown under its button rather than
- * only in a tooltip that a phone and a reader who never hovers both miss.
+ * What each action does: the button's tooltip and its accessible description.
+ * The sentences follow the dispatcher: acknowledge, resolve and false positive
+ * hold back this incident until its scope fires anew; a mute holds for its
+ * time whatever the signal does.
  */
 export const INBOX_ACTION_CAPTIONS = {
-  acknowledge: "I'm on it",
-  resolve: 'Filed as handled',
-  mute: "Don't notify for a set time",
-  unmute: 'Notify again now',
-  reopen: 'Back to open',
-  false_positive: 'Wrong alert: detection gets stricter for good',
+  acknowledge:
+    "I'm on it. Stops repeat alerts for this incident. If it stops and fires again, the rule can alert again.",
+  resolve:
+    'Filed as handled. Stops repeat alerts for this incident and closes its PagerDuty page, if any. If it stops and fires again, the rule can alert again.',
+  mute: "Don't notify for a set time, or until you unmute. Holds even if this incident fires again.",
+  unmute: 'Notify again now. Lifts the mute.',
+  reopen: 'Back to open. Alerts resume.',
+  false_positive:
+    'Wrong alert: detection gets stricter for good, on the scopes of this incident only. Closes it. Asks first, and reports how many scopes changed.',
 } as const
+
+/**
+ * The one visible line on the incident a link named, for those who can act.
+ * Only that card: a hint under every button of every card was a wall of text.
+ */
+export const INBOX_CONSEQUENCES_LINE =
+  'Acknowledge (someone is on it) and Resolve (handled) stop repeat alerts; if it stops and fires again, the rule can alert again. Mute holds for its time, even if it fires again.'

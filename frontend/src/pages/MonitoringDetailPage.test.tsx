@@ -1029,7 +1029,9 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     await screen.findByRole('heading', { name: 'checkout_completed' })
 
     // Live actions stay in the primary row, enabled.
-    expect(screen.getByRole('button', { name: 'Charts' })).toBeEnabled()
+    // The section nav is the one way to the charts and the spec.
+    expect(screen.queryByRole('button', { name: 'Charts' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Spec' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled()
 
     // Coming-soon actions no longer sit in the primary row as inert disabled buttons.
@@ -1380,7 +1382,7 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     )
   })
 
-  it('offers the section switch and a Spec button that writes the section to the URL', async () => {
+  it('offers the section switch, which writes the section to the URL', async () => {
     installEventDetailFetch({ metricsData: [] })
     renderEventDetail()
     await screen.findByRole('heading', { name: 'checkout_completed' })
@@ -1390,7 +1392,7 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
       'Overview', 'Specification', 'Monitoring', 'History',
     ])
     expect(within(nav).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'location')
-    fireEvent.click(screen.getByRole('button', { name: 'Spec' }))
+    fireEvent.click(within(nav).getByRole('button', { name: 'Specification' }))
     expect(within(nav).getByRole('button', { name: 'Specification' })).toHaveAttribute('aria-current', 'location')
   })
 
