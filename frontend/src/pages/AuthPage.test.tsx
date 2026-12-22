@@ -474,7 +474,7 @@ describe('AuthPage', () => {
     await renderAuth()
 
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Keep your product analytics honest.' }),
+      screen.getByRole('heading', { level: 1, name: 'Your tracking plan, checked against your warehouse.' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Tracking plan operations')).toBeInTheDocument()
     for (const title of ['Design what should be tracked', 'Watch the real data', 'Stay in control']) {

@@ -189,7 +189,7 @@ describe('App', () => {
 
     // No projects in this fixture, so the workspace opens on the welcome hero
     // while the footer still renders the signed-in user and sign-out action.
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     expect(screen.getAllByText('Owner').length).toBeGreaterThan(0)
     // Sign out lives in the account menu the user row opens (#238).
     fireEvent.keyDown(screen.getByRole('button', { name: /^Account menu/ }), { key: 'Enter' })
