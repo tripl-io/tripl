@@ -1,3 +1,4 @@
+import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { PageHeader } from '@/components/primitives/page-header'
 import { PageContainer } from '@/components/primitives/page-container'
 import { Button } from '@/components/ui/button'
@@ -27,7 +28,6 @@ import { aiApi } from '@/api/ai'
 import { eventsApi } from '@/api/events'
 import { scansApi } from '@/api/scans'
 import { planBranchesApi } from '@/api/planBranches'
-import { usersApi } from '@/api/users'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
@@ -61,7 +61,6 @@ import {
   projectEventKey,
   projectHealthRootKey,
   scansKey,
-  usersKey,
 } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
@@ -247,14 +246,20 @@ export function EventForm({
 
   // The owner used to be settable only from the list's bulk bar, after the
   // event existed; the form is where the analyst is when they know who it is
-  // for. GET /users is open to any signed-in user.
-  const usersQuery = useQuery({ queryKey: usersKey(), queryFn: () => usersApi.list() })
-  const users = usersQuery.data ?? []
+  // for. Only project members can be picked; both lists are open to viewers.
+  const owners = useOwnerCandidates(slug)
+  // A duplicate's source may be owned by someone who has since left the
+  // project: the server refuses them on a new event, so they are not sent.
+  const seedOwnerLeft = !event && !!seed?.ownerId && ownerId === seed.ownerId && owners.hasLeft(ownerId)
+  const pickedOwnerId = seedOwnerLeft ? '' : ownerId
   // With no owner picked, the type's owners answer for the event and the
   // health score counts them, so the hint names them. Only main's types have
   // owners.
-  const { owners: typeOwners } = useEventTypeOwners(slug, etId, { enabled: branchId === null && !ownerId })
-  const ownerHint = ownerFieldHint(ownerId, eventTypes.find(et => et.id === etId)?.display_name, typeOwners)
+  const { owners: typeOwners } = useEventTypeOwners(slug, etId, { enabled: branchId === null && !pickedOwnerId })
+  const fieldHint = ownerFieldHint(pickedOwnerId, eventTypes.find(et => et.id === etId)?.display_name, typeOwners)
+  const ownerHint = seedOwnerLeft
+    ? `The source's owner is no longer a member of this project, so it is not copied. ${fieldHint}`
+    : fieldHint
 
   // A branch named after a ticket pre-fills the meta field that links to it,
   // once, on a new event; a field the reader has touched — typed into, or
@@ -723,7 +728,7 @@ export function EventForm({
         title: title.trim(),
         description,
         status,
-        owner_id: ownerId || null,
+        owner_id: pickedOwnerId || null,
         sunset_at: status === 'deprecated' ? sunsetIsoValue(sunsetAt) : null,
         metric_breakdown_columns: breakdownColumns,
         tags: sentTags,
@@ -1261,12 +1266,9 @@ export function EventForm({
             >
               <SelectControl
                 id="form-owner"
-                value={ownerId}
+                value={pickedOwnerId}
                 onChange={setOwnerId}
-                options={[
-                  { value: '', label: 'No owner' },
-                  ...users.map(u => ({ value: u.id, label: u.name || u.email })),
-                ]}
+                options={owners.options(seedOwnerLeft ? null : event ? event.owner_id : seed?.ownerId)}
               />
             </EvField>
 

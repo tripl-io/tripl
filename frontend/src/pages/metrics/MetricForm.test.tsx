@@ -32,7 +32,12 @@ vi.mock('@/api/eventTypes', () => ({
 vi.mock('@/api/dataSources', () => ({
   dataSourcesApi: { list: vi.fn() },
 }))
-// The Owner picker lists the workspace roster.
+// The Owner picker lists the project's members.
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([{ user_id: 'user-1', name: 'Ana', email: 'ana@example.com', role: 'editor', added_at: '' }]),
+  },
+}))
 vi.mock('@/api/users', () => ({
   usersApi: {
     list: vi.fn(async () => [

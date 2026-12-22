@@ -16,14 +16,25 @@ import type { DefaultProjectRole } from '@/types'
  * own rows and the organization's owners and admins name. The server enforces
  * the real rule either way.
  */
-export function useOrgDefaultProjectRole({ enabled = true }: { enabled?: boolean } = {}): DefaultProjectRole {
+export function useOrgDefaultProjectRole(options: { enabled?: boolean } = {}): DefaultProjectRole {
+  return useOrgDefaultProjectRoleQuery(options).role
+}
+
+/**
+ * The same read, saying whether the answer is final: `isSettled` is false while
+ * the organization is loading or could not be read.
+ */
+export function useOrgDefaultProjectRoleQuery({ enabled = true }: { enabled?: boolean } = {}): {
+  role: DefaultProjectRole
+  isSettled: boolean
+} {
   const { slug } = useActiveOrg()
-  const { data } = useQuery({
+  const { data, isSuccess } = useQuery({
     queryKey: orgKey(slug ?? ''),
     queryFn: () => orgsApi.get(slug as string),
     enabled: enabled && !!slug,
     meta: SILENT_ERROR_META,
     staleTime: 60_000,
   })
-  return data?.default_project_role ?? 'none'
+  return { role: data?.default_project_role ?? 'none', isSettled: !slug || isSuccess }
 }

@@ -32,6 +32,7 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { factTablesApi } from '@/api/factTables'
+import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -1269,6 +1270,8 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
   const navigate = useNavigate()
   const { notifyMetricCollectStarted } = useDemoScenarioActions()
   const isArchived = metric.status === 'archived'
+  // A copy cannot keep an owner who has left the project: the server refuses it.
+  const owners = useOwnerCandidates(slug, { enabled: !!metric.owner_id, meta: SILENT_ERROR_META })
 
   const duplicateMut = useMutation({
     mutationFn: async () => {
@@ -1280,10 +1283,13 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
       for (let attempt = 1; ; attempt += 1) {
         const name = copyName(def.name, taken)
         try {
-          return await metricsCatalogApi.create(
+          const payload = buildDuplicatePayload(def, `${def.display_name} (copy)`, name)
+          const ownerDropped = !!payload.owner_id && owners.hasLeft(payload.owner_id)
+          const created = await metricsCatalogApi.create(
             slug,
-            buildDuplicatePayload(def, `${def.display_name} (copy)`, name),
+            ownerDropped ? { ...payload, owner_id: null } : payload,
           )
+          return { created, ownerDropped }
         } catch (error) {
           const nameTaken = error instanceof ApiError && error.status === 409
           if (!nameTaken || attempt >= MAX_COPY_NAME_ATTEMPTS) throw error
@@ -1291,9 +1297,13 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
         }
       }
     },
-    onSuccess: created => {
+    onSuccess: ({ created, ownerDropped }) => {
       invalidateCatalog(qc, slug)
-      toast.success('Metric duplicated as a draft.')
+      toast.success(
+        ownerDropped
+          ? 'Metric duplicated as a draft. The owner is not copied: they are no longer a member of this project.'
+          : 'Metric duplicated as a draft.',
+      )
       navigate(projectPath(currentOrgSlug(), slug, `/metrics/${created.id}/edit`))
     },
     // No onError: the global backstop already toasts this exact message.

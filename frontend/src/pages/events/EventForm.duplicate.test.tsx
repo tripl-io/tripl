@@ -33,6 +33,11 @@ vi.mock('@/api/dependencies', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/api/users', () => ({ usersApi: { list: vi.fn().mockResolvedValue([]) } }))
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([{ user_id: 'u-in', name: 'In I.', email: 'in@example.com', role: 'editor', added_at: '' }]),
+  },
+}))
 vi.mock('@/api/planBranches', () => ({
   planBranchesApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
 }))
@@ -160,6 +165,29 @@ describe('EventForm filled in from a duplicate (tripl-4zzc.7)', () => {
       field_values: [{ field_definition_id: 'field-variant', value: '${screen}' }],
     })
     expect(body).not.toHaveProperty('superseded_by_event_id')
+  })
+
+  it('drops an owner who is no longer a project member, and says so', async () => {
+    const duplicate = duplicateOf('checkout_started')
+    renderForm({ duplicate: { ...duplicate, seed: { ...duplicate.seed, ownerId: 'u-gone' } } })
+
+    expect(
+      await screen.findByText(/no longer a member of this project, so it is not copied/),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Owner/)).toHaveValue('')
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'checkout_completed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create event' }))
+
+    await waitFor(() => expect(eventsApi.create).toHaveBeenCalled())
+    expect(vi.mocked(eventsApi.create).mock.calls[0]?.[1]).toMatchObject({ owner_id: null })
+  })
+
+  it('copies an owner who is still a member', async () => {
+    const duplicate = duplicateOf('checkout_started')
+    renderForm({ duplicate: { ...duplicate, seed: { ...duplicate.seed, ownerId: 'u-in' } } })
+
+    expect(await screen.findByRole('option', { name: 'In I.' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Owner/)).toHaveValue('u-in')
   })
 
   it('blocks a rule-governed copy at once, before the server is asked', () => {
