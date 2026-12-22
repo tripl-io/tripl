@@ -266,6 +266,10 @@ built-in default**, subject to three rules:
   `search_embedding_base_url` at your own server therefore never sends the
   operator's key or password there, and an organization's own bucket is never
   written with the server's GCS credentials.
+  The organization's own stored password or key stays with its endpoint too.
+  A save that changes the SMTP host or port, the AI base URL or the embeddings
+  base URL (clearing it included) without entering that secret again is refused
+  with `422`. Another path on the same base URL is not a change.
 - **Operator ceilings.** An organization's `scan_row_limit_default`,
   `metrics_row_limit_default`, `ai_timeout_seconds`, `ai_max_output_tokens`
   and `photo_max_size_mb` may lower the operator's value, never raise it: a
