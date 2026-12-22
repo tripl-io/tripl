@@ -20,6 +20,14 @@ event time is an integer, and the properties sit in a repeated record. tripl
 reads a table or a query, so the one view below does the reshaping once, in
 BigQuery, and tripl never needs custom SQL beyond it.
 
+:::caution Not run on a live BigQuery project yet
+The SQL on this page is written from Google's documentation and has not been
+executed against a real export. Before you rely on it, run each `CREATE VIEW`
+statement and check with a dry run that a query on the view reads only the
+recent daily tables. If something does not work, please
+[open an issue](https://github.com/tripl-io/tripl/issues).
+:::
+
 ## What the export looks like
 
 Per Google's documentation of the
