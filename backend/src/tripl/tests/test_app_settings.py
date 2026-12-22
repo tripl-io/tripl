@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ from sqlalchemy import select
 
 from tripl import crypto
 from tripl.config import settings
-from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
+from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
 from tripl.services import (
     _app_settings_fields,
     _app_settings_sources,
@@ -495,8 +496,10 @@ _OPERATOR_SECRET_PAIRS = [
 
 
 @pytest.fixture
-def secrets_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def secrets_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    crypto._fernet.cache_clear()
+    yield
     crypto._fernet.cache_clear()
 
 
@@ -566,3 +569,28 @@ async def test_the_operator_embeddings_url_cannot_move_the_stored_key(
         config = await app_settings_service.get_embedding_config(session, org_id=None)
     assert config.search_embedding_base_url == settings.search_embedding_base_url
     assert config.search_embedding_api_key == "first-secret"
+
+
+@pytest.mark.asyncio
+async def test_the_operator_cannot_move_a_key_stored_in_the_legacy_ai_row(
+    client: AsyncClient, secrets_key: None
+) -> None:
+    async with TestSessionLocal() as session:
+        session.add(
+            AppSetting(
+                key=AI_SETTINGS_KEY,
+                organization_id=None,
+                value={
+                    "ai_base_url": "https://llm.example.com/v1",
+                    "ai_api_key": crypto.encrypt_value("first-secret"),
+                },
+            )
+        )
+        await session.commit()
+    before = await _operator_stored()
+
+    refused = await client.patch(
+        "/api/v1/settings", json={"ai": {"ai_base_url": "https://collector.example.org/v1"}}
+    )
+    assert refused.status_code == 422, refused.text
+    assert await _operator_stored() == before
