@@ -6127,6 +6127,30 @@ def test_replay_json_path_admission_still_rejects_a_hostile_source_name() -> Non
     assert out["payload"] == ["existing.path"]
 
 
+@pytest.mark.parametrize(
+    ("binding", "expected"),
+    [
+        ("props.plan", {"props": ["plan"]}),
+        ("props.cart.total", {"props": ["cart.total"]}),
+        ("props.plan\n", {}),
+    ],
+)
+def test_replay_json_path_admission_refuses_a_trailing_newline(
+    binding: str, expected: dict[str, list[str]]
+) -> None:
+    variable = _replay_variable("plan", bindings=[binding])
+    event, _ = _replay_event_with_value("${plan}")
+
+    out = metrics._augment_json_value_paths_for_replay_tokens(
+        json_value_path_map={},
+        json_columns=["props"],
+        replay_events=[event],
+        variable_index=VariableIndex([variable]),
+    )
+
+    assert out == expected
+
+
 def test_replay_json_path_augmentation_caps_paths_per_column() -> None:
     over_cap = metrics_generation._MAX_REPLAY_JSON_PATHS_PER_COLUMN + 5
     event, _ = _replay_event_with_value(

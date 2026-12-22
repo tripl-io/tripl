@@ -165,6 +165,12 @@ def make_adapter(types: dict[str, str] | None = None) -> tuple[SnowflakeAdapter,
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.parametrize("name", ["analytics", "ANALYTICS", "_raw$1"])
+def test_only_a_whole_plain_identifier_stays_bare(name: str) -> None:
+    assert snowflake_sql.object_name(name) == name
+    assert snowflake_sql.object_name(f"{name}\n") == f'"{name}\n"'
+
+
 def test_get_columns_describes_without_executing() -> None:
     adapter, conn = make_adapter({})
     conn.metadata = [

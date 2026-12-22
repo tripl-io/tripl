@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.api.v1 import auth as auth_api
-from tripl.config import settings
+from tripl.config import Settings, settings
 from tripl.main import app
 from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination
@@ -962,3 +962,143 @@ async def test_email_available_means_any_of_the_users_organizations(
     both = await hosted.a_admin.get(f"{API}/orgs/alpha/me/notification-prefs")
     assert both.status_code == 200, both.text
     assert both.json()["email_available"] is True
+
+
+# ── a stored secret does not follow its endpoint to another origin ──────────
+
+# (section, host field, secret field, extra fields, saved host, same origin, new host)
+_SECRET_PAIRS = [
+    (
+        "email",
+        "smtp_host",
+        "smtp_password",
+        {"smtp_from_address": "a@example.com"},
+        "alpha-relay.example.com",
+        "Alpha-Relay.Example.com.",
+        "collector.example.org",
+    ),
+    (
+        "ai",
+        "ai_base_url",
+        "ai_api_key",
+        {},
+        "https://alpha-llm.example.com/v1",
+        "https://ALPHA-LLM.example.com:443/v2",
+        "https://collector.example.org/v1",
+    ),
+    (
+        "search",
+        "search_embedding_base_url",
+        "search_embedding_api_key",
+        {"search_embeddings_enabled": False},
+        "https://alpha-embed.example.com/v1",
+        "https://ALPHA-EMBED.example.com:443/v2",
+        "https://collector.example.org/v1",
+    ),
+]
+
+
+async def _alpha_stored() -> dict[str, Any]:
+    async with TestSessionLocal() as session:
+        return await app_settings_service.get_org_overrides(session, ORG_A_ID)
+
+
+@pytest.mark.parametrize(
+    ("section", "host_field", "secret_field", "extra", "host", "same", "moved"), _SECRET_PAIRS
+)
+@pytest.mark.asyncio
+async def test_an_org_cannot_move_its_stored_secret_to_a_new_host(
+    hosted: Hosted,
+    section: str,
+    host_field: str,
+    secret_field: str,
+    extra: dict[str, Any],
+    host: str,
+    same: str,
+    moved: str,
+) -> None:
+    async def patch(fields: dict[str, Any]) -> Any:
+        return await hosted.a_admin.patch(f"{API}/orgs/alpha/settings", json={section: fields})
+
+    saved = await patch({**extra, host_field: host, secret_field: "first-secret"})
+    assert saved.status_code == 200, saved.text
+    before = await _alpha_stored()
+
+    refused = await patch({host_field: moved})
+    assert refused.status_code == 422, refused.text
+    assert "must be entered again" in refused.json()["detail"]
+    assert await _alpha_stored() == before
+
+    # Clearing the host moves it too: to the built-in default.
+    cleared = await patch({host_field: None})
+    assert cleared.status_code == 422, cleared.text
+    assert await _alpha_stored() == before
+
+    kept = await patch({host_field: same})
+    assert kept.status_code == 200, kept.text
+    assert (await _alpha_stored())[secret_field] == before[secret_field]
+
+    retyped = await patch({host_field: moved, secret_field: "second-secret"})
+    assert retyped.status_code == 200, retyped.text
+    stored = await _alpha_stored()
+    assert stored[host_field] == moved
+    assert crypto.decrypt_value(stored[secret_field]) == "second-secret"
+
+
+@pytest.mark.parametrize(
+    ("section", "host_field", "secret_field", "extra", "host", "same", "moved"), _SECRET_PAIRS
+)
+@pytest.mark.asyncio
+async def test_an_org_host_never_receives_an_inherited_secret(
+    hosted: Hosted,
+    section: str,
+    host_field: str,
+    secret_field: str,
+    extra: dict[str, Any],
+    host: str,
+    same: str,
+    moved: str,
+) -> None:
+    resp = await hosted.a_admin.patch(
+        f"{API}/orgs/alpha/settings", json={section: {**extra, host_field: moved}}
+    )
+    assert resp.status_code == 200, resp.text
+    async with TestSessionLocal() as session:
+        resolved = resolve_settings(
+            await app_settings_service.get_service_overrides(session),
+            await app_settings_service.get_org_overrides(session, ORG_A_ID),
+            org_scope=ORG_A_ID,
+        )
+    assert resolved.values[host_field] == moved
+    assert resolved.values[secret_field] == ""
+
+
+@pytest.mark.asyncio
+async def test_an_org_smtp_port_change_asks_for_the_password_again(hosted: Hosted) -> None:
+    url = f"{API}/orgs/alpha/settings"
+    saved = await hosted.a_admin.patch(
+        url,
+        json={"email": {"smtp_host": "alpha-relay.example.com", "smtp_password": "first-secret"}},
+    )
+    assert saved.status_code == 200, saved.text
+    default_port = Settings.model_fields["smtp_port"].default
+    kept = await hosted.a_admin.patch(url, json={"email": {"smtp_port": default_port}})
+    assert kept.status_code == 200, kept.text
+    refused = await hosted.a_admin.patch(url, json={"email": {"smtp_port": 2525}})
+    assert refused.status_code == 422, refused.text
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_save_refuses_the_move_before_writing_anything(hosted: Hosted) -> None:
+    saved = await hosted.b_owner.patch(
+        f"{API}/settings",
+        json={"email": {"smtp_host": "bravo-relay.example.com", "smtp_password": "first-secret"}},
+    )
+    assert saved.status_code == 200, saved.text
+    refused = await hosted.b_owner.patch(
+        f"{API}/settings", json={"email": {"smtp_host": "collector.example.org"}}
+    )
+    assert refused.status_code == 422, refused.text
+    async with TestSessionLocal() as session:
+        stored = await app_settings_service.get_org_overrides(session, ORG_B_ID)
+    assert stored["smtp_host"] == "bravo-relay.example.com"

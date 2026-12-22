@@ -12,8 +12,8 @@ import {
   Save,
   Table2,
 } from 'lucide-react'
-import { usersApi } from '@/api/users'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
+import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { ErrorState } from '@/components/error-state'
 import { PageSkeleton, QueryErrorState, ReadOnlyNotice } from '@/components/states'
 import { PageBackLink, PageHeader } from '@/components/primitives/page-header'
@@ -47,7 +47,6 @@ import {
   metricDrilldownKeys,
   metricGeneratedSqlKey,
   metricsCatalogKey,
-  usersKey,
 } from '@/lib/queryKeys'
 import {
   METRIC_STATUSES,
@@ -292,26 +291,10 @@ export function MetricForm({
   // The top bar names the edited metric after "Metrics", as the heading
   // does.
   usePageTitle(metric ? editPageTitle(metric.display_name) : null)
-  // Who can own the metric: the workspace roster, readable by any member.
-  const usersQuery = useQuery({
-    queryKey: usersKey(),
-    queryFn: () => usersApi.list(),
-    // The picker falls back to "No owner" plus the stored owner.
-    meta: SILENT_ERROR_META,
-  })
-  const ownerOptions = useMemo(() => {
-    const users = usersQuery.data ?? []
-    const options = [
-      { value: '', label: 'No owner' },
-      ...users.map(user => ({ value: user.id, label: user.name || user.email })),
-    ]
-    // A stored owner the roster does not list (not loaded, or since removed)
-    // stays selectable rather than being silently cleared on save.
-    if (draft.ownerId && !users.some(user => user.id === draft.ownerId)) {
-      options.push({ value: draft.ownerId, label: 'Current owner' })
-    }
-    return options
-  }, [usersQuery.data, draft.ownerId])
+  // Who can own the metric: the project's members. The picker falls back to
+  // "No owner" plus the stored owner.
+  const owners = useOwnerCandidates(slug, { meta: SILENT_ERROR_META })
+  const ownerOptions = owners.options(metric?.owner_id)
   const operandColumns: OperandColumns = {
     numerator: facts.numerator.detail.columns,
     denominator: facts.denominator.detail.columns,

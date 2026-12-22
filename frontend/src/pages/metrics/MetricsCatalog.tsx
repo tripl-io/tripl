@@ -32,6 +32,7 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { factTablesApi } from '@/api/factTables'
+import { createWithCopiedOwner } from '@/lib/createWithCopiedOwner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -1269,7 +1270,6 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
   const navigate = useNavigate()
   const { notifyMetricCollectStarted } = useDemoScenarioActions()
   const isArchived = metric.status === 'archived'
-
   const duplicateMut = useMutation({
     mutationFn: async () => {
       const def = await metricsCatalogApi.get(slug, metric.id)
@@ -1280,9 +1280,11 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
       for (let attempt = 1; ; attempt += 1) {
         const name = copyName(def.name, taken)
         try {
-          return await metricsCatalogApi.create(
-            slug,
-            buildDuplicatePayload(def, `${def.display_name} (copy)`, name),
+          const payload = buildDuplicatePayload(def, `${def.display_name} (copy)`, name)
+          return await createWithCopiedOwner(
+            body => metricsCatalogApi.create(slug, body),
+            payload,
+            payload.owner_id,
           )
         } catch (error) {
           const nameTaken = error instanceof ApiError && error.status === 409
@@ -1291,9 +1293,13 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
         }
       }
     },
-    onSuccess: created => {
+    onSuccess: ({ created, ownerDropped }) => {
       invalidateCatalog(qc, slug)
-      toast.success('Metric duplicated as a draft.')
+      toast.success(
+        ownerDropped
+          ? 'Metric duplicated as a draft. The owner is not copied: they are no longer a member of this project.'
+          : 'Metric duplicated as a draft.',
+      )
       navigate(projectPath(currentOrgSlug(), slug, `/metrics/${created.id}/edit`))
     },
     // No onError: the global backstop already toasts this exact message.

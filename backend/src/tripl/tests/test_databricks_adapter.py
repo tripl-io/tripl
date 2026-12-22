@@ -708,6 +708,8 @@ def test_public_hosts_only_requires_a_databricks_hostname(monkeypatch: pytest.Mo
         "dbc-1.cloud.databricks.com/sql",
         "[::1]",
         "dbc-1.cloud.databricks.com:443",
+        # A newline the outer strip() does not reach.
+        "dbc-1.cloud.databricks.com\n.",
     ],
 )
 def test_the_host_must_be_a_bare_hostname(

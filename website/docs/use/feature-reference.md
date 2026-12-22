@@ -1647,12 +1647,15 @@ Under the strip, **What disagrees** puts first where the tracking plan and the
 warehouse part ways, with three buckets of at most five
 rows each: **Undocumented** (events that arrive but are not in the tracking
 plan, the Reconciliation page's new undocumented events), **Missing** (events
-in the plan that have not arrived in the last 30 days, the same list as on
-Reconciliation) and **Changed sharply** (the open signals the Anomalies page
+in the plan that have not arrived in the last 30 days, the same count as on
+Coverage) and **Changed sharply** (the open signals the Anomalies page
 lists by default, biggest first, and open property drift said in words: *event
 X lost property Y*, *event X sends a new property Y*, *property Y changed
 type*). Each bucket's number is the total of the list its **View all** link
-opens, read through the same endpoint and filters, so the two always agree;
+opens, read through the same endpoint and filters, so the two always agree,
+except that **Missing** leaves out events with placeholder names (an unfilled
+template such as `${action}`), as Coverage does. A note next to the count says
+how many are hidden; Reconciliation still lists them.
 property drift has its own count and link to Properties, as it is not an
 anomaly, and is left out on a working branch, where Properties does not list
 it. Until a scan has run the panel says nothing has been compared yet instead
@@ -2800,7 +2803,9 @@ data in the last 30 days (the same dead-events signal Reconciliation acts on),
 excluding events created inside that window; each row shows the event, its type,
 and when it was last seen, with a link to Reconciliation to triage. The panel
 names that basis inline, because the Events page's "Silent &gt; 30d" filter spans
-every non-archived status and therefore reports a larger total.
+every non-archived status and therefore reports a larger total. Events with
+placeholder names are left out of the count and the list; a note under the count
+says how many and links to Reconciliation.
 
 ### Scans
 

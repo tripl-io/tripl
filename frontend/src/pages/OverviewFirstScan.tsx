@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { reconciliationApi } from '@/api/reconciliation'
 import { scansApi } from '@/api/scans'
 import { Panel } from '@/components/settings/kit'
 import { Skeleton } from '@/components/ui/skeleton'
-import { DEAD_EVENT_DAYS } from '@/lib/coverage'
+import { HiddenPlaceholdersNote } from '@/components/HiddenPlaceholdersNote'
+import { DEAD_EVENT_DAYS, splitDeadEvents } from '@/lib/coverage'
 import { formatNumber } from '@/lib/format'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { deadEventsKey, scanJobsKey, scansKey, shadowEventsPreviewKey } from '@/lib/queryKeys'
@@ -19,11 +20,14 @@ function Count({
   value,
   pending,
   error,
+  note,
   children,
 }: {
   value: number | undefined
   pending: boolean
   error: boolean
+  /** What the count leaves out, said under it. */
+  note?: ReactNode
   children: string
 }) {
   return (
@@ -40,6 +44,7 @@ function Count({
         )}
       </div>
       <div className="text-body-sm text-fg-secondary">{children}</div>
+      {note}
     </div>
   )
 }
@@ -80,6 +85,7 @@ export function OverviewFirstScan({
     queryFn: () => scansApi.list(slug),
     enabled: !!scanConfigId,
   })
+  const dead = deadQuery.data ? splitDeadEvents(deadQuery.data) : undefined
   const scanConfig = scansQuery.data?.find((scan) => scan.id === scanConfigId)
   const jobsQuery = useQuery({
     queryKey: scanJobsKey(slug, scanConfigId ?? ''),
@@ -99,7 +105,17 @@ export function OverviewFirstScan({
         }
       >
         <div className="grid grid-cols-1 divide-y border-border-subtle sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-          <Count value={deadQuery.data?.total} pending={deadQuery.isPending} error={deadQuery.isError}>
+          <Count
+            value={dead?.shown}
+            pending={deadQuery.isPending}
+            error={deadQuery.isError}
+            note={
+              <HiddenPlaceholdersNote
+                count={dead?.hiddenPlaceholders ?? 0}
+                reconciliationPath={reconciliationPath}
+              />
+            }
+          >
             documented events missing from your warehouse
           </Count>
           <Count value={shadowQuery.data?.total} pending={shadowQuery.isPending} error={shadowQuery.isError}>

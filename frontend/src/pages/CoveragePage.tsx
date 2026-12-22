@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ShieldCheck, ShieldX } from 'lucide-react'
 import { projectsApi } from '@/api/projects'
 import { reconciliationApi } from '@/api/reconciliation'
+import { HiddenPlaceholdersNote } from '@/components/HiddenPlaceholdersNote'
 import { Button } from '@/components/ui/button'
 import { InfoTip } from '@/components/info-tip'
 import { EmptyState } from '@/components/empty-state'
@@ -18,6 +19,7 @@ import { Chip } from '@/components/primitives/chip'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
 import {
   DEAD_EVENT_DAYS,
+  splitDeadEvents,
   PLAN_COVERAGE_HELP,
   formatNotImplementedBreakdown,
   formatPlanCoverage,
@@ -39,15 +41,6 @@ import { countOf } from '@/lib/plural'
 // count that sent the user there.
 const DEAD_DAYS = DEAD_EVENT_DAYS
 const GAP_PAGE = 50
-
-// An event named from an unfilled template (`${action}`, `{{name}}`) or with
-// an empty part (`tech:change:∅`) is an instrumentation bug to fix at the
-// source, not a gap to triage: it would head the list as noise.
-const PLACEHOLDER_NAME = /\$\{|\{\{|∅/
-
-function isPlaceholderName(name: string): boolean {
-  return PLACEHOLDER_NAME.test(name)
-}
 
 // The gap list is computed over a deliberately NARROWER population than the
 // "Active events" stat above it: only implemented/live events that are old
@@ -84,10 +77,10 @@ export default function CoveragePage() {
 
   const [gapLimit, setGapLimit] = useState(GAP_PAGE)
   const summary = projectQuery.data?.summary
-  const allDeadItems = deadQuery.data?.items ?? []
-  const deadItems = allDeadItems.filter(item => !isPlaceholderName(item.name))
-  const hiddenPlaceholders = allDeadItems.length - deadItems.length
-  const deadTotal = (deadQuery.data?.total ?? allDeadItems.length) - hiddenPlaceholders
+  const dead = deadQuery.data ? splitDeadEvents(deadQuery.data) : undefined
+  const deadItems = dead?.items ?? []
+  const hiddenPlaceholders = dead?.hiddenPlaceholders ?? 0
+  const deadTotal = dead?.shown ?? 0
   // The type that most rows share ("Old") says nothing; a chip appears only on
   // the rows that differ from it.
   const commonType = (() => {
@@ -222,10 +215,18 @@ export default function CoveragePage() {
           title="Missing events"
           subtitle={
             deadQuery.data ? (
-              <span className="inline-flex items-center gap-1">
-                {`${countOf(deadTotal, 'implemented event', 'implemented events')} with no data in the last ${DEAD_DAYS} days`}
-                <InfoTip help={GAP_BASIS_HELP} label="About missing events" />
-              </span>
+              <>
+                <span className="inline-flex items-center gap-1">
+                  {`${countOf(deadTotal, 'implemented event', 'implemented events')} with no data in the last ${DEAD_DAYS} days`}
+                  <InfoTip help={GAP_BASIS_HELP} label="About missing events" />
+                </span>
+                {slug && (
+                  <HiddenPlaceholdersNote
+                    count={hiddenPlaceholders}
+                    reconciliationPath={projectPath(currentOrgSlug(), slug, '/reconciliation')}
+                  />
+                )}
+              </>
             ) : undefined
           }
         >
@@ -248,7 +249,9 @@ export default function CoveragePage() {
               headingLevel={3}
               icon={ShieldCheck}
               title={`No missing events in the last ${DEAD_DAYS} days`}
-              description="Every implemented event has recent data."
+              description={
+                hiddenPlaceholders > 0 ? undefined : 'Every implemented event has recent data.'
+              }
             />
           ) : (
             <div className="divide-y border-border-subtle">
@@ -279,15 +282,6 @@ export default function CoveragePage() {
                   </div>
                 )
               )}
-            </div>
-          )}
-          {hiddenPlaceholders > 0 && slug && (
-            <div className="border-t px-4 py-2 text-caption text-fg-tertiary border-border-subtle">
-              {countOf(hiddenPlaceholders, 'event', 'events')} with placeholder names hidden —{' '}
-              <Link to={projectPath(currentOrgSlug(), slug, '/reconciliation')} className="text-accent">
-                see Reconciliation
-              </Link>
-              .
             </div>
           )}
         </Panel>

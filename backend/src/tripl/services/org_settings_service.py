@@ -474,6 +474,11 @@ async def validate_org_changes(
     operator = app_settings_service.resolve_settings(
         await app_settings_service.get_service_overrides(session), None
     )
+    # Refuses a stored secret moving to a new origin, before anything is written
+    # or any endpoint is called.
+    app_settings_service.apply_org_override_changes(
+        await app_settings_service.get_org_overrides(session, scope), changes
+    )
     _check_ceilings(changes, operator)
     _check_allowed_mime(changes, operator)
     if touches_storage(changes):
