@@ -191,9 +191,9 @@ class JsonPathSampling:
     # ``column -> path -> decoded objects`` for the paths whose samples were
     # objects: what an object property's key drift is judged on (F23.4e).
     objects: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
-    # ``column -> path -> (variable_type, json_schema)`` of the other values in
-    # a sample that mixed them with objects, so has no entry in ``types``.
-    mixed_objects: dict[str, dict[str, tuple[str, dict[str, Any] | None]]] = field(
+    # ``column -> path -> [(variable_type, json_schema), ...]`` of the other
+    # values in a sample that mixed them with objects, so has no ``types`` entry.
+    mixed_objects: dict[str, dict[str, list[tuple[str, dict[str, Any] | None]]]] = field(
         default_factory=dict
     )
     ring_size: int = 0
@@ -626,7 +626,7 @@ def _collect_json_path_samples(
     samples: dict[str, dict[str, list[str]]] = {}
     types: dict[str, dict[str, tuple[str, dict[str, Any] | None]]] = {}
     objects: dict[str, dict[str, list[dict[str, Any]]]] = {}
-    mixed: dict[str, dict[str, tuple[str, dict[str, Any] | None]]] = {}
+    mixed: dict[str, dict[str, list[tuple[str, dict[str, Any] | None]]]] = {}
     for column, path_samples in discovered.items():
         paths = wanted.get(column, set())
         typed_paths = type_only.get(column, set())
@@ -651,14 +651,16 @@ def _collect_json_path_samples(
                 objects.setdefault(column, {})[path] = decoded_objects
                 if inferred is None:
                     others = [v for v in decoded if v is not None and not isinstance(v, dict)]
-                    # Others that disagree among themselves: the first that types,
-                    # scalars before arrays, so the sample's order does not pick.
-                    others.sort(key=lambda v: isinstance(v, list))
-                    other = infer_property_type(others) or next(
-                        filter(None, (infer_property_type([v]) for v in others)), None
-                    )
-                    if other is not None:
-                        mixed.setdefault(column, {})[path] = other
+                    # Others that disagree among themselves are each typed, and
+                    # listed scalars first: the sample's order picks nothing.
+                    whole = infer_property_type(others)
+                    found = [whole] if whole else [infer_property_type([v]) for v in others]
+                    by_name = {pair[0]: pair for pair in found if pair is not None}
+                    if by_name:
+                        mixed.setdefault(column, {})[path] = [
+                            by_name[name]
+                            for name in sorted(by_name, key=lambda n: (n.endswith("_array"), n))
+                        ]
             formatted = _formatted_samples(values)
             if formatted:
                 samples.setdefault(column, {})[path] = formatted
@@ -845,7 +847,8 @@ def _detect_type_drifts(
     scan_config_id: uuid.UUID,
     types: Mapping[str, Mapping[str, tuple[str, dict[str, Any] | None]]],
     objects: Mapping[str, Mapping[str, Sequence[Mapping[str, Any]]]] | None = None,
-    mixed_objects: Mapping[str, Mapping[str, tuple[str, dict[str, Any] | None]]] | None = None,
+    mixed_objects: Mapping[str, Mapping[str, Sequence[tuple[str, dict[str, Any] | None]]]]
+    | None = None,
 ) -> int:
     """Record a ``type_change`` for each typed variable its samples contradict.
 

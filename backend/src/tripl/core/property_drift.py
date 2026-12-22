@@ -360,7 +360,7 @@ def _type_change_detail(
             previous.get("nested_changes") or [], found.get("nested_changes") or []
         )
     if previous is None:
-        detail["observed_types"] = [observed_type]
+        detail["observed_types"] = list(found.get("observed_types") or [observed_type])
         detail["scans_checked"] = 1
         detail["scans_disagreed"] = 1
     else:
@@ -373,8 +373,9 @@ def _type_change_detail(
                 previous.get("observed_types") or [previous.get("observed_type") or observed_type]
             )
         )
-        if observed_type not in observed_types:
-            observed_types.append(observed_type)
+        for seen in found.get("observed_types") or [observed_type]:
+            if seen not in observed_types:
+                observed_types.append(seen)
         detail["observed_types"] = observed_types
         detail["scans_checked"] = int(previous.get("scans_checked") or 0) + 1
         detail["scans_disagreed"] = int(previous.get("scans_disagreed") or 0) + 1
@@ -543,14 +544,14 @@ def type_findings(
     observed: Mapping[str, tuple[str, dict[str, Any] | None]],
     *,
     object_samples: Mapping[str, Sequence[object]] | None = None,
-    mixed_objects: Mapping[str, tuple[str, dict[str, Any] | None]] | None = None,
+    mixed_objects: Mapping[str, Sequence[tuple[str, dict[str, Any] | None]]] | None = None,
 ) -> list[Finding]:
     """``type_change`` findings for variables whose samples disagree. Pure.
 
     ``observed``: raw token (``column.path``) -> the inferred type pair.
     ``object_samples``: raw token -> the decoded objects sampled for it, which
     an object property's sub-schema is checked against. ``mixed_objects``: raw
-    token -> the type pair of what was sampled beside objects, in a sample that
+    token -> the type pairs of what was sampled beside objects, in a sample that
     mixes the two and so has no type in ``observed``.
     """
     object_samples = object_samples or {}
@@ -562,8 +563,15 @@ def type_findings(
         token = judged_token(variable, observed, mixed_objects)
         if token is None:
             continue
-        # The declared type is no surprise in a mixed sample: report the rest.
-        inferred = observed.get(token) or mixed_objects[token]
+        mixed: dict[str, Any] = {}
+        inferred = observed.get(token)
+        if inferred is None:
+            others = mixed_objects[token]
+            inferred = others[0]
+            # The objects were seen too, so Accept must write a type that fits
+            # them as well as the rest, or be refused.
+            names = [name for name, _schema in others if name != "json"]
+            mixed = {"observed_types": ["json", *names], "mixed_sample": True}
         if token in observed and type_admits(variable.variable_type, inferred[0]):
             nested = _object_finding(variable, inferred, object_samples.get(token, ()))
             if nested is not None:
@@ -578,6 +586,7 @@ def type_findings(
                     "expected_type": variable.variable_type,
                     "observed_type": inferred[0],
                     "observed_schema": inferred[1],
+                    **mixed,
                 },
             )
         )

@@ -118,7 +118,7 @@ export function describePropertyDrift(drift: PropertyDrift): string {
       // The list under the sentence names every key; here only how many.
       const count = nestedChangesOf(drift).length
       if (count > 0) return `Sampled objects differ from the schema in ${count} ${count === 1 ? 'key' : 'keys'}${intermittentSuffix(drift)}.`
-      const saw = (detail.observed_types ?? []).length > 1 ? 'scans saw' : 'the scan saw'
+      const saw = (detail.observed_types ?? []).length > 1 && detail.scans_checked !== 1 ? 'scans saw' : 'the scan saw'
       return `Typed ${detail.expected_type ?? '?'}, but ${saw} ${observedTypesWords(drift) ?? '?'} values${intermittentSuffix(drift)}.`
     }
     case 'new_property':

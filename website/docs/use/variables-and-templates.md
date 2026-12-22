@@ -529,7 +529,8 @@ three kinds of **property drift**:
 - **Allowed variations.**
   - A `string` may hold dates.
   - A `datetime` may be sampled as a bare date.
-  - `json` accepts arrays, unless its schema says `object`.
+  - `json` accepts arrays, unless its schema says `object`. If the schema says
+    an array of objects, arrays of strings or numbers are reported.
 - **One finding per property.** A type or key drift is one finding per
   property, not one per scan. A scan that disagrees adds to it and the finding
   says how often (**3 of 7 scans**) and which other types it saw. A scan that

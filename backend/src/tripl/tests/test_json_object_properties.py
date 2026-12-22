@@ -1156,13 +1156,15 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
 @pytest.mark.parametrize(
     ("others", "observed"),
     [
-        (['"none"'], "string"),
-        (['["a","b"]'], "string_array"),
-        (['["a"]', '"none"'], "string"),
+        (['"none"'], ["string"]),
+        (['["a","b"]'], ["string_array"]),
+        (['["a"]', '"none"'], ["string", "string_array"]),
+        (["1", '"a"'], ["number", "string"]),
+        (['[1,"a"]'], []),
     ],
 )
 def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
-    session: Session, catalog, others: list[str], observed: str
+    session: Session, catalog, others: list[str], observed: list[str]
 ) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import (
         _collect_json_path_samples,
@@ -1203,7 +1205,8 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
     assert detected == 1
     row = session.execute(select(PropertyDrift)).scalar_one()
     assert row.detail["expected_type"] == "json"
-    assert row.detail["observed_type"] == observed
+    assert row.detail["observed_type"] == (observed or ["json"])[0]
+    assert row.detail["observed_types"] == ["json", *observed]
 
 
 def test_a_person_typed_object_property_is_never_refined(session: Session, catalog) -> None:

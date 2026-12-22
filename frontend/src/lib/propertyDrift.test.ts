@@ -179,6 +179,11 @@ describe('nested and intermittent type changes', () => {
     })
     expect(describePropertyDrift(kept)).toBe('Typed json, but scans saw string_array values.')
     expect(typeChangeSentence(kept)).toBe('Property plan changed type from json to string_array')
+    const mixed = drift({
+      kind: 'type_change',
+      detail: { expected_type: 'json', observed_type: 'string', observed_types: ['json', 'string'], scans_checked: 1 },
+    })
+    expect(describePropertyDrift(mixed)).toBe('Typed json, but the scan saw string values.')
     const array = drift({
       kind: 'type_change',
       detail: { expected_type: 'json', observed_type: 'json', observed_schema: { type: 'array' } },

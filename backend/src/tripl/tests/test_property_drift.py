@@ -8,6 +8,7 @@ from httpx import AsyncClient
 
 from tripl.core.property_drift import (
     DEFAULT_REQUIRED_PRESENCE,
+    _type_change_detail,
     event_findings,
     type_admits,
     type_findings,
@@ -828,7 +829,7 @@ def test_a_scalar_array_keeps_an_open_object_finding(db, seats: Variable, observ
 
 
 def test_mixed_objects_leave_a_scalar_property_alone(seats: Variable) -> None:
-    assert type_findings([seats], {}, mixed_objects={"payload.seats": ("string", None)}) == []
+    assert type_findings([seats], {}, mixed_objects={"payload.seats": [("string", None)]}) == []
 
 
 def _array_of_objects_property(variable: Variable) -> Variable:
@@ -861,3 +862,29 @@ def test_an_empty_array_sample_is_neither_counted_nor_cleared(
     _scan(db, seats, None, T0 + timedelta(days=8))
     [row] = _rows(db, seats)
     assert row.detail["scans_checked"] == 1
+
+
+@pytest.mark.parametrize(
+    ("others", "status", "written"),
+    [
+        ([("string", None)], 422, None),
+        ([("string_array", None)], 200, ("json", None)),
+        ([("json", {"type": "array"})], 200, ("json", None)),
+    ],
+)
+def test_accepting_a_mixed_sample_writes_a_type_that_fits_or_is_refused(
+    seats: Variable, others: list, status: int, written: tuple | None
+) -> None:
+    from fastapi import HTTPException
+
+    from tripl.services.property_drift_service import _retype_target
+
+    _object_property(seats)
+    [finding] = type_findings([seats], {}, mixed_objects={"payload.seats": others})
+    detail = _type_change_detail(None, finding.detail, T0)
+    if status == 422:
+        with pytest.raises(HTTPException) as refused:
+            _retype_target(detail)
+        assert refused.value.status_code == status
+    else:
+        assert _retype_target(detail) == written
