@@ -134,6 +134,26 @@ describe('EventPropertiesGrid (F23)', () => {
     )
   })
 
+  it.each([
+    ['no documented values', 'price', []],
+    ["the property's documented values", 'plan', ['free', 'pro']],
+    ["this event's own list", 'currency', ['USD']],
+  ])('saves nothing when the list was not changed: %s', async (_case, name, effective) => {
+    vi.mocked(propertyEntriesApi.forEvent).mockResolvedValue([
+      ...ENTRIES,
+      entry({ variable_id: 'var-plan', name: 'plan', effective_values: ['free', 'pro'] }),
+    ])
+    renderGrid()
+    fireEvent.click(await screen.findByRole('button', { name: `Edit allowed values of ${name} for this event` }))
+    for (const value of effective) {
+      expect(screen.getByRole('button', { name: `Remove ${value}` })).toBeInTheDocument()
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save values' }))
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save values' })).toBeNull())
+    expect(propertyEntriesApi.set).not.toHaveBeenCalled()
+  })
+
   it('adds a property from the project, offering only those not on the list', async () => {
     renderGrid()
     await screen.findByRole('link', { name: 'cart' })
