@@ -126,6 +126,22 @@ export function buildExamplePayload(rows: SpecRow[]): Record<string, unknown> {
   return payload
 }
 
+/** Text that stays inside its table cell: no line break, and no bare `|`. */
+function tableCell(text: string): string {
+  return text
+    .replace(/\s*[\r\n]+\s*/g, ' ')
+    // An odd run of backslashes would escape the one added here, so it is evened out.
+    .replace(/(\\*)\|/g, (_match, slashes: string) => `${slashes}${slashes.length % 2 ? '\\' : ''}\\|`)
+}
+
+/** A code span whose fence is longer than any run of backticks inside it. */
+function codeSpan(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(run => run.length))
+  const fence = '`'.repeat(longest + 1)
+  const pad = longest > 0 ? ' ' : ''
+  return `${fence}${pad}${text}${pad}${fence}`
+}
+
 export function buildSpecMarkdown({
   identity,
   title,
@@ -157,7 +173,7 @@ export function buildSpecMarkdown({
       const required = rowRequirement(row) === 'optional' ? '' : 'yes'
       const marks = row.namesTheEvent ? ' (names the event)' : ''
       lines.push(
-        `| \`${row.field.name}\`${marks} | ${row.field.field_type} | ${required} | ${row.value ? `\`${row.value}\`` : ''} | ${documented} |`,
+        `| ${tableCell(codeSpan(row.field.name))}${marks} | ${row.field.field_type} | ${required} | ${row.value ? tableCell(codeSpan(row.value)) : ''} | ${tableCell(documented)} |`,
       )
     }
   }
