@@ -183,7 +183,8 @@ export function VariableInput({
 
   const insert = useCallback((varName: string) => {
     const before = value.slice(0, insertPos)
-    const after = value.slice(ref.current?.selectionEnd ?? insertPos)
+    // Not from the live caret: see the same line in JsonEditor.
+    const after = value.slice(insertPos)
     const dollarIdx = before.lastIndexOf('$')
     const newValue = before.slice(0, dollarIdx) + '${' + varName + '}' + after
     onChange(newValue)
@@ -215,8 +216,16 @@ export function VariableInput({
     setShowMenu(false)
   }
 
+  // The list belongs to the `${` the caret was in when it opened.
+  const handleSelect = () => {
+    const box = ref.current
+    // An email box does not report its caret.
+    if (!showMenu || !box || box.selectionStart === null) return
+    if (box.selectionStart !== insertPos || box.selectionEnd !== insertPos) setShowMenu(false)
+  }
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!showMenu) return
+    if (!open) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setHighlightIdx(i => Math.min(i + 1, filtered.length - 1))
@@ -242,6 +251,7 @@ export function VariableInput({
         value={value}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
+        onSelect={handleSelect}
         required={required}
         aria-required={ariaRequired && !required ? true : undefined}
         aria-invalid={invalid ? true : undefined}

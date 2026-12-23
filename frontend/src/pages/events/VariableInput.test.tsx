@@ -59,6 +59,38 @@ describe('VariableInput suggestions', () => {
     expect(input).toHaveValue('${price}')
   })
 
+  const typed = () => {
+    render(<Controlled variables={[{ name: 'price' }]} />)
+    const input = screen.getByRole<HTMLInputElement>('combobox')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'total ${pr' } })
+    return input
+  }
+
+  it('closes the list when the caret moves away, and Enter leaves the text alone', () => {
+    const input = typed()
+    input.setSelectionRange(2, 2)
+    fireEvent.keyUp(input, { key: 'Home' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveValue('total ${pr')
+  })
+
+  it('completes in place when the caret has moved but the list is still open', () => {
+    const input = typed()
+    input.setSelectionRange(2, 2)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveValue('total ${price}')
+  })
+
+  it('leaves the arrow keys to the input when no property matches', () => {
+    render(<Controlled variables={[{ name: 'price' }]} />)
+    const input = screen.getByRole('combobox')
+    fireEvent.change(input, { target: { value: '$5' } })
+    expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true)
+    expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(true)
+  })
+
   it('says how many documented values the preview leaves out', () => {
     const values = ['0', '1', '2', '3', '4', '5', '6', '7']
     render(<Controlled variables={[{ name: 'rank', allowed_values: values }]} />)

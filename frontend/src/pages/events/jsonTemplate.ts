@@ -6,6 +6,7 @@
  * same constraint pages/settings/branchDiffFanout.ts was extracted for.
  */
 import { getErrorMessage } from '@/lib/utils'
+import { indentTokens, jsonTokens } from './jsonTokens'
 
 const TEMPLATE_TOKEN_PATTERN = /\$\{([^}]*)\}/g
 
@@ -37,8 +38,6 @@ const JSON_TEMPLATE_VALUE_PATTERN = /"\$\{[^"\\}\x00-\x1f]+\}"|\$\{[^"\\}\x00-\x
 // eslint-disable-next-line no-control-regex -- same C0 exclusion as the token name pattern above
 const JSON_TEMPLATE_KEY_PATTERN = /"\$\{[^"\\}\x00-\x1f]+\}"\s*:/
 
-const SENTINEL_BASE = '__TRIPL_VAR_'
-
 export function templateJsonError(text: string): string | null {
   const tokens = [...text.matchAll(TEMPLATE_TOKEN_PATTERN)].map(match => match[1] ?? '')
   if (tokens.some(token => !JSON_TEMPLATE_TOKEN_NAME_PATTERN.test(token))) {
@@ -69,50 +68,51 @@ export function validateJsonWithVars(text: string): string | null {
 }
 
 /**
- * Re-indent `text` as JSON, carrying any ${var} placeholders through untouched.
+ * Re-indent `text` as JSON, carrying any ${var} placeholders and every number
+ * through as written.
  *
  * Returns null when the text is not valid JSON, so every caller decides for
- * itself whether that is worth reporting. Placeholders are stashed behind
- * sentinels before parsing — a bare ${token} is a syntax error to JSON.parse,
- * and a quoted one would come back escaped from JSON.stringify.
- *
- * Each occurrence gets its own numbered sentinel, because the restore replaces
- * a string needle and that only ever swaps the first match.
+ * itself whether that is worth reporting.
  */
 export function formatJsonTemplate(text: string): string | null {
-  if (!text.trim()) return null
-  if (templateJsonError(text)) return null
-  if (!text.includes('${')) {
-    try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return null }
-  }
+  if (!text.trim() || validateJsonWithVars(text) !== null) return null
+  return indentTokens(jsonTokens(text))
+}
 
-  // A sentinel has to survive the round trip unambiguously, and the input is
-  // not enough to check against: a \u005f escape only becomes an underscore
-  // after parsing, so a literal can collide with a sentinel that was unique in
-  // the source. Lengthen the prefix until every sentinel appears exactly once
-  // in the formatted output.
-  let prefix = SENTINEL_BASE
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const stashPrefix = prefix
-    const placeholders = new Map<string, string>()
-    const safe = text.replace(JSON_TEMPLATE_VALUE_PATTERN, match => {
-      const sentinel = `${stashPrefix}${placeholders.size}__`
-      placeholders.set(sentinel, match)
-      return `"${sentinel}"`
-    })
+export interface JsonKeyProblem {
+  message: string
+  /** Inside a nested object, where the grid has no row to mark. */
+  nested: boolean
+}
 
-    let formatted: string
-    try { formatted = JSON.stringify(JSON.parse(safe), null, 2) } catch { return null }
-
-    const needles = [...placeholders.keys()].map(sentinel => `"${sentinel}"`)
-    if (needles.some(needle => formatted.split(needle).length !== 2)) {
-      prefix = `_${prefix}`
-      continue
+/**
+ * A key the save would lose or that names nothing, in text that is otherwise a
+ * valid template. JSON allows two equal keys and every reader, the server's
+ * included, keeps only the last, so the first value would vanish without a word.
+ * An empty key is refused only at the top level, where it is a grid row
+ * nobody named.
+ */
+export function jsonKeyProblem(text: string): JsonKeyProblem | null {
+  if (!text.trim() || validateJsonWithVars(text) !== null) return null
+  const tokens = jsonTokens(text)
+  // One set of keys per open object; null for an array.
+  const open: (Set<string> | null)[] = []
+  for (const [i, token] of tokens.entries()) {
+    if (token === '{') open.push(new Set())
+    else if (token === '[') open.push(null)
+    else if (token === '}' || token === ']') open.pop()
+    else if (tokens[i + 1] === ':') {
+      const keys = open.at(-1)
+      if (!keys) continue
+      // The validator lets a bare `${token}` stand as a key; it is no JSON string.
+      const key = token.startsWith('"') ? (JSON.parse(token) as string) : token
+      const nested = open.length > 1
+      if (!nested && !key.trim()) return { message: 'Every key needs a name.', nested }
+      if (keys.has(key)) {
+        return { message: `“${key}” is a key twice in the same object, and only the last value would be kept.`, nested }
+      }
+      keys.add(key)
     }
-    placeholders.forEach((placeholder, sentinel) => {
-      formatted = formatted.replace(`"${sentinel}"`, placeholder)
-    })
-    return formatted
   }
   return null
 }
