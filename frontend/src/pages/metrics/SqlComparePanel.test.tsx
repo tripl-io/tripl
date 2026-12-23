@@ -2,6 +2,15 @@ import { render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SqlComparePanel } from './SqlComparePanel'
 
+// A German browser: a formatter built without a locale takes the browser's.
+// Hoisted, so it is in place before any module builds one while it loads.
+vi.hoisted(() => {
+  const NumberFormat = Intl.NumberFormat
+  Intl.NumberFormat = new Proxy(NumberFormat, {
+    construct: (target, [locale, options]) => new target(locale ?? 'de-DE', options),
+  })
+})
+
 /**
  * The bucket column follows the app's zone policy (lib/datetime.ts,
  * components/ui/chart-format.ts): a sub-day bucket is an instant shown in the
@@ -56,26 +65,8 @@ describe('SqlComparePanel bucket times', () => {
 
 describe('SqlComparePanel percentages', () => {
   it("prints them in the app's locale, whatever the browser's is", () => {
-    // `Intl.NumberFormat(undefined)` is the browser's own locale: German here.
-    const NumberFormat = Intl.NumberFormat
-    vi.stubGlobal('Intl', {
-      ...Intl,
-      DateTimeFormat: Intl.DateTimeFormat,
-      NumberFormat: function (locale?: string, options?: Intl.NumberFormatOptions) {
-        return new NumberFormat(locale ?? 'de-DE', options)
-      },
-    })
-    const toLocaleString = Number.prototype.toLocaleString
-    vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (this: number, locale, options) {
-      return toLocaleString.call(this, locale ?? 'de-DE', options)
-    })
-    try {
-      const at = (value: number) => ({ points: [{ bucket: '2026-12-09T00:00:00Z', value }], error: null })
-      render(<SqlComparePanel saved={at(1000)} draft={at(1123)} unit="" interval="1d" />)
-      expect(within(screen.getByRole('table')).getByText('+12.3%')).toBeInTheDocument()
-    } finally {
-      vi.unstubAllGlobals()
-      vi.restoreAllMocks()
-    }
+    const at = (value: number) => ({ points: [{ bucket: '2026-12-09T00:00:00Z', value }], error: null })
+    render(<SqlComparePanel saved={at(1000)} draft={at(1123)} unit="" interval="1d" />)
+    expect(within(screen.getByRole('table')).getByText('+12.3%')).toBeInTheDocument()
   })
 })
