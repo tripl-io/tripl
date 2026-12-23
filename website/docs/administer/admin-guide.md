@@ -476,7 +476,8 @@ The organization's own settings are in **Settings → Organization**:
   organization's, so the operator's key or password is never sent to the
   organization's server. The organization's own stored password or key is only
   sent where it was saved for: changing the SMTP host or port or a base URL
-  asks for it again. Limits and AI timeouts cannot exceed the platform's,
+  asks for it again. The platform's stored SMTP password and AI key follow the same
+  rule. Limits and AI timeouts cannot exceed the platform's,
   and the SMTP host and AI base URL must be public addresses.
   An organization's own relay and AI and embedding endpoints are connected to
   at the public address that was checked, redirects are never followed, and the

@@ -339,3 +339,23 @@ def apply_org_override_changes(
             detail=detail,
         )
     return result
+
+
+def require_operator_secrets_for_new_origins(
+    stored: dict[str, Any], result: dict[str, Any], changes: Mapping[str, Any]
+) -> None:
+    """The operator's twin of the check in :func:`apply_org_override_changes`.
+
+    Operator overrides sit on top of the environment, so an unset endpoint is
+    the environment's, and both sides are compared as resolved values.
+    """
+    before = build_service_values(stored)
+    after = build_service_values(result)
+    for secret, origin, detail in _ORG_SECRET_ORIGINS:
+        require_secret_for_new_origin(
+            secret_stored=secret in stored,
+            secret_given=secret in changes,
+            stored_origin=origin(before),
+            new_origin=origin(after),
+            detail=detail,
+        )

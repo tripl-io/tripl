@@ -270,6 +270,8 @@ built-in default**, subject to three rules:
   A save that changes the SMTP host or port, the AI base URL or the embeddings
   base URL (clearing it included) without entering that secret again is refused
   with `422`. Another path on the same base URL is not a change.
+  The operator's SMTP password and AI key saved in **Settings** follow the same
+  rule. A secret set by an environment variable is not covered.
 - **Operator ceilings.** An organization's `scan_row_limit_default`,
   `metrics_row_limit_default`, `ai_timeout_seconds`, `ai_max_output_tokens`
   and `photo_max_size_mb` may lower the operator's value, never raise it: a
