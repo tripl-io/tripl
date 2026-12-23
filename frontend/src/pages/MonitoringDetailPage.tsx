@@ -648,8 +648,7 @@ export default function MonitoringDetailPage() {
               projectPath(currentOrgSlug(), slug, `/events/${event.event_type?.name ?? 'all'}/${event.id}/edit`),
               event.branch_id ?? branchId,
             )
-            link.onClick()
-            navigate(link.to)
+            navigate(link.to, { state: link.state })
           } : undefined}
           onOpenCharts={() => {
             selectSection('monitoring')

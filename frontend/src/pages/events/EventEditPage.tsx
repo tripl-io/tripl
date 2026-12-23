@@ -336,7 +336,10 @@ export default function EventEditPage() {
     toast.success(`Created ${created.name}`, {
       action: {
         label: 'Open',
-        onClick: () => navigate(branchLink(projectPath(currentOrgSlug(), slug, `/monitoring/event/${created.id}`), branchId).to),
+        onClick: () => {
+          const link = branchLink(projectPath(currentOrgSlug(), slug, `/monitoring/event/${created.id}`), branchId)
+          void navigate(link.to, { state: link.state })
+        },
       },
     })
   }
@@ -419,7 +422,7 @@ export default function EventEditPage() {
         lockedAction={
           branchMismatch && switchLink && rowBranch ? (
             <Button asChild>
-              <Link to={switchLink.to} onClick={switchLink.onClick}>
+              <Link {...switchLink}>
                 {rowIsMain ? 'Switch to main' : `Switch to ${rowBranch.name}`}
               </Link>
             </Button>

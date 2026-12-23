@@ -270,7 +270,7 @@ export const EventRow = memo(function EventRow({
   // reads `?branch=` only when it mounts, so a row link copied out of a branch
   // catalog without it opened a 404 in a fresh session — the event only exists
   // on that branch. useBranchLinkProps bundles the query param
-  // with the on-click branch set, so in-app and pasted navigation agree.
+  // with the state that opens main, so in-app and pasted navigation agree.
   const activeBranchId = useActiveBranchId()
   const branchLink = useBranchLinkProps()
   const detailLink = branchLink(
@@ -293,8 +293,7 @@ export const EventRow = memo(function EventRow({
     const target = event.target as HTMLElement
     if (target.closest(ROW_INTERACTIVE)) return
     if (window.getSelection()?.toString()) return
-    detailLink.onClick()
-    void navigate(detailLink.to)
+    void navigate(detailLink.to, { state: detailLink.state })
   }
 
   // The edit affordance is dimmed until the row is hovered, but the row the
@@ -380,8 +379,7 @@ export const EventRow = memo(function EventRow({
                   need an href. react-router's Link leaves modified clicks to
                   the browser. */}
               <Link
-                to={detailLink.to}
-                onClick={detailLink.onClick}
+                {...detailLink}
                 // Sans, not mono: "Home Screen View" is a display name, not
                 // code. Mono made the pinned column ~25% wider and set one
                 // entity in a different face from every other page.

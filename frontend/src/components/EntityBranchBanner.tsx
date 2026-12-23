@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { planBranchesApi } from '@/api/planBranches'
 import { Chip } from '@/components/primitives/chip'
 import { Button } from '@/components/ui/button'
-import { useBranchContext } from '@/hooks/useBranch'
+import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
 import { planBranchesKey } from '@/lib/queryKeys'
 import { STATUS_LABEL, STATUS_TONE } from '@/lib/branchStatus'
 
@@ -45,7 +45,8 @@ export function EntityBranchBanner({
   noun = 'event',
   mainPath,
 }: EntityBranchBannerProps) {
-  const { branchId: activeBranchId, setBranchId } = useBranchContext()
+  const activeBranchId = useActiveBranchId()
+  const branchLink = useBranchLinkProps()
   const { data } = useQuery({
     queryKey: planBranchesKey(slug),
     queryFn: () => planBranchesApi.list(slug),
@@ -80,16 +81,13 @@ export function EntityBranchBanner({
         </Chip>
         {mainPath && (
           <Button asChild variant="link" size="sm" className="h-auto px-0">
-            <Link to={mainPath} onClick={() => setBranchId(null, { updateUrl: false })}>
-              View main plan
-            </Link>
+            <Link {...branchLink(mainPath, null)}>View main plan</Link>
           </Button>
         )}
       </div>
     )
   }
 
-  const target = rowIsMain ? path : `${path}${path.includes('?') ? '&' : '?'}branch=${encodeURIComponent(rowBranchId)}`
   const activeName = activeBranchId ? (byId.get(activeBranchId)?.name ?? 'another branch') : 'main'
   // The page below this banner reads a row the active branch does not have:
   // its edit form cannot save there. This is the first thing on
@@ -108,10 +106,7 @@ export function EntityBranchBanner({
         <span className="font-medium">{activeName}</span>.
       </span>
       <Button asChild size="sm">
-        <Link
-          to={target}
-          onClick={() => setBranchId(rowIsMain ? null : rowBranchId, { updateUrl: false })}
-        >
+        <Link {...branchLink(path, rowIsMain ? null : rowBranchId)}>
           {rowIsMain ? 'Switch to main' : `Switch to ${rowBranch.name}`}
         </Link>
       </Button>

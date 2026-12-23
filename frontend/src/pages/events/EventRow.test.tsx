@@ -355,9 +355,9 @@ describe('EventRow name and type cells', () => {
 
   // a row link copied out of a branch catalog carried no
   // `?branch=`, so it opened a 404 in a fresh session — the event only exists
-  // on that branch. The href must carry the branch AND the click must set it,
-  // because the provider reads the param only when it mounts.
-  it('carries the active branch on the detail link and sets it on click', () => {
+  // on that branch. The href carries the branch; the provider follows it once
+  // the navigation commits, so the click itself must not switch anything.
+  it('carries the active branch on the detail link, and leaves the switch to the navigation', () => {
     const setBranchId = vi.fn()
     renderRow(makeEvent(), windowSeries(10, 20), undefined, { branchId: 'br-1', setBranchId })
 
@@ -365,7 +365,8 @@ describe('EventRow name and type cells', () => {
     expect(link).toHaveAttribute('href', '/p/proj-1/monitoring/event/evt-1?branch=br-1')
 
     fireEvent.click(link)
-    expect(setBranchId).toHaveBeenCalledWith('br-1', { updateUrl: false })
+    expect(screen.getByTestId('row-location')).toHaveTextContent('/p/proj-1/monitoring/event/evt-1')
+    expect(setBranchId).not.toHaveBeenCalled()
   })
 
   it('links to the plain path on main, with no branch param to copy', () => {

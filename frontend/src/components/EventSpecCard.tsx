@@ -257,7 +257,7 @@ export function EventSpecCard({
                           const link = branchLink(projectPath(currentOrgSlug(), slug, `/variables/${context.variable_id}`), branchId)
                           return (
                             <li key={context.id}>
-                              <Link to={link.to} onClick={link.onClick} className="mono underline underline-offset-2">
+                              <Link {...link} className="mono underline underline-offset-2">
                                 ${'{'}{context.variable_name}{'}'}
                               </Link>
                               {context.values.length > 0 ? (

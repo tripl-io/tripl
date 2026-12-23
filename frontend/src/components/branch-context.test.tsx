@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { useState, type ReactNode } from 'react'
+import { createMemoryRouter, Link, MemoryRouter, RouterProvider, useLocation, useNavigate } from 'react-router-dom'
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { planBranchesApi } from '@/api/planBranches'
-import { useBranchContext } from '@/hooks/useBranch'
+import { useBranchContext, useBranchLinkProps } from '@/hooks/useBranch'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { planBranchesKey } from '@/lib/queryKeys'
 import type { PlanBranchSummary } from '@/types'
@@ -85,7 +85,11 @@ function GuardedForm() {
 
 function renderProvider(
   initialEntry: string | string[] = '/p/demo/events',
-  { client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), withForm = false } = {},
+  {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    withForm = false,
+    extra = null as ReactNode,
+  } = {},
 ) {
   const entries = Array.isArray(initialEntry) ? initialEntry : [initialEntry]
   return render(
@@ -94,6 +98,7 @@ function renderProvider(
         <BranchProvider slug="demo">
           <Probe />
           {withForm && <GuardedForm />}
+          {extra}
         </BranchProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -300,5 +305,186 @@ describe('BranchProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open plain link' }))
     expect(branchShown()).toBe(FEATURE.id)
     await waitFor(() => expect(planBranchesApi.list).toHaveBeenCalled())
+  })
+})
+
+/** Links the way pages build them, plus the ways an address changes under them. */
+function BranchLinks() {
+  const branchLink = useBranchLinkProps()
+  const navigate = useNavigate()
+  return (
+    <>
+      <Link {...branchLink('/p/demo/overview', null)}>Main elsewhere</Link>
+      <Link {...branchLink('/p/demo/events', null)}>Main here</Link>
+      <Link {...branchLink('/p/demo/events', FEATURE.id)}>Feature here</Link>
+      <Link {...branchLink('/p/demo/overview?tab=a', FEATURE.id)}>Feature elsewhere</Link>
+      <Link to="/p/demo/metrics">Plain elsewhere</Link>
+      <button type="button" onClick={() => void navigate(1)}>
+        Forward
+      </button>
+    </>
+  )
+}
+
+/** A filter written from the address as it was before the switch rewrote it. */
+function StaleParamWrite() {
+  const { setBranchId } = useBranchContext()
+  const { search } = useLocation()
+  const navigate = useNavigate()
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setBranchId(null, { updateUrl: false })
+        void navigate(`${search}&q=x`, { replace: true })
+      }}
+    >
+      Switch and filter
+    </button>
+  )
+}
+
+/** Under a data router, as in the app: only there can the page guard block a navigation. */
+function renderInApp(initialEntry: string | { pathname: string; state: unknown }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <QueryClientProvider client={client}>
+            <BranchProvider slug="demo">
+              <Probe />
+              <BranchLinks />
+              <GuardedForm />
+            </BranchProvider>
+          </QueryClientProvider>
+        ),
+      },
+    ],
+    { initialEntries: [initialEntry] },
+  )
+  render(<RouterProvider router={router} />)
+  const address = () => router.state.location.pathname + router.state.location.search
+  return { address }
+}
+
+const follow = (name: string) => fireEvent.click(screen.getByRole('link', { name }))
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const typeDraft = () => fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'draft' } })
+
+describe('links that open a page in a given branch', () => {
+  beforeEach(() => {
+    listReturns([MAIN, FEATURE])
+  })
+
+  it.each([
+    { link: 'Main elsewhere', from: FEATURE.id, to: 'main', lands: '/p/demo/overview' },
+    { link: 'Main here', from: FEATURE.id, to: 'main', lands: '/p/demo/events' },
+    { link: 'Feature elsewhere', from: null, to: FEATURE.id, lands: `/p/demo/overview?tab=a&branch=${FEATURE.id}` },
+    { link: 'Feature here', from: null, to: FEATURE.id, lands: `/p/demo/events?branch=${FEATURE.id}` },
+  ])('"$link" switches the branch along with the page', async ({ link, from, to, lands }) => {
+    if (from) localStorage.setItem('tripl-branch:demo', from)
+    const { address } = renderInApp('/p/demo/events')
+    expect(branchShown()).toBe(from ?? 'main')
+
+    follow(link)
+    await waitFor(() => expect(branchShown()).toBe(to))
+    expect(address()).toBe(lands)
+    expect(localStorage.getItem('tripl-branch:demo')).toBe(to === 'main' ? null : to)
+    await settle()
+  })
+
+  it.each(['Main elsewhere', 'Main here'])('"%s" keeps the branch while the draft is kept', async (link) => {
+    localStorage.setItem('tripl-branch:demo', FEATURE.id)
+    renderInApp('/p/demo/events')
+    typeDraft()
+
+    follow(link)
+    await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    expect(branchShown()).toBe(FEATURE.id)
+
+    press('Keep editing')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await settle()
+    expect(branchShown()).toBe(FEATURE.id)
+    expect(screen.getByLabelText('Draft')).toHaveValue('draft')
+  })
+
+  it.each(['Main elsewhere', 'Main here'])('"%s" opens main once the draft is discarded, asking once', async (link) => {
+    localStorage.setItem('tripl-branch:demo', FEATURE.id)
+    renderInApp('/p/demo/events')
+    typeDraft()
+
+    follow(link)
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    await waitFor(() => expect(branchShown()).toBe('main'))
+    await settle()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('leaves this tab alone when the link is opened in a new one', async () => {
+    localStorage.setItem('tripl-branch:demo', FEATURE.id)
+    const { address } = renderInApp('/p/demo/events')
+    // jsdom cannot open the tab; cancel the browser's half of the click.
+    const cancel = (event: Event) => event.preventDefault()
+    window.addEventListener('click', cancel)
+    try {
+      const link = screen.getByRole('link', { name: 'Main elsewhere' })
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+        fireEvent.click(link, modifier)
+      }
+    } finally {
+      window.removeEventListener('click', cancel)
+    }
+    await settle()
+    expect(branchShown()).toBe(FEATURE.id)
+    expect(address()).toBe('/p/demo/events')
+  })
+
+  it('gives each history entry the branch it was opened on', async () => {
+    const { address } = renderInApp(`/p/demo/events?branch=${FEATURE.id}`)
+    follow('Main elsewhere')
+    await waitFor(() => expect(branchShown()).toBe('main'))
+
+    press('Back')
+    await waitFor(() => expect(branchShown()).toBe(FEATURE.id))
+    expect(address()).toBe(`/p/demo/events?branch=${FEATURE.id}`)
+
+    press('Forward')
+    await waitFor(() => expect(branchShown()).toBe('main'))
+    expect(address()).toBe('/p/demo/overview')
+    await settle()
+  })
+
+  it('forgets that an entry was opened on main once the reader switches there', async () => {
+    renderInApp(`/p/demo/events?branch=${FEATURE.id}`)
+    follow('Main elsewhere')
+    await waitFor(() => expect(branchShown()).toBe('main'))
+    press('Switch to feature')
+    await waitFor(() => expect(searchShown()).toBe(`?branch=${FEATURE.id}`))
+
+    follow('Plain elsewhere')
+    await waitFor(() => expect(searchShown()).toBe(''))
+    press('Back')
+    await waitFor(() => expect(searchShown()).toBe(`?branch=${FEATURE.id}`))
+    await settle()
+    expect(branchShown()).toBe(FEATURE.id)
+  })
+
+  it('keeps the stored branch when a page once opened on main is reloaded', async () => {
+    // The browser hands an entry's state back after a reload.
+    localStorage.setItem('tripl-branch:demo', FEATURE.id)
+    renderInApp({ pathname: '/p/demo/events', state: { switchBranch: null } })
+    await settle()
+    expect(branchShown()).toBe(FEATURE.id)
+  })
+
+  it('does not undo a switch when another param of the page changes with the old ?branch= still in it', async () => {
+    renderProvider(`/p/demo/events?branch=${FEATURE.id}`, { extra: <StaleParamWrite /> })
+    press('Switch and filter')
+    await waitFor(() => expect(searchShown()).toContain('q=x'))
+    await settle()
+    expect(branchShown()).toBe('main')
   })
 })
