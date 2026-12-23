@@ -35,7 +35,9 @@ class PropertyDriftResponse(BaseModel):
         " scans (one entry per path and change, at most 50), and observed_schema merges"
         " every scan's schema. When a finding turns from key changes into a whole-value"
         " type change or back, nested_changes, observed_schema and observed_types start"
-        " again. Rows written before these keys existed lack them.",
+        " again. Rows written before these keys existed lack them. A sample that mixed objects"
+        " with other values sets mixed_sample, and its observed_types also names json for the"
+        " objects.",
     )
     status: SchemaDriftStatus = SchemaDriftStatus.open
     resolution_note: str | None = None

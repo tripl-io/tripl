@@ -54,10 +54,18 @@ export function joinWords(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
 }
 
-/** The types the scans saw, named all together when more than one; else the one observed type. */
+/**
+ * The types the scans saw, named all together when more than one; else the one
+ * observed type. The declared type is never named among them.
+ */
 function observedTypesWords(drift: PropertyDrift): string | undefined {
-  const types = drift.detail.observed_types ?? []
-  return types.length > 1 ? joinWords(types) : drift.detail.observed_type
+  const { expected_type: expected, observed_type: latest, observed_types: seen = [] } = drift.detail
+  const types = seen.length > 1 ? seen : latest ? [latest] : []
+  const others = types.filter(type => type !== expected)
+  if (others.length > 0) return joinWords(others)
+  // A mixed array is sampled as `json`: its schema says it is an array.
+  const kind = drift.detail.observed_schema?.type
+  return typeof kind === 'string' ? kind : latest
 }
 
 /**
@@ -110,10 +118,8 @@ export function describePropertyDrift(drift: PropertyDrift): string {
       // The list under the sentence names every key; here only how many.
       const count = nestedChangesOf(drift).length
       if (count > 0) return `Sampled objects differ from the schema in ${count} ${count === 1 ? 'key' : 'keys'}${intermittentSuffix(drift)}.`
-      if ((detail.observed_types ?? []).length > 1) {
-        return `Typed ${detail.expected_type ?? '?'}, but scans saw ${observedTypesWords(drift)} values${intermittentSuffix(drift)}.`
-      }
-      return `Typed ${detail.expected_type ?? '?'}, but the scan saw ${detail.observed_type ?? '?'} values${intermittentSuffix(drift)}.`
+      const saw = (detail.observed_types ?? []).length > 1 && detail.scans_checked !== 1 ? 'scans saw' : 'the scan saw'
+      return `Typed ${detail.expected_type ?? '?'}, but ${saw} ${observedTypesWords(drift) ?? '?'} values${intermittentSuffix(drift)}.`
     }
     case 'new_property':
       return `Carried on ${percent(detail.presence_rate)} of rows, but not on the event's property list.`

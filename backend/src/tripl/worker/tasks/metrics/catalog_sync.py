@@ -42,6 +42,7 @@ from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
 from tripl.core.property_drift import (
     is_typed_by_hand_or_scan,
+    judged_token,
     settle_type_findings,
     type_findings,
 )
@@ -190,6 +191,11 @@ class JsonPathSampling:
     # ``column -> path -> decoded objects`` for the paths whose samples were
     # objects: what an object property's key drift is judged on (F23.4e).
     objects: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
+    # ``column -> path -> [(variable_type, json_schema), ...]`` of the other
+    # values in a sample that mixed them with objects, so has no ``types`` entry.
+    mixed_objects: dict[str, dict[str, list[tuple[str, dict[str, Any] | None]]]] = field(
+        default_factory=dict
+    )
     ring_size: int = 0
     paths_sampled: int = 0
     paths_with_samples: int = 0
@@ -620,6 +626,7 @@ def _collect_json_path_samples(
     samples: dict[str, dict[str, list[str]]] = {}
     types: dict[str, dict[str, tuple[str, dict[str, Any] | None]]] = {}
     objects: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    mixed: dict[str, dict[str, list[tuple[str, dict[str, Any] | None]]]] = {}
     for column, path_samples in discovered.items():
         paths = wanted.get(column, set())
         typed_paths = type_only.get(column, set())
@@ -642,6 +649,18 @@ def _collect_json_path_samples(
             decoded_objects = [value for value in decoded if isinstance(value, dict)]
             if decoded_objects:
                 objects.setdefault(column, {})[path] = decoded_objects
+                if inferred is None:
+                    others = [v for v in decoded if v is not None and not isinstance(v, dict)]
+                    # Others that disagree among themselves are each typed, and
+                    # listed scalars first: the sample's order picks nothing.
+                    whole = infer_property_type(others)
+                    found = [whole] if whole else [infer_property_type([v]) for v in others]
+                    by_name = {pair[0]: pair for pair in found if pair is not None}
+                    if by_name:
+                        mixed.setdefault(column, {})[path] = [
+                            by_name[name]
+                            for name in sorted(by_name, key=lambda n: (n.endswith("_array"), n))
+                        ]
             formatted = _formatted_samples(values)
             if formatted:
                 samples.setdefault(column, {})[path] = formatted
@@ -649,6 +668,7 @@ def _collect_json_path_samples(
         samples=samples,
         types=types,
         objects=objects,
+        mixed_objects=mixed,
         ring_size=len(candidates),
         paths_sampled=paths_sampled,
         # Only non-empty formatted lists are stored, so this is exactly "came
@@ -827,6 +847,8 @@ def _detect_type_drifts(
     scan_config_id: uuid.UUID,
     types: Mapping[str, Mapping[str, tuple[str, dict[str, Any] | None]]],
     objects: Mapping[str, Mapping[str, Sequence[Mapping[str, Any]]]] | None = None,
+    mixed_objects: Mapping[str, Mapping[str, Sequence[tuple[str, dict[str, Any] | None]]]]
+    | None = None,
 ) -> int:
     """Record a ``type_change`` for each typed variable its samples contradict.
 
@@ -839,7 +861,12 @@ def _detect_type_drifts(
         for column, paths in types.items()
         for path, inferred in paths.items()
     }
-    if not observed:
+    mixed = {
+        f"{column}.{path}": inferred
+        for column, paths in (mixed_objects or {}).items()
+        for path, inferred in paths.items()
+    }
+    if not observed and not mixed:
         return 0
     query = (
         select(Variable)
@@ -857,6 +884,7 @@ def _detect_type_drifts(
             for column, paths in (objects or {}).items()
             for path, values in paths.items()
         },
+        mixed_objects=mixed,
     )
     # Only what ``type_findings`` judges: an agreeing scan counts toward
     # clearing a row, so a variable it skips must not read as agreeing.
@@ -865,7 +893,7 @@ def _detect_type_drifts(
         for variable in variables
         if not variable.excluded_from_scans
         and is_typed_by_hand_or_scan(variable)
-        and any(token in observed for token in VariableIndex.source_tokens_of(variable))
+        and judged_token(variable, observed, mixed) is not None
     }
     return settle_type_findings(
         session,
@@ -964,6 +992,7 @@ def sync_catalog(
                 scan_config_id=config.id,
                 types=out.json_path_sampling.types,
                 objects=out.json_path_sampling.objects,
+                mixed_objects=out.json_path_sampling.mixed_objects,
             ),
         )
     json_path_samples: dict[str, dict[str, list[str]]] = out.json_path_sampling.samples

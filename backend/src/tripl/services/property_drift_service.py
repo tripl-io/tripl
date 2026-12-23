@@ -77,7 +77,9 @@ def _retype_target(detail: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     """The type and schema accepting a ``type_change`` writes; 422 when none fits."""
     observed_type = str(detail.get("observed_type") or "")
     observed_types = detail.get("observed_types") or []
-    if len(observed_types) < 2:
+    # A mixed sample saw objects too: its one listed type may be ``json``, and
+    # the sampled schema (an array's) would not fit them.
+    if len(observed_types) < 2 and not detail.get("mixed_sample"):
         return observed_type, detail.get("observed_schema")
     settled = admitting_type(observed_types)
     if settled is None:
