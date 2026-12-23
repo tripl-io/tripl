@@ -53,3 +53,29 @@ describe('SqlComparePanel bucket times', () => {
     expect(cell).toBe('Dec 9, 2026')
   })
 })
+
+describe('SqlComparePanel percentages', () => {
+  it("prints them in the app's locale, whatever the browser's is", () => {
+    // `Intl.NumberFormat(undefined)` is the browser's own locale: German here.
+    const NumberFormat = Intl.NumberFormat
+    vi.stubGlobal('Intl', {
+      ...Intl,
+      DateTimeFormat: Intl.DateTimeFormat,
+      NumberFormat: function (locale?: string, options?: Intl.NumberFormatOptions) {
+        return new NumberFormat(locale ?? 'de-DE', options)
+      },
+    })
+    const toLocaleString = Number.prototype.toLocaleString
+    vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (this: number, locale, options) {
+      return toLocaleString.call(this, locale ?? 'de-DE', options)
+    })
+    try {
+      const at = (value: number) => ({ points: [{ bucket: '2026-12-09T00:00:00Z', value }], error: null })
+      render(<SqlComparePanel saved={at(1000)} draft={at(1123)} unit="" interval="1d" />)
+      expect(within(screen.getByRole('table')).getByText('+12.3%')).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+})
