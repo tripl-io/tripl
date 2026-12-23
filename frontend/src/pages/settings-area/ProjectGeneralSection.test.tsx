@@ -551,6 +551,21 @@ describe('ProjectGeneralSection — #207', () => {
     return calls
   }
 
+  /** The page opened with a stale copy of the project in the cache. */
+  function renderCached() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(['project', 'demo'], PROJECT)
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={ownerAuthValue()}>
+          <MemoryRouter initialEntries={['/settings/project/general']}>
+            <ProjectGeneralSection slug="demo" />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+  }
+
   function errorResponse(status: number, detail: string) {
     return new Response(JSON.stringify({ detail }), {
       status,
@@ -651,6 +666,60 @@ describe('ProjectGeneralSection — #207', () => {
     })
   })
 
+  it('follows a refetch that brings a colleague\'s change, and saves only what was edited here', async () => {
+    let stored = PROJECT
+    const calls = mockDemo((method, init) => {
+      if (method === 'PATCH') stored = { ...stored, ...(JSON.parse(String(init?.body)) as object) }
+      return jsonResponse(stored)
+    })
+    // Changed on the server after this page's copy was cached.
+    stored = { ...PROJECT, description: 'Theirs', name: 'Theirs' }
+    renderCached()
+    // The cached copy is on screen at once; the name is edited over it.
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mine' } })
+
+    await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('Theirs'))
+    expect(screen.getByLabelText('Name')).toHaveValue('Mine')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+    const patch = calls.find((call) => call.method === 'PATCH')
+    expect(JSON.parse(patch?.body ?? '{}')).toEqual({ name: 'Mine' })
+    expect(screen.getByLabelText('Description')).toHaveValue('Theirs')
+  })
+
+  it('does not call an untouched form edited when the refetch differs from the cache', async () => {
+    mockDemo(() => jsonResponse({ ...PROJECT, timezone: 'Europe/Moscow', app_version_keep_releases: 7 }))
+    renderCached()
+
+    await waitFor(() => expect(screen.getByLabelText('Timezone')).toHaveValue('Europe/Moscow'))
+    expect(screen.getByLabelText('Releases to keep')).toHaveValue(7)
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('keeps what was typed while a save was in flight, and holds the fields during a rename', async () => {
+    let answer: (response: Response) => void = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) =>
+      init?.method === 'PATCH'
+        ? new Promise((resolve) => { answer = resolve })
+        : Promise.resolve(jsonResponse(PROJECT)),
+    )
+    renderSection(ownerAuthValue(), PROJECT)
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Demo 2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Saving/ })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Demo 23' } })
+    answer(jsonResponse({ ...PROJECT, name: 'Demo 2' }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText('Name')).toHaveValue('Demo 23')
+
+    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'demo-2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByLabelText('Name')).toBeDisabled())
+  })
+
   it('keeps a stored zone the browser does not know, flagged, without blocking Save', async () => {
     const calls = mockDemo((method, init) =>
       method === 'GET'
@@ -675,10 +744,8 @@ describe('ProjectGeneralSection — #207', () => {
 
     await waitFor(() => {
       const patch = calls.find((call) => call.method === 'PATCH')
-      expect(patch && JSON.parse(patch.body ?? '{}')).toMatchObject({
-        name: 'Demo 2',
-        timezone: 'Mars/Olympus_Mons',
-      })
+      // The zone is not resent: it was not edited.
+      expect(patch && JSON.parse(patch.body ?? '{}')).toEqual({ name: 'Demo 2' })
     })
   })
 

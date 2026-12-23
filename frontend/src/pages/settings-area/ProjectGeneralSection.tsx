@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, Trash2, TriangleAlert, Wrench } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   projectsApi,
   type AnomalyResetCounts,
@@ -13,6 +14,9 @@ import { searchApi } from '@/api/search'
 import { useAuth } from '@/components/auth-context'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useServerDraft } from '@/hooks/useServerDraft'
+import { changedFields } from '@/lib/draftRebase'
+import type { Project } from '@/types'
 import { LEAVE_CONFIRMED, useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import {
   activeSignalsRootKey,
@@ -188,6 +192,30 @@ export default function ProjectGeneralSection({
   return <ProjectGeneralBody slug={slug} onSlugChanged={onSlugChanged} />
 }
 
+/** Both cards' fields, as typed. */
+type ProjectDraft = {
+  name: string
+  slug: string
+  description: string
+  timezone: string
+  appVersionKeepReleases: string
+}
+
+/** Empty until the project has loaded; nothing is drawn from it before that. */
+function projectDraft(project: Project | null): ProjectDraft {
+  return {
+    name: project?.name ?? '',
+    slug: project?.slug ?? '',
+    description: project?.description ?? '',
+    timezone: project?.timezone ?? 'UTC',
+    appVersionKeepReleases: String(project?.app_version_keep_releases ?? ''),
+  }
+}
+
+function projectPayload({ appVersionKeepReleases, ...details }: ProjectDraft) {
+  return { ...details, app_version_keep_releases: Number(appVersionKeepReleases) }
+}
+
 function ProjectGeneralBody({
   slug,
   onSlugChanged,
@@ -202,32 +230,23 @@ function ProjectGeneralBody({
 
   const projectQuery = useQuery({ queryKey: projectKey(slug), queryFn: () => projectsApi.get(slug) })
 
-  const [name, setName] = useState('')
-  const [slugDraft, setSlugDraft] = useState('')
-  const [description, setDescription] = useState('')
-  const [appVersionKeepReleases, setAppVersionKeepReleases] = useState('')
-  const [timezone, setTimezone] = useState('UTC')
-  const [hydratedFor, setHydratedFor] = useState<string | null>(null)
+  // The cached project can be minutes old: the form follows the refetch, so an
+  // untouched field never reads as an edit that would undo a colleague's.
+  const { draft, base, patch, reset, settle } = useServerDraft(projectQuery.data ?? null, projectDraft)
+  const { name, slug: slugDraft, description, timezone, appVersionKeepReleases } = draft
   const [saved, markSaved, clearSaved] = useTransientFlag(SAVED_FEEDBACK_MS)
-
-  if (projectQuery.data && hydratedFor !== projectQuery.data.id) {
-    setName(projectQuery.data.name)
-    setSlugDraft(projectQuery.data.slug)
-    setDescription(projectQuery.data.description ?? '')
-    setAppVersionKeepReleases(String(projectQuery.data.app_version_keep_releases))
-    setTimezone(projectQuery.data.timezone ?? 'UTC')
-    setHydratedFor(projectQuery.data.id)
-  }
 
   // One draft, one save: the details and the version policy used to
   // have a Save button each, with no Discard and no rail dot, beside the
-  // instance pages' single sticky bar. The PATCH carries only the part that
-  // changed, so a version-policy edit does not resend the details.
+  // instance pages' single sticky bar. The PATCH carries only the fields that
+  // changed, so saving one never writes back a stale copy of another.
   const saveMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: (payload: Parameters<typeof projectsApi.update>[1]) => projectsApi.update(slug, payload),
+    mutationFn: ({ changes }: { changes: Parameters<typeof projectsApi.update>[1]; sent: ProjectDraft }) =>
+      projectsApi.update(slug, changes),
     onMutate: clearSaved,
-    onSuccess: (project) => {
+    onSuccess: (project, { sent }) => {
+      settle(sent, projectDraft(project))
       if (project.slug !== slug) {
         // The old address is gone. Drop its cache entry before the refresh
         // below, or the refresh asks the server for it and gets a 404.
@@ -238,6 +257,9 @@ function ProjectGeneralBody({
           /* ignore */
         }
         onSlugChanged?.(project.slug)
+        // The page rebinds to the new address and starts afresh there, so the
+        // bar's own "Saved" would go with this one.
+        toast.success(`Saved. The project's address is now ${projectUrlPrefix()}${project.slug}`)
       }
       // The saved project is the answer: with it in the cache the form is
       // pristine at once, so "Saved" shows without waiting for a refetch.
@@ -367,12 +389,7 @@ function ProjectGeneralBody({
   // was accepted by the server and is only flagged "(not recognised)".
   const timezoneOptions = useMemo(() => timeZoneOptions(timezone), [timezone])
 
-  const isPristine =
-    !!projectQuery.data &&
-    name === projectQuery.data.name &&
-    slugDraft === projectQuery.data.slug &&
-    description === (projectQuery.data.description ?? '') &&
-    timezone === (projectQuery.data.timezone ?? 'UTC')
+  const changes = changedFields(projectPayload(draft), projectPayload(base))
   // PATCH /projects/{slug} takes an editor AND the project's creator or an
   // owner (`_require_project_manager`); an editor on someone else's project
   // gets the same read-only form a viewer does, with a line saying why.
@@ -389,8 +406,6 @@ function ProjectGeneralBody({
     !Number.isInteger(appVersionKeepReleasesNumber) ||
     appVersionKeepReleasesNumber < 1 ||
     appVersionKeepReleasesNumber > MAX_APP_VERSION_KEEP_RELEASES
-  const versionPolicyPristine =
-    appVersionKeepReleasesNumber === projectQuery.data?.app_version_keep_releases
 
   // Either card's unsaved edits arm the settings shell's leave guard: the rail,
   // Back and reload all used to drop them silently.
@@ -398,7 +413,7 @@ function ProjectGeneralBody({
   // section is the only one that renders it. `dirtyPaths` puts the rail's
   // unsaved dot on General, as the instance pages have it.
   const { registerUnsaved } = useUnsavedChanges()
-  const dirty = canEdit && !!projectQuery.data && (!isPristine || !versionPolicyPristine)
+  const dirty = canEdit && !!projectQuery.data && Object.keys(changes).length > 0
   useEffect(() => {
     registerUnsaved(
       dirty
@@ -409,23 +424,17 @@ function ProjectGeneralBody({
   }, [dirty, registerUnsaved])
 
   const discard = () => {
-    const project = projectQuery.data
-    if (!project) return
-    setName(project.name)
-    setSlugDraft(project.slug)
-    setDescription(project.description ?? '')
-    setTimezone(project.timezone ?? 'UTC')
-    setAppVersionKeepReleases(String(project.app_version_keep_releases))
+    reset()
     saveMut.reset()
   }
 
   const save = () => {
     if (!canEdit || slugError || versionPolicyInvalid) return
-    saveMut.mutate({
-      ...(isPristine ? {} : { name, slug: slugDraft, description, timezone }),
-      ...(versionPolicyPristine ? {} : { app_version_keep_releases: appVersionKeepReleasesNumber }),
-    })
+    saveMut.mutate({ changes, sent: draft })
   }
+  // A rename opens the page afresh at the new address, so anything typed while
+  // it is in flight would be lost: the fields wait for it.
+  const renaming = saveMut.isPending && saveMut.variables.changes.slug !== undefined
 
   return (
     <div>
@@ -485,10 +494,10 @@ function ProjectGeneralBody({
             />
           )}
           {canEdit ? (
-            <>
+            <fieldset disabled={renaming} className="m-0 min-w-0 border-0 p-0">
               <SCard title="Project details">
                 <Field label="Name" hint="Shown across the organization and in the project switcher." htmlFor="proj-name">
-                  <TextInput id="proj-name" value={name} onChange={setName} />
+                  <TextInput id="proj-name" value={name} onChange={(next) => patch({ name: next })} />
                 </Field>
                 {/* A bad slug is an error, red and tied to the input, not the
                     hint turning into a rule in the same grey. Shown once
@@ -502,7 +511,7 @@ function ProjectGeneralBody({
                   <TextInput
                     id="proj-slug"
                     value={slugDraft}
-                    onChange={setSlugDraft}
+                    onChange={(next) => patch({ slug: next })}
                     mono
                     prefix={projectUrlPrefix()}
                   />
@@ -510,7 +519,7 @@ function ProjectGeneralBody({
                 {/* Stacked, and growing with its text: two fixed rows cut a
                     seeded description mid-line on a phone. */}
                 <Field label="Description" htmlFor="proj-desc" stacked>
-                  <TextArea id="proj-desc" value={description} onChange={setDescription} rows={3} autoGrow />
+                  <TextArea id="proj-desc" value={description} onChange={(next) => patch({ description: next })} rows={3} autoGrow />
                 </Field>
                 <Field
                   label="Timezone"
@@ -521,7 +530,7 @@ function ProjectGeneralBody({
                   <NativeSelect
                     id="proj-timezone"
                     value={timezone}
-                    onChange={setTimezone}
+                    onChange={(next) => patch({ timezone: next })}
                     options={timezoneOptions}
                     width="fill"
                   />
@@ -547,11 +556,11 @@ function ProjectGeneralBody({
                     id="app-version-keep-releases"
                     type="number"
                     value={appVersionKeepReleases}
-                    onChange={setAppVersionKeepReleases}
+                    onChange={(next) => patch({ appVersionKeepReleases: next })}
                   />
                 </Field>
               </SCard>
-            </>
+            </fieldset>
           ) : (
             // Read-only: the values as text, not a form of dashed dead inputs
             // under a notice that already says nothing here can change.
