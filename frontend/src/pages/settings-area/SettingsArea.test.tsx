@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryRouter } from 'react-router-dom'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/api/auth'
+import { eventTypesApi } from '@/api/eventTypes'
 import { projectMembersApi } from '@/api/projectMembers'
 import { projectsApi } from '@/api/projects'
 import { usersApi } from '@/api/users'
@@ -358,6 +360,7 @@ describe('SettingsArea follows a slug rename', () => {
 
   it('keeps a project picked from the empty state bound after renaming it', async () => {
     const { update } = mockRenamableProjects()
+    const success = vi.spyOn(toast, 'success')
 
     renderArea('project/general')
     fireEvent.click(await screen.findByRole('button', { name: /Acme iOS/ }))
@@ -374,6 +377,8 @@ describe('SettingsArea follows a slug rename', () => {
     })
     expect(screen.queryByText(/Could not load this project|Project not found/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Slug')).toHaveValue('acme-ios-2')
+    // The form starts afresh at the new address, so the page says it saved.
+    expect(success).toHaveBeenCalledWith(expect.stringMatching(/^Saved\..*acme-ios-2$/))
 
     // A second save goes to the new address, not the dead one.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Acme iOS app' } })
@@ -547,5 +552,72 @@ describe('SettingsArea on a public demo', () => {
 
     expect(await screen.findByText(/This public demo runs with these settings fixed/)).toBeInTheDocument()
     expect(screen.queryByText(/Owner role is required/)).toBeNull()
+  })
+})
+
+describe('SettingsArea on a switch to another project', () => {
+  function mockProjects() {
+    vi.spyOn(projectsApi, 'list').mockResolvedValue(projects)
+    vi.spyOn(projectsApi, 'get').mockImplementation(async (slug) => projects.find((p) => p.slug === slug)!)
+  }
+
+  async function switchTo(name: string) {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Switch project/, hidden: true }), { key: 'Enter' })
+    const item = await screen.findByRole('menuitem', { name })
+    // The switch navigates a promise later, once the leave guard has answered.
+    await act(async () => {
+      fireEvent.click(item)
+    })
+  }
+
+  it("drops the retire preview and the results of the other project's resets", async () => {
+    mockProjects()
+    vi.spyOn(projectsApi, 'retireUnusedVariables').mockResolvedValue({
+      scanned: 200, retirable: 120, retired: 0, kept_referenced: 0, kept_observed: 0,
+      kept_documented: 0, kept_user_edited: 0, kept_excluded: 0,
+    })
+    vi.spyOn(projectsApi, 'resetAnomalies').mockResolvedValue({
+      metric_anomalies: 5,
+      metric_breakdown_anomalies: 2,
+      metric_baselines: 0,
+    })
+    renderArea('project/general', '?project=acme-android')
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('120 of 200 properties can be retired.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reset anomalies' }))
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reset anomalies' }),
+    )
+    expect(await screen.findByText(/^Cleared 5 anomalies/)).toBeInTheDocument()
+
+    await switchTo('Acme iOS')
+
+    await waitFor(() => expect(screen.getByLabelText('Slug')).toHaveValue('acme-ios'))
+    expect(screen.queryByText(/properties can be retired/)).toBeNull()
+    expect(screen.queryByText(/^Cleared 5 anomalies/)).toBeNull()
+    expect(screen.getByRole('button', { name: /Retire$/ })).toBeDisabled()
+  })
+
+  it('drops the person picked to add and the event types picked for them', async () => {
+    mockProjects()
+    vi.spyOn(projectMembersApi, 'list').mockResolvedValue([])
+    vi.spyOn(usersApi, 'list').mockResolvedValue([
+      { id: 'u-bob', name: 'Bob', email: 'bob@example.com', role: 'member', created_at: '2026-01-01T00:00:00Z' },
+    ])
+    vi.spyOn(eventTypesApi, 'list').mockImplementation(async (slug) => [
+      { id: `${slug}-type`, name: slug, display_name: `${slug} type` },
+    ] as Awaited<ReturnType<typeof eventTypesApi.list>>)
+    renderArea('project/members', '?project=acme-android')
+    const person = await screen.findByLabelText('Person')
+    await within(person).findByRole('option', { name: /Bob/ })
+    fireEvent.change(person, { target: { value: 'u-bob' } })
+    fireEvent.click(await screen.findByRole('checkbox', { name: /acme-android type/ }))
+    expect(screen.getByText(/1 event type picked/)).toBeInTheDocument()
+
+    await switchTo('Acme iOS')
+
+    await waitFor(() => expect(projectMembersApi.list).toHaveBeenCalledWith('acme-ios', expect.anything()))
+    await waitFor(() => expect(screen.getByLabelText('Person')).toHaveValue(''))
+    expect(screen.queryByText(/event type picked/)).toBeNull()
   })
 })

@@ -378,8 +378,10 @@ function renderSection({
     return <Navigate to={`${projectPath(currentOrgSlug(), encodeURIComponent(slug), '/branches')}?policy=1`} replace />
   }
   if (section === 'project/check-runs') return <CheckRunsSection slug={slug} />
-  if (section === 'project/members') return <ProjectMembersSection slug={slug} />
-  return <ProjectGeneralSection slug={slug} onSlugChanged={onSlugChanged} />
+  // Keyed by project: the switcher changes only `?project=`, and a person picked
+  // to add, a retire preview or a reset's result belongs to one project alone.
+  if (section === 'project/members') return <ProjectMembersSection key={slug} slug={slug} />
+  return <ProjectGeneralSection key={slug} slug={slug} onSlugChanged={onSlugChanged} />
 }
 
 /**
