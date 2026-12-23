@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { Link, useBlocker, useNavigate, type Location } from 'react-router-dom'
+import { Link, useBlocker, useLocation, useNavigate, type Location } from 'react-router-dom'
 import { ArrowUpRight, Check, ChevronLeft, ChevronsUpDown, LogOut, Menu, X } from 'lucide-react'
 import { useAuth } from '@/components/auth-context'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -95,6 +95,7 @@ export function SettingsLayout({
 }) {
   const auth = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const { confirm, dialog } = useConfirm()
   // The role in the organization on screen, read from the memberships:
   // `user.role` is the default organization's wherever ActiveOrgProvider
@@ -146,6 +147,21 @@ export function SettingsLayout({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
     setRailOpen(true)
   }, [])
+  // A client-side navigation leaves focus on the rail link that was followed,
+  // so a keyboard user had to walk the rest of the rail to reach the section.
+  // The app shell (Layout) does the same for its sidebar: focus goes to the
+  // content unless it is already there, and a page load moves nothing. Before
+  // the drawer's effect below, which hands focus to the opener only when
+  // nothing else has taken it.
+  const mainRef = useRef<HTMLElement | null>(null)
+  const shownPathRef = useRef(pathname)
+  useEffect(() => {
+    if (shownPathRef.current === pathname) return
+    shownPathRef.current = pathname
+    const main = mainRef.current
+    if (!main || main.contains(document.activeElement)) return
+    main.focus({ preventScroll: true })
+  }, [pathname])
   const wasDrawerActive = useRef(false)
   useEffect(() => {
     if (railDrawerActive) {
@@ -598,6 +614,7 @@ export function SettingsLayout({
       {/* Content */}
       <main
         id={SETTINGS_CONTENT_ID}
+        ref={mainRef}
         tabIndex={-1}
         inert={railDrawerActive}
         className="min-w-0 flex-1 overflow-y-auto focus:outline-none"
