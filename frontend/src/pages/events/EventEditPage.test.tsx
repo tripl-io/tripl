@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from 'sonner'
@@ -11,6 +11,7 @@ import { eventsApi } from '@/api/events'
 import { planBranchesApi } from '@/api/planBranches'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { BranchContext } from '@/components/branch-context-internal'
+import { eventKey, eventTypesKey } from '@/lib/queryKeys'
 import type { EventType } from '@/types'
 
 import EventEditPage from './EventForm'
@@ -509,5 +510,107 @@ describe('EventEditPage for a viewer (#237)', () => {
     renderAsViewer('/p/demo/events/all/new')
     expect(await screen.findByText('events list')).toBeInTheDocument()
     expect(toast.info).toHaveBeenCalledWith('Only editors can add events.', expect.anything())
+  })
+})
+
+describe('EventEditPage over a cached copy of the event', () => {
+  const CACHED = {
+    ...CREATED,
+    id: 'ev-1',
+    branch_id: null,
+    description: 'Old text',
+    status: 'draft',
+    owner_id: null,
+  }
+  const FRESH = { ...CACHED, title: 'New title', status: 'live' }
+
+  function renderCachedEdit() {
+    // Read minutes ago by this page or the event's own, and still in the cache.
+    queryClient.setQueryData(eventKey('demo', null, 'ev-1'), CACHED)
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/p/demo/events/all/ev-1/edit']}>
+          <Routes>
+            <Route path="/p/:slug/events/:tab/:eventId/edit" element={<EventEditPage />} />
+            <Route path="/p/:slug/events" element={<div>events list</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('takes on what changed since, and saves only the edit', async () => {
+    vi.mocked(eventsApi.get).mockResolvedValue(FRESH as never)
+    vi.mocked(eventsApi.update).mockResolvedValue({ ...FRESH, description: 'My text', warnings: [] } as never)
+    renderCachedEdit()
+
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('New title'))
+    expect(screen.getByLabelText('Status')).toHaveValue('live')
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'My text' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save event' }))
+
+    await waitFor(() =>
+      expect(eventsApi.update).toHaveBeenCalledWith('demo', 'ev-1', { description: 'My text' }, null),
+    )
+  })
+
+  it.each([
+    ['the server is down', new ApiError('boom', 500), /Could not refresh this event/],
+    ['the event was deleted', new ApiError('Event not found', 404), /this event no longer exists/],
+  ])('keeps the form and its draft when the refresh fails because %s', async (_case, error, message) => {
+    let fail: (reason: unknown) => void = () => {}
+    vi.mocked(eventsApi.get).mockImplementation(() => new Promise((_resolve, reject) => { fail = reject }))
+    renderCachedEdit()
+    fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'My text' } })
+
+    await act(async () => fail(error))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.getByLabelText('Description')).toHaveValue('My text')
+  })
+
+  it('keeps the form when the event types, meta fields or properties fail to refresh', async () => {
+    vi.mocked(eventsApi.get).mockResolvedValue(FRESH as never)
+    renderCachedEdit()
+    fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'My text' } })
+
+    const { eventTypesApi } = await import('@/api/eventTypes')
+    vi.mocked(eventTypesApi.list).mockRejectedValue(new Error('boom'))
+    await act(async () => { await queryClient.refetchQueries({ queryKey: eventTypesKey('demo', null) }) })
+
+    expect(await screen.findByText(/Could not refresh the event types/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Description')).toHaveValue('My text')
+  })
+})
+
+describe('EventEditPage left while the create is in flight', () => {
+  it('stays where the author went, and says when the note was not posted', async () => {
+    let answer: (created: never) => void = () => {}
+    vi.mocked(eventsApi.create).mockImplementation(
+      () => new Promise(resolve => { answer = resolve as typeof answer }),
+    )
+    vi.mocked(eventCommentsApi.create).mockRejectedValue(new Error('network is down'))
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/p/demo/events/all', '/p/demo/events/all/new']} initialIndex={1}>
+          <Link to="/elsewhere">Elsewhere</Link>
+          <Routes>
+            <Route path="/p/:slug/events/:tab/new" element={<EventEditPage />} />
+            <Route path="/p/:slug/events/:tab/:eventId/edit" element={<EventEditPage />} />
+            <Route path="/p/:slug/events/:tab" element={<div>events list</div>} />
+            <Route path="/elsewhere" element={<div>another page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await fillAndCreate('Does this fire on cancel?')
+    await waitFor(() => expect(eventsApi.create).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole('link', { name: 'Elsewhere' }))
+    await act(async () => answer(CREATED as never))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/note was not posted: network is down/)),
+    )
+    expect(screen.getByText('another page')).toBeInTheDocument()
   })
 })
