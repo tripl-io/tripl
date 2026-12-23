@@ -7,7 +7,7 @@
  * runs collections constantly, so a spy on the API would prove nothing.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +29,9 @@ import {
 import { liveLoopState } from '@/demo/scenarioTestState'
 import { ApiError, api } from '@/api/client'
 import { stopAllMetricCollectionWatches } from '@/hooks/useMetricCollectionWatcher'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
+import { formatMetricValue } from '@/lib/metricFormat'
+import { metricDefinitionKey } from '@/lib/queryKeys'
 import { MetricsCatalog } from './MetricsCatalog'
 
 /** The catalog's filters are FilterSelect chips, not native selects. */
@@ -56,6 +59,12 @@ vi.mock('@/api/projectMembers', () => ({
     list: vi.fn().mockResolvedValue([{ user_id: 'user-1', name: 'Ana Lima', email: 'ana@example.com', role: 'editor', added_at: '' }]),
   },
 }))
+// Every row prints its latest figure through this once per render, which makes
+// its call count the number of row renders.
+vi.mock('@/lib/metricFormat', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/metricFormat')>()
+  return { ...actual, formatMetricValue: vi.fn(actual.formatMetricValue) }
+})
 // Owned rows name their owner from the workspace roster.
 vi.mock('@/api/users', () => ({
   usersApi: {
@@ -780,5 +789,205 @@ describe('MetricsCatalog — narrowed to one fact table (F7)', () => {
     expect(
       screen.queryByRole('button', { name: /Stop showing only metrics that read/ }),
     ).toBeNull()
+  })
+})
+
+function Address() {
+  return <output data-testid="address">{useLocation().search}</output>
+}
+
+/** The catalog outside a demo, with its cache and its address in view. */
+function renderObserved(path = `/p/${SLUG}/metrics`) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <DemoScenarioProvider project={NOT_A_DEMO} pollIntervalMs={POLL_MS}>
+          <MetricsCatalog slug={SLUG} />
+          <Address />
+        </DemoScenarioProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return client
+}
+
+describe('MetricsCatalog — rows render only for their own changes', () => {
+  const rowRenders = () => vi.mocked(formatMetricValue).mock.calls.length
+
+  it('leaves the rows alone while a search is typed', async () => {
+    renderObserved()
+    const box = await screen.findByLabelText('Search metrics')
+    await screen.findByText('Signups')
+    // The first letter turns reordering off, which every row does show.
+    fireEvent.change(box, { target: { value: 's' } })
+
+    const before = rowRenders()
+    fireEvent.change(box, { target: { value: 'si' } })
+    fireEvent.change(box, { target: { value: 'sig' } })
+    expect(box).toHaveValue('sig')
+    expect(rowRenders()).toBe(before)
+  })
+
+  it('re-renders only the row whose box is ticked', async () => {
+    renderObserved()
+    const box = await screen.findByRole('checkbox', { name: 'Select Signups' })
+
+    const before = rowRenders()
+    fireEvent.click(box)
+    expect(box).toBeChecked()
+    expect(rowRenders()).toBe(before + 1)
+  })
+
+  it('moves the "ago" texts on with the clock without re-rendering the rows', async () => {
+    const setInterval = vi.spyOn(window, 'setInterval')
+    const start = Date.now()
+    vi.mocked(metricsCatalogApi.list).mockResolvedValue({
+      items: [makeItem({ updated_at: new Date(start - 2 * 60_000).toISOString() })],
+      total: 1,
+      active_total: 1,
+    })
+    renderObserved()
+    const row = (await screen.findByText('Checkout conversion')).closest('[role="row"]') as HTMLElement
+    expect(within(row).getAllByText('2m ago').length).toBeGreaterThan(0)
+
+    const before = rowRenders()
+    const ticks = setInterval.mock.calls.filter(([, ms]) => ms === 60_000).map(([tick]) => tick as () => void)
+    vi.spyOn(Date, 'now').mockReturnValue(start + 5 * 60_000)
+    act(() => ticks.forEach(tick => tick()))
+
+    expect(within(row).getAllByText('7m ago').length).toBeGreaterThan(0)
+    expect(within(row).queryByText('2m ago')).toBeNull()
+    expect(rowRenders()).toBe(before)
+  })
+})
+
+describe('MetricsCatalog — a filter picked right after typing', () => {
+  const pressStat = (name: RegExp) => async () => {
+    const stat = await screen.findByRole('button', { name })
+    return () => fireEvent.click(stat)
+  }
+  // Opened beforehand, so the pick itself lands inside the typing pause.
+  const chooseOption = (label: string, option: string) => async () => {
+    fireEvent.click(screen.getByRole('combobox', { name: new RegExp(`^${label} filter`) }))
+    const item = await screen.findByRole('option', { name: option })
+    return () => fireEvent.click(item)
+  }
+
+  it.each([
+    ['Status', chooseOption('Status', 'Archived'), '', { status: 'archived' }],
+    ['Kind', chooseOption('Kind', 'SQL'), '', { kind: 'sql' }],
+    ['Review status', chooseOption('Review status', 'Reviewed'), '', { review: 'reviewed' }],
+    ['With anomalies', pressStat(/^With anomalies\b/), '', { signal: 'anomalies' }],
+    ['Stale', pressStat(/^Stale\b/), '', { signal: 'stale' }],
+    ['the fact table chip', pressStat(/^Stop showing only metrics/), '?fact_table=ft-1', {}],
+  ])('%s stays, together with the search', async (_name, prepare, query, expected) => {
+    // The fact table chip names its table from this list.
+    vi.spyOn(api, 'get').mockResolvedValue({ items: [], total: 0 })
+    renderObserved(`/p/${SLUG}/metrics${query}`)
+    await screen.findByText('Signups')
+    const pick = await prepare()
+
+    fireEvent.change(screen.getByLabelText('Search metrics'), { target: { value: 'chec' } })
+    pick()
+    // Past the pause after which the search writes itself to the address.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve, 350) }))
+
+    const params = Object.fromEntries(new URLSearchParams(screen.getByTestId('address').textContent ?? ''))
+    expect(params).toEqual({ q: 'chec', ...expected })
+    expect(screen.getByLabelText('Search metrics')).toHaveValue('chec')
+  })
+})
+
+describe('MetricsCatalog — an open signal is said, not only coloured', () => {
+  const signal = (state: string, direction: string) =>
+    ({ state, direction }) as unknown as MetricDefinitionListItem['latest_signal']
+
+  it.each(['drop', 'spike'])('names an open %s in the row', async direction => {
+    vi.mocked(metricsCatalogApi.list).mockResolvedValue({
+      items: [makeItem({ latest_signal: signal('latest_scan', direction) }), makeItem({ id: 'm-2', display_name: 'Signups' })],
+      total: 2,
+      active_total: 2,
+    })
+    renderObserved()
+
+    const row = (await screen.findByText('Checkout conversion')).closest('[role="row"]') as HTMLElement
+    expect(within(row).getByText(`Open signal: ${direction}`)).toBeInTheDocument()
+    expect(row.querySelector(direction === 'drop' ? '.lucide-arrow-down' : '.lucide-arrow-up')).not.toBeNull()
+    expect(screen.getAllByText(/^Open signal/)).toHaveLength(1)
+  })
+
+  it('says nothing about a signal the newest scan has already cleared', async () => {
+    vi.mocked(metricsCatalogApi.list).mockResolvedValue({
+      items: [makeItem({ latest_signal: signal('recent', 'drop') })],
+      total: 1,
+      active_total: 1,
+    })
+    renderObserved()
+
+    await screen.findByText('Checkout conversion')
+    expect(screen.queryByText(/^Open signal/)).toBeNull()
+    expect(document.querySelector('.lucide-arrow-down')).toBeNull()
+  })
+})
+
+describe('MetricsCatalog — a write reaches the definition the editor opens', () => {
+  const definition = { id: 'm-1', status: 'active' } as MetricDefinitionDetailResponse
+  const fromMenu = (item: string) => async () => {
+    await openRowMenu('Checkout conversion')
+    fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+  }
+  const fromSelection = (button: string) => async () => {
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Checkout conversion' }))
+    fireEvent.click(screen.getByRole('button', { name: button }))
+  }
+
+  it.each([
+    ['Archive', fromMenu('Archive')],
+    ['Mark reviewed', fromMenu('Mark reviewed')],
+    ['a bulk status', fromSelection('Set archived')],
+    ['a bulk review', fromSelection('Mark reviewed')],
+  ])('after %s the cached definition is no longer trusted', async (_name, write) => {
+    vi.mocked(metricsCatalogApi.update).mockResolvedValue({ ...definition, status: 'archived' })
+    vi.mocked(metricsCatalogApi.bulkUpdate).mockResolvedValue(undefined as never)
+    const client = renderObserved()
+    const key = metricDefinitionKey(SLUG, 'm-1')
+    client.setQueryData(key, definition)
+    await screen.findByText('Signups')
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false)
+
+    await write()
+
+    await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true))
+  })
+})
+
+describe('MetricsCatalog — a collect belongs to the organization it was started in', () => {
+  afterEach(() => {
+    cleanup()
+    setCurrentOrgSlug(null)
+  })
+
+  it('is watched and refreshed there after the user switches while it is accepted', async () => {
+    setCurrentOrgSlug('acme')
+    let accept!: (response: MetricCollectNowResponse) => void
+    vi.mocked(metricsCatalogApi.collect).mockReturnValue(new Promise(resolve => { accept = resolve }))
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ id: 'm-2', last_collection_status: 'success' })
+    const client = renderObserved()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+
+    await openRowMenu('Signups')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Collect now' }))
+    await waitFor(() => expect(metricsCatalogApi.collect).toHaveBeenCalled())
+    setCurrentOrgSlug('globex')
+    await act(async () => accept({ metric_id: 'm-2', status: 'queued' } as unknown as MetricCollectNowResponse))
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('"Signups" collected — the chart is up to date.'),
+    )
+    expect(get).toHaveBeenCalledWith(`/orgs/acme/projects/${SLUG}/metrics/m-2`)
+    const roots = invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0])
+    expect(roots.length).toBeGreaterThan(0)
+    expect(new Set(roots)).toEqual(new Set(['acme']))
   })
 })
