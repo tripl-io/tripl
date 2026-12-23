@@ -442,7 +442,7 @@ describe('links that open a page in a given branch', () => {
     expect(address()).toBe('/p/demo/events')
   })
 
-  it('gives each history entry the branch it was opened on', async () => {
+  it('follows a ?branch= on Back, and keeps it on Forward to an address that names none', async () => {
     const { address } = renderInApp(`/p/demo/events?branch=${FEATURE.id}`)
     follow('Main elsewhere')
     await waitFor(() => expect(branchShown()).toBe('main'))
@@ -452,9 +452,29 @@ describe('links that open a page in a given branch', () => {
     expect(address()).toBe(`/p/demo/events?branch=${FEATURE.id}`)
 
     press('Forward')
-    await waitFor(() => expect(branchShown()).toBe('main'))
-    expect(address()).toBe('/p/demo/overview')
+    await waitFor(() => expect(address()).toBe('/p/demo/overview'))
     await settle()
+    expect(branchShown()).toBe(FEATURE.id)
+  })
+
+  it.each([
+    { then: 'Plain elsewhere', how: 'another page' },
+    { then: 'Main here', how: 'another page opened by a main link' },
+    { then: 'Feature elsewhere', how: 'the same page in the feature branch' },
+  ])('keeps a branch chosen on a later entry when Back returns to a main link ($how)', async ({ then }) => {
+    const { address } = renderInApp('/p/demo/start')
+    follow('Main elsewhere')
+    await waitFor(() => expect(address()).toBe('/p/demo/overview'))
+    follow(then)
+    await waitFor(() => expect(address()).not.toBe('/p/demo/overview'))
+    press('Switch to feature')
+    await waitFor(() => expect(searchShown()).toContain(`branch=${FEATURE.id}`))
+
+    press('Back')
+    await waitFor(() => expect(address()).toBe('/p/demo/overview'))
+    await settle()
+    expect(branchShown()).toBe(FEATURE.id)
+    expect(localStorage.getItem('tripl-branch:demo')).toBe(FEATURE.id)
   })
 
   it('forgets that an entry was opened on main once the reader switches there', async () => {

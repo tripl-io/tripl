@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { planBranchesApi } from '@/api/planBranches'
@@ -66,6 +66,7 @@ export function BranchProvider({ slug, children }: { slug: string | null; childr
 function BranchProviderState({ slug, children }: { slug: string | null; children: ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const { pathname, key: locationKey, state: locationState } = useLocation()
+  const navigationType = useNavigationType()
   const urlBranch = searchParams.get(BRANCH_PARAM)
   // The URL is the source of truth for a feature branch: a shared link carries
   // ?branch=<id> (branch-diff rows link this way) and wins over the visitor's
@@ -80,9 +81,9 @@ function BranchProviderState({ slug, children }: { slug: string | null; children
 
   // Follow each navigation once it commits: Back / Forward across entries with
   // a different ?branch=, or a link that carries one. An entry WITHOUT the param
-  // leaves the selection alone, unless a link to main opened it (see
-  // useBranchLinkProps). The entry this provider mounts on is not a navigation:
-  // its state outlives a reload, and the stored selection is newer.
+  // leaves the selection alone, unless a link to main is opening it right now
+  // (see useBranchLinkProps). The entry keeps that link's state for good, so
+  // Back / Forward and a reload ignore it: a branch chosen since is newer.
   // Render-time adjustment, not an effect, so no frame renders the page on the
   // previous branch.
   const [lastUrl, setLastUrl] = useState({ branch: urlBranch, pathname, key: locationKey })
@@ -97,7 +98,8 @@ function BranchProviderState({ slug, children }: { slug: string | null; children
     // along unchanged. That names no branch: it must not undo a switch whose
     // own rewrite of the address has not landed yet.
     const carriedAlong = samePath && lastUrl.branch === urlBranch
-    const opensMain = (locationState as { switchBranch?: unknown } | null)?.switchBranch === null
+    const opensMain =
+      navigationType !== 'POP' && (locationState as { switchBranch?: unknown } | null)?.switchBranch === null
     const requested = urlBranch ? (carriedAlong ? undefined : urlBranch) : opensMain ? null : undefined
     if (requested !== undefined && requested !== branchId) {
       // A different path has already been through the router's blocker.
