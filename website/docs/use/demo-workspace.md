@@ -47,7 +47,7 @@ reports.
   and distribution drift watched on the user's country.
 - **Detection settings.** Anomaly detection on with the demo thresholds and no
   ingestion-settling delay (a demo warehouse delivers every hour complete),
-  platform breakdowns off, one per-scope override that quietens the noisy
+  signals that stay open for 48 hours instead of 24, platform breakdowns off, one per-scope override that quietens the noisy
   **App Crash** series, and a field contract on **Purchase Completed**: an
   `amount` below 0.01 is a schema finding. No holiday calendar: a holiday would
   mark that day's incident as planned, and a demo created on it would open with
