@@ -20,6 +20,9 @@
 import { BARE_WORD_VARIABLE_PATTERN } from './jsonTemplate'
 
 const NUMBER_PATTERN = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+const ESCAPES: Readonly<Record<string, string>> = {
+  '"': '"', "'": "'", '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t',
+}
 const VALUE_TERMINATORS = new Set([',', '}', ']', '\n'])
 
 export interface RelaxedResult {
@@ -83,6 +86,7 @@ class RelaxedParser {
     return this.src[this.i]
   }
 
+  /** The text the string stands for: `emit` escapes it again. */
   parseQuoted(quote: string): string {
     this.i += 1 // opening quote
     let out = ''
@@ -91,9 +95,15 @@ class RelaxedParser {
       if (ch === '\\') {
         const next = this.src[this.i + 1]
         if (next === undefined) break
-        // A backslash before the *other* quote character is an escape the
-        // author added for their quote style; strict JSON does not want it.
-        out += next === quote && quote === "'" ? "'" : `\\${next}`
+        const hex = next === 'u' ? /^[0-9a-fA-F]{4}/.exec(this.src.slice(this.i + 2, this.i + 6)) : null
+        if (hex) {
+          out += String.fromCharCode(parseInt(hex[0], 16))
+          this.i += 6
+          continue
+        }
+        // Not an escape JSON knows (`\d` in a pasted regex): the author means
+        // both characters.
+        out += ESCAPES[next] ?? `\\${next}`
         this.i += 2
         continue
       }
