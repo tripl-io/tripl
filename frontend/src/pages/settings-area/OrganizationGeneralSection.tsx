@@ -15,7 +15,7 @@ import {
   SHeader,
   TextInput,
 } from '@/components/settings/kit'
-import { useUnsavedChanges } from '@/components/settings/unsaved-changes'
+import { LEAVE_CONFIRMED, useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -67,7 +67,8 @@ export default function OrganizationGeneralSection() {
         title="Details"
         description="This organization's name, address and default access to projects. Its projects, data sources, API keys and members are its own."
       />
-      {slug ? <OrganizationCards org={slug} /> : (
+      {/* Keyed: a draft of one organization must never show, or be saved, on the next. */}
+      {slug ? <OrganizationCards key={slug} org={slug} /> : (
         <ReadOnlyNotice>You are not a member of any organization.</ReadOnlyNotice>
       )}
     </div>
@@ -126,8 +127,11 @@ function OrganizationCards({ org }: { org: string }) {
     mutationFn: (patch: OrgUpdate) => orgsApi.update(org, patch),
     onSuccess: (updated, patch) => {
       qc.setQueryData(orgKey(org), updated)
-      setNameDraft(null)
-      setAccessDraft(null)
+      // What was typed while the save was in flight is still a draft.
+      setNameDraft((now) => (now?.trim() === patch.name || now?.trim() === updated.name ? null : now))
+      setAccessDraft((now) =>
+        now === patch.default_project_role || now === updated.default_project_role ? null : now,
+      )
       if (patch.name !== undefined) {
         // The switcher and every "which organization" label read the session.
         void qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY })
@@ -194,7 +198,9 @@ function OrganizationCards({ org }: { org: string }) {
         await orgsApi.delete(current.slug, current.slug)
         await qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY })
         void qc.invalidateQueries({ queryKey: orgsKey() })
-        navigate('/', { replace: true })
+        // The organization is gone, and any draft of its details with it:
+        // nothing for the unsaved-changes guard to ask about.
+        navigate('/', { replace: true, state: LEAVE_CONFIRMED })
       },
     })
   }
