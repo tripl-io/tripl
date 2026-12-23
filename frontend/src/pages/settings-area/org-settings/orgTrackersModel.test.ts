@@ -5,6 +5,7 @@ import {
   jiraGroupWarning,
   jiraTokenReentryError,
   trackerDisplayValue,
+  trackerDraftAfterSave,
   trackerDraftInvalid,
   trackerFieldError,
   trackerSource,
@@ -88,5 +89,25 @@ describe('orgTrackersModel (F20 PR12)', () => {
       jira: { base_url: 'https://acme.atlassian.net', auth_email: '', api_token_configured: false, project_key: '' },
     })
     expect(jiraTokenReentryError(tokenless, { 'jira.base_url': 'https://evil.example.com' })).toBeNull()
+  })
+})
+
+describe('trackerDraftAfterSave: what is still an edit once a save lands', () => {
+  const before = orgTrackerDefaultsFixture()
+  const saved = orgTrackerDefaultsFixture({
+    jira: { ...before.jira, project_key: 'WEB' },
+    linear: { ...before.linear, team_id: 'OPS' },
+    sources: { ...before.sources, 'jira.project_key': 'org' },
+  })
+
+  it.each([
+    ['nothing typed since', { 'linear.team_id': 'OPS' }, { 'linear.team_id': 'OPS' }, {}],
+    ['typed on', { 'linear.team_id': 'OPS2' }, { 'linear.team_id': 'OPS' }, { 'linear.team_id': 'OPS2' }],
+    ['put back to the old value', {}, { 'linear.team_id': 'OPS' }, { 'linear.team_id': 'ENG' }],
+    ['put back to unset', {}, { 'jira.project_key': 'WEB' }, { 'jira.project_key': null }],
+    ['a secret retyped', { 'linear.api_key': 'b' }, { 'linear.api_key': 'a' }, { 'linear.api_key': 'b' }],
+    ['a secret emptied', {}, { 'linear.api_key': 'a' }, {}],
+  ])('%s', (_what, draft, sent, expected) => {
+    expect(trackerDraftAfterSave(draft, sent, before, saved)).toEqual(expected)
   })
 })

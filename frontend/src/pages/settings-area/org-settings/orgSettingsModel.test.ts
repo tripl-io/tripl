@@ -8,6 +8,7 @@ import {
   buildOrgUpdate,
   clearGroup,
   displayValue,
+  draftAfterSave,
   draftInvalid,
   mimeListError,
   groupWarning,
@@ -156,5 +157,40 @@ describe('orgSettingsModel', () => {
       sources: { ...settings.sources, 'storage.gcs_photo_bucket': 'org' },
     })
     expect(clearGroup({}, owned, 'storage', STORAGE_GROUP)).toEqual({ gcs_photo_bucket: null })
+  })
+})
+
+describe('draftAfterSave: what is still an edit once a save lands', () => {
+  // The organization's own scan cap is 20000; its metrics cap is inherited.
+  const before = orgSettingsFixture()
+  const saved = (limits: Partial<typeof before.limits>) =>
+    orgSettingsFixture({
+      limits: { ...before.limits, ...limits },
+      sources: { ...before.sources, 'limits.scan_row_limit_default': 'org', 'limits.metrics_row_limit_default': 'org' },
+    })
+
+  it.each([
+    ['nothing typed since', { scan_row_limit_default: '1000' }, { scan_row_limit_default: '1000' }, {}],
+    ['typed on', { scan_row_limit_default: '10005' }, { scan_row_limit_default: '1000' }, { scan_row_limit_default: '10005' }],
+    [
+      'another field edited',
+      { scan_row_limit_default: '1000', metrics_row_limit_default: '7' },
+      { scan_row_limit_default: '1000' },
+      { metrics_row_limit_default: '7' },
+    ],
+    ['cleared since', { scan_row_limit_default: null }, { scan_row_limit_default: '1000' }, { scan_row_limit_default: null }],
+    ["put back to the organization's own old value", {}, { scan_row_limit_default: '1000' }, { scan_row_limit_default: '20000' }],
+    ['put back to what it inherited', {}, { metrics_row_limit_default: '1000' }, { metrics_row_limit_default: null }],
+  ])('%s', (_what, draft, sent, expected) => {
+    const answer = saved({
+      ...('scan_row_limit_default' in sent ? { scan_row_limit_default: 1000 } : {}),
+      ...('metrics_row_limit_default' in sent ? { metrics_row_limit_default: 1000 } : {}),
+    })
+    expect(draftAfterSave(draft, sent, 'limits', before, answer)).toEqual(expected)
+  })
+
+  it('keeps a retyped secret and never turns an emptied one into a removal', () => {
+    expect(draftAfterSave({ ai_api_key: 'new' }, { ai_api_key: 'old' }, 'ai', before, before)).toEqual({ ai_api_key: 'new' })
+    expect(draftAfterSave({}, { ai_api_key: 'old' }, 'ai', before, before)).toEqual({})
   })
 })

@@ -93,6 +93,32 @@ export function withTrackerEdit(
   return next
 }
 
+/**
+ * The draft once the save of `sent` has succeeded: what was typed while it was
+ * in flight stays an edit of the values just saved. `before` is what was stored
+ * when it was sent, `saved` the server's answer.
+ */
+export function trackerDraftAfterSave(
+  draft: TrackerDraft,
+  sent: TrackerDraft,
+  before: OrgTrackerDefaults,
+  saved: OrgTrackerDefaults,
+): TrackerDraft {
+  let next: TrackerDraft = {}
+  for (const [key, value] of Object.entries(draft) as Array<[TrackerDefaultKey, string | null]>) {
+    if (!(key in sent) || sent[key] !== value) next = withTrackerEdit(saved, next, key, value)
+  }
+  for (const key of Object.keys(sent) as TrackerDefaultKey[]) {
+    // Sent, then put back while saving: `withTrackerEdit` drops an edit that
+    // matches the old stored value, so its absence is itself the newer edit. A
+    // secret cannot be put back: an emptied box only means "no change".
+    if (key in draft || TRACKER_SECRET_KEYS.has(key)) continue
+    const own = trackerSource(before, key) === 'org'
+    next = withTrackerEdit(saved, next, key, own ? savedTrackerValue(before, key) : null)
+  }
+  return next
+}
+
 const JIRA_PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,31}$/
 const LINEAR_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
