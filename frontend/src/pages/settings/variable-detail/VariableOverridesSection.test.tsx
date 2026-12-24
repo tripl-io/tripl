@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventsApi } from '@/api/events'
 import { variableOverridesApi, type VariableEventOverride } from '@/api/variableOverrides'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { Variable } from '@/types'
+import { propertyWriteScope } from './propertyWriteScope'
 import { VariableOverridesSection } from './VariableOverridesSection'
 
 vi.mock('@/api/variableOverrides', () => ({
@@ -164,6 +165,56 @@ describe('the values editor', () => {
     vi.mocked(variableOverridesApi.list).mockResolvedValue([{ ...HOME, values: ['x1', 'x2', 'accepted'] }, CART])
     await act(() => client.invalidateQueries())
     await waitFor(() => expect(editorValues()).toEqual(['x1', 'x2', 'accepted', 'mine']))
+  })
+
+  it.each([
+    ['adds to the override', 'ev-1', ['x1', 'x2', 'accepted'], ['x1', 'x2', 'accepted', 'mine']],
+    ['created an override', 'ev-4', ['a', 'accepted'], ['a', 'accepted', 'mine']],
+  ])('keeps a value whose acceptance, still running at Save, %s', async (_name, eventId, stored, expected) => {
+    const client = renderSection()
+    await openPicker()
+    let finishAccept: () => void = () => {}
+    const accept = new MutationObserver(client, {
+      scope: propertyWriteScope('demo', null),
+      mutationFn: () => new Promise<void>(resolve => { finishAccept = resolve }),
+    })
+    void accept.mutate()
+    pick(eventId)
+    addValue('mine')
+    save()
+    await act(async () => {})
+    expect(variableOverridesApi.upsert).not.toHaveBeenCalled()
+
+    // The section has not refetched: only the save itself can see the value.
+    vi.mocked(variableOverridesApi.list).mockResolvedValue([entry(eventId, 'event', stored), CART])
+    await act(async () => finishAccept())
+    await waitFor(() =>
+      expect(variableOverridesApi.upsert).toHaveBeenCalledWith('demo', 'var-1', eventId, expected, null),
+    )
+  })
+
+  it('saves the list as shown when the stored override is gone', async () => {
+    renderSection()
+    await openPicker()
+    pick('ev-1')
+    addValue('mine')
+    vi.mocked(variableOverridesApi.list).mockResolvedValue([{ ...HOME, values: null }, CART])
+    save()
+    await waitFor(() =>
+      expect(variableOverridesApi.upsert).toHaveBeenCalledWith('demo', 'var-1', 'ev-1', ['x1', 'x2', 'mine'], null),
+    )
+  })
+
+  it('saves nothing when the stored list cannot be read', async () => {
+    renderSection()
+    await openPicker()
+    pick('ev-1')
+    addValue('mine')
+    vi.mocked(variableOverridesApi.list).mockRejectedValue(new Error('timed out'))
+    save()
+    expect(await screen.findByRole('alert')).toHaveTextContent('timed out')
+    expect(variableOverridesApi.upsert).not.toHaveBeenCalled()
+    expect(editorValues()).toEqual(['x1', 'x2', 'mine'])
   })
 })
 

@@ -25,9 +25,16 @@ import { getErrorMessage } from '@/lib/utils'
 import type { Variable, VariableType } from '@/types'
 import { TYPE_LABELS } from '../variablesShared'
 import { invalidValuesFor, valueRuleFor } from '../variableValueValidation'
+import { propertyWriteScope } from './propertyWriteScope'
 
 /** A property entry that carries its own allowed values. */
 type Override = VariableEventOverride & { values: string[] }
+
+interface OverrideEdit {
+  values: string[]
+  /** The stored values the edit started from. */
+  base: string[]
+}
 
 const REBASE_VALUES: RebaseOptions<{ values: string[] }> = { merge: { values: mergeList } }
 
@@ -51,7 +58,7 @@ function OverrideValuesEditor({
   /** Tells the section, at the click, whether switching events loses an edit. */
   dirtyRef: RefObject<boolean>
   onDirtyChange?: (dirty: boolean) => void
-  onSave: (values: string[]) => void
+  onSave: (edit: OverrideEdit) => void
 }) {
   const { draft, base, patch } = useServerDraft(
     override,
@@ -90,7 +97,7 @@ function OverrideValuesEditor({
           </p>
         )}
       </fieldset>
-      <Button type="button" size="sm" disabled={pending} onClick={() => onSave(draft.values)}>
+      <Button type="button" size="sm" disabled={pending} onClick={() => onSave({ values: draft.values, base: base.values })}>
         Save override
       </Button>
     </>
@@ -178,8 +185,17 @@ export function VariableOverridesSection({
 
   const overrideUpsertMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: ({ eventId, values }: { eventId: string; values: string[] }) =>
-      variableOverridesApi.upsert(slug, variable.id, eventId, values, branchId),
+    scope: propertyWriteScope(slug, branchId),
+    mutationFn: async ({ eventId, values, base }: OverrideEdit & { eventId: string }) => {
+      // The backend replaces the list whole, and this editor may not have seen
+      // a value just accepted for the event. If the current list cannot be
+      // read, the save fails rather than overwrite it.
+      const entries = await variableOverridesApi.list(slug, variable.id, branchId)
+      const current = entries.find(entry => entry.event_id === eventId)?.values
+      // No stored override to keep values from: the edited list goes as shown.
+      const merged = current ? mergeList(values, base, current) : values
+      return variableOverridesApi.upsert(slug, variable.id, eventId, merged, branchId)
+    },
     onSuccess: () => {
       invalidatePropertyEntries(qc, slug, branchId)
       setOverrideEvent(null)
@@ -188,6 +204,7 @@ export function VariableOverridesSection({
 
   const overrideDeleteMut = useMutation({
     meta: SILENT_ERROR_META,
+    scope: propertyWriteScope(slug, branchId),
     // The row is also the event's property entry (F23): only the override
     // goes, and the property stays on the event's list.
     mutationFn: (eventId: string) =>
@@ -210,8 +227,8 @@ export function VariableOverridesSection({
 
   // An empty override is not "no override": the event stops following the
   // documented list and nothing takes its place.
-  const handleOverrideSave = async (event: { id: string; name: string }, values: string[]) => {
-    if (values.length === 0) {
+  const handleOverrideSave = async (event: { id: string; name: string }, edit: OverrideEdit) => {
+    if (edit.values.length === 0) {
       const ok = await confirm({
         title: 'Save an override with no values',
         message: `${eventNameLabel(event.name)} would stop using the documented list and allow no values of its own, so scans have nothing to check it against. To go back to the documented list, delete the override instead.`,
@@ -220,7 +237,7 @@ export function VariableOverridesSection({
       })
       if (!ok) return
     }
-    overrideUpsertMut.mutate({ eventId: event.id, values })
+    overrideUpsertMut.mutate({ eventId: event.id, ...edit })
   }
 
   // An override can hold many hand-curated values and has no undo, and the
@@ -367,7 +384,7 @@ export function VariableOverridesSection({
               pending={overrideUpsertMut.isPending}
               dirtyRef={valuesDirtyRef}
               onDirtyChange={onDirtyChange}
-              onSave={values => { void handleOverrideSave(overrideEvent, values) }}
+              onSave={edit => { void handleOverrideSave(overrideEvent, edit) }}
             />
           )}
         </div>
