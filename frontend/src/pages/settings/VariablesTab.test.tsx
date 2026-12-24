@@ -1276,7 +1276,9 @@ describe('VariablesTab', () => {
     expect(variablesApi.update).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Search events')).toHaveValue('checkout')
 
-    // Save still submits: the guard is on the keystroke, not on the form.
+    // Save still submits: the guard is on the keystroke, not on the form. An
+    // unchanged property sends no request, so there is an edit to send.
+    fireEvent.change(screen.getByRole('textbox', { name: /Description/ }), { target: { value: 'Variant' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(variablesApi.update).toHaveBeenCalled())
   })
@@ -1590,7 +1592,7 @@ describe('VariablesTab — a viewer reads without write controls', () => {
     expect(screen.getByRole('note')).toHaveTextContent(/viewer role/)
     expect(screen.queryByRole('button', { name: /New property/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: SELECT_ALL })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Exclude variable/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Exclude property/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete property user_id' })).not.toBeInTheDocument()
 
     // Opening the variable is how its drift and observed values are read.
