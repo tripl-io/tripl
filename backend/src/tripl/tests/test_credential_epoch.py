@@ -84,8 +84,7 @@ async def test_api_key_minted_with_pre_reclaim_session_epoch_is_rejected() -> No
         assert await api_key_service.verify_and_touch(session, fresh_token) is not None
 
     assert (
-        await auth_service.credential_still_live(TestSessionLocal, api_key_id=stale_key.id)
-        is False
+        await auth_service.credential_still_live(TestSessionLocal, api_key_id=stale_key.id) is False
     )
     assert (
         await auth_service.credential_still_live(TestSessionLocal, api_key_id=fresh_key.id) is True
