@@ -44,6 +44,21 @@ const RAIL_PINNED_QUERY = '(min-width: 768px)'
 /** The height of the rail's bottom fade: the 24px in its mask-image class. */
 const RAIL_FADE_PX = 24
 
+/**
+ * The settings path whose shell effect was cleaned up in the commit being
+ * applied; null at any other time. React runs a commit's cleanups and its new
+ * effects in one go, so the next shell reads it before the microtask clears it,
+ * while a page load, or a return to settings from the app, finds nothing.
+ */
+let pathJustLeft: string | null = null
+
+function markPathLeft(pathname: string) {
+  pathJustLeft = pathname
+  queueMicrotask(() => {
+    pathJustLeft = null
+  })
+}
+
 function firstFocusable(root: HTMLElement | null): HTMLElement | null {
   return (
     root?.querySelector<HTMLElement>(
@@ -152,15 +167,15 @@ export function SettingsLayout({
   // The app shell (Layout) does the same for its sidebar: focus goes to the
   // content unless it is already there, and a page load moves nothing. Before
   // the drawer's effect below, which hands focus to the opener only when
-  // nothing else has taken it.
+  // nothing else has taken it. The previous path comes from the cleanup, not
+  // from a ref: half of the settings routes render through another wrapper, so
+  // a move between the halves mounts a new shell that never saw the old path.
   const mainRef = useRef<HTMLElement | null>(null)
-  const shownPathRef = useRef(pathname)
   useEffect(() => {
-    if (shownPathRef.current === pathname) return
-    shownPathRef.current = pathname
     const main = mainRef.current
-    if (!main || main.contains(document.activeElement)) return
-    main.focus({ preventScroll: true })
+    const moved = pathJustLeft !== null && pathJustLeft !== pathname
+    if (moved && main && !main.contains(document.activeElement)) main.focus({ preventScroll: true })
+    return () => markPathLeft(pathname)
   }, [pathname])
   const wasDrawerActive = useRef(false)
   useEffect(() => {
