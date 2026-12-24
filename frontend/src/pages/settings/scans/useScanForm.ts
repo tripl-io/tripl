@@ -14,6 +14,7 @@ import type {
 import { type UiEventGroupRule, stripUiIds, withUiIds } from './scanFormTypes'
 import { guessEventColumn, guessPropertiesColumn, jsonColumnNames } from './scanSetupPreset'
 import { type ScanFormMode, formModeOf } from './scanMode'
+import { isPropertyField } from './propertyFields'
 import {
   eligibleChunkIntervals,
   parseOptionalPositiveInt,
@@ -496,6 +497,11 @@ export function useScanForm(
       if (key !== latestPreviewKeyRef.current) return
       setPreviewResult({ preview: data, requestKey: key, parsed: request.json_string_columns ?? [] })
       const has = (name: string) => data.columns.some(column => column.name === name)
+      // A breakdown or drift entry is a column or a property under one
+      // (`props.plan`). The preview lists columns only, so a property is judged
+      // by its column: a path the sample rows lack is still a valid choice.
+      const hasEntry = (entry: string) =>
+        has(entry) || (isPropertyField(entry) && has(splitFullJsonPath(entry)?.column ?? ''))
       setState(current => {
         // Columns of a query the user has since edited say nothing about the
         // one on screen, so they prune nothing.
@@ -532,10 +538,10 @@ export function useScanForm(
           appVersionPrereleasePattern: appVersionColumn ? current.appVersionPrereleasePattern : '',
           appVersionActiveShareMin: appVersionColumn ? current.appVersionActiveShareMin : '',
           metricBreakdownColumns: current.metricBreakdownColumns.filter(
-            column => has(column) && !reserved.has(column),
+            column => hasEntry(column) && !reserved.has(column),
           ),
           distributionDriftFields: current.distributionDriftFields.filter(
-            field => has(field) && !reserved.has(field),
+            field => hasEntry(field) && !reserved.has(field),
           ),
           // A path lives under a column; it goes only once its column has.
           jsonValuePaths: current.jsonValuePaths.filter(path => {

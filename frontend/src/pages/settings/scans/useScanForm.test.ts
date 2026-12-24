@@ -360,6 +360,36 @@ describe('useScanForm — a query edit keeps the saved selections', () => {
     expect(result.current.state.jsonValuePaths).toEqual(['props.plan'])
     expect(result.current.state.distributionDriftFields).toEqual([])
   })
+  // A breakdown or drift entry may be a property (`<json_column>.<path>`), which
+  // is never one of the preview's columns.
+  it('keeps saved property breakdowns and drift fields while their column is returned', async () => {
+    vi.spyOn(scansApi, 'dryRun').mockResolvedValue({ events: [] } as unknown as ScanDryRunResponse)
+    vi.spyOn(scansApi, 'preview').mockResolvedValue({
+      columns: [
+        { name: 'event_name', type_name: 'String', is_nullable: false },
+        { name: 'event_ts', type_name: 'DateTime', is_nullable: false },
+        { name: 'country', type_name: 'String', is_nullable: true },
+        { name: 'props', type_name: 'JSON', is_nullable: true },
+      ],
+      rows: [],
+      // The sample rows carried none of the saved paths.
+      json_columns: [{ column: 'props', paths: [] }],
+    })
+    // Kept: a column, a property, a nested property. Dropped: a column and a
+    // property of a column the query no longer returns, and the time column.
+    const entries = ['country', 'props.plan', 'props.user.tier', 'gone', 'context.locale', 'event_ts']
+    const { result } = renderHook(
+      () => useScanForm('demo', { ...saved, metric_breakdown_columns: entries, distribution_drift_fields: entries }),
+      { wrapper },
+    )
+
+    act(() => result.current.loadPreview())
+    await waitFor(() => expect(result.current.preview).not.toBeNull())
+
+    const payload = result.current.toBackendPayload()
+    expect(payload.metric_breakdown_columns).toEqual(['country', 'props.plan', 'props.user.tier'])
+    expect(payload.distribution_drift_fields).toEqual(['country', 'props.plan', 'props.user.tier'])
+  })
 })
 
 describe('useScanForm — answers belong to the draft that asked', () => {
