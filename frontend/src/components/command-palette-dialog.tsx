@@ -544,7 +544,7 @@ export default function CommandPalette({
   // path leaves the branch out of the URL, so the address the reader then
   // copies opens a 404 in a fresh session — the event only exists on that
   // branch. Only `to` is used: the palette never leaves the
-  // branch it searched in, so there is nothing for the click half to set.
+  // branch it searched in, so a link to main has nothing to switch.
   const goToResult = useCallback(
     (routePath: string) => goTo(branchLink(withActiveOrg(routePath), branchId).to),
     [branchId, branchLink, goTo],
