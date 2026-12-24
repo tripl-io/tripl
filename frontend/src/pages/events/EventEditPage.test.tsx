@@ -8,10 +8,13 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import { eventCommentsApi } from '@/api/eventComments'
 import { eventsApi } from '@/api/events'
+import { eventTypesApi } from '@/api/eventTypes'
+import { metaFieldsApi } from '@/api/metaFields'
 import { planBranchesApi } from '@/api/planBranches'
+import { variablesApi } from '@/api/variables'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { BranchContext } from '@/components/branch-context-internal'
-import { eventKey, eventTypesKey } from '@/lib/queryKeys'
+import { eventKey, eventTypesKey, metaFieldsKey, variablesKey } from '@/lib/queryKeys'
 import type { EventType } from '@/types'
 
 import EventEditPage from './EventForm'
@@ -568,14 +571,17 @@ describe('EventEditPage over a cached copy of the event', () => {
     expect(screen.getByLabelText('Description')).toHaveValue('My text')
   })
 
-  it('keeps the form when the event types, meta fields or properties fail to refresh', async () => {
+  it.each([
+    ['event types', eventTypesApi, eventTypesKey],
+    ['meta fields', metaFieldsApi, metaFieldsKey],
+    ['properties', variablesApi, variablesKey],
+  ])('keeps the form and its draft when the %s fail to refresh', async (_name, api, keyFor) => {
     vi.mocked(eventsApi.get).mockResolvedValue(FRESH as never)
     renderCachedEdit()
     fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'My text' } })
 
-    const { eventTypesApi } = await import('@/api/eventTypes')
-    vi.mocked(eventTypesApi.list).mockRejectedValue(new Error('boom'))
-    await act(async () => { await queryClient.refetchQueries({ queryKey: eventTypesKey('demo', null) }) })
+    vi.mocked(api.list).mockRejectedValueOnce(new Error('boom'))
+    await act(async () => { await queryClient.refetchQueries({ queryKey: keyFor('demo', null) }) })
 
     expect(await screen.findByText(/Could not refresh the event types/)).toBeInTheDocument()
     expect(screen.getByLabelText('Description')).toHaveValue('My text')
