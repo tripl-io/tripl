@@ -87,7 +87,7 @@ test('connects Postgres, edits it, runs a scan, and cleans both up', async ({ pa
     await page.locator('#scan-data-source').selectOption(dataSourceId)
 
     const sql =
-      "SELECT 'e2e_scan_event' AS event_name, created_at AS event_time FROM projects LIMIT 5"
+      "SELECT 'e2e_scan_event' AS event_name, 'checkout' AS page_name, created_at AS event_time FROM projects LIMIT 5"
     const editor = page.locator('[aria-label="SQL base query"][contenteditable="true"]')
     await editor.click()
     await page.keyboard.press('ControlOrMeta+a')
@@ -130,14 +130,22 @@ test('connects Postgres, edits it, runs a scan, and cleans both up', async ({ pa
     const eventsResp = await page.request.get(`/api/v1/projects/${slug}/events?limit=50`)
     expect(eventsResp.status(), await eventsResp.text()).toBe(200)
     const eventsBody = (await eventsResp.json()) as { items: { name: string }[] }
-    expect(eventsBody.items.map((event) => event.name)).toContain('e2e_scan_event')
+    expect(eventsBody.items.map((event) => event.name)).toContain('page_name=checkout')
 
     // 5. Delete scan through its Configuration tab.
     await page.goto(`/p/${slug}/scans/${scanId}?tab=configuration`)
-    await page.getByRole('button', { name: 'Delete scan', exact: true }).click({ timeout: 60_000 })
+    await expect(page.getByText('Danger zone', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await page.getByRole('button', { name: 'Delete', exact: true }).click({ timeout: 60_000 })
     const deleteScanDialog = page.getByRole('alertdialog', { name: 'Delete scan' })
     await expect(deleteScanDialog).toBeVisible()
+    const deleteScanWait = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' &&
+        new URL(response.url()).pathname.endsWith(`/projects/${slug}/scans/${scanId}`),
+      { timeout: 30_000 },
+    )
     await deleteScanDialog.getByRole('button', { name: 'Delete', exact: true }).click()
+    expect((await deleteScanWait).status()).toBe(204)
     await expect(deleteScanDialog).toBeHidden()
     scanId = null
 
@@ -152,7 +160,14 @@ test('connects Postgres, edits it, runs a scan, and cleans both up', async ({ pa
     if ((await confirmInput.count()) > 0) {
       await confirmInput.fill(updatedName)
     }
+    const deleteDsWait = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' &&
+        new URL(response.url()).pathname.endsWith(`/data-sources/${dataSourceId}`),
+      { timeout: 30_000 },
+    )
     await deleteDsDialog.getByRole('button', { name: 'Delete', exact: true }).click()
+    expect((await deleteDsWait).status()).toBe(204)
     await expect(deleteDsDialog).toBeHidden()
     await expect(
       page.getByRole('button', { name: `Delete data source ${updatedName}` }),

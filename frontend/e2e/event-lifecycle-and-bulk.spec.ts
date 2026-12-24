@@ -97,7 +97,7 @@ test('edits an event, bulk updates status, and bulk deletes with confirmation', 
     { timeout: 30_000 },
   )
   await page.getByRole('option', { name: 'Live', exact: true }).click()
-  expect((await bulkUpdateWait).status()).toBe(200)
+  expect((await bulkUpdateWait).status()).toBe(204)
 
   await page.reload()
   for (const id of [ev1Id, ev2Id]) {
@@ -122,7 +122,7 @@ test('edits an event, bulk updates status, and bulk deletes with confirmation', 
     { timeout: 30_000 },
   )
   await confirmDialog.getByRole('button', { name: 'Delete', exact: true }).click()
-  expect((await bulkDeleteWait).status()).toBe(200)
+  expect((await bulkDeleteWait).status()).toBe(204)
 
   const deletedResp = await page.request.get(`/api/v1/projects/${slug}/events/${ev3Id}`)
   expect(deletedResp.status()).toBe(404)
