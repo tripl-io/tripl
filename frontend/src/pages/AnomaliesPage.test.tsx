@@ -1255,6 +1255,22 @@ describe('AnomaliesPage — refreshes under an open verdict dialog', () => {
     expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('checking')
   })
 
+  it('warns about the incident once a refresh shows the bucket was routed', async () => {
+    const signal = makeSignal({ scope_ref: 'metric-abc', scope_name: 'Checkout conversion' })
+    vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([signal])
+    const { queryClient } = await open()
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('belongs to an incident')
+
+    vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([
+      { ...signal, incident_id: 'inc-1', incident_status: 'open' },
+    ])
+    await act(() => queryClient.refetchQueries())
+
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveTextContent('This signal belongs to an incident'))
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('checking')
+  })
+
   it('keeps the note when the scope moves to a new bucket', async () => {
     const signal = makeSignal({ scope_ref: 'metric-abc', scope_name: 'Checkout conversion' })
     vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([signal])

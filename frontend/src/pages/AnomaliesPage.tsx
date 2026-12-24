@@ -226,6 +226,14 @@ export default function AnomaliesPage() {
     verdict: SignalVerdictKind
   } | null>(null)
   const triage = useSignalTriage(slug ?? '')
+  // The held signal names the bucket; a refetched copy of it may since have been
+  // routed into an incident. The held one stands in once the bucket is gone.
+  const verdictSignal =
+    verdictTarget &&
+    (signalsQuery.data?.find(
+      (candidate) => signalRowKey(candidate) === signalRowKey(verdictTarget.signal),
+    ) ??
+      verdictTarget.signal)
 
   // Scan names for the facet below. Shares the app-wide ['scans', slug] key, so
   // no extra request when the user has already opened a scan settings page.
@@ -764,17 +772,17 @@ export default function AnomaliesPage() {
           </Panel>
         ))}
 
-      {verdictTarget && verdictTarget.slug === slug && (
+      {verdictTarget && verdictSignal && verdictTarget.slug === slug && (
         <SignalVerdictDialog
           verdict={verdictTarget.verdict}
-          bucket={verdictTarget.signal.bucket}
-          scopeLabel={signalScopeLabel(verdictTarget.signal) ?? unnamedScopeLabel(verdictTarget.signal)}
-          routed={signalIncidentId(verdictTarget.signal) !== null}
+          bucket={verdictSignal.bucket}
+          scopeLabel={signalScopeLabel(verdictSignal) ?? unnamedScopeLabel(verdictSignal)}
+          routed={signalIncidentId(verdictSignal) !== null}
           pending={triage.isPending}
           onClose={() => setVerdictTarget(null)}
           onConfirm={({ expectedReason, note }) =>
             triage.run(
-              verdictTarget.signal,
+              verdictSignal,
               { kind: 'verdict', verdict: verdictTarget.verdict, expectedReason, note },
               () => setVerdictTarget(null),
             )
