@@ -172,6 +172,43 @@ describe('bursts of events are coalesced', () => {
     }
   })
 
+  it('does not hold back the other queries under a key for one that is in flight', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const answers: (() => void)[] = []
+      const slow = vi.fn(() => new Promise<number>((resolve) => answers.push(() => resolve(1))))
+      const fast = vi.fn(() => Promise.resolve(1))
+      const unsubscribes = [
+        new QueryObserver(client, { queryKey: overviewVolumeRootKey('slow'), queryFn: slow }),
+        new QueryObserver(client, { queryKey: overviewVolumeRootKey(SLUG), queryFn: fast }),
+      ].map((observer) => observer.subscribe(() => {}))
+      // A page nobody has open: it must not read as fresh when opened.
+      client.setQueryData(overviewTopEventsKey(SLUG), [])
+      await vi.advanceTimersByTimeAsync(0)
+
+      invalidateForEvent(client, 'project_summary.updated', SLUG)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(fast).toHaveBeenCalledTimes(2)
+      expect(slow).toHaveBeenCalledTimes(1)
+      expect(client.getQueryState(overviewTopEventsKey(SLUG))?.isInvalidated).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(3 * INVALIDATION_COALESCE_MS)
+      expect(slow).toHaveBeenCalledTimes(1)
+      answers[0]!()
+      await vi.advanceTimersByTimeAsync(INVALIDATION_COALESCE_MS)
+      expect(slow).toHaveBeenCalledTimes(2)
+      // Its siblings are not asked again on its account.
+      expect(fast).toHaveBeenCalledTimes(2)
+      for (const unsubscribe of unsubscribes) unsubscribe()
+      client.clear()
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
   it('lets a slow refetch finish instead of cancelling it for each new event', async () => {
     vi.useFakeTimers()
     try {

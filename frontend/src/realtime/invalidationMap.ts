@@ -197,39 +197,76 @@ export function invalidateForEvent(
  */
 export const INVALIDATION_COALESCE_MS = 750
 
-/** Keys inside their window; the value says whether a refresh is still owed. */
-const openWindows = new WeakMap<QueryClient, Map<string, boolean>>()
+interface CoalescingWindow {
+  /** An event arrived that no refresh has covered yet. */
+  owed: boolean
+  /** Hashes of the queries that were mid-fetch when the last refresh ran. */
+  deferred: Set<string>
+}
+
+/** Keys inside their window. */
+const openWindows = new WeakMap<QueryClient, Map<string, CoalescingWindow>>()
 
 function refresh(queryClient: QueryClient, queryKey: QueryKey): void {
   if (keySegment(queryKey, 0) === 'events') void refreshEventsLists(queryClient, queryKey)
   else void queryClient.invalidateQueries({ queryKey })
 }
 
+/** Refresh the named queries under `queryKey`, leaving the rest alone. */
+function refreshOnly(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  ready: readonly { queryKey: QueryKey; queryHash: string }[],
+): void {
+  if (keySegment(queryKey, 0) === 'events') {
+    for (const query of ready) void refreshEventsLists(queryClient, query.queryKey)
+    return
+  }
+  const hashes = new Set(ready.map((query) => query.queryHash))
+  void queryClient.invalidateQueries({ queryKey, predicate: (query) => hashes.has(query.queryHash) })
+}
+
 /**
  * Refresh a key at once, then at most once per window, and never over a fetch
  * still in flight: invalidating cancels it and starts over, so a steady stream
- * of events would keep any answer from ever landing.
+ * of events would keep any answer from ever landing. A query in flight is
+ * refreshed when it settles, without holding back the others under the prefix.
  */
 function invalidateCoalesced(queryClient: QueryClient, queryKey: QueryKey): void {
   let windows = openWindows.get(queryClient)
   if (!windows) openWindows.set(queryClient, (windows = new Map()))
   const id = JSON.stringify(queryKey)
-  const open = windows
-  if (open.has(id)) {
-    open.set(id, true)
+  const current = windows.get(id)
+  if (current) {
+    current.owed = true
     return
   }
+  const open = windows
+  const state: CoalescingWindow = { owed: true, deferred: new Set() }
+  open.set(id, state)
   const tick = () => {
-    if (!open.get(id)) {
+    if (!state.owed && state.deferred.size === 0) {
       open.delete(id)
       return
     }
-    if (queryClient.isFetching({ queryKey }) === 0) {
-      open.set(id, false)
-      refresh(queryClient, queryKey)
+    const matching = queryClient.getQueryCache().findAll({ queryKey })
+    const busy = new Set(
+      matching.filter((query) => query.state.fetchStatus === 'fetching').map((q) => q.queryHash),
+    )
+    if (state.owed) {
+      state.owed = false
+      state.deferred = busy
+      if (busy.size === 0) refresh(queryClient, queryKey)
+      else refreshOnly(queryClient, queryKey, matching.filter((q) => !busy.has(q.queryHash)))
+    } else {
+      const settled = matching.filter(
+        (query) => state.deferred.has(query.queryHash) && !busy.has(query.queryHash),
+      )
+      // What is no longer cached has nothing left to refresh.
+      state.deferred = new Set([...state.deferred].filter((hash) => busy.has(hash)))
+      if (settled.length > 0) refreshOnly(queryClient, queryKey, settled)
     }
     setTimeout(tick, INVALIDATION_COALESCE_MS)
   }
-  open.set(id, true)
   tick()
 }
