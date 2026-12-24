@@ -17,7 +17,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
-import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core'
+import { DndContext, closestCenter, type Announcements, type DragEndEvent } from '@dnd-kit/core'
 import {
   SortableContext,
   arrayMove,
@@ -789,6 +789,27 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
     reorderMut.mutate(arrayMove(metrics, oldIndex, newIndex).map(m => m.id))
   }
 
+  // dnd-kit's own announcements read the row ids, which are UUIDs.
+  const dragRow = (id: string | number) => {
+    const index = visibleMetrics.findIndex(m => m.id === id)
+    return { name: visibleMetrics[index]?.display_name ?? 'metric', position: index + 1 }
+  }
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => {
+      const { name, position } = dragRow(active.id)
+      return `Picked up ${name} at position ${position}.`
+    },
+    onDragOver: ({ active, over }) =>
+      over
+        ? `${dragRow(active.id).name} is over position ${dragRow(over.id).position}.`
+        : `${dragRow(active.id).name} is not over a row.`,
+    onDragEnd: ({ active, over }) =>
+      over
+        ? `${dragRow(active.id).name} was dropped at position ${dragRow(over.id).position}.`
+        : `${dragRow(active.id).name} was not moved.`,
+    onDragCancel: ({ active }) => `Moving ${dragRow(active.id).name} was cancelled.`,
+  }
+
   return (
     <div className={isEmpty ? 'flex min-h-[calc(100vh-14rem)] flex-col gap-6' : 'space-y-6'}>
       {metricsQuery.isError ? (
@@ -1014,6 +1035,7 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
                 sensors={sensors}
                 collisionDetection={closestCenter}
                 onDragEnd={handleDragEnd}
+                accessibility={{ announcements }}
               >
                 <div
                   className="overflow-x-auto transition-opacity"

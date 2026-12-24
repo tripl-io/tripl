@@ -218,6 +218,17 @@ afterEach(() => {
 // rowgroup and caption children — so a DndContext placed inside role="table"
 // puts a foreign role in the grid and axe reports aria-required-children.
 describe('MetricsCatalog — the ARIA table owns no live region', () => {
+  it('announces a lifted row by its metric name, not its id', async () => {
+    renderCatalog()
+    const handle = await screen.findByRole('button', { name: 'Reorder Signups' })
+    handle.focus()
+    fireEvent.keyDown(handle, { key: ' ', code: 'Space' })
+
+    expect(await screen.findByText(/Signups (is over|was)|Picked up Signups/)).toBeInTheDocument()
+    expect(screen.queryByText(/draggable item m-2/i)).not.toBeInTheDocument()
+    fireEvent.keyDown(handle, { key: 'Escape', code: 'Escape' })
+  })
+
   it("keeps dnd-kit's drag announcements, but outside the table", async () => {
     const { container } = renderCatalog()
     await screen.findByText('Checkout conversion')
