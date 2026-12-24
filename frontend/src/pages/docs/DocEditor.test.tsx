@@ -16,14 +16,33 @@ vi.mock('@uiw/react-codemirror', () => ({
   default: ({
     value,
     onChange,
+    readOnly,
     'aria-label': ariaLabel,
   }: {
     value: string
     onChange: (v: string) => void
+    readOnly?: boolean
     'aria-label'?: string
-  }) => <textarea aria-label={ariaLabel} value={value} onChange={e => onChange(e.target.value)} />,
+  }) => (
+    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={e => onChange(e.target.value)} />
+  ),
   EditorView: { lineWrapping: [] },
 }))
+// Every parse of the preview, with the size line the page showed at that moment.
+const parses = vi.hoisted(() => [] as { body: string; committedSize: string }[])
+vi.mock('react-markdown', async importOriginal => {
+  const actual = await importOriginal<typeof import('react-markdown')>()
+  return {
+    ...actual,
+    default: (props: Parameters<typeof actual.default>[0]) => {
+      parses.push({
+        body: props.children ?? '',
+        committedSize: /(\d+ B) of/.exec(document.body.textContent ?? '')?.[1] ?? '',
+      })
+      return actual.default(props)
+    },
+  }
+})
 vi.mock('@codemirror/lang-markdown', () => ({ markdown: () => [] }))
 
 // The picker's CodeMirror half is replaced: the test drives the bridge the
@@ -429,5 +448,73 @@ describe('DocEditor links and mentions (F24)', () => {
     type('Rate: [[metric:signup_rte|the rate]]')
     fireEvent.click(await screen.findByRole('button', { name: 'Relink [[metric:signup_rte]] to signup_rate' }))
     expect(screen.getByLabelText('Markdown source')).toHaveValue('Rate: [[metric:signup_rate|the rate]]')
+  })
+})
+
+describe('DocEditor preview cost', () => {
+  beforeEach(() => {
+    vi.mocked(docsApi.links).mockReset().mockResolvedValue([])
+    parses.length = 0
+  })
+
+  it('does not parse the preview again for input that leaves the note alone', async () => {
+    renderEditor()
+    // The first parse, then one more once the link resolutions arrive.
+    await waitFor(() => expect(parses).toHaveLength(2))
+    const before = parses.length
+    fireEvent.change(screen.getByLabelText('Revision message'), { target: { value: 'Explain setup' } })
+    expect(parses).toHaveLength(before)
+  })
+
+  it('puts the keystroke on screen before parsing the preview', () => {
+    renderEditor()
+    type('abcdefg')
+    expect(parses.at(-1)).toEqual({ body: 'abcdefg', committedSize: '7 B' })
+  })
+})
+
+describe('DocEditor while a save is in flight', () => {
+  beforeEach(() => {
+    vi.mocked(docsApi.write).mockReset()
+    vi.mocked(docsApi.links).mockReset().mockResolvedValue([
+      {
+        kind: 'metric',
+        target: 'signup_rte',
+        qualifier: null,
+        raw: '[[metric:signup_rte]]',
+        status: 'broken',
+        route_path: null,
+        entity_id: null,
+        candidates: 0,
+        suggestions: ['signup_rate'],
+      },
+    ])
+    vi.mocked(docsApi.linkSuggestions).mockReset().mockResolvedValue({
+      items: [{ kind: 'metric', id: 'm-1', label: 'signup_rate', detail: '', insert: '[[metric:signup_rate]]' }],
+    })
+  })
+
+  it('takes no more text from the keyboard, the picker or a relink', async () => {
+    let finish: (value: DocWriteResponse) => void = () => {}
+    vi.mocked(docsApi.write).mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const onDone = renderEditor()
+    type('[[metric:signup_rte]] [[sig')
+    const relink = 'Relink [[metric:signup_rte]] to signup_rate'
+    await screen.findByRole('button', { name: relink })
+    act(() => {
+      pickerBridge.get?.().onTrigger({ mode: 'link', from: 22, to: 27, kind: null, query: 'sig' }, {} as never)
+    })
+    const option = await screen.findByRole('option', { name: /signup_rate/ })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(screen.getByLabelText('Markdown source')).toHaveAttribute('readonly')
+    expect(screen.getByLabelText('Revision message')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: relink })).toBeNull()
+    fireEvent.mouseDown(option)
+    expect(screen.getByLabelText('Markdown source')).toHaveValue('[[metric:signup_rte]] [[sig')
+
+    await act(async () => finish(saved()))
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
   })
 })
