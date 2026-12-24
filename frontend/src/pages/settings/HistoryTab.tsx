@@ -170,6 +170,8 @@ export function HistoryTab({ slug }: { slug: string }) {
   })
 
   const createMut = useMutation({
+    // Its error is rendered in the dialog.
+    meta: SILENT_ERROR_META,
     mutationFn: (summary: string) => planRevisionsApi.create(slug, { summary }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: projectPlanRevisionsKey(slug) })
