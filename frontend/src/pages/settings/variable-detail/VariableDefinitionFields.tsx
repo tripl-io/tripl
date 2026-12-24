@@ -8,6 +8,7 @@ import { invalidAria } from '@/components/forms/validation'
 import { CodeToken } from '@/components/primitives/code-token'
 import { NativeSelect } from '@/components/settings/kit'
 import { ReadOnlyDefinition } from '@/components/states'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { variableOverridesKey, variableValuesKey } from '@/lib/queryKeys'
@@ -84,10 +85,12 @@ export function VariableDefinitionFields({
   const valuesId = useId()
   const bindingsId = useId()
   const observedSourceColumns = useObservedSourceColumns(slug, branchId, variable.id)
-  const { data: overrides = [] } = useQuery({
+  const overridesQuery = useQuery({
     queryKey: variableOverridesKey(slug, branchId, variable.id),
     queryFn: () => variableOverridesApi.list(slug, variable.id, branchId),
   })
+
+  const overrides = overridesQuery.data ?? []
 
   // A column that is already a binding chip is the same fact twice.
   const unboundObserved = observedSourceColumns.filter(column => !variable.bindings.includes(column))
@@ -209,6 +212,18 @@ export function VariableDefinitionFields({
             Per-event overrides hold values not valid for {TYPE_LABELS[draft.type]}:{' '}
             {invalidOverrideValues.join(', ')}. Edit those overrides, or drift will never match them.
           </p>
+        )}
+        {overridesQuery.isLoadingError && draft.type !== variable.variable_type && (
+          // Without the overrides the warning above cannot appear, and its
+          // absence would read as "nothing is stranded".
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-body-sm text-warning">
+            <span>
+              Could not check whether per-event overrides hold values not valid for {TYPE_LABELS[draft.type]}.
+            </span>
+            <Button type="button" variant="outline" size="xs" onClick={() => { void overridesQuery.refetch() }}>
+              Retry
+            </Button>
+          </div>
         )}
       </div>
       <div className="grid gap-2">

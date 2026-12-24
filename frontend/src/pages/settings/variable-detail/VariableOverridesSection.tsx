@@ -1,18 +1,24 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Trash2 } from 'lucide-react'
 import { type VariableEventOverride, variableOverridesApi } from '@/api/variableOverrides'
 import { ChipListInput } from '@/components/chip-list-input'
+import { ErrorState } from '@/components/error-state'
 import { CodeToken } from '@/components/primitives/code-token'
 import { NativeSelect } from '@/components/settings/kit'
+import { UNSAVED_CONFIRM_COPY } from '@/components/settings/unsaved-changes'
+import { RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useEventRoster } from '@/hooks/useEventRoster'
+import { useServerDraft } from '@/hooks/useServerDraft'
+import { mergeList, sameValue, type RebaseOptions } from '@/lib/draftRebase'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { eventNameLabel } from '@/lib/eventName'
 import { countOf } from '@/lib/plural'
+import { invalidatePropertyEntries } from '@/lib/propertyEntries'
 import { variableOverridesKey } from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
 import type { Variable, VariableType } from '@/types'
@@ -21,6 +27,66 @@ import { invalidValuesFor, valueRuleFor } from '../variableValueValidation'
 
 /** A property entry that carries its own allowed values. */
 type Override = VariableEventOverride & { values: string[] }
+
+const REBASE_VALUES: RebaseOptions<{ values: string[] }> = { merge: { values: mergeList } }
+
+/**
+ * The values of ONE event's override with their Save, as two cells of the
+ * section's grid. It starts from what the event already has, because Save
+ * replaces the whole list. Mount it keyed by the event id.
+ */
+function OverrideValuesEditor({
+  override,
+  variableType,
+  pending,
+  dirtyRef,
+  onSave,
+}: {
+  /** The stored override, or null when the event has none yet. */
+  override: Override | null
+  variableType: VariableType
+  pending: boolean
+  /** Tells the section, at the click, whether switching events loses an edit. */
+  dirtyRef: RefObject<boolean>
+  onSave: (values: string[]) => void
+}) {
+  const { draft, base, patch } = useServerDraft(
+    override,
+    (source): { values: string[] } => ({ values: source?.values ?? [] }),
+    REBASE_VALUES,
+  )
+  const dirty = !sameValue(draft.values, base.values)
+  useLayoutEffect(() => {
+    dirtyRef.current = dirty
+    return () => { dirtyRef.current = false }
+  }, [dirty, dirtyRef])
+  const invalidValues = invalidValuesFor(variableType, draft.values)
+
+  return (
+    <>
+      {/* Held while the save runs: the editor closes when it succeeds. */}
+      <fieldset disabled={pending} className="grid min-w-0 gap-1">
+        <ChipListInput
+          values={draft.values}
+          onChange={values => patch({ values })}
+          placeholder="Values for this event"
+          ariaLabel="Add override value"
+          {...valueRuleFor(variableType)}
+        />
+        {/* The chip input checks only NEW chips, so the stored values are
+            checked here. */}
+        {invalidValues.length > 0 && (
+          <p className="text-caption text-warning">
+            Not valid for {TYPE_LABELS[variableType]}: {invalidValues.join(', ')}.
+          </p>
+        )}
+      </fieldset>
+      <Button type="button" size="sm" disabled={pending} onClick={() => onSave(draft.values)}>
+        Save override
+      </Button>
+    </>
+  )
+}
 
 /**
  * Per-event value overrides of ONE variable: the list, and the picker that
@@ -59,24 +125,22 @@ export function VariableOverridesSection({
   // blank-named event still reads "(unnamed event)".
   const [overrideEvent, setOverrideEvent] = useState<{ id: string; name: string } | null>(null)
   const [overrideEventSearch, setOverrideEventSearch] = useState('')
-  const [overrideValues, setOverrideValues] = useState<string[]>([])
+  const valuesDirtyRef = useRef(false)
   // The roster is only fetched once someone reaches for the override picker.
   // Opening a variable to fix a description used to pull 100 full event rows
   // first.
   const [pickerActive, setPickerActive] = useState(false)
-  const valueRule = valueRuleFor(variableType)
 
-  const { data: entries = [] } = useQuery({
+  const entriesQuery = useQuery({
     queryKey: variableOverridesKey(slug, branchId, variable.id),
     queryFn: () => variableOverridesApi.list(slug, variable.id, branchId),
   })
   // The endpoint lists every property entry for this variable (F23); only the
   // ones with their own values are overrides. The rest use the documented list.
   const overrides = useMemo(
-    () => entries.filter((entry): entry is Override => entry.values !== null),
-    [entries],
+    () => (entriesQuery.data ?? []).filter((entry): entry is Override => entry.values !== null),
+    [entriesQuery.data],
   )
-  const invalidEditedOverrideValues = invalidValuesFor(variableType, overrideValues)
 
   // Searched SERVER-side, like every event picker (`useEventRoster`): the
   // backend matches name, description and source_name with an ILIKE, so any
@@ -105,8 +169,8 @@ export function VariableOverridesSection({
     mutationFn: ({ eventId, values }: { eventId: string; values: string[] }) =>
       variableOverridesApi.upsert(slug, variable.id, eventId, values, branchId),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: variableOverridesKey(slug, branchId, variable.id) })
-      setOverrideEvent(null); setOverrideValues([])
+      invalidatePropertyEntries(qc, slug, branchId)
+      setOverrideEvent(null)
     },
   })
 
@@ -116,8 +180,36 @@ export function VariableOverridesSection({
     // goes, and the property stays on the event's list.
     mutationFn: (eventId: string) =>
       variableOverridesApi.clearValues(slug, variable.id, eventId, branchId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: variableOverridesKey(slug, branchId, variable.id) }),
+    onSuccess: () => invalidatePropertyEntries(qc, slug, branchId),
   })
+
+  const pickEvent = async (next: { id: string; name: string } | null) => {
+    if (next?.id === overrideEvent?.id) return
+    if (overrideEvent && valuesDirtyRef.current) {
+      const discard = await confirm({
+        ...UNSAVED_CONFIRM_COPY,
+        message: `The values edited for ${eventNameLabel(overrideEvent.name)} have not been saved. Picking another event discards them.`,
+        variant: 'danger',
+      })
+      if (!discard) return
+    }
+    setOverrideEvent(next)
+  }
+
+  // An empty override is not "no override": the event stops following the
+  // documented list and nothing takes its place.
+  const handleOverrideSave = async (event: { id: string; name: string }, values: string[]) => {
+    if (values.length === 0) {
+      const ok = await confirm({
+        title: 'Save an override with no values',
+        message: `${eventNameLabel(event.name)} would stop using the documented list and allow no values of its own, so scans have nothing to check it against. To go back to the documented list, delete the override instead.`,
+        confirmLabel: 'Save without values',
+        variant: 'danger',
+      })
+      if (!ok) return
+    }
+    overrideUpsertMut.mutate({ eventId: event.id, values })
+  }
 
   // An override can hold many hand-curated values and has no undo, and the
   // trash icon deleted it on one click, pending or not.
@@ -143,7 +235,22 @@ export function VariableOverridesSection({
         An override replaces the documented list for that specific event.
         {canWrite ? ` ${note}` : null}
       </p>
-      {overrides.length === 0 && !canWrite && (
+      <RefreshFailedNotice queries={[entriesQuery]} what="the overrides" className="mb-2" />
+      {/* An unloaded list is not an empty one: "no overrides" would be false,
+          and an editor opened on it would replace values it never showed. */}
+      {entriesQuery.isPending && (
+        <SectionSkeleton variant="rows" rows={2} label="Loading overrides…" />
+      )}
+      {entriesQuery.isLoadingError && (
+        <ErrorState
+          compact
+          headingLevel={3}
+          title="Couldn't load the overrides"
+          error={entriesQuery.error}
+          onRetry={() => { void entriesQuery.refetch() }}
+        />
+      )}
+      {entriesQuery.data !== undefined && overrides.length === 0 && !canWrite && (
         <p className="text-body-sm text-fg-tertiary">No overrides: every event uses the documented list.</p>
       )}
       {overrides.length > 0 && (
@@ -174,10 +281,10 @@ export function VariableOverridesSection({
                     variant="ghost"
                     className="h-6 w-6"
                     label={`Edit override for ${eventNameLabel(override.event_name)}`}
+                    disabled={overrideUpsertMut.isPending}
                     onClick={() => {
                       setPickerActive(true)
-                      setOverrideEvent({ id: override.event_id, name: override.event_name })
-                      setOverrideValues(override.values)
+                      void pickEvent({ id: override.event_id, name: override.event_name })
                     }}
                   >
                     <Pencil className="h-3 w-3" aria-hidden="true" />
@@ -198,7 +305,7 @@ export function VariableOverridesSection({
           ))}
         </ul>
       )}
-      {canWrite && (
+      {canWrite && entriesQuery.data !== undefined && (
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto] sm:items-start">
           {/* Focus anywhere in the picker is what fetches its roster. */}
           <div className="grid gap-1" onFocus={() => setPickerActive(true)}>
@@ -224,10 +331,8 @@ export function VariableOverridesSection({
             <NativeSelect
               aria-label="Override event"
               value={overrideEvent?.id ?? ''}
-              onChange={value => {
-                const picked = pickerEvents.find(event => event.id === value)
-                setOverrideEvent(picked ?? null)
-              }}
+              disabled={overrideUpsertMut.isPending}
+              onChange={value => { void pickEvent(pickerEvents.find(event => event.id === value) ?? null) }}
               options={[
                 { value: '', label: 'Select event…' },
                 ...pickerEvents.map(event => ({ value: event.id, label: eventNameLabel(event.name) })),
@@ -242,19 +347,16 @@ export function VariableOverridesSection({
               </p>
             )}
           </div>
-          <div className="grid gap-1">
-            <ChipListInput values={overrideValues} onChange={setOverrideValues} placeholder="Values for this event" ariaLabel="Add override value" {...valueRule} />
-            {/* The chip input checks only NEW chips, so values loaded by Edit
-                on an override are checked here. */}
-            {invalidEditedOverrideValues.length > 0 && (
-              <p className="text-caption text-warning">
-                Not valid for {TYPE_LABELS[variableType]}: {invalidEditedOverrideValues.join(', ')}.
-              </p>
-            )}
-          </div>
-          <Button type="button" size="sm" disabled={!overrideEvent || overrideUpsertMut.isPending} onClick={() => { if (overrideEvent) overrideUpsertMut.mutate({ eventId: overrideEvent.id, values: overrideValues }) }}>
-            Save override
-          </Button>
+          {overrideEvent && (
+            <OverrideValuesEditor
+              key={overrideEvent.id}
+              override={overrides.find(override => override.event_id === overrideEvent.id) ?? null}
+              variableType={variableType}
+              pending={overrideUpsertMut.isPending}
+              dirtyRef={valuesDirtyRef}
+              onSave={values => { void handleOverrideSave(overrideEvent, values) }}
+            />
+          )}
         </div>
       )}
       {overrideError !== undefined && (
