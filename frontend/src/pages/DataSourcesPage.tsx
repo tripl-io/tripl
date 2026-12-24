@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { dataSourcesApi } from '@/api/dataSources'
 import { dataSourceDeleteMessage, dataSourceDeleteRequireText } from './dataSourceDelete'
 import { useRequestScope } from '@/hooks/useRequestScope'
+import { rebaseDraft, sameValue } from '@/lib/draftRebase'
 import { useConfirm } from '@/hooks/useConfirm'
 import { UNSAVED_CHANGES_MESSAGE, useDirtySinceOpen } from '@/hooks/useUnsavedChangesGuard'
 import { LEAVE_CONFIRMED, useUnsavedChanges } from '@/components/settings/unsaved-changes'
@@ -396,6 +397,23 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     setEditSettings(connectionSettingsToForm(ds.connection_settings))
   }, [cancelUpdate, resetUpdate])
 
+  // The open form follows its row, so that a save answering after the dialog was
+  // reopened is not reverted by the next one: untouched fields adopt the new
+  // values, edited ones stay. Adjusted during render, not in an effect.
+  const editingRow = editingDs ? dataSources.find((d) => d.id === editingDs.id) : undefined
+  if (editingDs && editingRow && editingRow !== editingDs) {
+    setEditingDs(editingRow)
+    if (editName === editingDs.name) setEditName(editingRow.name)
+    setEditCore(rebaseDraft(editCore, dataSourceToCoreForm(editingDs), dataSourceToCoreForm(editingRow)))
+    setEditSettings(
+      rebaseDraft(
+        editSettings,
+        connectionSettingsToForm(editingDs.connection_settings),
+        connectionSettingsToForm(editingRow.connection_settings),
+      ),
+    )
+  }
+
   const startEdit = useCallback((ds: DataSource) => {
     populateEditForm(ds)
     navigate(settingsPath(`/settings/data-sources/${ds.id}`), { replace: true })
@@ -560,7 +578,17 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
   // asks too, since it is the same loss. Cancel is disabled while a save is
   // pending (kit behaviour); Escape and an overlay click still close the dialog.
   const createDirty = useDirtySinceOpen(showForm, { name, dbType, core, settings })
-  const editDirty = useDirtySinceOpen(!!editingDs, { editName, editCore, editSettings })
+  // Against the row, not a snapshot taken on open: the form moves with the row.
+  const editDirty =
+    !!editingDs &&
+    !sameValue(
+      { editName, editCore, editSettings },
+      {
+        editName: editingDs.name,
+        editCore: dataSourceToCoreForm(editingDs),
+        editSettings: connectionSettingsToForm(editingDs.connection_settings),
+      },
+    )
   // The edit dialog has a URL of its own, so browser Back closes it without
   // any of the dialog's close requests running. Registering the draft with the
   // settings shell puts Back (and every other way out of this URL) behind the

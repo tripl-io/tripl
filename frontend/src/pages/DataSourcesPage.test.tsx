@@ -1749,6 +1749,54 @@ describe('DataSourcesPage late saves', () => {
     expect(screen.getByPlaceholderText('Default')).toHaveValue(45)
   })
 
+  it('does not revert a save that lands after the same source was reopened', async () => {
+    let answer = () => {}
+    let stored: DataSource = DATA_SOURCE
+    const patches: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/data-sources') && !init?.method) {
+        return Promise.resolve(jsonResponse([stored, OTHER]))
+      }
+      if (url.endsWith('/test')) {
+        return Promise.resolve(jsonResponse({ success: true, message: 'ok', data_source: stored }))
+      }
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        patches.push(body)
+        return new Promise<Response>((resolve) => {
+          answer = () => {
+            stored = { ...stored, ...(body as Partial<DataSource>) }
+            resolve(jsonResponse(stored))
+          }
+        })
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+    renderDataSourcesPage()
+    await screen.findByRole('dialog', { name: 'Edit data source' })
+    const host = () => within(screen.getByRole('dialog')).getByLabelText(/^Host/)
+    fireEvent.change(host(), { target: { value: 'new.example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await discard()
+
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Edit' }), 0))
+    await screen.findByRole('dialog', { name: 'Edit data source' })
+    await act(async () => answer())
+    await waitFor(() => expect(host()).toHaveValue('new.example.com'))
+
+    // An untouched form that moved with the save has nothing to discard.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Edit' }), 0))
+    fireEvent.change(screen.getByPlaceholderText('Default'), { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(patches[1]).toMatchObject({ host: 'new.example.com' })
+  })
+
   it('leaves a new create draft alone when an earlier create answers', async () => {
     const server = heldWrites()
     renderDataSourcesPage('/settings/data-sources')
