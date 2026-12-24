@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -232,7 +232,7 @@ function authAs(role: Role): AuthContextValue {
 /** As an owner unless a test says otherwise: authoring a scan is owner-only. */
 function renderTab(role: Persona = 'owner') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={personaAuth(role)}>
         <PersonaProject persona={role}>
@@ -243,6 +243,7 @@ function renderTab(role: Persona = 'owner') {
       </AuthContext.Provider>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 /** The routed page, for the paths ScansTab alone cannot answer (`/scans/new`). */
@@ -397,6 +398,88 @@ describe('ScansTab', () => {
     expect(
       screen.queryByLabelText('Loading last run for Main events scan'),
     ).not.toBeInTheDocument()
+  })
+
+  const serverError = () =>
+    new Response(JSON.stringify({ detail: 'Database unavailable' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    })
+
+  /** The list page with each of its three scan reads failing on demand. */
+  function setupFailing(failing: { list?: boolean; jobs?: boolean; activity?: boolean }, scans: unknown[] = [scanConfig]) {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/data-sources')) return mockJsonResponse([dataSource])
+      if (url.endsWith('/api/v1/projects/demo/scans')) return failing.list ? serverError() : mockJsonResponse(scans)
+      if (url.endsWith('/api/v1/projects/demo/scans/activity')) {
+        return failing.activity ? serverError() : mockJsonResponse(activityResponse())
+      }
+      if (url.includes('/scans/scan-1/jobs')) return failing.jobs ? serverError() : mockJsonResponse([])
+      if (url.includes('/event-types')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    return failing
+  }
+
+  it('settles the Failing tile on a dash when the activity could not be loaded', async () => {
+    setupFailing({ activity: true })
+    renderTab()
+
+    await waitFor(() => expect(screen.getByText('Failing').parentElement?.textContent).toBe('Failing—'))
+  })
+
+  it("says a row's last run could not be loaded, and loads it on Retry", async () => {
+    const failing = setupFailing({ jobs: true })
+    renderTab()
+
+    expect(await screen.findByText("Couldn't load the last run")).toBeInTheDocument()
+    expect(screen.queryByLabelText('Loading last run for Main events scan')).not.toBeInTheDocument()
+    expect(screen.queryByText('Never run')).not.toBeInTheDocument()
+
+    failing.jobs = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading the last run for Main events scan' }))
+    expect(await screen.findByText('Never run')).toBeInTheDocument()
+    // The row is a mouse target of its own; its Retry must not open the scan.
+    expect(navigateMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the loaded rows under a notice when a refresh of the list fails', async () => {
+    const failing = setupFailing({})
+    const queryClient = renderTab().queryClient
+    await screen.findByText('Main events scan')
+
+    failing.list = true
+    await act(() => queryClient.invalidateQueries({ queryKey: ['scans', 'demo'] }))
+
+    expect(await screen.findByText('Could not refresh the scans. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByText('Main events scan')).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load scans")).not.toBeInTheDocument()
+
+    failing.list = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText(/Could not refresh the scans/)).not.toBeInTheDocument())
+  })
+
+  it('keeps the first-scan page of an empty project when a refresh fails', async () => {
+    const failing = setupFailing({}, [])
+    const queryClient = renderTab().queryClient
+    await screen.findByRole('heading', { name: 'Create your first scan' })
+
+    failing.list = true
+    await act(() => queryClient.invalidateQueries({ queryKey: ['scans', 'demo'] }))
+
+    expect(await screen.findByText(/Could not refresh the scans/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Create your first scan' })).toBeInTheDocument()
+  })
+
+  it('shows an error with a retry, and counts nothing, when the first load of the list fails', async () => {
+    setupFailing({ list: true })
+    renderTab()
+
+    expect(await screen.findByText("Couldn't load scans")).toBeInTheDocument()
+    expect(screen.getByText('Scans', { selector: ':not(h1)' }).parentElement?.textContent).toBe('Scans—')
+    expect(screen.queryByText('0 scans')).not.toBeInTheDocument()
   })
 
   it('labels failed runs as text with a sanitised message and no raw internals', async () => {
