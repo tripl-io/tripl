@@ -49,9 +49,8 @@ import {
   type Ref,
   type RefCallback,
 } from 'react'
-import { CoachBeacon, type CoachAlign, type CoachSide } from './CoachBeacon'
+import type { CoachAlign, CoachSide } from './CoachBeacon'
 import { clippedAxes, clippingAncestors, visibleFrame } from './coachGeometry'
-import { DemoGuide } from './DemoGuide'
 import {
   entryPresenceKey,
   followUpPresenceKey,
@@ -59,6 +58,7 @@ import {
   useDemoScenario,
   useDemoScenarioActions,
 } from './demoScenarioContext'
+import { ScenarioCoachOverlaySlot } from './scenarioCoachOverlayLoader'
 import type { ScenarioStepId } from './scenarioModel'
 import { useLingeringFlag } from './stepLocation'
 
@@ -335,6 +335,30 @@ export function ScenarioCoachMark({
         // come back.
         { ref: anchorRef }
 
+  const showBeacon = visible && !handedOn
+  const showGuide = speaking && !followUp
+  const overlayProps = anchorEl
+    ? {
+        showBeacon,
+        showGuide,
+        anchorEl,
+        tag: tag ?? coach?.tag,
+        side: side ?? coach?.side,
+        align: align ?? coach?.align,
+        ringed,
+        onCoveredChange: setCovered,
+        stepKey: activeStep.id,
+        position,
+        total: steps.length,
+        chapter: chapterTitle,
+        title: activeStep.title,
+        instruction: activeStep.instruction,
+        instructionId,
+        cue: markStep?.cue,
+        onMute: muteHints,
+      }
+    : null
+
   return (
     <>
       {/* The clone stamps the exact click target with data-coach-target and
@@ -346,33 +370,8 @@ export function ScenarioCoachMark({
       ) : (
         <AnchorWrapper anchorRef={anchorRef}>{children}</AnchorWrapper>
       )}
-      {visible && anchorEl && !handedOn && (
-        <CoachBeacon
-          anchor={anchorEl}
-          tag={tag ?? coach?.tag}
-          side={side ?? coach?.side}
-          align={align ?? coach?.align}
-          ring={ringed}
-          onCoveredChange={setCovered}
-        />
-      )}
-      {speaking && anchorEl && !followUp && (
-        <>
-          <DemoGuide
-            // Folding is a choice about one step: the next one opens unfolded.
-            key={activeStep.id}
-            stepKey={activeStep.id}
-            position={position}
-            total={steps.length}
-            chapter={chapterTitle}
-            title={activeStep.title}
-            instruction={activeStep.instruction}
-            instructionId={instructionId}
-            cue={markStep?.cue}
-            avoid={anchorEl}
-            onMute={muteHints}
-          />
-        </>
+      {(showBeacon || showGuide) && overlayProps && (
+        <ScenarioCoachOverlaySlot {...overlayProps} />
       )}
     </>
   )
