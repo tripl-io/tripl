@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext } from '@/components/auth-context'
 import { eventsApi } from '@/api/events'
 import { variablesApi } from '@/api/variables'
-import { variableDriftsApi } from '@/api/variableDrifts'
+import { propertyEntriesApi, type PropertyEventEntry } from '@/api/propertyEntries'
+import { variableDriftsApi, type VariableValueDrift } from '@/api/variableDrifts'
 import { variableOverridesApi } from '@/api/variableOverrides'
 import type { Variable } from '@/types'
 import { VariableDetailPage } from './VariableDetailPage'
@@ -27,7 +28,12 @@ vi.mock('@/api/variableDrifts', () => ({
 }))
 
 vi.mock('@/api/variableOverrides', () => ({
-  variableOverridesApi: { list: vi.fn(), upsert: vi.fn(), del: vi.fn() },
+  variableOverridesApi: { list: vi.fn(), upsert: vi.fn(), clearValues: vi.fn(), del: vi.fn() },
+}))
+
+vi.mock('@/api/propertyEntries', () => ({
+  PROPERTY_BULK_EVENT_LIMIT: 5000,
+  propertyEntriesApi: { forProperty: vi.fn(), bulkSet: vi.fn(), bulkRemove: vi.fn() },
 }))
 
 vi.mock('@/api/events', () => ({
@@ -81,6 +87,9 @@ function renderPage(path: string, role: Persona = 'owner') {
   )
 }
 
+/** Radix tabs switch on mousedown, not on click. */
+const openTab = (tab: HTMLElement) => fireEvent.mouseDown(tab, { button: 0 })
+
 const VARIANT = makeVariable({
   id: 'var-1',
   name: 'variant',
@@ -94,6 +103,7 @@ const VARIANT = makeVariable({
 beforeEach(() => {
   vi.mocked(variablesApi.list).mockResolvedValue([VARIANT])
   vi.mocked(variablesApi.values).mockResolvedValue([])
+  vi.mocked(propertyEntriesApi.forProperty).mockResolvedValue([])
   vi.mocked(variableOverridesApi.list).mockResolvedValue([])
   vi.mocked(variableDriftsApi.list).mockResolvedValue({ items: [], total: 0 })
   vi.mocked(eventsApi.list).mockResolvedValue({ items: [] as never, total: 0 })
@@ -125,7 +135,11 @@ describe('VariableDetailPage', () => {
   })
 
   it('saves the definition and stays on the page', async () => {
-    vi.mocked(variablesApi.update).mockResolvedValue(VARIANT)
+    const saved = { ...VARIANT, description: 'Arm of the test' }
+    vi.mocked(variablesApi.update).mockImplementation(async () => {
+      vi.mocked(variablesApi.list).mockResolvedValue([saved])
+      return saved
+    })
     renderPage('/p/demo/variables/var-1')
 
     fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'Arm of the test' } })
@@ -135,17 +149,144 @@ describe('VariableDetailPage', () => {
       expect(variablesApi.update).toHaveBeenCalledWith(
         'demo',
         'var-1',
-        {
-          name: 'variant',
-          variable_type: 'string',
-          description: 'Arm of the test',
-          allowed_values: ['a', 'b'],
-          bindings: ['page_data.variant'],
-        },
+        { description: 'Arm of the test' },
         null,
       ),
     )
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+    expect(screen.getByLabelText('Description')).toHaveValue('Arm of the test')
+    expect(screen.getByRole('button', { name: 'Save property' })).toBeDisabled()
     expect(screen.getByRole('heading', { level: 1, name: '${variant}' })).toBeInTheDocument()
+  })
+
+  describe('after a drifted value is accepted', () => {
+    const DRIFT: VariableValueDrift = {
+      id: 'drift-1',
+      variable_id: 'var-1',
+      variable_name: 'variant',
+      event_id: 'ev-1',
+      event_name: 'checkout',
+      scan_config_id: null,
+      observed_values: ['c'],
+      status: 'open',
+      resolution_note: null,
+      snoozed_until: null,
+      resolved_at: null,
+      resolved_by: null,
+      detected_at: '2026-07-09T00:00:00Z',
+    }
+
+    async function acceptOnDriftTab() {
+      openTab(screen.getByRole('tab', { name: /Drift/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+      await waitFor(() => expect(variablesApi.list).toHaveBeenCalledTimes(2))
+      openTab(screen.getByRole('tab', { name: 'Definition' }))
+      expect(await screen.findByRole('button', { name: 'Remove c' })).toBeInTheDocument()
+    }
+
+    beforeEach(() => {
+      vi.mocked(variableDriftsApi.list).mockResolvedValue({ items: [DRIFT], total: 1 })
+      vi.mocked(variableDriftsApi.action).mockImplementation(async () => {
+        vi.mocked(variablesApi.list).mockResolvedValue([
+          { ...VARIANT, allowed_values: ['a', 'b', 'c'], open_drift_count: 0 },
+        ])
+        return { ...DRIFT, status: 'accepted' }
+      })
+      vi.mocked(variablesApi.update).mockImplementation(async (_slug, _id, data) => ({
+        ...VARIANT,
+        allowed_values: ['a', 'b', 'c'],
+        ...data,
+      }))
+    })
+
+    it('shows the value on an untouched form, with nothing to save', async () => {
+      renderPage('/p/demo/variables/var-1')
+      await screen.findByLabelText('Name')
+      await acceptOnDriftTab()
+
+      expect(screen.getByText('No changes')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Save property' })).toBeDisabled()
+    })
+
+    it('keeps the value when a list edited before the accept is saved', async () => {
+      renderPage('/p/demo/variables/var-1')
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove a' }))
+      const input = screen.getByLabelText('Add possible value')
+      fireEvent.change(input, { target: { value: 'd' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await acceptOnDriftTab()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
+      await waitFor(() =>
+        expect(variablesApi.update).toHaveBeenCalledWith(
+          'demo', 'var-1', { allowed_values: ['b', 'c', 'd'] }, null,
+        ),
+      )
+    })
+  })
+
+  it('says when a type change could not be checked against the overrides, and Retry checks it', async () => {
+    vi.mocked(variableOverridesApi.list).mockRejectedValue(new Error('timed out'))
+    renderPage('/p/demo/variables/var-1')
+    const type = await screen.findByLabelText('Type')
+    await waitFor(() => expect(variableOverridesApi.list).toHaveBeenCalled())
+    // Nothing to check until the type changes.
+    expect(screen.queryByText(/Could not check whether per-event overrides/)).not.toBeInTheDocument()
+
+    fireEvent.change(type, { target: { value: 'number' } })
+    const alert = (await screen.findByText(/Could not check whether per-event overrides/)).closest('[role="alert"]')
+    vi.mocked(variableOverridesApi.list).mockResolvedValue([
+      { id: 'ov-1', variable_id: 'var-1', event_id: 'ev-1', event_name: 'checkout', values: ['abc'], required: false },
+    ])
+    fireEvent.click(within(alert as HTMLElement).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/Per-event overrides hold values not valid for .*abc/)).toBeInTheDocument()
+    expect(screen.queryByText(/Could not check whether/)).not.toBeInTheDocument()
+  })
+
+  it('shows an override saved on its tab in the Events tab', async () => {
+    const entry: PropertyEventEntry = {
+      event_id: 'ev-1',
+      event_name: 'checkout',
+      event_type_id: 'et-1',
+      status: 'active',
+      required: false,
+      values: ['a'],
+      effective_values: ['a'],
+      presence_rate: null,
+      required_presence_threshold: null,
+      suggested_required: null,
+    }
+    const override = {
+      id: 'ov-1', variable_id: 'var-1', event_id: 'ev-1', event_name: 'checkout', values: ['a'], required: false,
+    }
+    vi.mocked(variableOverridesApi.list).mockResolvedValue([override])
+    vi.mocked(propertyEntriesApi.forProperty).mockResolvedValue([entry])
+    vi.mocked(variableOverridesApi.upsert).mockImplementation(async (_slug, _variable, _event, values) => {
+      vi.mocked(propertyEntriesApi.forProperty).mockResolvedValue([{ ...entry, values, effective_values: values }])
+      return { ...override, values }
+    })
+    vi.mocked(variableOverridesApi.clearValues).mockImplementation(async () => {
+      vi.mocked(propertyEntriesApi.forProperty).mockResolvedValue([{ ...entry, values: null }])
+      return { ...override, values: null }
+    })
+    renderPage('/p/demo/variables/var-1?tab=overrides')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit override for checkout' }))
+    const input = screen.getByLabelText('Add override value')
+    fireEvent.change(input, { target: { value: 'zz' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save override' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save override' })).not.toBeInTheDocument())
+    openTab(screen.getByRole('tab', { name: /Events/ }))
+    expect(await within(await screen.findByRole('tabpanel')).findByText('zz')).toBeInTheDocument()
+
+    // Deleting it falls back to the documented list there too.
+    openTab(screen.getByRole('tab', { name: /Overrides/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete override for checkout' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(variableOverridesApi.clearValues).toHaveBeenCalled())
+    openTab(screen.getByRole('tab', { name: /Events/ }))
+    expect(await screen.findByText('Documented list')).toBeInTheDocument()
   })
 
   it('opens the tab named in the URL and says when there is no drift', async () => {

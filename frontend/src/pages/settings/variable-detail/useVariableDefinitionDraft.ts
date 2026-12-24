@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { variablesApi } from '@/api/variables'
 import { REQUIRED_MESSAGE, focusFirstInvalid } from '@/components/forms/validation'
+import { useServerDraft } from '@/hooks/useServerDraft'
+import { changedFields, mergeList, type RebaseOptions } from '@/lib/draftRebase'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { projectEventKey, projectEventsKey, variablesKey } from '@/lib/queryKeys'
 import {
@@ -14,14 +16,69 @@ import type { PropertySchema, Variable, VariableType } from '@/types'
 import { isValidVariableName, VARIABLE_NAME_RULE_MESSAGE } from '../variablesShared'
 import { invalidValuesFor, valueRuleFor } from '../variableValueValidation'
 
+interface VariableDefinition {
+  name: string
+  /** One field, because a type and its schema are only valid as a pair. */
+  typing: { type: VariableType; schema: PropertySchema }
+  description: string
+  allowedValues: string[]
+  bindings: string[]
+}
+
+type Typing = VariableDefinition['typing']
+
+function toDefinition(variable: Variable): VariableDefinition {
+  return {
+    name: variable.name,
+    typing: {
+      type: variable.variable_type,
+      // Always a fragment that agrees with the type (F23): a property with no
+      // stored schema edits the type's default.
+      schema: schemaForType(variable.variable_type, variable.json_schema),
+    },
+    description: variable.description,
+    allowedValues: variable.allowed_values ?? [],
+    bindings: variable.bindings ?? [],
+  }
+}
+
+const sameTyping = (a: Typing, b: Typing) =>
+  a.type === b.type && sameSchema(a.type, a.schema, b.schema)
+
+const REBASE: RebaseOptions<VariableDefinition> = {
+  merge: {
+    // The editor leaves empty keys behind when a bound is cleared, which is
+    // not an edit; plain equality would call it one.
+    typing: (draft, base, next) => (sameTyping(draft, base) ? next : draft),
+    // Accepting a drifted value adds to the stored list while this form is
+    // open, so each side's additions and removals are kept.
+    allowedValues: mergeList,
+    bindings: mergeList,
+  },
+}
+
+function toPayload({ name, typing, description, allowedValues, bindings }: VariableDefinition) {
+  return {
+    name,
+    variable_type: typing.type,
+    json_schema: schemaToSave(typing.type, typing.schema),
+    description,
+    allowed_values: allowedValues,
+    bindings,
+  }
+}
+
+type VariablePatch = Partial<ReturnType<typeof toPayload>>
+
 /**
  * The definition draft of ONE variable — name, type, description, documented
  * values and bindings — with its Save.
  *
  * Shared by the quick-edit dialog and the variable page, so the two
- * cannot disagree on what a valid edit is. The drafts are seeded once from
- * `variable`; mount the caller keyed by the variable id so a different variable
- * starts on a fresh draft.
+ * cannot disagree on what a valid edit is. The draft follows `variable`: a
+ * field nobody edited here takes what a refetch brings, and Save sends only
+ * what was edited. Mount the caller keyed by the variable id so a different
+ * variable starts on a fresh draft.
  */
 export function useVariableDefinitionDraft({
   slug,
@@ -37,22 +94,18 @@ export function useVariableDefinitionDraft({
   onSaved?: () => void
 }) {
   const qc = useQueryClient()
-  const [name, setName] = useState(variable.name)
-  const [type, setTypeState] = useState<VariableType>(variable.variable_type)
-  // The JSON Schema fragment being edited (F23), always one that agrees with
-  // `type`: a property with no stored schema edits the type's default.
-  const [schema, setSchema] = useState<PropertySchema>(() =>
-    schemaForType(variable.variable_type, variable.json_schema),
-  )
+  const { draft, base, setDraft, patch: edit, settle } = useServerDraft(variable, toDefinition, REBASE)
+  const { name, description, allowedValues, bindings } = draft
+  const { type, schema } = draft.typing
   // A type change carries the schema along the backend's mapping: kept when
   // it still agrees (number <-> integer), else reset to the new type's default.
-  const setType = (next: VariableType) => {
-    setTypeState(next)
-    setSchema(current => schemaForType(next, current))
-  }
-  const [description, setDescription] = useState(variable.description)
-  const [allowedValues, setAllowedValues] = useState<string[]>(variable.allowed_values ?? [])
-  const [bindings, setBindings] = useState<string[]>(variable.bindings ?? [])
+  const setType = (next: VariableType) =>
+    setDraft(current => ({
+      ...current,
+      typing: { type: next, schema: schemaForType(next, current.typing.schema) },
+    }))
+  const setSchema = (next: PropertySchema) =>
+    setDraft(current => ({ ...current, typing: { ...current.typing, schema: next } }))
   // Inline, after Save was pressed, instead of `required` / `pattern` bubbles.
   const [submitted, setSubmitted] = useState(false)
 
@@ -62,49 +115,35 @@ export function useVariableDefinitionDraft({
   // Saving is held only when THIS edit changed the type: a legacy
   // variable whose values never matched can still have its description fixed.
   const invalidValues = invalidValuesFor(type, allowedValues)
-  const typeChangeBlocked = invalidValues.length > 0 && type !== variable.variable_type
+  const typeChangeBlocked = invalidValues.length > 0 && type !== base.typing.type
 
   // Legacy dotted names stay valid while unchanged; a NEW name must be dot-free
   // (bind data paths via bindings instead).
   const nameError = !name.trim()
     ? REQUIRED_MESSAGE
-    : name === variable.name || isValidVariableName(name)
+    : name === base.name || isValidVariableName(name)
       ? null
       : VARIABLE_NAME_RULE_MESSAGE
   const shownNameError = submitted ? nameError : null
 
-  const sameList = (a: readonly string[], b: readonly string[] | null | undefined) =>
-    a.length === (b ?? []).length && a.every((value, index) => value === (b ?? [])[index])
-  const schemaChanged =
-    type !== variable.variable_type || !sameSchema(type, schema, variable.json_schema)
   const schemaIssues = schemaProblems(schema)
-  const dirty =
-    schemaChanged
-    || name !== variable.name
-    || type !== variable.variable_type
-    || description !== variable.description
-    || !sameList(allowedValues, variable.allowed_values)
-    || !sameList(bindings, variable.bindings)
+  const patch: VariablePatch = changedFields(toPayload(draft), toPayload(base), [
+    ['variable_type', 'json_schema'],
+  ])
+  const dirty = Object.keys(patch).length > 0
 
   const updateMut = useMutation({
     // Its error is rendered at the foot of the form.
     meta: SILENT_ERROR_META,
-    mutationFn: () => variablesApi.update(slug, variable.id, {
-      name,
-      variable_type: type,
-      description,
-      allowed_values: allowedValues,
-      bindings,
-      // Sent only when it changed, so saving a description never rewrites a
-      // schema a scan inferred.
-      ...(schemaChanged ? { json_schema: schemaToSave(type, schema) } : {}),
-    }, branchId),
-    onSuccess: () => {
+    mutationFn: ({ patch }: { sent: VariableDefinition; patch: VariablePatch }) =>
+      variablesApi.update(slug, variable.id, patch, branchId),
+    onSuccess: (saved, { sent, patch }) => {
+      settle(sent, toDefinition(saved))
       qc.invalidateQueries({ queryKey: variablesKey(slug, branchId) })
       // A rename re-points every stored `${old}` to `${new}` on the backend
       // (variable_service), so the events table and event detail would keep
       // showing the old token until their cache aged out.
-      if (name !== variable.name) {
+      if (patch.name !== undefined) {
         qc.invalidateQueries({ queryKey: projectEventsKey(slug) })
         qc.invalidateQueries({ queryKey: projectEventKey(slug) })
       }
@@ -121,23 +160,26 @@ export function useVariableDefinitionDraft({
       requestAnimationFrame(() => focusFirstInvalid(form))
       return
     }
-    if (!typeChangeBlocked && schemaIssues.length === 0) updateMut.mutate()
+    if (typeChangeBlocked || schemaIssues.length > 0) return
+    // Nothing was edited: Save still closes the dialog, without a request.
+    if (dirty) updateMut.mutate({ sent: draft, patch })
+    else onSaved?.()
   }
 
   return {
     name,
-    setName,
+    setName: (next: string) => edit({ name: next }),
     type,
     setType,
     schema,
     setSchema,
     schemaIssues,
     description,
-    setDescription,
+    setDescription: (next: string) => edit({ description: next }),
     allowedValues,
-    setAllowedValues,
+    setAllowedValues: (next: string[]) => edit({ allowedValues: next }),
     bindings,
-    setBindings,
+    setBindings: (next: string[]) => edit({ bindings: next }),
     valueRule,
     invalidValues,
     typeChangeBlocked,
