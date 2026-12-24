@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Trash2 } from 'lucide-react'
+import { flushSync } from 'react-dom'
 import { eventsApi } from '@/api/events'
 import { eventTypeOwnersApi } from '@/api/eventTypeOwners'
 import { eventTypesApi } from '@/api/eventTypes'
@@ -13,7 +14,7 @@ import { ConfirmImpactMessage } from '@/components/dependencies/ImpactNotice'
 import { UsedBySection } from '@/components/dependencies/UsedBySection'
 import { DocFieldNotes, DocNotesSection } from '@/components/docs/DocNotesSection'
 import { EventTypeHealthSummary } from './EventTypeHealthSummary'
-import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
+import { requestPageLeave, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
 import { usePageTitle } from '@/components/shell-chrome-context'
@@ -37,6 +38,7 @@ import {
   eventTypesKey,
   projectEventTypesKey,
   projectKey,
+  projectsKey,
 } from '@/lib/queryKeys'
 import {
   ColorPicker,
@@ -381,26 +383,48 @@ function SettingsTab({ slug, eventType, branchId, onDeleted }: SettingsTabProps)
   // draft typed before "New field" is still there on the way back.
   const [editingField, setEditingField] = useState(false)
   const onEditingChange = useCallback((editing: boolean) => setEditingField(editing), [])
+  const [generalDirty, setGeneralDirty] = useState(false)
+  // A deleted type has no draft left to protect.
+  const [deleted, setDeleted] = useState(false)
+  const handleDeleted = () => {
+    // Takes the guard down before the navigation that follows.
+    flushSync(() => setDeleted(true))
+    onDeleted()
+  }
   return (
     <div className="max-w-[880px]">
+      {/* Not while a field is open: its page holds the one guard then. */}
+      {generalDirty && !editingField && !deleted && <DraftGuard />}
       {!canWrite && <ReadOnlyNotice />}
       <div hidden={editingField}>
-        <GeneralCard slug={slug} eventType={eventType} branchId={branchId} canWrite={canWrite} />
+        <GeneralCard
+          slug={slug}
+          eventType={eventType}
+          branchId={branchId}
+          canWrite={canWrite}
+          onDirtyChange={setGeneralDirty}
+        />
       </div>
       <FieldsEditor
         slug={slug}
         eventType={eventType}
         branchId={branchId}
         onEditingChange={onEditingChange}
+        otherUnsaved={generalDirty}
       />
       <div hidden={editingField}>
         {branchId === null && <OwnersEditor slug={slug} eventType={eventType} />}
         {canWrite && (
-          <DangerZoneCard slug={slug} eventType={eventType} branchId={branchId} onDeleted={onDeleted} />
+          <DangerZoneCard slug={slug} eventType={eventType} branchId={branchId} onDeleted={handleDeleted} />
         )}
       </div>
     </div>
   )
+}
+
+/** The page's unsaved-changes guard, mounted only while there is a draft. */
+function DraftGuard() {
+  return useUnsavedChangesGuard(true).dialog
 }
 
 function GeneralCard({
@@ -408,11 +432,13 @@ function GeneralCard({
   eventType,
   branchId,
   canWrite,
+  onDirtyChange,
 }: {
   slug: string
   eventType: EventType
   branchId: string | null
   canWrite: boolean
+  onDirtyChange: (dirty: boolean) => void
 }) {
   const qc = useQueryClient()
   const savedColor = eventType.color || DEFAULT_ENTITY_COLOR
@@ -425,6 +451,9 @@ function GeneralCard({
     displayName !== eventType.display_name
     || description !== eventType.description
     || color !== savedColor
+  useEffect(() => {
+    onDirtyChange(canWrite && dirty)
+  }, [canWrite, dirty, onDirtyChange])
 
   const updateMut = useMutation({
     // Its error is rendered under the card.
@@ -535,6 +564,7 @@ function DangerZoneCard({
       qc.invalidateQueries({ queryKey: projectEventTypesKey(slug) })
       // The sidebar's event-type count reads the project summary.
       qc.invalidateQueries({ queryKey: projectKey(slug) })
+      qc.invalidateQueries({ queryKey: projectsKey() })
       onDeleted()
     },
   })
@@ -621,12 +651,15 @@ function MergeGateChip({ slug, eventType }: { slug: string; eventType: EventType
   // Owners live on main under main's type id; a branch copy has neither, so
   // the request 404s and the chip would then claim "no owners".
   const branchId = useActiveBranchId()
-  const { data: owners = [] } = useQuery({
+  const { data: owners } = useQuery({
     queryKey: eventTypeOwnersKey(slug, eventType.id),
     queryFn: () => eventTypeOwnersApi.list(slug, eventType.id),
     enabled: branchId === null,
+    // The Owners card reports the failure; the chip just stays away.
+    meta: SILENT_ERROR_META,
   })
-  if (branchId !== null) return null
+  // No answer yet is not "no owners".
+  if (branchId !== null || owners === undefined) return null
   const gated = (owners as EventTypeOwner[]).length > 0
   return (
     <Chip
