@@ -7,7 +7,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { eventTypesApi } from '@/api/eventTypes'
 import { scansApi } from '@/api/scans'
-import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
@@ -56,7 +55,6 @@ export function ScanConfigurationTab({
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const qc = useQueryClient()
-  const branchId = useActiveBranchId()
   const { confirm, dialog } = useConfirm()
   const form = useScanForm(slug, scanConfig)
   // Update, preview, replay and delete are all OwnerUserDep: anyone else reads
@@ -157,7 +155,6 @@ export function ScanConfigurationTab({
   const sectionProps = {
     form,
     slug,
-    branchId,
     dataSources,
     eventTypes: eventTypes as EventType[],
     sourceLocked: true,
@@ -269,7 +266,6 @@ export function ScanCreatePage({
   onCreated: (created: ScanConfig) => void
 }) {
   const qc = useQueryClient()
-  const branchId = useActiveBranchId()
   const form = useScanForm(slug, null)
   // A typed SQL query and its group rules used to vanish on Back or a reload,
   // with no route to come back to and nothing asking first.
@@ -307,7 +303,6 @@ export function ScanCreatePage({
   const sectionProps = {
     form,
     slug,
-    branchId,
     dataSources,
     eventTypes: eventTypes as EventType[],
     sourceLocked: false,

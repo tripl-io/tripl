@@ -72,7 +72,6 @@ const NO_LOOKBACK_WITHOUT_TIME_COLUMN =
 interface SectionProps {
   form: UseScanFormResult
   slug: string
-  branchId: string | null
   dataSources: DataSource[]
   eventTypes: EventType[]
   // Configuration tab locks the data source (a scan can't change source); the
@@ -219,7 +218,6 @@ function PreviewGate() {
 export function ScanEssentialsSection({
   form,
   slug,
-  branchId,
   dataSources,
   eventTypes,
   sourceLocked,
@@ -614,7 +612,6 @@ export function ScanEssentialsSection({
               eventType={eventTypes.find(et => et.id === state.eventTypeId)}
               preview={preview}
               unmappedColumns={dryRun.unmapped_columns}
-              branchId={branchId}
               // Re-ask so the list names only what is still unmapped.
               onCreated={runDryRun}
             />
