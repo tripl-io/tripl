@@ -34,11 +34,11 @@ vi.mock('@/api/projects', () => ({
 }))
 
 // Lets a test make the feed throw on render, as an unknown item type would.
-const activityFeed = vi.hoisted(() => ({ fail: false }))
+const activityFeed = vi.hoisted(() => ({ fail: false, failFor: '' }))
 
 vi.mock('@/components/activity-panel', () => ({
   ActivityPanel: ({ open, slug }: { open: boolean; slug?: string }) => {
-    if (activityFeed.fail) throw new Error('unknown activity item')
+    if (activityFeed.fail || slug === activityFeed.failFor) throw new Error('unknown activity item')
     return open ? <aside data-testid="activity-panel">Now {slug}</aside> : null
   },
 }))
@@ -232,6 +232,7 @@ beforeEach(() => {
 afterEach(() => {
   demoChrome.fail = false
   activityFeed.fail = false
+  activityFeed.failFor = ''
   vi.restoreAllMocks()
   // defineProperty isn't undone by restoreAllMocks — drop the matchMedia stub so
   // it can't leak into other suites under full-suite concurrency.
@@ -409,6 +410,48 @@ describe('Layout activity rail failure', () => {
 
     expect(await screen.findByText('Activity could not be shown.')).toBeInTheDocument()
     expect(screen.getByText('Monitoring detail')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['inline', true],
+    ['drawer', false],
+  ])('brings the %s feed back with Try again', async (_, wide) => {
+    mockMatchMedia(wide)
+    localStorage.setItem('tripl-activity-open', wide ? '1' : '0')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    activityFeed.fail = true
+
+    renderLayout('/p/demo/monitoring/event/event-1')
+    await screen.findByText('Monitoring detail')
+    if (!wide) fireEvent.click(await screen.findByRole('button', { name: /activity/i }))
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+
+    activityFeed.fail = false
+    fireEvent.click(retry)
+    expect(await screen.findByTestId('activity-panel')).toBeInTheDocument()
+  })
+
+  it("does not carry one project's feed failure over to the next", async () => {
+    mockMatchMedia(true)
+    localStorage.setItem('tripl-activity-open', '1')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    activityFeed.failFor = 'demo'
+
+    renderLayout('/p/demo/overview', '/p/:slug/overview', 'unused', {
+      page: <Link to="/p/other/overview">Other project</Link>,
+      mocks: () => {
+        const demo = makeProject()
+        vi.mocked(projectsApi.list).mockResolvedValue([
+          demo,
+          { ...demo, id: 'project-2', slug: 'other', name: 'Other' },
+        ])
+      },
+    })
+    await screen.findByText('Activity could not be shown.')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Other project' }))
+    expect(await screen.findByTestId('activity-panel')).toHaveTextContent('Now other')
+    expect(screen.queryByText('Activity could not be shown.')).toBeNull()
   })
 
   it('shows nothing for a failed rail that is closed', async () => {

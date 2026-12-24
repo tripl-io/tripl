@@ -39,7 +39,7 @@ import { useShellShortcuts } from '@/components/shell/shell-shortcuts'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { projectQueryOptions, projectsQueryOptions } from '@/lib/queryKeys'
-import { lazyWithReload } from '@/lib/lazyWithReload'
+import { isChunkLoadError, lazyWithReload } from '@/lib/lazyWithReload'
 import { forgetLastProjectSlug } from '@/lib/lastProjectSlug'
 
 // Demo-only chrome, rendered for a demo project alone. Loaded on demand so the
@@ -589,8 +589,14 @@ export default function Layout() {
                 // Outside the route boundary, so it needs its own: a rail that
                 // fails to load or render must not take the page down with it.
                 <ErrorBoundary
-                  fallback={() =>
-                    activityOpen && !railSuppressed ? <ActivityRailFallback /> : null
+                  // Another project's feed may well render.
+                  resetKey={slug}
+                  fallback={(error, reset) =>
+                    activityOpen && !railSuppressed ? (
+                      <ActivityRailFallback
+                        onRetry={isChunkLoadError(error) ? undefined : reset}
+                      />
+                    ) : null
                   }
                 >
                   <Suspense fallback={null}>
@@ -616,7 +622,15 @@ export default function Layout() {
                 ref={activityDrawerRef}
                 className="fixed inset-y-0 right-0 z-(--z-drawer) pb-[env(safe-area-inset-bottom)] shadow-xl bg-bg-sunken"
               >
-                <ErrorBoundary fallback={() => <ActivityRailFallback onClose={closeDrawers} />}>
+                <ErrorBoundary
+                  resetKey={slug}
+                  fallback={(error, reset) => (
+                    <ActivityRailFallback
+                      onClose={closeDrawers}
+                      onRetry={isChunkLoadError(error) ? undefined : reset}
+                    />
+                  )}
+                >
                   <Suspense fallback={null}>
                     <ActivityPanel open slug={slug} onClose={closeDrawers} />
                   </Suspense>
