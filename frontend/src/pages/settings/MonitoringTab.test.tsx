@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, Link, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthContext } from '@/components/auth-context'
 import { MonitoringTab } from './MonitoringTab'
+import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 import { personaAuth } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 
@@ -673,6 +674,19 @@ describe('MonitoringTab — unsaved settings', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByLabelText('Metrics')).not.toBeChecked()
     expect(screen.queryByText('Another page')).not.toBeInTheDocument()
+  })
+
+  it('does not ask before a branch switch, which keeps the changed field', async () => {
+    mockSettingsFetch()
+    renderRouted()
+    fireEvent.click(await screen.findByLabelText('Metrics'))
+    const switchBranch = vi.fn()
+
+    act(() => requestPageLeave(switchBranch))
+
+    expect(switchBranch).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Metrics')).not.toBeChecked()
   })
 
   it('leaves at once when nothing was changed', async () => {

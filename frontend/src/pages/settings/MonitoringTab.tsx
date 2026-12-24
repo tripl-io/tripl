@@ -333,8 +333,9 @@ export function MonitoringTab({ slug }: { slug: string }) {
   const draft: DetectorDraft | null = settings ? { ...draftOf(settings), ...edits } : null
   const patch = draft && settings ? patchOf(draft, settings) : {}
   const dirty = Object.keys(patch).length > 0
-  // `?dryRun=` changes only the query, so a preview never asks.
-  const unsaved = useUnsavedChangesGuard(canWrite && dirty)
+  // `?dryRun=` changes only the query, so a preview never asks. Nor does a
+  // branch switch: these settings belong to the project, so the draft stays.
+  const unsaved = useUnsavedChangesGuard(canWrite && dirty, { ignorePageLeave: true })
 
   if (settingsQuery.isError && !settings) {
     // A failed load used to read "Loading detection settings…" forever.

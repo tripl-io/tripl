@@ -24,6 +24,12 @@ type PageGuardOptions = GuardOptions & {
    * the page has in flight that must not finish behind the open question.
    */
   onAsk?: () => void
+  /**
+   * Stay out of {@link requestPageLeave}. For a page whose draft survives what
+   * those controls do: project-wide settings are not replaced by a branch
+   * switch.
+   */
+  ignorePageLeave?: boolean
 }
 
 /**
@@ -130,7 +136,7 @@ function useConfirmDiscard(isDirty: boolean, message: string) {
  */
 export function useUnsavedChangesGuard(
   isDirty: boolean,
-  { message = UNSAVED_CHANGES_MESSAGE, alsoBlock, onAsk }: PageGuardOptions = {},
+  { message = UNSAVED_CHANGES_MESSAGE, alsoBlock, onAsk, ignorePageLeave = false }: PageGuardOptions = {},
 ): { dialog: ReactNode; requestLeave: (action: () => void) => void; release: () => void } {
   const { confirmDiscard, runIfDiscarded, dialog: confirmDialog, dirtyRef } = useConfirmDiscard(isDirty, message)
   const releasedRef = useRef(false)
@@ -159,11 +165,12 @@ export function useUnsavedChangesGuard(
   )
 
   useEffect(() => {
+    if (ignorePageLeave) return
     activePageLeave = requestLeave
     return () => {
       if (activePageLeave === requestLeave) activePageLeave = null
     }
-  }, [requestLeave])
+  }, [ignorePageLeave, requestLeave])
 
   // Read through a ref so an inline `alsoBlock` does not re-register the blocker.
   const alsoBlockRef = useRef(alsoBlock)
