@@ -52,6 +52,7 @@ import { eventNameLabel } from '@/lib/eventName'
 import { DOCS_SITE_URL } from '@/lib/docsSite'
 import { buildNavGroups, currentOrgSlug, navGroupPlace, projectHomePath, projectPath, settingsPath, switchProjectPath, withActiveOrg, workspacePath } from '@/lib/navigation'
 import { isOnboardingDismissed, setOnboardingDismissed } from '@/lib/onboardingDismissal'
+import { useRequestScope } from '@/hooks/useRequestScope'
 import { useBranchContext, useBranchLinkProps } from '@/hooks/useBranch'
 import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 import { useAiStatus } from '@/hooks/useAiStatus'
@@ -353,8 +354,6 @@ export default function CommandPalette({
     setWasOpen(open)
     if (!open) {
       setQuery('')
-      setAiQuestion(null)
-      setAiResult(null)
     }
   }
 
@@ -477,8 +476,17 @@ export default function CommandPalette({
     meta: SILENT_ERROR_META,
     mutationFn: (question: string) =>
       aiApi.ask(searchSlug!, question, branchId),
-    onSuccess: data => setAiResult(data),
   })
+
+  // An answer is only for the question, project and branch it was asked about.
+  const aiScope = JSON.stringify([open, searchSlug, branchId])
+  const { begin: beginAsk, cancel: cancelAsk } = useRequestScope(aiScope)
+  const [seenAiScope, setSeenAiScope] = useState(aiScope)
+  if (seenAiScope !== aiScope) {
+    setSeenAiScope(aiScope)
+    setAiQuestion(null)
+    setAiResult(null)
+  }
 
   // `mutate` is stable for the observer's lifetime, unlike the mutation
   // result object, and the mutationFn reads slug/branch at call time.
@@ -487,16 +495,22 @@ export default function CommandPalette({
     (question: string) => {
       setAiQuestion(question)
       setAiResult(null)
-      askAi(question)
+      const ticket = beginAsk()
+      askAi(question, {
+        onSuccess: data => {
+          if (ticket.isCurrent()) setAiResult(data)
+        },
+      })
     },
-    [askAi],
+    [askAi, beginAsk],
   )
 
   const handleBackFromAi = useCallback(() => {
     setAiQuestion(null)
     setAiResult(null)
+    cancelAsk()
     askMutation.reset()
-  }, [askMutation])
+  }, [askMutation, cancelAsk])
 
   // The search input unmounts in AI mode, which left focus on the dialog body.
   // Hand it to the way back; leaving AI mode remounts the input,

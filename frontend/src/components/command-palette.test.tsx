@@ -1393,6 +1393,69 @@ describe('CommandPalette AI mode and scope', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
+  /** Holds every AI answer until the test releases it. */
+  function mockHeldAiFetch() {
+    const answers: ((answer: string) => void)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
+      if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
+      if (url.endsWith('/api/v1/projects/demo/ai/status')) return mockJsonResponse({ enabled: true })
+      if (url.includes('/api/v1/projects/demo/search?')) {
+        return mockJsonResponse({ items: [], total: 0, semantic_used: false })
+      }
+      if (url.endsWith('/api/v1/projects/demo/ai/ask')) {
+        return new Promise<Response>((resolve) => {
+          answers.push((answer) =>
+            resolve(mockJsonResponse({ answer, sources: [], semantic_used: false })),
+          )
+        })
+      }
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    return answers
+  }
+
+  async function ask(question: string) {
+    fireEvent.change(await screen.findByPlaceholderText(/Search projects/i), {
+      target: { value: question },
+    })
+    fireEvent.click(await screen.findByText(new RegExp(`Ask AI:.*${question}`)))
+  }
+
+  // The old answer may land before or after the new question's own.
+  it.each(['before', 'after'])(
+    'never shows an abandoned question’s answer, %s the new one',
+    async (order) => {
+      const answers = mockHeldAiFetch()
+      renderHarness('/p/demo/events')
+      fireEvent.click(screen.getByTestId('open-palette'))
+      await ask('what fires on checkout')
+      await waitFor(() => expect(answers).toHaveLength(1))
+      fireEvent.click(screen.getByRole('button', { name: /Back to search/ }))
+      await ask('what fires on signup')
+      await waitFor(() => expect(answers).toHaveLength(2))
+
+      const release = async (index: number, text: string) => {
+        await act(async () => {
+          at(answers, index)(text)
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      if (order === 'before') {
+        await release(0, 'About checkout.')
+        expect(screen.queryByText('About checkout.')).toBeNull()
+        await release(1, 'About signup.')
+      } else {
+        await release(1, 'About signup.')
+        await release(0, 'About checkout.')
+      }
+
+      expect(await screen.findByText('About signup.')).toBeInTheDocument()
+      expect(screen.queryByText('About checkout.')).toBeNull()
+    },
+  )
+
   it('does not search some other project from a workspace route', async () => {
     const fetchSpy = mockAiFetch()
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
