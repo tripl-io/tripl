@@ -4,6 +4,7 @@ import { X } from "lucide-react"
 import { keepOpenForDemoGuide } from "@/components/ui/demo-guide-layer"
 import { useUnsavedDialogGuard } from "@/hooks/useUnsavedChangesGuard"
 import { DialogGuardContext, type DialogGuard } from "@/components/ui/dialog-guard"
+import { OpenerContext, useFocusReturn, useOpener } from "@/components/ui/focus-return"
 import { cn } from "@/lib/utils"
 
 /**
@@ -29,6 +30,7 @@ function Dialog({
   dirty?: boolean
 }) {
   const [dirtyParts, setDirtyParts] = React.useState<ReadonlySet<string>>(() => new Set())
+  const opener = useOpener(props.open)
   const { dialog: confirmDialog, requestClose } = useUnsavedDialogGuard(dirty || dirtyParts.size > 0)
   const report = React.useCallback((id: string, partDirty: boolean) => {
     setDirtyParts(prev => {
@@ -51,7 +53,9 @@ function Dialog({
     <>
       {confirmDialog}
       <DialogPrimitive.Root onOpenChange={handleOpenChange} {...props}>
-        <DialogGuardContext.Provider value={guard}>{children}</DialogGuardContext.Provider>
+        <OpenerContext.Provider value={opener}>
+          <DialogGuardContext.Provider value={guard}>{children}</DialogGuardContext.Provider>
+        </OpenerContext.Provider>
       </DialogPrimitive.Root>
     </>
   )
@@ -76,6 +80,12 @@ function DialogOverlay({
   )
 }
 
+// Its own component so it mounts with the content, not with the closed dialog.
+function DialogSurface(props: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  const onCloseAutoFocus = useFocusReturn(props.onCloseAutoFocus)
+  return <DialogPrimitive.Content {...props} onCloseAutoFocus={onCloseAutoFocus} />
+}
+
 function DialogContent({
   className,
   children,
@@ -88,7 +98,7 @@ function DialogContent({
   return (
     <DialogPortal>
       <DialogOverlay />
-      <DialogPrimitive.Content
+      <DialogSurface
         data-slot="dialog-content"
         // The demo guide sits above dialogs and coaches the one that is open:
         // minimising it or hiding hints must not close that dialog.
@@ -112,7 +122,7 @@ function DialogContent({
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}
-      </DialogPrimitive.Content>
+      </DialogSurface>
     </DialogPortal>
   )
 }
