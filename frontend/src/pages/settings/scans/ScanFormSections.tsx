@@ -943,7 +943,9 @@ export function LimitsSection({ form, readOnly }: SectionProps) {
         <Field
           label="Lookback (hours)"
           htmlFor="scan-lookback-hours"
-          hint={`How far back each run reads, counted on ${state.timeColumn}. Empty means the 24-hour default.`}
+          // A blank lookback bounds nothing on Run now; only a scheduled
+          // collection falls back to a window, its own.
+          hint={`How far back each run reads, counted on ${state.timeColumn}. Empty means no limit: a run reads everything the base query returns${monitoring ? ', except scheduled collections, which read only the period they collect' : ''}.`}
         >
           <Input
             id="scan-lookback-hours"
@@ -952,7 +954,7 @@ export function LimitsSection({ form, readOnly }: SectionProps) {
             value={state.scanLookbackHours}
             onChange={e => set('scanLookbackHours', e.target.value)}
             className="font-mono max-w-field"
-            placeholder="24"
+            placeholder="No limit"
             {...invalidAria('scan-lookback-hours', fieldErrors.scanLookbackHours)}
           />
           <FieldError id="scan-lookback-hours-error" message={fieldErrors.scanLookbackHours} />

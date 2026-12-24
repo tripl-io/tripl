@@ -480,6 +480,31 @@ describe('scanFieldErrors — numeric limits the backend would refuse', () => {
     expect(scanFieldErrors(formState({ cardinalityThreshold: '' })).cardinalityThreshold).toBeTruthy()
   })
 
+  it('does not refuse a preset scan over the threshold only the custom setup shows', () => {
+    for (const cardinalityThreshold of ['', '0', '-3', '2.5']) {
+      const custom = formState({
+        cardinalityThreshold,
+        eventNameColumn: 'event',
+        propertiesColumn: 'props',
+      })
+      expect(scanFormBlocker(custom)).toBe('Fix Cardinality threshold.')
+      const preset: ScanFormState = { ...custom, setupPreset: 'event_properties' }
+      expect(scanFieldErrors(preset)).toEqual({})
+      expect(scanFormBlocker(preset)).toBeNull()
+      expect(toBackendPayload(preset).cardinality_threshold).toBe(100)
+    }
+  })
+
+  it('says what leaving each limit empty does: no window and unlimited values, a default row cap', () => {
+    const errors = scanFieldErrors(
+      formState({ scanLookbackHours: '0', metricBreakdownValuesLimit: '0', scanRowLimit: '0', metricsRowLimit: '0' }),
+    )
+    expect(errors.scanLookbackHours).toMatch(/empty for no limit/)
+    expect(errors.metricBreakdownValuesLimit).toMatch(/empty for no limit/)
+    expect(errors.scanRowLimit).toMatch(/empty for the default/)
+    expect(errors.metricsRowLimit).toMatch(/empty for the default/)
+  })
+
   it('refuses an out-of-range traffic share instead of saving the default in its place', () => {
     const state = formState({ appVersionColumn: 'app_version', appVersionActiveShareMin: '5' })
     expect(scanFieldErrors(state).appVersionActiveShareMin).toMatch(/between 0 and 1/)

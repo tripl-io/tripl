@@ -504,6 +504,35 @@ describe('ScanFormSections — the mode choice', () => {
     expect(screen.getByLabelText('Lookback (hours)')).toHaveValue(24)
   })
 
+  // A null lookback is sent as null, and `resolve_lookback_window` then bounds
+  // nothing: the old hint promised 24 hours for a full read of the source.
+  it.each([
+    { interval: null, mode: 'Catalog only', scheduled: false },
+    { interval: '1h', mode: 'Catalog + monitoring', scheduled: true },
+  ])('says an empty lookback reads the whole query in $mode', async ({ interval, scheduled }) => {
+    setupFetch()
+    renderConfigurationTab({
+      id: 'sc-1',
+      data_source_id: 'ds-1',
+      name: 'Nightly',
+      base_query: 'SELECT * FROM analytics.events',
+      event_type_column: 'event_name',
+      time_column: 'event_ts',
+      interval,
+      scan_lookback_hours: null,
+      cardinality_threshold: 100,
+    } as unknown as ScanConfig)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Limits/ }))
+
+    expect(screen.getByLabelText('Lookback (hours)')).toHaveAttribute('placeholder', 'No limit')
+    const hint = screen.getByText(/How far back each run reads/)
+    expect(hint).toHaveTextContent(/Empty means no limit: a run reads everything the base query returns/)
+    expect(hint).not.toHaveTextContent(/default/)
+    if (scheduled) expect(hint).toHaveTextContent(/except scheduled collections/)
+    else expect(hint).not.toHaveTextContent(/scheduled/)
+  })
+
   // "Row cap per metrics run" caps `collect_metrics`, which the scheduler
   // dispatches only for a config with both a schedule and a time column. In
   // Catalog only there is no metrics run to cap, so the field asked for a bound
