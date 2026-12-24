@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -100,7 +100,7 @@ function LocationProbe() {
 
 function renderAnomalies(entry = '/p/demo/anomalies') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[entry]}>
         <LocationProbe />
@@ -111,6 +111,7 @@ function renderAnomalies(entry = '/p/demo/anomalies') {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 // The filters are FilterSelect chips: "Show changes: Significant",
@@ -1227,5 +1228,43 @@ describe('AnomaliesPage — coached demo scenario', () => {
 
     expect(await screen.findByText('No open signals right now')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: "Open the project's volume" })).toBeNull()
+  })
+})
+
+describe('AnomaliesPage — refreshes under an open verdict dialog', () => {
+  const open = async () => {
+    const view = renderAnomalies()
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Signal actions' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Real issue…' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'checking' } })
+    return view
+  }
+
+  it('keeps the list and the note when a refresh of the signals fails', async () => {
+    vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([
+      makeSignal({ scope_ref: 'metric-abc', scope_name: 'Checkout conversion' }),
+    ])
+    const { queryClient } = await open()
+
+    vi.mocked(eventMetricsApi.getActiveSignals).mockRejectedValue(new Error('boom'))
+    await act(() => queryClient.refetchQueries())
+
+    expect(await screen.findByText('Could not refresh signals. Showing older data.')).toBeInTheDocument()
+    expect(screen.queryByText('Signals unavailable')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('checking')
+  })
+
+  it('keeps the note when the scope moves to a new bucket', async () => {
+    const signal = makeSignal({ scope_ref: 'metric-abc', scope_name: 'Checkout conversion' })
+    vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([signal])
+    const { queryClient } = await open()
+
+    vi.mocked(eventMetricsApi.getActiveSignals).mockResolvedValue([
+      { ...signal, bucket: '2027-01-01T00:00:00Z' },
+    ])
+    await act(() => queryClient.refetchQueries())
+
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('checking')
   })
 })
