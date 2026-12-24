@@ -942,26 +942,87 @@ jobs:
   # one `compose.dev.yaml` gives a developer, with sign-up rate limits off so
   # every test can sign up an account of its own.
   e2e:
-    name: E2E (Playwright against the dev stack)
+    name: E2E (${{ matrix.suite }})
     runs-on: ubuntu-latest
-    # A full demo history fills in the background for ~5 min on a runner, and
-    # the specs that read the whole story wait for it (one worker).
-    timeout-minutes: 50
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: app
+            projects: "--project=chromium"
+            workers: "2"
+            prebuild_demo: "0"
+            browsers: "chromium"
+            celery_concurrency: "2"
+          - suite: demo
+            projects: "--project=demo-mutating"
+            workers: "1"
+            prebuild_demo: "1"
+            browsers: "chromium"
+            celery_concurrency: "3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build dev backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          target: dev
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tripl-e2e-backend:ci
+          cache-from: type=gha,scope=e2e-dev-backend
+          cache-to: ${{ matrix.suite == 'app' && 'type=gha,mode=max,scope=e2e-dev-backend' || '' }}
+          provenance: false
+
+      - name: Build dev frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          target: dev
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tripl-e2e-frontend:ci
+          cache-from: type=gha,scope=e2e-dev-frontend
+          cache-to: ${{ matrix.suite == 'app' && 'type=gha,mode=max,scope=e2e-dev-frontend' || '' }}
+          provenance: false
+
       - name: Start the dev stack
         env:
           RATE_LIMIT_ENABLED: "false"
+          CELERY_WORKER_CONCURRENCY: ${{ matrix.celery_concurrency }}
         run: |
-          docker compose -f compose.dev.yaml up --build -d api celery-worker celery-beat frontend
-          for i in $(seq 1 90); do
+          cat > /tmp/compose.e2e.yaml <<'EOF'
+          services:
+            metrics-init:
+              image: tripl-e2e-backend:ci
+            api:
+              image: tripl-e2e-backend:ci
+              command: ["sh", "-c", "python -m tripl.migrate && uvicorn tripl.main:app --host 0.0.0.0 --port 8000"]
+            celery-worker:
+              image: tripl-e2e-backend:ci
+              mem_limit: 2g
+            celery-beat:
+              image: tripl-e2e-backend:ci
+            frontend:
+              image: tripl-e2e-frontend:ci
+          EOF
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml up --no-build -d api celery-worker celery-beat frontend
+          for i in $(seq 1 180); do
             curl -sf -o /dev/null http://127.0.0.1:5173/api/v1/auth/status && exit 0
-            sleep 5
+            sleep 2
           done
-          docker compose -f compose.dev.yaml ps
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml ps
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 200 api celery-worker frontend
           exit 1
 
       - name: Install Bun
@@ -973,9 +1034,27 @@ jobs:
         working-directory: frontend
         run: bun ci
 
-      - name: Install Chromium
+      - name: Read Playwright version
+        id: pw
         working-directory: frontend
-        run: bunx playwright install --with-deps chromium
+        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.browsers }}-${{ steps.pw.outputs.version }}
+
+      - name: Install Playwright browser deps
+        if: ${{ steps.pw-cache.outputs.cache-hit == 'true' }}
+        working-directory: frontend
+        run: bunx playwright install-deps ${{ matrix.browsers }}
+
+      - name: Install Playwright browsers
+        if: ${{ steps.pw-cache.outputs.cache-hit != 'true' }}
+        working-directory: frontend
+        run: bunx playwright install --with-deps ${{ matrix.browsers }}
 
       - name: Run the e2e tests
         working-directory: frontend
@@ -983,10 +1062,12 @@ jobs:
           # The `update-snapshots` label: write the missing and changed
           # screenshot baselines (uploaded below) instead of failing on them.
           E2E_UPDATE_SNAPSHOTS: ${{ contains(github.event.pull_request.labels.*.name, 'update-snapshots') }}
-        run: bun run test:e2e
+          E2E_WORKERS: ${{ matrix.workers }}
+          E2E_PREBUILD_DEMO: ${{ matrix.prebuild_demo }}
+        run: bun --bun playwright test ${{ matrix.projects }}
 
       - name: Upload the screenshot baselines
-        if: ${{ always() && contains(github.event.pull_request.labels.*.name, 'update-snapshots') }}
+        if: ${{ always() && matrix.suite == 'demo' && contains(github.event.pull_request.labels.*.name, 'update-snapshots') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-snapshots
@@ -998,7 +1079,7 @@ jobs:
       # when the logs and the report are needed most.
       - name: Stack logs
         if: ${{ failure() || cancelled() }}
-        run: docker compose -f compose.dev.yaml logs --no-color --tail 300 api celery-worker frontend
+        run: docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 300 api celery-worker frontend
 
       # Uploaded from green runs too: a test that passed on its retry leaves the
       # job green, and the first attempt's trace and video are only here. The
@@ -1008,7 +1089,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-${{ github.run_attempt }}
+          name: playwright-report-${{ matrix.suite }}-${{ github.run_attempt }}
           path: |
             frontend/playwright-report
             frontend/test-results
