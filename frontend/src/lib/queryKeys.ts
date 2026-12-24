@@ -549,6 +549,10 @@ export const eventsListKey = (
     filterOwnedByMe?: boolean
     /** `?ready=needs-owner`; same rule: only when set. */
     filterNeedsOwner?: boolean
+    /** Per-column field filters (`name=value`), sorted; only when non-empty. */
+    fieldFilter?: readonly string[]
+    /** Per-column meta-field filters (`name=value`), sorted; only when non-empty. */
+    metaFilter?: readonly string[]
   },
 ) =>
   [
@@ -564,6 +568,8 @@ export const eventsListKey = (
     ...(filters.filterProperty ? [filters.filterProperty] : []),
     ...(filters.filterOwnedByMe ? ['owner:me'] : []),
     ...(filters.filterNeedsOwner ? ['ready:needs-owner'] : []),
+    ...(filters.fieldFilter?.length ? [{ field_filter: filters.fieldFilter }] : []),
+    ...(filters.metaFilter?.length ? [{ meta_filter: filters.metaFilter }] : []),
   ] as const
 
 /**

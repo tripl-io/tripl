@@ -1551,8 +1551,11 @@ describe('EventsPage late and failed answers', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
     expect(await screen.findByText('home_view')).toBeInTheDocument()
-    expect(screen.getByLabelText('Select checkout_view')).toBeChecked()
-    expect(screen.getByLabelText('Select home_view')).not.toBeChecked()
+    // Column filters are server filters now, so changing one resets the
+    // selection scope and the abandoned sweep selects none of the old view.
+    for (const name of ['checkout_view', 'home_view', 'cart_view']) {
+      expect(screen.getByLabelText(`Select ${name}`)).not.toBeChecked()
+    }
   })
 
   it('unlocks the bulk bar as soon as a sweep is abandoned', async () => {

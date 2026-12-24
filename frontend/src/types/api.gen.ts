@@ -32588,6 +32588,10 @@ export interface operations {
                 has_open_questions?: boolean | null;
                 field_value?: string | null;
                 meta_value?: string | null;
+                /** @description Per-column field filter formatted as `name=value` (repeatable). */
+                field_filter?: string[] | null;
+                /** @description Per-column meta-field filter formatted as `name=value` (repeatable). */
+                meta_filter?: string[] | null;
                 /** @description Property id or name: only events whose property list carries it. */
                 property?: string | null;
                 /** @description `me` or a user id: only events with this owner. `none`: only events nobody owns. */

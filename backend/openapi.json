@@ -55495,6 +55495,48 @@
             }
           },
           {
+            "description": "Per-column field filter formatted as `name=value` (repeatable).",
+            "in": "query",
+            "name": "field_filter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-column field filter formatted as `name=value` (repeatable).",
+              "title": "Field Filter"
+            }
+          },
+          {
+            "description": "Per-column meta-field filter formatted as `name=value` (repeatable).",
+            "in": "query",
+            "name": "meta_filter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-column meta-field filter formatted as `name=value` (repeatable).",
+              "title": "Meta Filter"
+            }
+          },
+          {
             "description": "Property id or name: only events whose property list carries it.",
             "in": "query",
             "name": "property",

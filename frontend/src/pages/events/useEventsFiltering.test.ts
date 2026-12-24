@@ -226,4 +226,38 @@ describe('useEventsFiltering field value lookups', () => {
     expect(result.current.getFieldValueRow(ev, PAGE_FIELD_PV)).toBeUndefined()
     expect(result.current.getFieldValue(ev, PAGE_FIELD_PV)).toBe('')
   })
+
+  it('reuses cached per-event field and meta indexes when a new page is appended', () => {
+    const ev1 = makeEvent({
+      id: 'evt-1',
+      field_values: [OFF_TYPE_PAGE],
+      meta_values: [{ id: 'mv-1', meta_field_definition_id: 'mf-1', value: 'PAY-1' }],
+    })
+    const ev2 = makeEvent({
+      id: 'evt-2',
+      field_values: [{ id: 'fv-2', field_definition_id: PAGE_FIELD_SE.id, value: '/home' }],
+      meta_values: [{ id: 'mv-2', meta_field_definition_id: 'mf-1', value: 'PAY-2' }],
+    })
+    const { result, rerender } = renderHook(
+      ({ rows }) =>
+        useEventsFiltering({
+          rawEvents: rows,
+          eventTypes: [PV_TYPE, SEARCH_TYPE],
+          metaFields: [],
+          activeEt: null,
+          debouncedFieldFilters: {},
+          debouncedMetaFilters: {},
+        }),
+      { initialProps: { rows: [ev1] } },
+    )
+    const firstMetaMap = result.current.metaValuesByEvent.get(ev1.id)
+    const firstFieldRow = result.current.getFieldValueRow(ev1, PAGE_FIELD_PV)
+    expect(firstMetaMap?.get('mf-1')).toEqual(['PAY-1'])
+
+    rerender({ rows: [ev1, ev2] })
+
+    expect(result.current.metaValuesByEvent.get(ev1.id)).toBe(firstMetaMap)
+    expect(result.current.getFieldValueRow(ev1, PAGE_FIELD_PV)).toBe(firstFieldRow)
+    expect(result.current.metaValuesByEvent.get(ev2.id)?.get('mf-1')).toEqual(['PAY-2'])
+  })
 })
