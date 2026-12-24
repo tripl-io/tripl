@@ -23,8 +23,6 @@ const DEMO_FAST_SPECS = [
   '**/holiday-calendar.spec.ts',
   '**/metric-compare-with-saved.spec.ts',
   '**/planned-events.spec.ts',
-  '**/demo-provisioning.spec.ts',
-  '**/demo.spec.ts',
 ]
 const DEMO_HISTORY_SPECS = [
   '**/demo-layout.spec.ts',
@@ -89,6 +87,16 @@ export default defineConfig({
       testMatch: DEMO_MUTATING_SPECS,
       dependencies: ['demo-history'],
       use: desktopChrome,
+    },
+    {
+      name: 'webkit',
+      testMatch: /cross-browser-smoke\.spec\.ts/,
+      use: { ...devices['Desktop Safari'] },
+    },
+    {
+      name: 'mobile',
+      testMatch: /cross-browser-smoke\.spec\.ts/,
+      use: { ...devices['Pixel 7'], launchOptions: { executablePath } },
     },
   ],
 })
