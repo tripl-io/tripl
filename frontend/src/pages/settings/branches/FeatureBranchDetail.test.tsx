@@ -55,6 +55,12 @@ const NO_CHANGES: PlanBranchDiffSummary = {
   behind_base: false,
 }
 
+const ONE_CHANGE: PlanBranchDiffSummary = {
+  entries: [{ entity_type: 'event', kind: 'added', name: 'checkout', parent: null }],
+  summary: { added: 1, removed: 0, changed: 0 },
+  behind_base: false,
+}
+
 function Detail({ diff, diffLoad }: { diff: PlanBranchDiffSummary | undefined; diffLoad: DiffLoad }) {
   const { confirm, dialog } = useConfirm()
   return (
@@ -127,16 +133,25 @@ beforeEach(() => {
 })
 
 describe('merging a branch', () => {
-  it('says the changes are unknown when the diff failed to load, and still merges', async () => {
-    renderDetail(undefined, 'error')
+  it.each<[string, PlanBranchDiffSummary | undefined]>([
+    ['the diff never loaded', undefined],
+    ['only an older diff is left after a failed refresh', ONE_CHANGE],
+  ])('says the changes are unknown when %s, and still merges', async (_case, diff) => {
+    renderDetail(diff, 'error')
     fireEvent.click(await screen.findByRole('button', { name: 'Merge to main' }))
 
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('The list of changes could not be loaded')
     expect(dialog).toHaveTextContent('If the branch removes properties')
-    expect(dialog).not.toHaveTextContent('0 changes')
+    expect(dialog).not.toHaveTextContent(/\d+ changes?/)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Merge anyway' }))
     await waitFor(() => expect(planBranchesApi.merge).toHaveBeenCalledWith('demo', 'feat-1'))
+  })
+
+  it('counts what lands when the diff is loaded', async () => {
+    renderDetail(ONE_CHANGE, 'success')
+    fireEvent.click(await screen.findByRole('button', { name: 'Merge to main' }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Merge 1 change into main')
   })
 
   it('counts nothing as nothing when the diff loaded empty', async () => {

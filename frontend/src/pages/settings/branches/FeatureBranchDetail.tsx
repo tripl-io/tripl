@@ -418,10 +418,11 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
 
   // Every merge asks first, with what is about to land.
   const handleMerge = async () => {
-    // A diff that failed to load is not an empty one: "0 changes" would hide
-    // the properties this merge may delete.
+    // A diff that failed to load is not an empty one, and one kept from before a
+    // failed refresh may miss newer deletions: counting either would hide the
+    // properties this merge may delete.
     const prompt =
-      diff === undefined
+      diffLoad.status !== 'success'
         ? unknownMergePrompt(unresolvedConflicts)
         : mergePrompt(
             counts,
