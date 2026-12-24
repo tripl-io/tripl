@@ -32,6 +32,7 @@ export function useEventFormChecks({
   branchId,
   isNew,
   editable,
+  etId,
   eventTypes,
   selectedEt,
   sortedFields,
@@ -47,6 +48,7 @@ export function useEventFormChecks({
   branchId: string | null
   isNew: boolean
   editable: boolean
+  etId: string
   eventTypes: readonly EventType[]
   selectedEt: EventType | undefined
   sortedFields: readonly FieldDefinition[]
@@ -58,8 +60,6 @@ export function useEventFormChecks({
   duplicateOf: DuplicateSource | undefined
   createdHere: readonly CreatedIdentity[]
 }) {
-  const etId = selectedEt?.id ?? ''
-
   // The breakdown picker below asks the project's scan configs which warehouse
   // columns it can actually collect. Nothing else reads them here any more:
   // the naming rule used to be picked out of this list by event_type_id, which

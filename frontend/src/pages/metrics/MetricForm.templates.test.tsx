@@ -511,20 +511,6 @@ describe('MetricForm for a viewer', () => {
   })
 })
 
-const EVENT_METRIC = {
-  ...EDIT_METRIC,
-  kind: 'event_composition',
-  name: 'late_signups',
-  display_name: 'Late signups',
-  data_source_id: null,
-  interval: null,
-  replay_chunk_interval: null,
-  aggregation: null,
-  composition: 'single',
-  config: {},
-} as unknown as MetricDefinitionDetailResponse
-
-
 describe('MetricForm internal name', () => {
   it('derives a Latin identifier from a Cyrillic display name', () => {
     renderForm()

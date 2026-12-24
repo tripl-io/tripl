@@ -91,6 +91,18 @@ vi.mock('@/components/ui/chart-lazy', () => ({
   ),
 }))
 
+vi.mock('@/components/sql-editor', () => ({
+  SqlEditor: ({
+    ariaLabel,
+    value,
+    readOnly,
+  }: {
+    ariaLabel?: string
+    value: string
+    readOnly?: boolean
+  }) => <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={() => {}} />,
+}))
+
 afterEach(() => {
   // Collect watches are detached from the page, so one test's run must not
   // keep polling into the next. Unmount first: stopping a watch notifies every

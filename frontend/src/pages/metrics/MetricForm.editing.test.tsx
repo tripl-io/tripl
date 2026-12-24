@@ -277,6 +277,19 @@ describe('MetricForm history-loss confirm', () => {
   })
 })
 
+const EVENT_METRIC = {
+  ...EDIT_METRIC,
+  kind: 'event_composition',
+  name: 'late_signups',
+  display_name: 'Late signups',
+  data_source_id: null,
+  interval: null,
+  replay_chunk_interval: null,
+  aggregation: null,
+  composition: 'single',
+  config: {},
+} as unknown as MetricDefinitionDetailResponse
+
 describe('MetricForm event picker', () => {
   const bigCatalog = Array.from({ length: 250 }, (_, i) => ({
     id: `ev-${i}`,

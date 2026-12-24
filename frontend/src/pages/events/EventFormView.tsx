@@ -248,6 +248,7 @@ export function EventForm({
     branchId,
     isNew,
     editable,
+    etId,
     eventTypes,
     selectedEt,
     sortedFields,
