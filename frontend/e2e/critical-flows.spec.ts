@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { expect, generateDemo, test, waitForDemoHistory } from './fixtures'
+import { demoTest, expect, test, waitForDemoHistory } from './fixtures'
 
 /**
  * The smoke suite: the paths a new team walks on day one, through the
@@ -51,9 +51,7 @@ test('sign up and sign in through the forms, then create a project', async ({ pa
   expect(((await created.json()) as { name: string }).name).toBe(name)
 })
 
-test('a scan run by hand completes on the worker and the alert inbox offers triage', async ({ page, account }) => {
-  void account
-  const slug = await generateDemo(page)
+demoTest('a scan run by hand completes on the worker and the alert inbox offers triage', async ({ page, demo: slug }) => {
   // Run now waits (409) while the demo fills in its history on the worker.
   await waitForDemoHistory(page, slug)
 
