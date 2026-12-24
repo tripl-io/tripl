@@ -173,11 +173,11 @@ export function CommentThread({
   const createMut = useMutation({
     mutationFn: (sent: { body: string; replyTo: string | null }) =>
       create(sent.body.trim(), sent.replyTo),
+    // Above anything typed since, so neither text is lost.
+    onError: (_error, sent) => {
+      setBody(current => (current ? `${sent.body}\n${current}` : sent.body))
+    },
     onSuccess: (_created, sent) => {
-      // The composer stays open while posting: only what was posted leaves it.
-      setBody(current =>
-        current.startsWith(sent.body) ? current.slice(sent.body.length).trimStart() : current,
-      )
       setReplyTo(current => (current === sent.replyTo ? null : current))
       void queryClient.invalidateQueries({ queryKey: queryKey })
       refreshCatalog()
@@ -251,6 +251,9 @@ export function CommentThread({
 
   const submit = () => {
     if (!body.trim() || createMut.isPending) return
+    // Emptied now, not on success: whatever is in the box by then is new text,
+    // and no comparison with the posted one can tell the two apart.
+    setBody('')
     createMut.mutate({ body, replyTo })
   }
 
