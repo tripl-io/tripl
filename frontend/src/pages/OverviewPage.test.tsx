@@ -1876,3 +1876,45 @@ describe('OverviewPage — first scan block', () => {
     expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
   })
 })
+
+describe('OverviewPage when a request fails', () => {
+  function failing(pattern: RegExp, opts?: MockOpts) {
+    const fetchSpy = mockFetch(opts)
+    const base = fetchSpy.getMockImplementation()!
+    fetchSpy.mockImplementation(async (input, init) =>
+      pattern.test(String(input))
+        ? new Response(JSON.stringify({ detail: 'boom' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        : base(input, init))
+  }
+
+  it('claims no missing data when the project itself failed to load', async () => {
+    failing(/\/projects\/demo(\?|$)/)
+    renderOverview()
+
+    expect(await screen.findByText('Home unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('No volume data yet.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No event volume in the last 48 hours.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No recent activity.')).not.toBeInTheDocument()
+  })
+
+  it('shows a dash, not a skeleton, for signals that failed to load', async () => {
+    failing(/signals/i)
+    renderOverview()
+
+    const tile = (await screen.findByText('Significant signals')).closest('a')!
+    await waitFor(() => expect(tile).toHaveTextContent('—'))
+  })
+
+  it('keeps the rest of Mine and offers a retry when one list fails', async () => {
+    failing(/event-type-owners/, { ownedEvents: [{ id: 'event-1', name: 'checkout_started' }] })
+    renderOverview()
+
+    const list = await screen.findByRole('list', { name: 'Mine' })
+    expect(within(list).getByText('checkout_started')).toBeInTheDocument()
+    const alert = screen.getByText('Could not load all of what you own or watch').closest('[role="alert"]')
+    expect(within(alert as HTMLElement).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})

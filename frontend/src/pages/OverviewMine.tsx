@@ -6,6 +6,8 @@ import { eventTypesApi } from '@/api/eventTypes'
 import { subscriptionsApi } from '@/api/notifications'
 import { Chip } from '@/components/primitives/chip'
 import { Dot } from '@/components/primitives/dot'
+import { ErrorState } from '@/components/error-state'
+import { RefreshFailedNotice } from '@/components/states'
 import { Panel } from '@/components/settings/kit'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatNumber } from '@/lib/format'
@@ -138,7 +140,11 @@ export function OverviewMine({
   const queries = [ownedQuery, watchedQuery, watchedTypesQuery, typeOwnersQuery]
   const pending =
     queries.some((query) => query.isPending) || (needsTypeNames && eventTypesQuery.isPending)
-  const failed = [...queries, eventTypesQuery].some((query) => query.isError)
+  // Only a list that never loaded is missing from the block; one that failed to
+  // refresh keeps its rows.
+  const allQueries = [...queries, eventTypesQuery]
+  const unloaded = allQueries.filter((query) => query.isLoadingError)
+  const failed = unloaded.length > 0
   const entries = buildMineEntries({
     ownedEvents: ownedQuery.data?.items ?? [],
     watchedEvents: watchedQuery.data?.items ?? [],
@@ -162,7 +168,7 @@ export function OverviewMine({
 
   // Loading takes the height of the one-line empty state, the likeliest answer,
   // so the page does not jump when it resolves.
-  if (!failed && pending) {
+  if (!failed && pending && entries.length === 0) {
     return (
       <div className="py-1" role="status" aria-label="Loading Mine">
         <Skeleton className="h-5 w-2/3" />
@@ -183,9 +189,17 @@ export function OverviewMine({
       }
     >
       <div className="p-4">
-        {failed ? (
-          <div className="text-body-sm text-fg-tertiary">Could not load what you own or watch.</div>
-        ) : (
+        <RefreshFailedNotice queries={allQueries} what="what you own or watch" className="mb-3" />
+        {failed && (
+          <ErrorState
+            compact
+            headingLevel={3}
+            title="Could not load all of what you own or watch"
+            error={unloaded[0]?.error}
+            onRetry={() => unloaded.forEach((query) => void query.refetch())}
+          />
+        )}
+        {entries.length > 0 && (
           <ul className="divide-y border-border-subtle" aria-label="Mine">
             {entries.slice(0, MINE_ROWS).map((entry) => (
               <li key={`${entry.kind}:${entry.id}`}>
