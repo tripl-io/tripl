@@ -10,6 +10,8 @@ import { eventTypeOwnersApi } from '@/api/eventTypeOwners'
 import { eventTypesApi } from '@/api/eventTypes'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useServerDraft } from '@/hooks/useServerDraft'
+import { changedFields } from '@/lib/draftRebase'
 import { ConfirmImpactMessage } from '@/components/dependencies/ImpactNotice'
 import { UsedBySection } from '@/components/dependencies/UsedBySection'
 import { DocFieldNotes, DocNotesSection } from '@/components/docs/DocNotesSection'
@@ -397,7 +399,9 @@ function SettingsTab({ slug, eventType, branchId, onDeleted }: SettingsTabProps)
       {generalDirty && !editingField && !deleted && <DraftGuard />}
       {!canWrite && <ReadOnlyNotice />}
       <div hidden={editingField}>
+        {/* Keyed: another type's draft must never be rebased onto this one. */}
         <GeneralCard
+          key={eventType.id}
           slug={slug}
           eventType={eventType}
           branchId={branchId}
@@ -427,6 +431,14 @@ function DraftGuard() {
   return useUnsavedChangesGuard(true).dialog
 }
 
+function generalDraftOf(eventType: EventType) {
+  return {
+    display_name: eventType.display_name,
+    description: eventType.description,
+    color: eventType.color || DEFAULT_ENTITY_COLOR,
+  }
+}
+
 function GeneralCard({
   slug,
   eventType,
@@ -442,15 +454,13 @@ function GeneralCard({
 }) {
   const qc = useQueryClient()
   const savedColor = eventType.color || DEFAULT_ENTITY_COLOR
-  const [displayName, setDisplayName] = useState(eventType.display_name)
-  const [description, setDescription] = useState(eventType.description)
-  const [color, setColor] = useState(savedColor)
+  // Follows a refetch in the fields nobody edited, so a colleague's change is
+  // neither taken for this user's draft nor saved back over.
+  const { draft, base, patch, settle } = useServerDraft(eventType, generalDraftOf)
   // Save was always enabled and a save left no trace, so there was no telling
   // a saved card from an edited one.
-  const dirty =
-    displayName !== eventType.display_name
-    || description !== eventType.description
-    || color !== savedColor
+  const changes = changedFields(draft, base)
+  const dirty = Object.keys(changes).length > 0
   useEffect(() => {
     onDirtyChange(canWrite && dirty)
   }, [canWrite, dirty, onDirtyChange])
@@ -458,14 +468,13 @@ function GeneralCard({
   const updateMut = useMutation({
     // Its error is rendered under the card.
     meta: SILENT_ERROR_META,
-    mutationFn: () =>
-      eventTypesApi.update(
-        slug,
-        eventType.id,
-        { display_name: displayName, description, color },
-        branchId,
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: projectEventTypesKey(slug) }),
+    mutationFn: (sent: ReturnType<typeof generalDraftOf>) =>
+      eventTypesApi.update(slug, eventType.id, changedFields(sent, base), branchId),
+    onSuccess: (saved, sent) => {
+      // Before the refetch, so a failed one does not leave the card "unsaved".
+      settle(sent, generalDraftOf(saved))
+      return qc.invalidateQueries({ queryKey: projectEventTypesKey(slug) })
+    },
   })
 
   // A viewer reads the definition; a disabled form kept live borders, a
@@ -503,7 +512,7 @@ function GeneralCard({
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (dirty) updateMut.mutate()
+        if (dirty) updateMut.mutate(draft)
       }}
     >
       <Panel
@@ -526,13 +535,13 @@ function GeneralCard({
           <SInput value={eventType.name} onChange={() => undefined} mono disabled />
         </SField>
         <SField label="Display name">
-          <SInput value={displayName} onChange={setDisplayName} />
+          <SInput value={draft.display_name} onChange={(v) => patch({ display_name: v })} />
         </SField>
         <SField label="Description">
-          <STextarea value={description} onChange={setDescription} />
+          <STextarea value={draft.description} onChange={(v) => patch({ description: v })} />
         </SField>
         <SField label="Color" last>
-          <ColorPicker value={color} onChange={setColor} />
+          <ColorPicker value={draft.color} onChange={(v) => patch({ color: v })} />
         </SField>
       </Panel>
       {updateMut.isError && (
