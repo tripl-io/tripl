@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -15,7 +15,7 @@ import {
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { ErrorState } from '@/components/error-state'
-import { PageSkeleton, QueryErrorState, ReadOnlyNotice } from '@/components/states'
+import { PageSkeleton, QueryErrorState, ReadOnlyNotice, RefreshFailedNotice } from '@/components/states'
 import { PageBackLink, PageHeader } from '@/components/primitives/page-header'
 import { PageContainer } from '@/components/primitives/page-container'
 import { SaveBar } from '@/components/forms/SaveBar'
@@ -35,8 +35,10 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { useDataSourceSchema } from '@/hooks/useDataSourceSchema'
 import { eventRosterQuery } from '@/hooks/useEventRoster'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
+import { useServerDraft } from '@/hooks/useServerDraft'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { editPageTitle, usePageTitle } from '@/components/shell-chrome-context'
+import { sameValue } from '@/lib/draftRebase'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { isIntervalFinerThan } from '@/lib/metricFormat'
 import { getMetricMonitoringPath } from '@/lib/monitoring'
@@ -54,6 +56,8 @@ import {
   type DataSource,
   type MetricDefinitionDetailResponse,
   type MetricDefinitionListResponse,
+  type MetricCreate,
+  type MetricDefinitionUpdate,
   type MetricKind,
   type MetricScanInterval,
   type MetricStatus,
@@ -87,19 +91,22 @@ import {
   columnsOfReferencedTables,
   draftFromMetric,
   nextMetricColor,
-  savedDimensions,
   toIdentifier,
   validateDraft,
   type FactComposition,
   type MetricDraft,
 } from './metricDraft'
-
-type KindDimensions = Pick<MetricDraft, 'breakdownColumns' | 'appVersionColumn' | 'platformColumn'>
+import {
+  REBASE_OPTIONS,
+  REBASE_OPTIONS_OTHER_KIND,
+  switchKind,
+  type SetAsideKind,
+} from './kindSwitch'
 import { definitionDiffersFromStored } from './definitionChange'
 import {
   buildCreatePayload,
   buildDefinitionPayload,
-  buildUpdatePayload,
+  buildUpdatePatch,
   type OperandColumns,
 } from './metricPayload'
 import {
@@ -108,8 +115,12 @@ import {
   type MetricTemplate,
   type SqlTemplateId,
 } from './metricTemplates'
+import { sqlPreviewKey, sqlPreviewRequest, type SqlPreviewRun } from './sqlPreview'
 import { useFactTableDetails } from './useFactTableDetails'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
+
+/** What a save sends, fixed when it is asked for: the confirm it waits on names this. */
+type SaveRequest = { create: MetricCreate } | { update: MetricDefinitionUpdate }
 
 // What each kind measures and what it needs, in the words of the person
 // choosing, most approachable first. The stored kind names stay in the
@@ -206,6 +217,8 @@ interface MetricFormProps {
    * was opened from.
    */
   onBack?: () => void
+  /** Shown under the header, e.g. that the metric could not be refreshed. */
+  notice?: ReactNode
   /** After a successful save; defaults to {@link onClose}. */
   onSaved?: (metricId: string, created: boolean) => void
 }
@@ -228,6 +241,7 @@ export function MetricForm({
   onRetryDataSources,
   onClose,
   onBack,
+  notice,
   onSaved,
 }: MetricFormProps) {
   const qc = useQueryClient()
@@ -235,14 +249,26 @@ export function MetricForm({
   const canWrite = useCanWriteProject()
   const isNew = !metric
 
+  // Dimension columns each kind had in this session, set aside on a kind switch.
+  const [setAsideKinds, setSetAsideKinds] = useState<Partial<Record<MetricKind, SetAsideKind>>>({})
+  // Whether the draft is, right now, of another kind than the stored metric.
+  const [isOtherKind, setIsOtherKind] = useState(false)
+
   // A new metric takes the first colour no cached catalog metric uses.
-  const [draft, setDraft] = useState<MetricDraft>(() =>
-    draftFromMetric(
-      metric,
-      metric ? undefined : nextMetricColor(cachedCatalogItems(qc, slug).map(item => item.color)),
-    ),
+  // An edited one is followed: a refetch may bring a status set in the catalog
+  // or a colleague's edit, after the form opened on a cached copy.
+  const { draft, base, setDraft, patch, reset } = useServerDraft(
+    metric,
+    stored =>
+      draftFromMetric(
+        stored,
+        stored ? undefined : nextMetricColor(cachedCatalogItems(qc, slug).map(item => item.color)),
+      ),
+    isOtherKind ? REBASE_OPTIONS_OTHER_KIND : REBASE_OPTIONS,
   )
-  const patch = (next: Partial<MetricDraft>) => setDraft(current => ({ ...current, ...next }))
+  // The hook takes its options before it returns the draft they depend on, so
+  // the answer is kept from the render before.
+  if (isOtherKind !== (draft.kind !== base.kind)) setIsOtherKind(draft.kind !== base.kind)
 
   // Tracks whether the user has typed the internal name directly; once they
   // have, we stop auto-deriving it from the display name.
@@ -254,8 +280,22 @@ export function MetricForm({
   // still template output; it is what lets a data-source switch re-render the
   // query for the newly-selected warehouse.
   const [sqlTemplateId, setSqlTemplateId] = useState<SqlTemplateId | null>(null)
-  // Columns the last clean SQL preview returned — what the query projects.
-  const [previewColumns, setPreviewColumns] = useState<string[] | null>(null)
+  // How the last SQL preview ended, which says something only while the draft
+  // still holds the inputs it ran against.
+  const [lastPreview, setLastPreview] = useState<SqlPreviewRun | null>(null)
+  const previewRun =
+    lastPreview?.inputKey === sqlPreviewKey(sqlPreviewRequest(draft)) ? lastPreview : null
+  // The columns a clean preview of this query returned — what it projects.
+  const previewColumns = previewRun?.columns ?? null
+  // Creating from here asks first.
+  const sqlPreviewFailed = previewRun?.failed ?? false
+  const onPreviewSettled = (run: SqlPreviewRun) =>
+    setLastPreview(previous =>
+      // A re-run of the same query that failed does not unlearn its columns.
+      run.columns === null && previous?.inputKey === run.inputKey
+        ? { ...run, columns: previous.columns }
+        : run,
+    )
   // Errors are shown only once a submit was attempted, then re-derived from the
   // draft on every render: fixing a field clears its message, and a field that
   // stops rendering takes its message with it.
@@ -271,9 +311,6 @@ export function MetricForm({
   // Set when the Unit was filled in for the author because the metric became
   // a ratio, so the row can say why it changed.
   const [unitAutoSet, setUnitAutoSet] = useState(false)
-  // The last SQL preview failed and nothing it ran against has changed since:
-  // creating from here asks first.
-  const [sqlPreviewFailed, setSqlPreviewFailed] = useState(false)
 
   const facts = useFactTableDetails(slug, draft, dataSources, { loadList: isNew })
   // The unfiltered first page of the event picker, shared with it by key: a
@@ -334,19 +371,22 @@ export function MetricForm({
   // goes through here. Nothing required sits in the fold, so it only focuses.
   const goToField = (key: string) => focusField(key)
 
-  // The definition this form would send, against the one stored: the backend
+  const definitionPayload = buildDefinitionPayload(draft, operandColumns)
+  // What saving an edit would send: only what the author changed.
+  const updatePatch = metric ? buildUpdatePatch(draft, base, operandColumns) : null
+  // The definition this save sends, if any, against the one stored: the backend
   // deletes the metric's history when they differ. Compared with the
   // real payload rather than a draft hydrated from the same metric, so a stored
   // shape the form cannot reproduce warns instead of wiping silently.
-  const definitionPayload = buildDefinitionPayload(draft, operandColumns)
-  const definitionChanged = metric !== null && definitionDiffersFromStored(metric, definitionPayload)
+  const definitionChanged =
+    metric !== null
+    && !!updatePatch?.definition
+    && definitionDiffersFromStored(metric, updatePatch.definition)
   // What the series preview dry-runs: the same definition a save sends.
   const seriesRequest = definitionPayload.kind === 'sql' ? null : definitionPayload
 
-  // Every input the author can change, as one comparable string; the first
-  // render's value is the baseline.
-  const draftSnapshot = JSON.stringify(draft)
-  const [initialSnapshot, setInitialSnapshot] = useState(draftSnapshot)
+  // An input the author changed and has not saved.
+  const isDirty = !sameValue(draft, base)
 
   // The events kind is the default only where it can be completed: a
   // project with no events starts on a fact table if it has one, else on SQL.
@@ -360,33 +400,24 @@ export function MetricForm({
     && noEvents
     && factTablesKnown
     && draft.kind === NEW_METRIC_KIND
-    && draftSnapshot === initialSnapshot
+    && !isDirty
   ) {
-    const startingDraft: MetricDraft = { ...draft, kind: facts.noFactTables ? 'sql' : 'fact' }
     setKindChosen(true)
-    setDraft(startingDraft)
-    setInitialSnapshot(JSON.stringify(startingDraft))
+    reset({ ...draft, kind: facts.noFactTables ? 'sql' : 'fact' })
   }
   // A viewer's form is disabled and so never dirty.
-  const unsaved = useUnsavedChangesGuard(canWrite && draftSnapshot !== initialSnapshot)
+  const unsaved = useUnsavedChangesGuard(canWrite && isDirty)
 
   const saveMut = useMutation({
     // Rendered inline at the foot of the form ("Could not save …").
     meta: SILENT_ERROR_META,
-    // A create says its status through the button pressed: "Create and start
-    // collecting" (active) or "Save as draft".
-    // The owner rides along with the presentation fields.
-    mutationFn: (createStatus?: MetricStatus) =>
-      metric
-        ? metricsCatalogApi.update(slug, metric.id, {
-            ...buildUpdatePayload(draft, operandColumns),
-            owner_id: draft.ownerId || null,
-          })
-        : metricsCatalogApi.create(slug, {
-            ...buildCreatePayload({ ...draft, status: createStatus ?? draft.status }, operandColumns),
-            owner_id: draft.ownerId || null,
-          }),
-    onSuccess: (saved, createStatus) => {
+    mutationFn: async (request: SaveRequest) => {
+      if ('create' in request) return metricsCatalogApi.create(slug, request.create)
+      // Nothing was changed: nothing to send, and the save still closes the form.
+      if (Object.keys(request.update).length === 0) return metric!
+      return metricsCatalogApi.update(slug, metric!.id, request.update)
+    },
+    onSuccess: (saved, request) => {
       unsaved.release()
       void qc.invalidateQueries({ queryKey: metricsCatalogKey(slug) })
       void qc.invalidateQueries({ queryKey: metricGeneratedSqlKey(slug) })
@@ -402,7 +433,7 @@ export function MetricForm({
       toast.success(
         !isNew
           ? 'Metric saved.'
-          : createStatus === 'active'
+          : 'create' in request && request.create.status === 'active'
             ? 'Metric created. Collection starts on the next scheduled run.'
             : 'Metric saved as a draft. It is not collected until you set it to Active.',
       )
@@ -423,7 +454,6 @@ export function MetricForm({
    */
   const onDataSourceChange = (value: string) => {
     const nextDbType = dataSources.find(ds => ds.id === value)?.db_type
-    setPreviewColumns(null)
     setDraft(current => ({
       ...current,
       dataSourceId: value,
@@ -455,32 +485,26 @@ export function MetricForm({
     patch({ interval: next, replayChunkInterval: savedReplayChunk(draft.kind, next) })
   }
 
-  // Dimension columns each kind had in this session, set aside on a kind switch.
-  const [kindDimensions, setKindDimensions] = useState<
-    Partial<Record<MetricKind, KindDimensions>>
-  >({})
-
   // Switching kind swaps which config fields render. Dimension columns belong
   // to one kind's source (a data-source schema, or a fact table), so they are
-  // not carried across: the new kind gets back what it had earlier in
-  // this session, else what was saved for it.
+  // set aside rather than carried across.
   const applyKind = (next: MetricKind) => {
     setSubmitAttempted(false)
-    setKindDimensions(current => ({
+    setSetAsideKinds(current => ({
       ...current,
       [draft.kind]: {
-        breakdownColumns: draft.breakdownColumns,
-        appVersionColumn: draft.appVersionColumn,
-        platformColumn: draft.platformColumn,
+        dimensions: {
+          breakdownColumns: draft.breakdownColumns,
+          appVersionColumn: draft.appVersionColumn,
+          platformColumn: draft.platformColumn,
+        },
+        base,
       },
     }))
-    const dimensions = kindDimensions[next] ?? savedDimensions(metric, next)
-    setDraft(current => ({
-      ...current,
-      kind: next,
-      ...dimensions,
-      replayChunkInterval: savedReplayChunk(next, current.interval),
-    }))
+    setDraft(current => {
+      const switched = switchKind(current, next, setAsideKinds[next], metric, base)
+      return { ...switched, replayChunkInterval: savedReplayChunk(next, switched.interval) }
+    })
   }
   // The history-loss confirm moved to submit, where it covers every change of
   // meaning, not only this one.
@@ -528,6 +552,16 @@ export function MetricForm({
       goToField(firstKey)
       return
     }
+    // A create says its status through the button pressed: "Create and start
+    // collecting" (active) or "Save as draft".
+    const request: SaveRequest = updatePatch
+      ? { update: updatePatch }
+      : {
+          create: {
+            ...buildCreatePayload({ ...draft, status: createStatus ?? 'active' }, operandColumns),
+            owner_id: draft.ownerId || null,
+          },
+        }
     if (definitionChanged) {
       const ok = await confirm({
         title: 'Delete this metric’s history?',
@@ -537,9 +571,9 @@ export function MetricForm({
       })
       if (!ok) return
     }
-    // `previewColumns` is set only by a clean preview of the current inputs;
-    // any edit or data-source change clears it. So a query never previewed is
-    // asked about too, not only one whose preview failed.
+    // `previewColumns` is there only after a clean preview of the current
+    // inputs, whoever changed them (typing, a source, a template). So a query
+    // never previewed is asked about too, not only one whose preview failed.
     if (isNew && draft.kind === 'sql' && (sqlPreviewFailed || previewColumns === null)) {
       const ok = await confirm({
         title: sqlPreviewFailed
@@ -552,7 +586,7 @@ export function MetricForm({
       })
       if (!ok) return
     }
-    saveMut.mutate(isNew ? (createStatus ?? 'active') : undefined)
+    saveMut.mutate(request)
   }
 
   // Seed the create form from a starter template, then reveal the (now
@@ -620,6 +654,7 @@ export function MetricForm({
           title={metric ? `${canWrite ? 'Edit' : 'Metric'} · ${metric.display_name}` : 'New metric'}
         />
         {!canWrite && <ReadOnlyNotice className="mb-[18px]" />}
+        {notice}
 
         {/* A viewer gets the definition read-only: `disabled` on a fieldset
             reaches every native control inside it. `contents` keeps it out of
@@ -710,8 +745,7 @@ export function MetricForm({
               clearedReplayChunk={clearedReplayChunk}
               schemaTables={sqlSchemaData?.tables}
               columnSuggestions={sqlColumns}
-              onPreviewColumns={setPreviewColumns}
-              onPreviewFailed={setSqlPreviewFailed}
+              onPreviewSettled={onPreviewSettled}
             />
           )}
           {draft.kind === 'fact' && (
@@ -1048,8 +1082,9 @@ export default function MetricEditPage() {
   }
 
   // A deleted or unknown metric is "not found" with the way back, not a red
-  // card offering a retry that can never succeed (#237).
-  if (metricQuery.error) {
+  // card offering a retry that can never succeed (#237). Only while there is no
+  // metric to show: a failed refresh must not take an open draft away.
+  if (metricQuery.isLoadingError) {
     return (
       <PageContainer width="narrow">
         <QueryErrorState
@@ -1088,6 +1123,9 @@ export default function MetricEditPage() {
       onClose={goBack}
       onBack={() => navigate(projectPath(currentOrgSlug(), slug, '/metrics'))}
       onSaved={onSaved}
+      notice={
+        <RefreshFailedNotice queries={[metricQuery]} what="this metric" className="mb-[18px]" />
+      }
     />
   )
 }

@@ -2983,3 +2983,43 @@ describe('BranchesTab ?policy=1', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })
+
+describe('BranchesTab — a failed load or create', () => {
+  it('says the list did not load, instead of reporting no branches, and retries', async () => {
+    vi.mocked(planBranchesApi.list).mockRejectedValue(new ApiError('Server error', 500))
+
+    renderTab('feat-1')
+
+    expect(await screen.findByText("Couldn't load branches")).toBeInTheDocument()
+    expect(screen.queryByText('No open branches.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Select a branch to review its diff.')).not.toBeInTheDocument()
+
+    vi.mocked(planBranchesApi.list).mockResolvedValue({ items: [MAIN], total: 1 })
+    fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }))
+    await waitFor(() => expect(screen.queryByText("Couldn't load branches")).not.toBeInTheDocument())
+  })
+
+  it('does not carry a refused create into the next New branch dialog', async () => {
+    vi.mocked(planBranchesApi.list).mockResolvedValue({ items: [MAIN], total: 1 })
+    vi.mocked(planBranchesApi.create).mockRejectedValue(new ApiError('Name is taken', 409))
+
+    renderTab()
+
+    fireEvent.click(await screen.findByRole('button', { name: /New branch/i }))
+    let dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByPlaceholderText(/checkout\/paywall-copy/i), {
+      target: { value: 'checkout-v9' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Create/ }))
+    await waitFor(() => expect(planBranchesApi.create).toHaveBeenCalled())
+    expect(await within(dialog).findByText(/Name is taken/)).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    const discard = screen.queryByRole('button', { name: 'Discard changes' })
+    if (discard) fireEvent.click(discard)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /New branch/i }))
+    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByText(/Name is taken/)).not.toBeInTheDocument()
+  })
+})

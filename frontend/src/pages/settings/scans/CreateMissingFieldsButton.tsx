@@ -8,6 +8,7 @@ import { DashedNote } from '@/components/primitives/dashed-note'
 import { isJsonPreviewType } from './scanUtils'
 import { projectEventTypesKey } from '@/lib/queryKeys'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { useActiveBranchId } from '@/hooks/useBranch'
 import { countOf, pluralize } from '@/lib/plural'
 
 /**
@@ -30,13 +31,17 @@ import { countOf, pluralize } from '@/lib/plural'
  * stale answer names columns for the event type the user has since changed away
  * from, and creating fields on the wrong event type is not recoverable from this
  * form.
+ *
+ * The fields always go to MAIN, whatever branch is selected: scans read and
+ * write the main plan, and `eventType` is main's, so a branch id would name an
+ * event type that branch does not have. On a branch the copy says so, since the
+ * new fields will not show up in the plan the reader is looking at.
  */
 export function CreateMissingFieldsButton({
   slug,
   eventType,
   preview,
   unmappedColumns,
-  branchId,
   onCreated,
 }: {
   slug: string
@@ -44,11 +49,11 @@ export function CreateMissingFieldsButton({
   preview: ScanConfigPreview | null
   /** `ScanDryRunResponse['unmapped_columns']` — the one source of truth. */
   unmappedColumns: string[]
-  branchId: string | null
   /** Called once the fields exist, so the caller can re-ask what is still unmapped. */
   onCreated?: () => void
 }) {
   const qc = useQueryClient()
+  const where = useActiveBranchId() === null ? '' : ' in the main plan'
   // Every name created while this dry run's answer is on screen, not only the
   // latest batch: a second create while the re-check is still running must not
   // bring the first batch back onto the offer.
@@ -57,7 +62,7 @@ export function CreateMissingFieldsButton({
     // Rendered inline below.
     meta: SILENT_ERROR_META,
     mutationFn: (fields: { name: string; display_name: string; field_type: string }[]) =>
-      fieldsApi.bulkCreate(slug, eventType!.id, fields, branchId),
+      fieldsApi.bulkCreate(slug, eventType!.id, fields, null),
     onSuccess: (_result, fields) => {
       setCreated(previous => new Set([...previous, ...fields.map(field => field.name)]))
       onCreated?.()
@@ -75,7 +80,7 @@ export function CreateMissingFieldsButton({
 
   const createdNote = created.size > 0 && (
     <p role="status" className="text-body-sm text-success">
-      Created {countOf(created.size, 'field', 'fields')} on "{eventType.display_name}".
+      Created {countOf(created.size, 'field', 'fields')} on "{eventType.display_name}"{where}.
     </p>
   )
 
@@ -96,7 +101,7 @@ export function CreateMissingFieldsButton({
       <DashedNote className="flex items-center justify-between gap-3">
         <p className="text-body-sm text-fg-tertiary">
           Add {pluralize(remaining.length, 'it', 'them')} to
-          {' '}"{eventType.display_name}" and runs will collect {pluralize(remaining.length, 'it', 'them')} instead.
+          {' '}"{eventType.display_name}"{where} and runs will collect {pluralize(remaining.length, 'it', 'them')} instead.
         </p>
         <Button
           type="button"

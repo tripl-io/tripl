@@ -16,6 +16,7 @@ import { resolveMetaFieldHref } from '@/lib/metaFields'
 import { getMonitoringPath } from '@/lib/monitoring'
 import { ownerNames, typeOwnerSource } from '@/pages/events/eventOwner'
 import { useEventTypeOwners } from '@/pages/events/useEventTypeOwners'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { EventChange, Event as TEvent, EventType, MetaFieldDefinition } from '@/types'
 import { SURFACE_CARD, SURFACE_STYLE } from './surface'
 import { eventImplementationTicketsKey, eventKey, usersKey } from '@/lib/queryKeys'
@@ -108,7 +109,8 @@ export function EventSideColumn({
   slug: string
   event: TEvent
   eventType: EventType | undefined
-  history: EventChange[]
+  /** Undefined until the history request has answered. */
+  history: EventChange[] | undefined
   /** The history request's failure; the card says so instead of "No recent changes". */
   historyError?: unknown
   onRetryHistory?: () => void
@@ -117,7 +119,7 @@ export function EventSideColumn({
   const breakdowns = event.metric_breakdown_columns
   const activeBranchId = useActiveBranchId()
   const branchLink = useBranchLinkProps()
-  const recentHistory = history.slice(0, 4)
+  const recentHistory = history?.slice(0, 4) ?? []
   // The roster names the owner and the people behind the recent edits; it is
   // not asked for when neither is on the page.
   const usersQuery = useQuery({
@@ -260,6 +262,11 @@ export function EventSideColumn({
                 error={historyError}
                 onRetry={onRetryHistory}
               />
+            </div>
+          ) : history === undefined ? (
+            <div className="space-y-2 px-4 py-3" role="status" aria-label="Loading recent activity">
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-4 w-1/2" />
             </div>
           ) : history.length === 0 ? (
             <div className="px-4 py-3 text-center text-fg-tertiary">

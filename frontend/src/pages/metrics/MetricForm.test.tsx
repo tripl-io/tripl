@@ -9,6 +9,7 @@ import { ApiError } from '@/api/client'
 import { expectNoAxeViolations } from '@/test/axe'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DataSource, EventListItem, MetricDefinitionDetailResponse, Project } from '@/types'
+import { metricDefinitionKey } from '@/lib/queryKeys'
 import MetricEditPage, { MetricForm } from './MetricForm'
 
 vi.mock('@/api/metricsCatalog', () => ({
@@ -436,7 +437,7 @@ describe('MetricForm validation', () => {
     expect(document.getElementById('metric-sql-time')).not.toBeNull()
   })
 
-  it('saves presentation edits together with the current definition', async () => {
+  it('saves a presentation edit alone, without resending the definition or the status', async () => {
     const { onClose } = renderForm(EDIT_METRIC)
 
     fireEvent.change(screen.getByLabelText('Display name', { exact: false }), {
@@ -446,24 +447,11 @@ describe('MetricForm validation', () => {
     submit()
 
     await waitFor(() => expect(metricsCatalogApi.update).toHaveBeenCalledTimes(1))
-    expect(metricsCatalogApi.update).toHaveBeenCalledWith(
+    expect(at(vi.mocked(metricsCatalogApi.update).mock.calls, 0)).toEqual([
       'demo',
       'metric-1',
-      expect.objectContaining({
-        display_name: 'Orders / hour',
-        definition: expect.objectContaining({
-          kind: 'sql',
-          data_source_id: 'ds-1',
-          interval: '1h',
-          replay_chunk_interval: '1h',
-          config: {
-            metric_sql: 'SELECT bucket, count(*) AS value FROM events GROUP BY 1',
-            time_column: 'bucket',
-            value_column: null,
-          },
-        }),
-      }),
-    )
+      { display_name: 'Orders / hour' },
+    ])
     expect(screen.queryByText('The metric SQL query is required.')).toBeNull()
     expect(metricsCatalogApi.create).not.toHaveBeenCalled()
     await waitFor(() => expect(onClose).toHaveBeenCalled())
@@ -499,7 +487,9 @@ describe('MetricForm validation', () => {
 
     renderForm(metric)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save metric' })).toBeEnabled())
+    fireEvent.change(document.getElementById('metric-fact-num-aggregation')!, { target: { value: 'avg' } })
     submit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and delete history' }))
 
     await waitFor(() => expect(metricsCatalogApi.update).toHaveBeenCalledTimes(1))
     expect(metricsCatalogApi.update).toHaveBeenCalledWith(
@@ -512,10 +502,10 @@ describe('MetricForm validation', () => {
           replay_chunk_interval: '15m',
           numerator: expect.objectContaining({
             fact_table_id: 'ft-1',
-            aggregation: 'sum',
+            aggregation: 'avg',
             measure_column: 'amount',
             row_filters: ['completed'],
-            // Verbatim: an untouched load→save must not add parens.
+            // Verbatim: loading and saving an untouched filter must not add parens.
             filter_sql: 'amount > 0',
           }),
           denominator: expect.objectContaining({
@@ -545,7 +535,11 @@ describe('MetricForm validation', () => {
     } as unknown as MetricDefinitionDetailResponse
 
     renderForm(metric)
+    fireEvent.change(document.getElementById('metric-composition')!, {
+      target: { value: 'per_distinct_user' },
+    })
     submit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and delete history' }))
 
     await waitFor(() => expect(metricsCatalogApi.update).toHaveBeenCalledTimes(1))
     expect(metricsCatalogApi.update).toHaveBeenCalledWith(
@@ -554,7 +548,7 @@ describe('MetricForm validation', () => {
       expect.objectContaining({
         definition: expect.objectContaining({
           kind: 'event_composition',
-          composition: 'single',
+          composition: 'per_distinct_user',
           numerator_event_id: null,
           numerator_event_type_id: 'event-type-1',
           denominator_event_id: null,
@@ -1495,7 +1489,7 @@ describe('MetricForm history-loss confirm', () => {
       config,
     }) as unknown as MetricDefinitionDetailResponse
 
-  it('sends an untouched fact definition back exactly as stored, without asking', async () => {
+  it('sends the untouched filters of a changed fact definition exactly as stored', async () => {
     const config = {
       filter_sql: '(amount > 0) and (user_id is not null)',
       conditions: [
@@ -1507,20 +1501,24 @@ describe('MetricForm history-loss confirm', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save metric' })).toBeEnabled())
     expect(screen.queryByText(/Saving deletes its collected values/)).toBeNull()
 
-    fireEvent.change(document.getElementById('metric-unit')!, { target: { value: 'ms' } })
+    fireEvent.change(document.getElementById('metric-fact-interval')!, { target: { value: '1d' } })
     submit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and delete history' }))
     await waitFor(() => expect(metricsCatalogApi.update).toHaveBeenCalledTimes(1))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-    // Rewriting either (`AND`, `['u-1']`, `3`) would have deleted the history.
+    // Rewriting either (`AND`, `['u-1']`, `3`) would change what the author left alone.
     expect(at(vi.mocked(metricsCatalogApi.update).mock.calls, 0)[2].definition).toMatchObject({
       filter_sql: config.filter_sql,
       conditions: config.conditions,
     })
   })
 
-  it('warns from the start when the stored definition cannot be sent back unchanged', async () => {
+  it('leaves a stored definition it cannot reproduce alone until that definition is edited', async () => {
     renderForm(factMetric({ conditions: [{ column: 'amount', operator: 'between', value: [1, 2] }] }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save metric' })).toBeEnabled())
+    // Not sent, so nothing would be deleted.
+    expect(screen.queryByText(/Saving deletes its collected values/)).toBeNull()
+
+    fireEvent.change(document.getElementById('metric-fact-interval')!, { target: { value: '1d' } })
     expect(screen.getByText(/Saving deletes its collected values/)).toBeInTheDocument()
     submit()
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
@@ -1556,6 +1554,7 @@ describe('MetricForm event picker', () => {
         'demo',
         expect.objectContaining({ search: 'event_24', limit: 100 }),
         null,
+        expect.any(AbortSignal),
       ),
     )
     await pickEvent('metric-numerator', 'event_245')
@@ -1727,14 +1726,12 @@ describe('MetricForm replay chunk restored', () => {
     expect(screen.queryByText(/will be cleared on save/)).toBeNull()
     expect(screen.getByText(/Backfills replay in daily chunks/)).toBeInTheDocument()
 
-    // Nothing of meaning changed, so nothing asks and the chunk is re-sent.
+    // Nothing of meaning changed, so nothing asks and the stored chunk stands.
+    fireEvent.change(document.getElementById('metric-unit')!, { target: { value: 'ms' } })
     submit()
     await waitFor(() => expect(metricsCatalogApi.update).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(at(vi.mocked(metricsCatalogApi.update).mock.calls, 0)[2].definition).toMatchObject({
-      interval: '1h',
-      replay_chunk_interval: '1d',
-    })
+    expect(at(vi.mocked(metricsCatalogApi.update).mock.calls, 0)[2]).toEqual({ unit: 'ms' })
   })
 })
 
@@ -2409,5 +2406,327 @@ describe('MetricForm compare with saved', () => {
 
     expect(await screen.findByText('Saved definition timed out.')).toBeInTheDocument()
     expect(screen.queryByText(/buckets compared/)).not.toBeInTheDocument()
+  })
+})
+
+describe('MetricEditPage while the metric changes on the server', () => {
+  const NEWER_SQL = 'SELECT bucket, count(*) AS value FROM events WHERE paid GROUP BY 1'
+
+  /**
+   * The editor opened on a cached copy (as after visiting the drilldown), with
+   * the server's current metric arriving once the form is on screen.
+   */
+  async function openOnCachedCopy(stored: MetricDefinitionDetailResponse = EDIT_METRIC) {
+    let arrive!: (metric: MetricDefinitionDetailResponse) => void
+    let fail!: (error: Error) => void
+    vi.mocked(dataSourcesApi.list).mockResolvedValue(DATA_SOURCES)
+    vi.mocked(metricsCatalogApi.get).mockReturnValue(
+      new Promise((resolve, reject) => {
+        arrive = resolve
+        fail = reject
+      }),
+    )
+    const key = metricDefinitionKey('demo', 'metric-1')
+    queryClient.setQueryData(key, stored)
+    await queryClient.invalidateQueries({ queryKey: key })
+    const auth = authAs('member')
+    render(
+      <AuthContext.Provider value={auth}>
+        <SessionProject session={auth}>
+          <MemoryRouter initialEntries={['/p/demo/metrics/metric-1/edit']}>
+            <Routes>
+              <Route path="/p/:slug/metrics/:metricId/edit" element={<MetricEditPage />} />
+              <Route path="/p/:slug/metrics" element={<p>catalog</p>} />
+            </Routes>
+          </MemoryRouter>
+        </SessionProject>
+      </AuthContext.Provider>,
+      { wrapper },
+    )
+    await screen.findByRole('radio', { name: /Custom SQL/ })
+    return {
+      // The query tells its readers on a timer of its own, one tick later.
+      serverSends: (change: Partial<MetricDefinitionDetailResponse>) =>
+        act(async () => {
+          arrive({ ...stored, ...change })
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }),
+      /** Any later version, after the first answer. */
+      serverSendsAgain: (change: Partial<MetricDefinitionDetailResponse>) =>
+        act(async () => {
+          queryClient.setQueryData(key, { ...stored, ...change })
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }),
+      serverFails: (error: Error) => act(async () => fail(error)),
+    }
+  }
+
+  const describeMetric = (text: string) =>
+    fireEvent.change(document.getElementById('metric-description')!, { target: { value: text } })
+  const sentPatch = async () => {
+    await waitFor(() => expect(metricsCatalogApi.update).toHaveBeenCalledTimes(1))
+    return at(vi.mocked(metricsCatalogApi.update).mock.calls, 0)[2]
+  }
+
+  it.each([
+    ['before', false],
+    ['after', true],
+  ])('keeps an archived metric archived when the edit was typed %s the news', async (_when, newsFirst) => {
+    const { serverSends } = await openOnCachedCopy()
+
+    if (!newsFirst) describeMetric('Paid orders')
+    await serverSends({ status: 'archived' })
+    if (newsFirst) describeMetric('Paid orders')
+
+    expect(document.getElementById('metric-status')).toHaveValue('archived')
+    expect(document.getElementById('metric-description')).toHaveValue('Paid orders')
+    submit()
+    expect(await sentPatch()).toEqual({ description: 'Paid orders' })
+  })
+
+  it('does not put an old status back even when the news never came', async () => {
+    await openOnCachedCopy()
+    describeMetric('Paid orders')
+    submit()
+    expect(await sentPatch()).toEqual({ description: 'Paid orders' })
+  })
+
+  it("takes in a colleague's new query without warning that this save deletes history", async () => {
+    const { serverSends } = await openOnCachedCopy()
+    describeMetric('Paid orders')
+    await serverSends({ config: { metric_sql: NEWER_SQL, time_column: 'bucket' } })
+
+    expect(screen.getByLabelText('Metric SQL')).toHaveValue(NEWER_SQL)
+    expect(screen.queryByText(/Saving deletes its collected values/)).toBeNull()
+    submit()
+    expect(await sentPatch()).toEqual({ description: 'Paid orders' })
+  })
+
+  it("keeps the author's own query over a colleague's, and asks before saving it", async () => {
+    const { serverSends } = await openOnCachedCopy()
+    const mine = 'SELECT bucket, sum(1) AS value FROM events GROUP BY 1'
+    fireEvent.change(screen.getByLabelText('Metric SQL'), { target: { value: mine } })
+    await serverSends({ config: { metric_sql: NEWER_SQL, time_column: 'bucket' }, status: 'archived' })
+
+    expect(screen.getByLabelText('Metric SQL')).toHaveValue(mine)
+    submit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and delete history' }))
+    const patch = await sentPatch()
+    expect(Object.keys(patch)).toEqual(['definition'])
+    expect(patch.definition).toMatchObject({ config: { metric_sql: mine } })
+  })
+
+  it("adds the author's breakdown to one a colleague added", async () => {
+    const { serverSends } = await openOnCachedCopy()
+    showDimensions()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Break down by country' }))
+    await serverSends({ breakdown_columns: ['platform'] })
+
+    submit()
+    expect(await sentPatch()).toEqual({ breakdown_columns: ['platform', 'country'] })
+  })
+
+  it("does not mix the stored kind's new breakdowns into a draft of another kind", async () => {
+    const { serverSends } = await openOnCachedCopy()
+    fireEvent.click(screen.getByRole('radio', { name: /From tracked events/ }))
+    await pickEvent('metric-numerator', 'checkout:done')
+    await serverSends({ breakdown_columns: ['platform'], app_version_column: 'app_version' })
+
+    submit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and delete history' }))
+    // Cleared, not carried over: the new kind has no such columns.
+    expect(await sentPatch()).toMatchObject({
+      breakdown_columns: [],
+      app_version_column: null,
+      definition: { kind: 'event_composition' },
+    })
+  })
+
+  const pickKind = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
+  /** Whether closing the tab now would ask about unsaved changes. */
+  const asksBeforeLeaving = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  describe.each([
+    ['while another kind is selected', true],
+    ['after coming back to the stored kind', false],
+  ])('a change that arrives %s', (_when, whileAway) => {
+    /** Look at another kind and come back, with the server's change landing on the way. */
+    async function visitAnotherKind(
+      stored: MetricDefinitionDetailResponse,
+      change: Partial<MetricDefinitionDetailResponse>,
+      whatElse: () => void = () => {},
+    ) {
+      const { serverSends } = await openOnCachedCopy(stored)
+      whatElse()
+      pickKind(/From a fact table/)
+      if (whileAway) await serverSends(change)
+      pickKind(/Custom SQL/)
+      if (!whileAway) await serverSends(change)
+    }
+
+    it.each<[string, Partial<MetricDefinitionDetailResponse>, Partial<MetricDefinitionDetailResponse>]>([
+      ['added breakdown', { breakdown_columns: ['platform'] }, {}],
+      ['removed breakdown', { breakdown_columns: [] }, { breakdown_columns: ['platform'] }],
+      ['app-version column', { app_version_column: 'app_version' }, {}],
+      ['platform column', { platform_column: 'platform' }, {}],
+      ['query', { config: { metric_sql: NEWER_SQL, time_column: 'bucket' } }, {}],
+      ['interval', { interval: '1d', replay_chunk_interval: '1d' }, {}],
+    ])("is kept by the save: a colleague's %s", async (_what, change, before) => {
+      await visitAnotherKind({ ...EDIT_METRIC, ...before }, change)
+
+      expect(asksBeforeLeaving()).toBe(false)
+      describeMetric('Paid orders')
+      submit()
+      expect(await sentPatch()).toEqual({ description: 'Paid orders' })
+    })
+
+    it("is joined with the author's own breakdown", async () => {
+      await visitAnotherKind(EDIT_METRIC, { breakdown_columns: ['platform'] }, () => {
+        showDimensions()
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Break down by country' }))
+      })
+      submit()
+      expect(await sentPatch()).toEqual({ breakdown_columns: ['platform', 'country'] })
+    })
+
+    it("does not replace the author's own query", async () => {
+      const mine = 'SELECT bucket, sum(1) AS value FROM events GROUP BY 1'
+      await visitAnotherKind(
+        EDIT_METRIC,
+        { config: { metric_sql: NEWER_SQL, time_column: 'bucket' } },
+        () => fireEvent.change(screen.getByLabelText('Metric SQL'), { target: { value: mine } }),
+      )
+      expect(screen.getByLabelText('Metric SQL')).toHaveValue(mine)
+    })
+  })
+
+  it('has nothing to save once an edit of a filtered fact metric is taken back after a refetch', async () => {
+    const operand = {
+      fact_table_id: 'ft-1',
+      row_filters: ['completed'],
+      conditions: [{ column: 'user_id', operator: 'eq', value: 'u-1' }],
+      filter_sql: 'amount > 0',
+    }
+    const { serverSends, serverSendsAgain } = await openOnCachedCopy({
+      ...EDIT_METRIC,
+      kind: 'fact',
+      data_source_id: null,
+      fact_table_id: 'ft-1',
+      replay_chunk_interval: null,
+      composition: 'single',
+      config: operand,
+    } as unknown as MetricDefinitionDetailResponse)
+    const setInterval = (value: string) =>
+      fireEvent.change(document.getElementById('metric-fact-interval')!, { target: { value } })
+
+    setInterval('1d')
+    // A scheduled collection finished: the same definition, a new object.
+    await serverSends({ updated_at: '2026-06-21T00:00:00Z' })
+    expect(asksBeforeLeaving()).toBe(true)
+    setInterval('1h')
+    expect(asksBeforeLeaving()).toBe(false)
+
+    // And a colleague's definition is taken in, not overwritten.
+    await serverSendsAgain({ config: { ...operand, filter_sql: 'amount > 5' } })
+    expect(screen.getByDisplayValue('amount > 5')).toBeInTheDocument()
+    expect(asksBeforeLeaving()).toBe(false)
+  })
+
+  it.each([
+    ['a server error', new Error('warehouse is down'), /Could not refresh this metric/],
+    ['a deleted metric', new ApiError('Not found', 404), /this metric no longer exists/],
+  ])('keeps the draft on screen when the refresh ends in %s', async (_name, error, notice) => {
+    const { serverFails } = await openOnCachedCopy()
+    describeMetric('Paid orders')
+    await serverFails(error)
+
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    expect(document.getElementById('metric-description')).toHaveValue('Paid orders')
+    expect(screen.queryByRole('heading', { name: 'Metric not found' })).toBeNull()
+  })
+
+  it('closes without a request when nothing was changed', async () => {
+    const { onClose } = renderForm(EDIT_METRIC)
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(metricsCatalogApi.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('MetricForm SQL results belong to the query they were run for', () => {
+  type PreviewResponse = Awaited<ReturnType<typeof metricsCatalogApi.preview>>
+  const RESULT: PreviewResponse = {
+    columns: ['bucket', 'value'],
+    points: [{ bucket: '2026-07-01T00:00:00Z', value: 5 }],
+    point_count: 1,
+    truncated: false,
+    error: null,
+  }
+  const TWO_SOURCES = [
+    { id: 'ds-1', name: 'Warehouse' },
+    { id: 'ds-2', name: 'Lake' },
+  ] as unknown as DataSource[]
+  const set = (id: string, value: string) => () =>
+    fireEvent.change(document.getElementById(id)!, { target: { value } })
+  const EDITS: [string, () => void][] = [
+    ['data source', set('metric-sql-data-source', 'ds-2')],
+    ['SQL', () => fireEvent.change(screen.getByLabelText('Metric SQL'), { target: { value: 'SELECT 2 FROM events' } })],
+    ['time column', set('metric-sql-time', 'ts')],
+    ['value column', set('metric-sql-value', 'total')],
+    ['interval', set('metric-sql-interval', '1d')],
+  ]
+
+  it.each(EDITS)('drops a comparison whose %s was edited while it ran', async (_input, edit) => {
+    const finish: ((result: PreviewResponse) => void)[] = []
+    vi.mocked(metricsCatalogApi.preview).mockImplementation(
+      () => new Promise(resolve => { finish.push(resolve) }),
+    )
+    renderForm(EDIT_METRIC, TWO_SOURCES)
+    fireEvent.click(screen.getByRole('button', { name: 'Compare with saved' }))
+    expect(finish).toHaveLength(2)
+
+    edit()
+    // Free for a comparison of the new query at once.
+    expect(screen.getByRole('button', { name: 'Compare with saved' })).toBeEnabled()
+    await act(async () => finish.forEach(resolve => resolve(RESULT)))
+
+    expect(screen.queryByText(/buckets compared/)).toBeNull()
+  })
+
+  it('shows the later comparison when the earlier one answers last', async () => {
+    const finish: ((result: PreviewResponse) => void)[] = []
+    vi.mocked(metricsCatalogApi.preview).mockImplementation(
+      () => new Promise(resolve => { finish.push(resolve) }),
+    )
+    renderForm(EDIT_METRIC)
+    fireEvent.click(screen.getByRole('button', { name: 'Compare with saved' }))
+    fireEvent.change(screen.getByLabelText('Metric SQL'), { target: { value: 'SELECT 2 FROM events' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Compare with saved' }))
+
+    await act(async () => finish.slice(2).forEach(resolve => resolve(RESULT)))
+    expect(screen.getByText(/1 buckets compared/)).toBeInTheDocument()
+    await act(async () => finish.slice(0, 2).forEach(resolve => resolve(RESULT)))
+    expect(screen.getByText(/1 buckets compared/)).toBeInTheDocument()
+  })
+
+  it('asks before creating from another template than the one previewed', async () => {
+    vi.mocked(metricsCatalogApi.preview).mockResolvedValue(RESULT)
+    renderForm()
+    fireEvent.click(screen.getByRole('button', { name: /Event volume/ }))
+    fireEvent.change(document.getElementById('metric-sql-data-source')!, { target: { value: 'ds-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Only one bucket came back/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change template' }))
+    fireEvent.click(screen.getByRole('button', { name: /Daily active users/ }))
+
+    expect(screen.queryByText(/Only one bucket came back/)).toBeNull()
+    submit()
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Create a metric that hasn’t previewed?')
+    expect(metricsCatalogApi.create).not.toHaveBeenCalled()
   })
 })

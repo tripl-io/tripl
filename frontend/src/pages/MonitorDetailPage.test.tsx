@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -205,6 +205,26 @@ async function openMuteMenu() {
 const RULE = BASE_MONITOR.rule_name
 
 describe('MonitorDetailPage', () => {
+  it.each([
+    [502, /Could not refresh this alert rule/],
+    [404, /Alert rule not found/],
+  ])('after a %i refetch shows %s', async (status, expected) => {
+    const fetchSpy = mockApi()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderDetail(null, queryClient)
+    await screen.findByRole('heading', { name: RULE })
+
+    fetchSpy.mockImplementation(async () => jsonResponse({ detail: 'nope' }, status))
+    await act(async () => {
+      await queryClient.refetchQueries()
+    })
+
+    expect(await screen.findByText(expected)).toBeInTheDocument()
+    // A gone rule takes the page; a failed poll leaves it, history included.
+    expect(screen.queryByRole('heading', { name: RULE }) === null).toBe(status === 404)
+    expect(screen.queryByText('Could not load delivery history.')).toBeNull()
+  })
+
   it('renders the monitor condition, destination, recency and fired history', async () => {
     mockApi()
 

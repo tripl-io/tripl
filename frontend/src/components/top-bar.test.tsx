@@ -265,6 +265,21 @@ describe('TopBar notifications', () => {
     expect(spinner()).toBeNull()
   })
 
+  it('says signals are loading, not that there are none, until they answer', async () => {
+    mockNotificationsFetch([], [])
+    const answered = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+      String(input).endsWith(SIGNALS_URL) ? new Promise<Response>(() => {}) : answered(input, init))
+
+    renderTopBar()
+    fireEvent.click(screen.getByRole('button', { name: /^Alerts/ }))
+
+    const signals = await screen.findByRole('region', { name: 'Active signals' })
+    expect(signals).toHaveTextContent('Loading signals…')
+    expect(signals).not.toHaveTextContent('No active monitoring signals.')
+    expect(signals).not.toHaveTextContent('0')
+  })
+
   it('opens real project notifications from signals and alert deliveries', async () => {
     mockNotificationsFetch([mockSignal()], [mockDelivery()])
 

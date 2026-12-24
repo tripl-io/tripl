@@ -56,11 +56,12 @@ const CONFLICTS: PlanBranchConflicts = {
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <ConflictsPanel slug="acme" branch={BRANCH} />
     </QueryClientProvider>,
   )
+  return { ...view, client }
 }
 
 function card(name: string) {
@@ -195,6 +196,45 @@ const BULK: PlanBranchConflicts = {
 }
 
 const everyConflict = () => within(screen.getByRole('group', { name: 'Every conflict' }))
+
+describe('ConflictsPanel when the conflicts cannot be loaded', () => {
+  it('says so, and Retry brings the conflicts in', async () => {
+    vi.mocked(planBranchesApi.getConflicts).mockRejectedValueOnce(new Error('snapshot timed out'))
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue(CONFLICTS)
+    renderPanel()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("Couldn't load the conflicts")
+    expect(alert).toHaveTextContent('snapshot timed out')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('2 unresolved')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['no conflicts', { ...CONFLICTS, entities: [], unresolved_count: 0 }],
+    ['conflicts', CONFLICTS],
+  ])('says an earlier answer of %s could not be refreshed', async (_name, earlier) => {
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValueOnce(earlier)
+    vi.mocked(planBranchesApi.getConflicts).mockRejectedValue(new Error('snapshot timed out'))
+    const { client } = renderPanel()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(screen.queryByText(/Could not refresh the conflicts/)).not.toBeInTheDocument()
+
+    await client.invalidateQueries()
+
+    expect(await screen.findByText(/Could not refresh the conflicts/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+  })
+
+  it('stays out of the way while loading and when there are none', async () => {
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue({ ...CONFLICTS, entities: [], unresolved_count: 0 })
+    const { client } = renderPanel()
+    expect(screen.queryByText('Conflicts')).not.toBeInTheDocument()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(screen.queryByText('Conflicts')).not.toBeInTheDocument()
+  })
+})
 
 describe('ConflictsPanel bulk choices', () => {
   it('settles the whole list in one request, at the click, and leaves deletions alone', async () => {

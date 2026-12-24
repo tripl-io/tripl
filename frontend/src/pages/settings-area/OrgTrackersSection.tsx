@@ -19,6 +19,7 @@ import {
   jiraTokenReentryError,
   secretConfigured,
   trackerDisplayValue,
+  trackerDraftAfterSave,
   trackerDraftInvalid,
   trackerFieldError,
   trackerSource,
@@ -66,9 +67,10 @@ function OrgTrackersForm({ org }: { org: string }) {
   const saveMut = useMutation({
     meta: SILENT_ERROR_META,
     mutationFn: (next: TrackerDraft) => orgSettingsApi.updateTrackers(org, buildTrackerUpdate(next)),
-    onSuccess: data => {
+    onSuccess: (data, sent) => {
+      const before = qc.getQueryData<OrgTrackerDefaults>(orgTrackerDefaultsKey(org)) ?? data
       qc.setQueryData(orgTrackerDefaultsKey(org), data)
-      setDraft({})
+      setDraft(current => trackerDraftAfterSave(current, sent, before, data))
       // Every project's tracker dialog reports what it inherits.
       void qc.invalidateQueries({ queryKey: trackerConfigRootKey() })
     },

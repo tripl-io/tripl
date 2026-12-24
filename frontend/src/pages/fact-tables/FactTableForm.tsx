@@ -5,7 +5,7 @@ import { examplePlaceholder, sqlPlaceholder } from '@/components/forms/placehold
 import { attentionSummary } from '@/components/forms/validation'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Eye, Loader2, Plus, Save, Trash2 } from 'lucide-react'
@@ -17,6 +17,7 @@ import { SqlEditor } from '@/components/sql-editor'
 import { useDataSourceSchema } from '@/hooks/useDataSourceSchema'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
+import { useRequestScope } from '@/hooks/useRequestScope'
 import { UsedBySection } from '@/components/dependencies/UsedBySection'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { editPageTitle, usePageTitle } from '@/components/shell-chrome-context'
@@ -47,8 +48,9 @@ import {
 } from '@/lib/queryKeys'
 import { useCanWriteProject } from '@/lib/permissions'
 import { NAME_MAX_LENGTH, toIdentifier, tooLong } from '@/lib/identifier'
+import { changedFields } from '@/lib/draftRebase'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import { PageSkeleton, QueryErrorState, ReadOnlyNotice } from '@/components/states'
+import { PageSkeleton, QueryErrorState, ReadOnlyNotice, RefreshFailedNotice } from '@/components/states'
 import { FactTableReadView } from './FactTableReadView'
 import { deleteFactTableConfirmation } from './factTableDelete'
 import { ColorSwatches } from '@/pages/metrics/ColorSwatches'
@@ -124,7 +126,24 @@ interface FactTableFormProps {
   factTable: FactTable | null
   dataSources: DataSource[]
   onClose: () => void
+  /** Shown under the header, e.g. that the fact table could not be refreshed. */
+  notice?: ReactNode
 }
+
+/**
+ * The columns are what this source + SQL returned, and the identifiers and the
+ * timestamp are picked among them: a save sends all of them or none.
+ */
+const QUERY_FIELDS = [
+  'data_source_id',
+  'sql',
+  'columns',
+  'identifier_columns',
+  'timestamp_column',
+] as const satisfies readonly (keyof FactTableUpdate)[]
+
+/** What a save sends, fixed once its columns are known to match its SQL. */
+type SaveRequest = { create: FactTableCreate } | { update: FactTableUpdate }
 
 /** What a column preview introspects: the source and the SQL. */
 interface PreviewRequest {
@@ -192,12 +211,29 @@ const rowFilterFieldId = (filterId: string, part: 'name' | 'sql') =>
  * that preview itself first. Validation messages sit under their fields, with
  * a linked summary at the foot, the same way the metric form reports them.
  */
-export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTableFormProps) {
+export function FactTableForm({
+  slug,
+  factTable,
+  dataSources,
+  onClose: leave,
+  notice,
+}: FactTableFormProps) {
   const qc = useQueryClient()
   // Fact-table writes and previews are editor-only.
   const canWrite = useCanWriteProject()
   const isNew = !factTable
   const { confirm, dialog: confirmDialog } = useConfirm()
+  // A save whose columns are out of date reads them first, for seconds. The
+  // form is locked meanwhile, so what is saved is what was read, and leaving
+  // withdraws the save rather than letting it land after a Discard.
+  const saveRequests = useRequestScope('')
+  const [readingForSave, setReadingForSave] = useState(false)
+  const locked = !canWrite || readingForSave
+  const onClose = () => {
+    saveRequests.cancel()
+    setReadingForSave(false)
+    leave()
+  }
   // The top bar names the edited table after "Fact tables", as the heading
   // does.
   usePageTitle(factTable ? editPageTitle(factTable.display_name) : null)
@@ -451,6 +487,10 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
     }
   }
 
+  // The values the form opened with, in the shape a save sends: an update
+  // carries only what differs from them.
+  const [openedWith] = useState(() => buildUpdatePayload({ columns, identifierColumns }))
+
   // Every input a save would send, as one comparable string; the first render's
   // value is the baseline. Row filters drop their client-side ids,
   // which are fresh on every mount.
@@ -461,15 +501,24 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
   })
   const [initialSnapshot] = useState(draftSnapshot)
   // A viewer's form is disabled and so never dirty.
-  const unsaved = useUnsavedChangesGuard(canWrite && draftSnapshot !== initialSnapshot)
+  // Being asked whether to leave withdraws the waiting save too: it would
+  // otherwise land behind the question, where "Discard changes" cannot undo it.
+  const unsaved = useUnsavedChangesGuard(canWrite && draftSnapshot !== initialSnapshot, {
+    onAsk: () => {
+      saveRequests.cancel()
+      setReadingForSave(false)
+    },
+  })
 
   const saveMut = useMutation({
     // Rendered inline at the foot of the form ("Could not save …").
     meta: SILENT_ERROR_META,
-    mutationFn: (introspection: Introspection) =>
-      factTable
-        ? factTablesApi.update(slug, factTable.id, buildUpdatePayload(introspection))
-        : factTablesApi.create(slug, buildCreatePayload(introspection)),
+    mutationFn: async (request: SaveRequest) => {
+      if ('create' in request) return factTablesApi.create(slug, request.create)
+      // Nothing was changed: nothing to send, and the save still closes the form.
+      if (Object.keys(request.update).length === 0) return factTable!
+      return factTablesApi.update(slug, factTable!.id, request.update)
+    },
     onSuccess: () => {
       unsaved.release()
       void qc.invalidateQueries({ queryKey: factTablesKey(slug) })
@@ -521,21 +570,31 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
     if (!columnsAreCurrent) {
       const request = currentPreviewRequest()
       setAttemptedFor(introspectionKey(request.dataSourceId, request.sql))
+      const ticket = saveRequests.begin()
+      setReadingForSave(true)
       let res: FactTablePreviewResponse
       try {
         res = await previewMut.mutateAsync(request)
       } catch {
+        if (!ticket.isCurrent()) return
+        setReadingForSave(false)
         // The preview's own inline error says why; the save waits for it.
         pendingFocusRef.current = PREVIEW_ERROR_ID
         return
       }
+      if (!ticket.isCurrent()) return
+      setReadingForSave(false)
       introspection = applyPreview(res, request)
       if (timestampColumnError(timestampColumn, res.columns)) {
         pendingFocusRef.current = 'fact-timestamp'
         return
       }
     }
-    saveMut.mutate(introspection)
+    saveMut.mutate(
+      factTable
+        ? { update: changedFields(buildUpdatePayload(introspection), openedWith, [QUERY_FIELDS]) }
+        : { create: buildCreatePayload(introspection) },
+    )
   }
 
   // The backend's suggestions the picks do not match yet, offered as one click
@@ -601,11 +660,12 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
           }
         />
         {!canWrite && <ReadOnlyNotice className="mb-[18px]" />}
+        {notice}
 
         {/* A viewer gets the definition read-only: `disabled` on a fieldset
             reaches every native control inside it. `contents` keeps it out of
             the layout. */}
-        <fieldset disabled={!canWrite} className="contents">
+        <fieldset disabled={locked} className="contents">
           <SCard title="Details">
             <Field
               label="Display name"
@@ -710,7 +770,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
                 // A long query scrolls inside the editor; uncapped it grew the form
                 // to thousands of pixels.
                 maxHeight="360px"
-                readOnly={!canWrite}
+                readOnly={locked}
                 ariaRequired
                 ariaInvalid={errorAria(fieldErrors, 'fact-sql')['aria-invalid']}
                 ariaDescribedBy={errorAria(fieldErrors, 'fact-sql')['aria-describedby']}
@@ -893,7 +953,7 @@ export function FactTableForm({ slug, factTable, dataSources, onClose }: FactTab
                                 dialect={selectedDataSource?.db_type}
                                 tables={rowFilterTables}
                                 compact
-                                readOnly={!canWrite}
+                                readOnly={locked}
                                 ariaInvalid={errorAria(fieldErrors, sqlId)['aria-invalid']}
                                 ariaDescribedBy={errorAria(fieldErrors, sqlId)['aria-describedby']}
                               />
@@ -1047,13 +1107,14 @@ export default function FactTableEditPage() {
   if (!canWrite && isNew && slug) return <Navigate to={projectPath(currentOrgSlug(), slug, '/metrics/fact-tables')} replace />
 
   // A deleted or unknown fact table is "not found" with the way back; only a
-  // real failure keeps the retry (#237).
-  const loadError = dataSourcesQuery.error ?? factTableQuery.error
-  if (loadError) {
+  // real failure keeps the retry (#237). Only while there is nothing to show: a
+  // failed refresh must not take an open draft away.
+  const noDataSourceList = dataSourcesQuery.isError && dataSourcesQuery.data === undefined
+  if (noDataSourceList || factTableQuery.isLoadingError) {
     return (
       <PageContainer width="narrow">
         <QueryErrorState
-          error={factTableQuery.error ?? loadError}
+          error={factTableQuery.isLoadingError ? factTableQuery.error : dataSourcesQuery.error}
           title={isNew ? 'Could not load data sources' : 'Could not load this fact table'}
           onRetry={() => {
             void Promise.all([
@@ -1093,10 +1154,14 @@ export default function FactTableEditPage() {
 
   return (
     <FactTableForm
+      key={factTableQuery.data?.id ?? 'new'}
       slug={slug}
       factTable={factTableQuery.data ?? null}
       dataSources={dataSourcesQuery.data ?? EMPTY_DATA_SOURCES}
       onClose={goBack}
+      notice={
+        <RefreshFailedNotice queries={[factTableQuery]} what="this fact table" className="mb-[18px]" />
+      }
     />
   )
 }

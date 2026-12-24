@@ -181,6 +181,7 @@ export function ScanListRow({
   sc,
   dataSource,
   runInfo,
+  onRetryRunInfo,
   intervalLabel,
   detailHref,
   onNavigate,
@@ -192,6 +193,8 @@ export function ScanListRow({
   sc: ScanConfig
   dataSource: DataSource | null
   runInfo: ScanRunInfo
+  /** Set when this scan's runs failed to load: the cell says so and retries. */
+  onRetryRunInfo?: () => void
   intervalLabel: Record<string, string>
   /**
    * Where this scan's detail page lives, as a URL.
@@ -217,9 +220,9 @@ export function ScanListRow({
 }) {
   const firstQueryLine = sc.base_query.split('\n')[0]
   const cadenceLabel = sc.interval ? (intervalLabel[sc.interval] ?? sc.interval) : 'Manual'
-  // `unknown` means this scan's job query is still in flight. There is no
-  // verdict to pill yet, so the cell shows a skeleton rather than the
-  // finished-looking "Never run" chip.
+  // `unknown` means this scan's job query has no answer: still in flight, or
+  // failed (`onRetryRunInfo`). There is no verdict to pill yet, so the cell shows
+  // a skeleton or the failure rather than the finished-looking "Never run" chip.
   const isRunInfoPending = runInfo.status === 'unknown'
   const pillStatus: RunPillStatus =
     runInfo.status === 'ok'
@@ -310,7 +313,20 @@ export function ScanListRow({
         </div>
       </td>
       <td className="block px-3.5 pb-2.5 pt-1 align-middle sm:table-cell sm:py-2.5">
-        {isRunInfoPending ? (
+        {isRunInfoPending && onRetryRunInfo ? (
+          <span className="inline-flex items-center gap-1.5 text-caption text-fg-tertiary">
+            Couldn't load the last run
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              aria-label={`Retry loading the last run for ${sc.name}`}
+              onClick={e => { e.stopPropagation(); onRetryRunInfo() }}
+            >
+              Retry
+            </Button>
+          </span>
+        ) : isRunInfoPending ? (
           <Skeleton className="h-[18px] w-[132px]" aria-label={`Loading last run for ${sc.name}`} />
         ) : (
         <div className="flex flex-col gap-1">

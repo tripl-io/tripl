@@ -18,6 +18,7 @@ import {
 } from "@/components/states"
 import { PageContainer } from "@/components/primitives/page-container"
 import { PageHeader } from "@/components/primitives/page-header"
+import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { useConfirm } from "@/hooks/useConfirm"
 import { DETECTION_OFF_MESSAGE } from "@/pages/alerting/constants"
 import { SILENT_ERROR_META } from "@/lib/errorFeedback"
@@ -329,6 +330,13 @@ export function MonitoringTab({ slug }: { slug: string }) {
     updateMut.mutate({ anomaly_detection_enabled: enabled })
   }
 
+  const draft: DetectorDraft | null = settings ? { ...draftOf(settings), ...edits } : null
+  const patch = draft && settings ? patchOf(draft, settings) : {}
+  const dirty = Object.keys(patch).length > 0
+  // `?dryRun=` changes only the query, so a preview never asks. Nor does a
+  // branch switch: these settings belong to the project, so the draft stays.
+  const unsaved = useUnsavedChangesGuard(canWrite && dirty, { ignorePageLeave: true })
+
   if (settingsQuery.isError && !settings) {
     // A failed load used to read "Loading detection settings…" forever.
     return (
@@ -340,14 +348,11 @@ export function MonitoringTab({ slug }: { slug: string }) {
     )
   }
 
-  if (!settings) {
+  if (!settings || !draft) {
     // The page's shape, not a sentence (#237).
     return <PageSkeleton variant="settings" label="Loading detection settings…" />
   }
 
-  const draft: DetectorDraft = { ...draftOf(settings), ...edits }
-  const patch = patchOf(draft, settings)
-  const dirty = Object.keys(patch).length > 0
   const invalid = hasErrors(draft, settings)
 
   const setNumber = (key: NumberKey, value: string) => {
@@ -444,6 +449,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
   return (
     <PageContainer className="space-y-4">
       {dialog}
+      {unsaved.dialog}
       {/* "Detection settings" — the same words as the buttons on the Anomalies
           and Alerting pages that lead here. Detection raises SIGNALS; alert
           rules are layered on top. The shared page header gives it a real h1. */}

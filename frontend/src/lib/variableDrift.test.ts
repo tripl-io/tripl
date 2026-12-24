@@ -199,6 +199,32 @@ describe('useDriftReviewClock', () => {
     expect(driftReviewState(at(rows, 0), result.current)).toBe('active')
   })
 
+  it.each([
+    ['still ahead', 2 * HOUR_MS],
+    // The refetch raced the deadline: it is behind the clock, ahead of the mount.
+    ['already behind', -MINUTE_MS],
+  ])('wakes on time for a snooze that arrives hours after the mount, its deadline %s', (_when, left) => {
+    const { result, rerender } = renderHook(({ rows }) => useDriftReviewClock(rows), {
+      initialProps: { rows: [] as ReturnType<typeof drift>[] },
+    })
+    act(() => {
+      vi.advanceTimersByTime(3 * HOUR_MS)
+    })
+    const late = snoozedFor(3 * HOUR_MS + left)
+    rerender({ rows: [late] })
+
+    if (left > 0) {
+      act(() => {
+        vi.advanceTimersByTime(left - 1)
+      })
+      expect(driftReviewState(late, result.current)).toBe('snoozed')
+    }
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(driftReviewState(late, result.current)).toBe('active')
+  })
+
   it('clears its timer on unmount', () => {
     // A panel closed part-way through a snooze must not leave a timeout behind
     // that wakes up to set state on a tree that is gone. Counted relatively,

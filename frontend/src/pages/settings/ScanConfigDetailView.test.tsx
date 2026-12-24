@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DemoScenarioProvider } from '@/demo/DemoScenarioProvider'
 import {
@@ -12,6 +12,7 @@ import {
 import { liveLoopState } from '@/demo/scenarioTestState'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import type { Project, ScanConfig } from '@/types'
+import ProjectScansPage from '../ProjectScansPage'
 import { ScanConfigDetail } from './ScanConfigDetailView'
 import { at } from '@/test/at'
 
@@ -448,6 +449,220 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
     expect(
       await screen.findByRole('alertdialog', { name: 'Leave without saving?' }),
     ).toBeInTheDocument()
+  })
+
+  /** Two saveable scans, every PATCH recorded, and the list answer replaceable. */
+  function setupTwoScans() {
+    const first: ScanConfig = { ...scanConfig, event_type_column: 'event_name' }
+    const second: ScanConfig = {
+      ...first,
+      id: 'scan-2',
+      name: 'Second scan',
+      base_query: 'SELECT * FROM analytics.second',
+    }
+    const patches: { url: string; body: unknown }[] = []
+    const list = { answer: () => mockJsonResponse([first, second]) }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const target = [first, second].find(sc => url.endsWith(`/projects/demo/scans/${sc.id}`))
+      if (target && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as Partial<ScanConfig>
+        patches.push({ url, body })
+        return mockJsonResponse({ ...target, ...body })
+      }
+      if (url.endsWith('/projects/demo/scans')) return list.answer()
+      if (/\/scans\/scan-[12]\/jobs/.test(url)) return mockJsonResponse([])
+      if (url.includes('/data-sources')) return mockJsonResponse([])
+      if (url.includes('event-types')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${method} ${url}`)
+    })
+    return { first, second, patches, list }
+  }
+
+  function renderPage(path: string) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={owner}>
+          <MemoryRouter initialEntries={[path]}>
+            <DemoScenarioProvider project={demoProject({ is_demo: false })} pollIntervalMs={10}>
+              <Link to={`/p/${SLUG}/scans/scan-2?tab=configuration`}>Go to second</Link>
+              <Routes>
+                <Route path="/p/:slug/scans/:scanId" element={<ProjectScansPage />} />
+              </Routes>
+            </DemoScenarioProvider>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    return queryClient
+  }
+
+  it('shows and saves the scan the URL names after moving from another one', async () => {
+    const { patches } = setupTwoScans()
+    renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+    expect(await screen.findByLabelText('Name')).toHaveValue('Main scan')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Go to second' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Second scan' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Second scan')
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Second, renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(at(patches, 0).url).toMatch(/\/scans\/scan-2$/)
+    expect(at(patches, 0).body).toEqual({ name: 'Second, renamed' })
+  })
+
+  it('does not carry an open replay dialog over to another scan', async () => {
+    setupTwoScans()
+    renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+    fireEvent.click(await screen.findByRole('button', { name: /Replay a period/ }))
+    expect(await screen.findByRole('dialog', { name: 'Replay a past period' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Go to second', hidden: true }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Second scan' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('sends only what each save changed, and the naming answer as a whole', async () => {
+    const { patches } = setupTwoScans()
+    renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Event names and grouping/ }))
+    fireEvent.change(screen.getByLabelText('Event name format'), { target: { value: '{action}' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(2))
+
+    expect(patches.map(patch => patch.body)).toEqual([
+      { name: 'Renamed' },
+      {
+        setup_preset: 'custom',
+        event_type_id: null,
+        event_name_column: null,
+        properties_column: null,
+        event_type_column: 'event_name',
+        event_name_format: '{action}',
+      },
+    ])
+  })
+
+  it('clears the event type Event + properties was given on save when switched back to custom', async () => {
+    // As the backend does it: an empty event type under the preset becomes the
+    // preset's own, and only an explicit null takes it off again.
+    let server: ScanConfig = {
+      ...scanConfig,
+      event_type_column: 'event_name',
+      event_name_column: 'event_name',
+      properties_column: 'props',
+    }
+    const patches: Partial<ScanConfig>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/projects/demo/scans/scan-1') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as Partial<ScanConfig>
+        patches.push(body)
+        server = { ...server, ...body }
+        if (server.setup_preset === 'event_properties') server.event_type_id ??= 'et-events'
+        return mockJsonResponse(server)
+      }
+      if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([server])
+      if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
+      if (url.includes('/data-sources')) return mockJsonResponse([])
+      if (url.includes('event-types')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${method} ${url}`)
+    })
+    renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+
+    fireEvent.click(await screen.findByLabelText('Event + properties'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(server.event_type_id).toBe('et-events')
+
+    fireEvent.click(screen.getByLabelText('Custom'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(at(patches, 1)).toMatchObject({ setup_preset: 'custom', event_type_id: null })
+    expect(server.event_type_id).toBeNull()
+  })
+
+  it.each(['Discard', 'a tab switch'])(
+    'reopens on what was saved after %s when the refetch behind the save failed',
+    async way => {
+      const { patches, list } = setupTwoScans()
+      renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Renamed' } })
+      list.answer = () => new Response(JSON.stringify({ detail: 'Bad gateway' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(await screen.findByText('Could not refresh this scan. Showing older data.')).toBeInTheDocument()
+      expect(await screen.findByText('Saved.')).toBeInTheDocument()
+
+      if (way === 'Discard') {
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Half-typed' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      } else {
+        selectTab(screen.getByRole('tab', { name: 'Overview' }))
+        await waitFor(() => expect(screen.queryByLabelText('Name')).not.toBeInTheDocument())
+        selectTab(screen.getByRole('tab', { name: 'Configuration' }))
+      }
+      await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Renamed'))
+
+      // The old name is an edit again, so it can be saved back.
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Main scan' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(patches).toHaveLength(2))
+      expect(at(patches, 1).body).toEqual({ name: 'Main scan' })
+    },
+  )
+
+  it('keeps the page and its unsaved edits when a background refresh of the list fails', async () => {
+    const { first, second, list } = setupTwoScans()
+    const queryClient = renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Half-typed' } })
+
+    list.answer = () => new Response(JSON.stringify({ detail: 'Bad gateway' }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    })
+    await act(() => queryClient.invalidateQueries({ queryKey: ['scans', SLUG] }))
+
+    expect(await screen.findByText('Could not refresh this scan. Showing older data.')).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load this scan")).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Half-typed')
+    // Still guarded: the form never unmounted, so it never reported itself clean.
+    selectTab(screen.getByRole('tab', { name: 'Overview' }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    list.answer = () => mockJsonResponse([{ ...first }, { ...second }])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText(/Could not refresh this scan/)).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Name')).toHaveValue('Half-typed')
+  })
+
+  it('offers a retry instead of the page when the first load of the list fails', async () => {
+    const { list } = setupTwoScans()
+    const answer = list.answer
+    list.answer = () => new Response(JSON.stringify({ detail: 'Bad gateway' }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    })
+    renderPage(`/p/${SLUG}/scans/scan-1`)
+    expect(await screen.findByText("Couldn't load this scan")).toBeInTheDocument()
+
+    list.answer = answer
+    fireEvent.click(screen.getByRole('button', { name: /Retry|Try again/ }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Main scan' })).toBeInTheDocument()
   })
 
   it('has one Save for the whole form, and says Saved. only until the next edit', async () => {

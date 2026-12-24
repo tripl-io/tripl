@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { expect, generateDemo, test, waitForDemoHistory } from './fixtures'
 
 /**
- * The smoke suite: the paths a new team walks on day one, through the built
- * frontend, the real API and the real worker, with nothing mocked.
+ * The smoke suite: the paths a new team walks on day one, through the
+ * frontend, the real API and the real worker, with nothing mocked. The frontend
+ * is whatever E2E_BASE_URL serves: the Vite dev server in CI, not a build.
  *
  * Every other spec signs up through the API (`fixtures.account`) and tests one
  * feature. This one is the cross-layer tie the rest assume: the sign-up and
  * sign-in FORMS, creating a project by hand, a scan RUN by the worker against
- * the demo warehouse, and an anomaly in the alert inbox. A data source
+ * the demo warehouse, and the alert inbox. A data source
  * cannot be connected credential-free here except through the demo, so the scan
  * and the inbox are the demo's.
  */
@@ -50,7 +51,7 @@ test('sign up and sign in through the forms, then create a project', async ({ pa
   expect(((await created.json()) as { name: string }).name).toBe(name)
 })
 
-test('a scan runs on the worker and the anomaly reaches the alert inbox', async ({ page, account }) => {
+test('a scan run by hand completes on the worker and the alert inbox offers triage', async ({ page, account }) => {
   void account
   const slug = await generateDemo(page)
   // Run now waits (409) while the demo fills in its history on the worker.
@@ -83,7 +84,8 @@ test('a scan runs on the worker and the anomaly reaches the alert inbox', async 
     )
     .toBe('completed')
 
-  // The inbox holds the firing incident, and its card offers triage.
+  // The inbox holds an incident, and its card offers triage. The demo's history
+  // fill raises incidents of its own, so this does not show the run added one.
   const inbox = (await (await page.request.get(`/api/v1/projects/${slug}/alert-inbox`)).json()) as {
     total: number
   }

@@ -158,7 +158,7 @@ function CalendarGrid({
           variant="ghost"
           className="size-7"
           label="Previous month"
-          onClick={() => onFocusedChange(addMonths(focused, -1))}
+          onClick={() => onFocusedChange(clampDay(addMonths(focused, -1), min, max))}
         >
           <ChevronLeft aria-hidden="true" className="size-4" />
         </IconButton>
@@ -170,7 +170,7 @@ function CalendarGrid({
           variant="ghost"
           className="size-7"
           label="Next month"
-          onClick={() => onFocusedChange(addMonths(focused, 1))}
+          onClick={() => onFocusedChange(clampDay(addMonths(focused, 1), min, max))}
         >
           <ChevronRight aria-hidden="true" className="size-4" />
         </IconButton>

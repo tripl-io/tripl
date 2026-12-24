@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,6 +40,8 @@ vi.mock('@/api/docs', () => ({
     remove: vi.fn(),
     removeFolder: vi.fn(),
     move: vi.fn(),
+    writeTranslation: vi.fn(),
+    importJson: vi.fn(),
   },
 }))
 
@@ -120,8 +122,11 @@ function LocationProbe() {
   return <output data-testid="location">{`${location.pathname}${location.search}`}</output>
 }
 
-function renderPage(url: string, persona: Persona = 'member') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderPage(
+  url: string,
+  persona: Persona = 'member',
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <AuthContext.Provider value={personaAuth(persona)}>
@@ -534,5 +539,91 @@ describe('DocsPage header (prelaunch)', () => {
     renderPage('/p/demo/docs')
     expect(await screen.findByText('No notes yet')).toBeInTheDocument()
     expect(screen.queryByText('No notes yet.')).toBeNull()
+  })
+})
+
+describe('DocsPage keeps what is on screen through refreshes', () => {
+  const NOTE = '/p/demo/docs/project/references/queries.md'
+  const pending = file({ lang: null, translations: [{ lang: 'de', status: 'pending', revision: 0 } as never] })
+  const translated = file({
+    lang: 'de',
+    content: '# Rezepte\n',
+    translations: [{ lang: 'de', status: 'ready', revision: 1 } as never],
+  })
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.mocked(docsApi.tree).mockReset().mockResolvedValue(tree())
+    vi.mocked(docsApi.read).mockReset().mockResolvedValue(file())
+    vi.mocked(docsApi.links).mockReset().mockResolvedValue([])
+    vi.mocked(docsApi.writeTranslation).mockReset()
+  })
+
+  async function editAndRefetch(next: () => void) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderPage(`${NOTE}?lang=de`, 'member', client)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(await screen.findByLabelText('Markdown source'), { target: { value: 'my draft' } })
+    next()
+    await act(() => client.refetchQueries())
+    // Query results reach the page on the next tick.
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+  }
+
+  it('keeps the draft, and saves the original, when the translation lands mid-edit', async () => {
+    vi.mocked(docsApi.read).mockResolvedValue(pending)
+    vi.mocked(docsApi.write).mockReset().mockResolvedValue({ ...file(), created: false, changed: true, warnings: [] })
+    await editAndRefetch(() => vi.mocked(docsApi.read).mockResolvedValue(translated))
+    expect(screen.getByLabelText('Markdown source')).toHaveValue('my draft')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(docsApi.write).toHaveBeenCalled())
+    expect(docsApi.writeTranslation).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the note', () => vi.mocked(docsApi.read).mockRejectedValue(new ApiError('boom', 502))],
+    ['the tree', () => vi.mocked(docsApi.tree).mockRejectedValue(new ApiError('boom', 502))],
+  ])('keeps the draft when a refresh of %s fails', async (_name, fail) => {
+    await editAndRefetch(fail)
+    expect(await screen.findByText(/Could not refresh/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Markdown source')).toHaveValue('my draft')
+  })
+
+  it('keeps showing the note being read when a refresh fails', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderPage(NOTE, 'member', client)
+    await screen.findByRole('heading', { name: 'Event query recipes', level: 2 })
+    vi.mocked(docsApi.read).mockRejectedValue(new ApiError('boom', 502))
+    await act(() => client.refetchQueries())
+    expect(await screen.findByText(/Could not refresh this note/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Event query recipes', level: 2 })).toBeInTheDocument()
+  })
+
+  it('forgets the dry run when the import dialog is closed', async () => {
+    vi.mocked(docsApi.importJson).mockResolvedValue({
+      scope: 'project',
+      mode: 'merge',
+      dry_run: true,
+      created: ['a.md'],
+      updated: [],
+      unchanged: [],
+      deleted: [],
+      skipped: [],
+      errors: [],
+    })
+    renderPage('/p/demo/docs')
+    fireEvent.click(await screen.findByRole('button', { name: 'Import / export' }))
+    const upload = new File(['{}'], 'bundle.json')
+    Object.defineProperty(upload, 'text', {
+      value: () => Promise.resolve(JSON.stringify({ format: 'tripl-docs/v1', files: [{ path: 'a.md', content: '# A' }] })),
+    })
+    fireEvent.change(screen.getByLabelText('File (.zip or .json)'), { target: { files: [upload] } })
+    fireEvent.click(screen.getByRole('button', { name: /Preview \(dry run\)/ }))
+    expect(await screen.findByText('Dry run — nothing was written')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import / export' }))
+    expect(screen.queryByText('Dry run — nothing was written')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Import$/ })).toBeDisabled()
   })
 })

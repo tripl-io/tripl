@@ -7,7 +7,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { eventTypesApi } from '@/api/eventTypes'
 import { scansApi } from '@/api/scans'
-import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
@@ -31,6 +30,22 @@ import { eventTypesKey, platformPresenceKey, scanConfigKey, scanJobsKey, scansKe
 import { ownerOnlyReason, useIsOwner } from '@/lib/permissions'
 import { DisabledReason, ReadOnlyNotice, disabledReasonAria } from '@/components/states'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import { changedFields } from '@/lib/draftRebase'
+
+// How events are named is one answer in six fields: the backend refuses, or
+// derives over, a mix of two setups, so a change to one sends them all. The
+// event type is one of them because Event + properties fills an empty one in on
+// save, and an event type left behind wins over the column picked after it.
+const PAYLOAD_UNITS: readonly (readonly (keyof ScanFormPayload)[])[] = [
+  [
+    'setup_preset',
+    'event_type_id',
+    'event_name_column',
+    'properties_column',
+    'event_type_column',
+    'event_name_format',
+  ],
+]
 
 // ─── Configuration tab (page-style edit, one Save for the whole form) ───
 export function ScanConfigurationTab({
@@ -56,7 +71,6 @@ export function ScanConfigurationTab({
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const qc = useQueryClient()
-  const branchId = useActiveBranchId()
   const { confirm, dialog } = useConfirm()
   const form = useScanForm(slug, scanConfig)
   // Update, preview, replay and delete are all OwnerUserDep: anyone else reads
@@ -70,23 +84,32 @@ export function ScanConfigurationTab({
   })
 
   // What a Save would send, against what the last save (or the page load) sent.
-  const payloadSnapshot = JSON.stringify(form.toBackendPayload())
-  const [savedSnapshot, setSavedSnapshot] = useState(payloadSnapshot)
+  // Only the difference is sent: the rest of the form dates from when it was
+  // opened, and would undo what someone else has saved since.
+  const payload = form.toBackendPayload()
+  const [savedPayload, setSavedPayload] = useState(payload)
+  const changes = changedFields(payload, savedPayload, PAYLOAD_UNITS)
   // A non-owner gets the read view below and so is never dirty.
-  const dirty = canEdit && payloadSnapshot !== savedSnapshot
+  const dirty = canEdit && Object.keys(changes).length > 0
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
-  // The payload travels as the mutation's variables so the saved snapshot is
+  // The payload travels as the mutation's variables so the saved payload is
   // the one this request SENT, not whatever the form holds when it answers
   // (an edit typed while the save was in flight must stay dirty).
   const updateMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: (payload: ScanFormPayload) => scansApi.update(slug, scanConfig.id, payload),
-    onSuccess: (_saved, payload) => {
-      setSavedSnapshot(JSON.stringify(payload))
+    mutationFn: ({ patch }: { patch: Partial<ScanFormPayload>; sent: ScanFormPayload }) =>
+      scansApi.update(slug, scanConfig.id, patch),
+    onSuccess: (saved, { sent }) => {
+      setSavedPayload(sent)
+      // Discard and a tab switch reopen the form from the cached list, so it has
+      // to hold what was saved even when the refetch below fails.
+      qc.setQueryData<ScanConfig[]>(scansKey(slug), current =>
+        current?.map(config => (config.id === saved.id ? saved : config)),
+      )
       // The single-scan read too: a new interval moves the next metrics run.
       void qc.invalidateQueries({ queryKey: scanConfigKey(slug, scanConfig.id) })
       return qc.invalidateQueries({ queryKey: scansKey(slug) })
@@ -157,7 +180,6 @@ export function ScanConfigurationTab({
   const sectionProps = {
     form,
     slug,
-    branchId,
     dataSources,
     eventTypes: eventTypes as EventType[],
     sourceLocked: true,
@@ -214,7 +236,7 @@ export function ScanConfigurationTab({
           <Button
             type="button"
             size="sm"
-            onClick={() => updateMut.mutate(form.toBackendPayload())}
+            onClick={() => updateMut.mutate({ patch: changes, sent: payload })}
             disabled={updateMut.isPending || !dirty || saveBlocker !== null}
             {...(dirty ? disabledReasonAria('save-scan', saveBlocker) : {})}
           >
@@ -269,7 +291,6 @@ export function ScanCreatePage({
   onCreated: (created: ScanConfig) => void
 }) {
   const qc = useQueryClient()
-  const branchId = useActiveBranchId()
   const form = useScanForm(slug, null)
   // A typed SQL query and its group rules used to vanish on Back or a reload,
   // with no route to come back to and nothing asking first.
@@ -307,7 +328,6 @@ export function ScanCreatePage({
   const sectionProps = {
     form,
     slug,
-    branchId,
     dataSources,
     eventTypes: eventTypes as EventType[],
     sourceLocked: false,

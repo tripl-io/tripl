@@ -25,6 +25,7 @@ import {
 } from '@/lib/propertyEntries'
 import { describeConstraints, schemaMatchesType, summariseType } from '@/lib/propertySchema'
 import { eventKey, eventPropertiesKey } from '@/lib/queryKeys'
+import { sameValue } from '@/lib/draftRebase'
 import { getErrorMessage } from '@/lib/utils'
 import type { EventFieldValue, Variable } from '@/types'
 import { variableDetailPath } from '@/pages/settings/variable-detail/variableDetailPath'
@@ -183,7 +184,12 @@ export function EventPropertiesGrid({
 }) {
   const qc = useQueryClient()
   const { confirm, dialog } = useConfirm()
-  const [editing, setEditing] = useState<{ variableId: string; values: string[] } | null>(null)
+  const [editing, setEditing] = useState<{
+    variableId: string
+    values: string[]
+    /** The list as the editor opened on it. */
+    opened: string[]
+  } | null>(null)
   const [addSearch, setAddSearch] = useState('')
   const [addRequired, setAddRequired] = useState(false)
   // Its own switch, so turning one on does not quietly change the other.
@@ -356,7 +362,7 @@ export function EventPropertiesGrid({
                       <div className="grid gap-1.5">
                         <ChipListInput
                           values={editing.values}
-                          onChange={(values) => setEditing({ variableId: entry.variable_id, values })}
+                          onChange={(values) => setEditing({ ...editing, values })}
                           placeholder="Type a value, press Enter"
                           ariaLabel={`Add allowed value of ${entry.name} for this event`}
                           {...valueRuleFor(entry.variable_type)}
@@ -369,7 +375,16 @@ export function EventPropertiesGrid({
                             type="button"
                             size="xs"
                             disabled={pending}
-                            onClick={() => setMut.mutate({ variableId: entry.variable_id, patch: { values: editing.values } })}
+                            onClick={() => {
+                              // An unchanged list is not this event's own: saving
+                              // it would cut the event off from the property's.
+                              if (sameValue(editing.values, editing.opened)) {
+                                setMut.reset()
+                                setEditing(null)
+                                return
+                              }
+                              setMut.mutate({ variableId: entry.variable_id, patch: { values: editing.values } })
+                            }}
                           >
                             Save values
                           </Button>
@@ -410,7 +425,11 @@ export function EventPropertiesGrid({
                           className="size-7"
                           label={`Edit allowed values of ${entry.name} for this event`}
                           disabled={pending || isEditing}
-                          onClick={() => setEditing({ variableId: entry.variable_id, values: [...entry.effective_values] })}
+                          onClick={() => setEditing({
+                            variableId: entry.variable_id,
+                            values: [...entry.effective_values],
+                            opened: entry.effective_values,
+                          })}
                         >
                           <Pencil className="size-3.5" aria-hidden="true" />
                         </IconButton>

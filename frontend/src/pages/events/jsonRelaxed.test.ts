@@ -62,6 +62,19 @@ describe('relaxedToJson', () => {
     ])
   })
 
+  it.each([
+    ['line break and tab', String.raw`"a\nb\tc"`, 'a\nb\tc'],
+    ['quote', String.raw`"say \"hi\""`, 'say "hi"'],
+    ['backslash', String.raw`"C:\\x \\d+"`, 'C:\\x \\d+'],
+    ['slash, backspace, form feed, return', String.raw`"\/\b\f\r"`, '/\b\f\r'],
+    ['unicode', String.raw`"\u00e9\u0041"`, 'éA'],
+    ['single-quoted string', String.raw`'it\'s \"ok\"\n'`, 'it\'s "ok"\n'],
+    ['one JSON does not know', String.raw`"\d+ \u12"`, '\\d+ \\u12'],
+  ])('keeps the meaning of an escaped %s in values and keys', (_case, quoted, meaning) => {
+    expect(JSON.parse(repaired(`{key: ${quoted}}`)!)).toEqual({ key: meaning })
+    expect(JSON.parse(repaired(`{${quoted}: 1, other: 2}`)!)).toEqual({ [meaning]: 1, other: 2 })
+  })
+
   it('returns null when there was nothing to repair, so strict output is never rewritten', () => {
     expect(relaxedToJson('{"a": 1}', KNOWN)).toBeNull()
   })

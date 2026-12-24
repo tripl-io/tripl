@@ -6,9 +6,10 @@
  * makes it recoverable and the separator-joined metadata are.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PlanDiff, PlanRevisionSummary } from '@/types'
@@ -40,6 +41,7 @@ import { planBranchesApi } from '@/api/planBranches'
 import { planExportApi } from '@/api/planExport'
 import { planRevisionsApi } from '@/api/planRevisions'
 import { BranchContext } from '@/components/branch-context-internal'
+import { surfaceMutationError } from '@/lib/errorFeedback'
 import { downloadJson } from './planSchemaDownload'
 
 const SLUG = 'demo'
@@ -228,6 +230,35 @@ describe('HistoryTab — what wrote each revision', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Snapshot now' }))
     expect(await screen.findByText(/named checkpoint of the plan/)).toBeInTheDocument()
+  })
+})
+
+describe('HistoryTab — the snapshot dialog and its save', () => {
+  async function openAndCreate() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Snapshot now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create snapshot' }))
+  }
+
+  it('stays open while saving, and opens without the refusal next time', async () => {
+    let refuse: (error: Error) => void = () => {}
+    vi.mocked(planRevisionsApi.create).mockImplementation(
+      () => new Promise((_resolve, reject) => { refuse = reject }),
+    )
+    renderHistory()
+    await openAndCreate()
+    await screen.findByRole('button', { name: 'Snapshotting…' })
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => { refuse(new Error('Refused')) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Snapshot now' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 
@@ -514,5 +545,30 @@ describe('HistoryTab — Export JSON Schema (GH #262)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent("Couldn't export the plan as JSON Schema")
     expect(downloadJson).not.toHaveBeenCalled()
+  })
+})
+
+describe('HistoryTab — a refused snapshot', () => {
+  it('is reported in the dialog only, not again as a toast', async () => {
+    const toastError = vi.spyOn(toast, 'error')
+    vi.mocked(planRevisionsApi.create).mockRejectedValue(new Error('Snapshot refused'))
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+      mutationCache: new MutationCache({ onError: surfaceMutationError }),
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <HistoryTab slug={SLUG} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Snapshot now' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: /snapshot|save|create/i }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Snapshot refused')
+    expect(toastError).not.toHaveBeenCalled()
   })
 })

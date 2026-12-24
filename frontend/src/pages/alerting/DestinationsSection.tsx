@@ -31,7 +31,7 @@ interface DestinationsSectionProps {
    * until the request settles, so a second confirm cannot fire a second DELETE.
    * Optional: absent means nothing is being deleted.
    */
-  deletingDestinationId?: string | null
+  deletingDestinationIds?: ReadonlySet<string>
 }
 
 /**
@@ -54,7 +54,7 @@ export function DestinationsSection({
   onCreateDestination,
   onEditDestination,
   onDeleteDestination,
-  deletingDestinationId = null,
+  deletingDestinationIds,
 }: DestinationsSectionProps) {
   // A demo's local sink has no entry in CHANNEL_META (it is not a channel anyone
   // can add), so it fell straight through the per-channel grouping below and its
@@ -169,7 +169,7 @@ export function DestinationsSection({
             canWrite={canWrite}
             onEditDestination={onEditDestination}
             onDeleteDestination={onDeleteDestination}
-            isDeleting={deletingDestinationId === destination.id}
+            isDeleting={deletingDestinationIds?.has(destination.id) ?? false}
           />
         ))}
       </div>

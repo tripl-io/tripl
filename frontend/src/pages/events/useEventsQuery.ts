@@ -459,12 +459,13 @@ export function useEventsQuery({
       filterOwnedByMe,
       filterNeedsOwner,
     }),
-    queryFn: ({ pageParam }) =>
+    // The signal cancels a page whose filters the reader has already left.
+    queryFn: ({ pageParam, signal }) =>
       eventsApi.list(slug!, {
         ...serverFilters,
         offset: pageParam,
         limit: EVENTS_PAGE_SIZE,
-      }, branchId),
+      }, branchId, signal),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) => {
       const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0)

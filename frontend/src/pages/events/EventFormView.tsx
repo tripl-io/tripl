@@ -10,7 +10,7 @@ import {
   invalidAria,
   missingSummary,
 } from '@/components/forms/validation'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -30,11 +30,14 @@ import { scansApi } from '@/api/scans'
 import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useRequestScope, type RequestTicket } from '@/hooks/useRequestScope'
+import { useServerDraft } from '@/hooks/useServerDraft'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { useAiStatus } from '@/hooks/useAiStatus'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { useDemoScenario, useDemoScenarioActions } from '@/demo/demoScenarioContext'
 import { SCENARIO_SEEDED } from '@/demo/scenarioModel'
+import { rebaseDraft } from '@/lib/draftRebase'
 import { EVENT_ATTRIBUTE_LABEL } from '@/lib/eventAttributes'
 import { EVENT_STATUS_LABELS, EVENT_STATUSES } from '@/lib/eventStatus'
 import type { EventStatus } from '@/lib/eventStatus'
@@ -43,7 +46,7 @@ import { ImpactNotice } from '@/components/dependencies/ImpactNotice'
 import { DuplicateHints, DuplicateLiveRegion } from '@/components/duplicates/DuplicateHints'
 import { visibleDuplicates } from '@/components/duplicates/duplicateHints'
 import { useDuplicateCheck } from '@/components/duplicates/useDuplicateCheck'
-import { validateJsonWithVars } from './jsonTemplate'
+import { jsonKeyProblem, validateJsonWithVars } from './jsonTemplate'
 import { fieldRequirement } from '@/lib/eventSpec'
 import { applyEventNameFormat, nameFormatBaseColumns } from './utils'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
@@ -55,6 +58,7 @@ import { branchTicket } from '@/lib/branchTicket'
 import {
   branchEventIdentityProbesKey,
   branchEventsKey,
+  eventKey,
   eventNameSampleKey,
   eventTagsKey,
   planBranchesKey,
@@ -69,11 +73,8 @@ import { ReadOnlyNotice } from '@/components/states'
 import {
   carryFieldValues,
   isNumberFieldValue,
-  normalizeNumberFieldValue,
   normalizeMetricBreakdownColumns,
   normalizeTag,
-  sunsetInputValue,
-  sunsetIsoValue,
   withPendingChip,
 } from './eventFormValues'
 import { useEventIdentityProbe, type CreatedIdentity } from './useEventIdentityProbe'
@@ -88,6 +89,17 @@ import { useEventTypeOwners } from './useEventTypeOwners'
 import { EventCodeUsage } from './EventCodeUsage'
 import { FieldValuesCard, MetaFieldsCard, TagsBreakdownsCard } from './EventFormCards'
 import type { EventDuplicate } from './duplicateEvent'
+import {
+  eventDraftRebase,
+  eventPayload,
+  eventToDraft,
+  eventUpdatePatch,
+  newEventDraft,
+  replacesSets,
+  type EventDraft,
+  type EventLifecycle,
+  type EventUpdatePatch,
+} from './eventFormDraft'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { pluralize } from '@/lib/plural'
 
@@ -125,8 +137,10 @@ export function EventForm({
   /** Runs after a CREATE succeeds, with the event that was created, before the
    *  form closes. Return `false` to keep it from closing — the caller has taken
    *  over the navigation. Never called on an update: the event already existed,
-   *  so there is nothing here that a save makes possible. */
-  onCreated?: (created: EventMutationResponse) => Promise<boolean | void> | boolean | void
+   *  so there is nothing here that a save makes possible. `isOpen` says
+   *  whether the author is still on this form: leaving while the create was in
+   *  flight does not stop it, and must not be undone by a navigation. */
+  onCreated?: (created: EventMutationResponse, isOpen: () => boolean) => Promise<boolean | void> | boolean | void
   /** Input the page holds outside the form (the draft discussion note) that
    *  leaving would also lose. */
   hasOtherUnsavedInput?: boolean
@@ -183,47 +197,32 @@ export function EventForm({
   // on each render, and a new one must not re-run what depends on it.
   const [seed] = useState(() => (event ? undefined : duplicate?.seed))
   const [duplicateOf] = useState(() => (event ? undefined : duplicate?.source))
-  const [etId, setEtId] = useState(
-    // Preselect the only event type so a fresh form shows its fields at once.
-    event?.event_type_id
-      ?? seed?.eventTypeId
-      ?? defaultEventTypeId
-      ?? (eventTypes.length === 1 ? (eventTypes[0]?.id ?? '') : ''),
+  // Follows the event: a refetch (a colleague's edit, a bulk change made from
+  // the list) reaches every field the reader has not touched, and Save sends
+  // only what they changed.
+  const rebaseOptions = useMemo(() => eventDraftRebase(metaFields), [metaFields])
+  const { draft, base, setDraft, patch, settle } = useServerDraft(
+    event,
+    source =>
+      source
+        ? eventToDraft(source)
+        : newEventDraft(
+            seed,
+            // Preselect the only event type so a fresh form shows its fields at once.
+            defaultEventTypeId ?? (eventTypes.length === 1 ? (eventTypes[0]?.id ?? '') : ''),
+          ),
+    rebaseOptions,
   )
-  const [name, setName] = useState(event?.name ?? seed?.name ?? '')
-  const [title, setTitle] = useState(event?.title ?? seed?.title ?? '')
-  const [description, setDescription] = useState(event?.description ?? seed?.description ?? '')
-  // A duplicate starts as Draft: the source's Live or Implemented would claim
-  // data the new event does not have. Its sunset date and successor are the
-  // source's lifecycle, and stay behind with it.
-  const [status, setStatus] = useState(event?.status ?? 'draft')
-  const [ownerId, setOwnerId] = useState(event?.owner_id ?? seed?.ownerId ?? '')
-  const [sunsetAt, setSunsetAt] = useState(() => sunsetInputValue(event?.sunset_at))
-  const [supersededBy, setSupersededBy] = useState(event?.superseded_by_event_id ?? '')
-  const [metricBreakdownColumns, setMetricBreakdownColumns] = useState(
-    () => normalizeMetricBreakdownColumns(event?.metric_breakdown_columns ?? seed?.metricBreakdownColumns ?? []),
-  )
-  const [tags, setTags] = useState<string[]>(event?.tags?.map(t => t.name) ?? seed?.tags ?? [])
+  const {
+    etId, name, title, description, ownerId,
+    metricBreakdownColumns, tags, fieldValues, metaValues,
+    lifecycle: { status, sunsetAt, supersededBy },
+  } = draft
+  const patchLifecycle = (next: Partial<EventLifecycle>) =>
+    setDraft(current => ({ ...current, lifecycle: { ...current.lifecycle, ...next } }))
+  const setName = (next: string) => patch({ name: next })
   const [tagInput, setTagInput] = useState('')
   const [breakdownInput, setBreakdownInput] = useState('')
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
-    event
-      ? Object.fromEntries(event.field_values.map(fv => [fv.field_definition_id, fv.value]))
-      // Copied as stored, `${token}` values included; they are authored on the
-      // new event, which has no scan behind it yet.
-      : { ...seed?.fieldValues },
-  )
-  // A list per field, even where only one value is allowed: a field with
-  // `allow_multiple` carries several rows, and one shape for
-  // both keeps every read site from having to ask which kind it is holding.
-  const [metaValues, setMetaValues] = useState<Record<string, string[]>>(() => {
-    if (!event) return seed ? { ...seed.metaValues } : {}
-    const grouped: Record<string, string[]> = {}
-    for (const mv of event.meta_values) {
-      ;(grouped[mv.meta_field_definition_id] ??= []).push(mv.value)
-    }
-    return grouped
-  })
   // Columns the event was ALREADY splitting by when the form opened. A column
   // added in this session has no collected rows behind it yet, so linking
   // straight to the Breakdowns tab would open an empty chart.
@@ -281,11 +280,13 @@ export function EventForm({
   useEffect(() => {
     if (!isNew || !ticket || seedHasTicket || ticketPrefilled.current) return
     ticketPrefilled.current = true
-    setMetaValues(prev =>
-      ticket.field.id in prev ? prev : { ...prev, [ticket.field.id]: [ticket.key] },
+    setDraft(prev =>
+      ticket.field.id in prev.metaValues
+        ? prev
+        : { ...prev, metaValues: { ...prev.metaValues, [ticket.field.id]: [ticket.key] } },
     )
     setPrefilledTicket({ fieldId: ticket.field.id, key: ticket.key })
-  }, [isNew, seedHasTicket, ticket])
+  }, [isNew, seedHasTicket, setDraft, ticket])
 
   const selectedEt = eventTypes.find(e => e.id === etId)
   const sortedFields = useMemo(
@@ -455,10 +456,13 @@ export function EventForm({
           // Empty is not sent at all; whitespace IS sent and `json.loads` refuses
           // it, while `validateJsonWithVars` treats it as empty.
           if (value === '') return false
-          return value.trim() === '' || validateJsonWithVars(value) !== null
+          if (value.trim() === '' || validateJsonWithVars(value) !== null) return true
+          // The server accepts a repeated key and keeps the last value, so this
+          // refuses only what the author typed, never a stored value.
+          return value !== storedFieldValues.get(field.id)?.value && jsonKeyProblem(value) !== null
         })
         .map(field => field.display_name),
-    [sortedFields, fieldValues],
+    [sortedFields, fieldValues, storedFieldValues],
   )
   // Number fields take text now, so the same gate names a row holding neither
   // a number nor a ${variable}. Only a value the author typed: the
@@ -629,7 +633,18 @@ export function EventForm({
     return out
   }, [event, nextName, savedName, savedStatus, status])
 
-  // Everything a save would send, as one comparable string. Empty values are
+  // What an update sends: the fields that differ from the event as last read.
+  // Text left in the chip inputs is part of the draft, as above.
+  const draftToSend: EventDraft = {
+    ...draft,
+    name: nextName,
+    tags: effectiveTags,
+    metricBreakdownColumns: effectiveBreakdownColumns,
+  }
+  const payloadOptions = { metaFields, numberFieldIds }
+  const updatePatch = event ? eventUpdatePatch(draftToSend, base, payloadOptions) : null
+
+  // Everything a create would send, as one comparable string. Empty values are
   // dropped the way the payload drops them, so clearing a box you typed into
   // is not a change, and the branch-ticket prefill counts as the starting point.
   const draftSnapshot = JSON.stringify({
@@ -656,28 +671,33 @@ export function EventForm({
   const [savedSnapshot, setSavedSnapshot] = useState(draftSnapshot)
   // A viewer's form is disabled and so never dirty.
   const unsaved = useUnsavedChangesGuard(
-    editable && (draftSnapshot !== savedSnapshot || hasOtherUnsavedInput),
+    editable
+    && ((updatePatch ? Object.keys(updatePatch).length > 0 : draftSnapshot !== savedSnapshot)
+      || hasOtherUnsavedInput),
   )
 
-  const toggleBreakdown = (column: string) => {
-    setMetricBreakdownColumns(current =>
-      current.includes(column)
-        ? current.filter(item => item !== column)
-        : normalizeMetricBreakdownColumns([...current, column]),
-    )
-  }
+  const toggleBreakdown = (column: string) =>
+    setDraft(current => ({
+      ...current,
+      metricBreakdownColumns: current.metricBreakdownColumns.includes(column)
+        ? current.metricBreakdownColumns.filter(item => item !== column)
+        : normalizeMetricBreakdownColumns([...current.metricBreakdownColumns, column]),
+    }))
   const commitTag = () => {
-    setTags(current => withPendingChip(current, tagInput, normalizeTag))
+    setDraft(current => ({ ...current, tags: withPendingChip(current.tags, tagInput, normalizeTag) }))
     setTagInput('')
   }
   const commitBreakdown = () => {
-    setMetricBreakdownColumns(current =>
-      normalizeMetricBreakdownColumns(withPendingChip(current, breakdownInput)),
-    )
+    setDraft(current => ({
+      ...current,
+      metricBreakdownColumns: normalizeMetricBreakdownColumns(
+        withPendingChip(current.metricBreakdownColumns, breakdownInput),
+      ),
+    }))
     setBreakdownInput('')
   }
   const setFieldValue = (fieldId: string, value: string) =>
-    setFieldValues(current => ({ ...current, [fieldId]: value }))
+    setDraft(current => ({ ...current, fieldValues: { ...current.fieldValues, [fieldId]: value } }))
 
   // Changing the type used to wipe every field value without a word.
   // Values move to the new type's field of the same name; only when some cannot
@@ -696,97 +716,96 @@ export function EventForm({
       })
       if (!ok) return
     }
-    setEtId(nextId)
-    setFieldValues(carried.values)
+    patch({ etId: nextId, fieldValues: carried.values })
   }
 
+  // An answer that came back after the author went on writing: offered under the
+  // box, because putting it in would erase what they typed.
+  const [suggestion, setSuggestion] = useState<string | null>(null)
+  const descriptionRef = useRef(description)
+  useLayoutEffect(() => {
+    descriptionRef.current = description
+  }, [description])
   const aiDescribeMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: () => aiApi.describeEvent(slug, event!.id, branchId),
-    onSuccess: data => setDescription(data.description),
+    // The description as it was when asked, to tell whether it changed since.
+    mutationFn: (_askedFor: string) => aiApi.describeEvent(slug, event!.id, branchId),
+    onMutate: () => setSuggestion(null),
+    onSuccess: (data, askedFor) => {
+      if (descriptionRef.current === askedFor) patch({ description: data.description })
+      else setSuggestion(data.description)
+    },
   })
 
-  // `snapshot` is the draft as this save SENT it, carried in the variables: the
-  // form may have been edited while the request was in flight, and storing the
-  // snapshot of whatever render answers would mark those edits as saved.
+  // Expires when the form unmounts: the save outlives it, and its answer must
+  // not navigate a reader who has already gone somewhere else.
+  const saveScope = useRequestScope('save')
+  // `sent` and `snapshot` are the draft as this save SENT it, carried in the
+  // variables: the form may have been edited while the request was in flight,
+  // and storing the snapshot of whatever render answers would mark those edits
+  // as saved.
   const saveMut = useMutation<
-    EventMutationResponse,
+    // `written` is the draft as it reached the server.
+    { saved: EventMutationResponse; written: EventDraft },
     unknown,
-    { closeAfterSave: boolean; snapshot: string; tags: string[]; breakdownColumns: string[] }
+    {
+      closeAfterSave: boolean
+      snapshot: string
+      sent: EventDraft
+      base: EventDraft
+      update: EventUpdatePatch | null
+      ticket: RequestTicket
+    }
   >({
     meta: SILENT_ERROR_META,
-    mutationFn: ({ tags: sentTags, breakdownColumns }) => {
-      const payload = {
-        event_type_id: etId,
-        name: generatedName ? generatedName.name : name,
-        title: title.trim(),
-        description,
-        status,
-        owner_id: ownerId || null,
-        sunset_at: status === 'deprecated' ? sunsetIsoValue(sunsetAt) : null,
-        metric_breakdown_columns: breakdownColumns,
-        tags: sentTags,
-        field_values: Object.entries(fieldValues)
-          .filter(([, v]) => v !== '')
-          .map(([k, v]) => ({
-            field_definition_id: k,
-            // `1,5` from a comma-locale keyboard goes out as `1.5`; a stored
-            // value left alone goes back untouched, so it is not made authored.
-            value:
-              numberFieldIds.has(k) && v !== storedFieldValues.get(k)?.value
-                ? normalizeNumberFieldValue(v)
-                : v,
-          })),
-        meta_values: Object.entries(metaValues).flatMap(([k, values]) => {
-          // Submit what the control SHOWS. A field that held several values and
-          // then lost `allow_multiple` renders as a single input on `values[0]`;
-          // sending the rest would 422 the save and strand the event on a
-          // setting the author may not own.
-          const allowMultiple = metaFields.find(mf => mf.id === k)?.allow_multiple ?? false
-          const visible = allowMultiple ? values : values.slice(0, 1)
-          return visible
-            .filter(value => value !== '')
-            .map(value => ({ meta_field_definition_id: k, value }))
-        }),
-      }
-      return event
-        ? eventsApi.update(
-            slug,
-            event.id,
-            {
-              ...payload,
-              // Cleared alongside the sunset date when the event leaves
-              // `deprecated`: both answer "this is being retired, here is what
-              // to do about it", and a successor left behind on a live event
-              // documents a retirement that was called off.
-              superseded_by_event_id: status === 'deprecated' ? supersededBy || null : null,
-            },
-            branchId,
-          )
-        : createWithCopiedOwner(
-            body => eventsApi.create(slug, body, branchId),
-            {
-              ...payload,
-              // A duplicate inherits the source's presence threshold (F23).
-              // Create only: on an update the properties grid owns it, and
-              // sending it from here would overwrite what the grid saved.
-              ...(seed?.requiredPresenceThreshold != null
-                ? { required_presence_threshold: seed.requiredPresenceThreshold }
-                : {}),
-            },
-            seed?.ownerId,
-          ).then(({ created, ownerDropped }) => {
-            if (ownerDropped) {
-              toast.success("The source's owner is no longer a member of this project, so it is not copied.")
-            }
-            return created
+    mutationFn: async ({ sent, base: sentBase, update }) => {
+      if (event) {
+        let stored = event
+        let written = sent
+        let body = update ?? {}
+        // The server replaces these sets whole, so what goes out has to be built
+        // on the event as it is now: nothing refreshes an open form, and a set
+        // built on the copy it holds would undo what a colleague saved since.
+        // If the event cannot be read, the save fails and the draft stays.
+        if (replacesSets(body)) {
+          stored = await qc.fetchQuery({
+            queryKey: eventKey(slug, branchId, event.id),
+            queryFn: () => eventsApi.get(slug, event.id, branchId),
+            staleTime: 0,
           })
+          const current = eventToDraft(stored)
+          written = rebaseDraft(sent, sentBase, current, rebaseOptions)
+          body = eventUpdatePatch(written, current, payloadOptions)
+        }
+        // Nothing to write: Save closes the form, as it does after a change.
+        if (Object.keys(body).length === 0) return { saved: { ...stored, warnings: [] }, written }
+        return { saved: await eventsApi.update(slug, event.id, body, branchId), written }
+      }
+      return createWithCopiedOwner(
+        body => eventsApi.create(slug, body, branchId),
+        {
+          ...eventPayload(sent, { ...payloadOptions, stored: null }),
+          // A duplicate inherits the source's presence threshold (F23).
+          // Create only: on an update the properties grid owns it, and
+          // sending it from here would overwrite what the grid saved.
+          ...(seed?.requiredPresenceThreshold != null
+            ? { required_presence_threshold: seed.requiredPresenceThreshold }
+            : {}),
+        },
+        seed?.ownerId,
+      ).then(({ created, ownerDropped }) => {
+        if (ownerDropped) {
+          toast.success("The source's owner is no longer a member of this project, so it is not copied.")
+        }
+        return { saved: created, written: sent }
+      })
     },
-    onSuccess: async (_data, { closeAfterSave, snapshot }) => {
+    onSuccess: async ({ saved, written }, { closeAfterSave, snapshot, sent, ticket }) => {
       // The draft is saved: nothing below may be stopped by the leave guard,
       // including a caller that navigates to the created event.
       unsaved.release()
       setSavedSnapshot(snapshot)
+      if (event) settle(sent, written)
       qc.invalidateQueries({ queryKey: branchEventsKey(slug, branchId) })
       qc.invalidateQueries({ queryKey: eventTagsKey(slug, branchId) })
       if (event) qc.invalidateQueries({ queryKey: projectEventKey(slug) })
@@ -797,30 +816,30 @@ export function EventForm({
         // The name just created is no longer free: a probe that answered "not
         // taken" a moment ago must ask again.
         qc.invalidateQueries({ queryKey: branchEventIdentityProbesKey(slug, branchId) })
-        if (_data.id && _data.name) {
+        if (saved.id && saved.name) {
           setCreatedHere(current => [
             ...current,
-            { id: _data.id, name: _data.name, eventTypeId: _data.event_type_id },
+            { id: saved.id, name: saved.name, eventTypeId: saved.event_type_id },
           ])
         }
         // The event this one was marked to replace is retired now that its
         // successor exists. A failure leaves the new event in place and says
         // what is left to do; it never undoes the create.
-        if (replaces && _data.id) {
+        if (replaces && saved.id) {
           const replaced = replaces
           setReplaces(null)
           try {
             await eventsApi.update(
               slug,
               replaced.event_id,
-              { status: 'deprecated', superseded_by_event_id: _data.id },
+              { status: 'deprecated', superseded_by_event_id: saved.id },
               branchId,
             )
-            toast.success(`Deprecated ${replaced.name}; ${_data.name} replaces it.`)
+            toast.success(`Deprecated ${replaced.name}; ${saved.name} replaces it.`)
           } catch (err) {
             const reason = err instanceof Error ? ` ${err.message}` : ''
             toast.error(
-              `Created ${_data.name}, but could not deprecate ${replaced.name}. Set its successor from its own page.${reason}`,
+              `Created ${saved.name}, but could not deprecate ${replaced.name}. Set its successor from its own page.${reason}`,
             )
           }
           qc.invalidateQueries({ queryKey: projectEventKey(slug) })
@@ -844,7 +863,8 @@ export function EventForm({
       // able to veto the close: if the caller has already landed the author
       // somewhere else because that post failed, stepping back through history
       // on top of it would undo the recovery.
-      const closeAfterCreate = event ? true : ((await onCreated?.(_data)) ?? true)
+      const closeAfterCreate = event ? true : ((await onCreated?.(saved, ticket.isCurrent)) ?? true)
+      if (!ticket.isCurrent()) return
       if (closeAfterSave && closeAfterCreate) {
         onClose()
         return
@@ -859,7 +879,7 @@ export function EventForm({
       // rule-governed type the retained values regenerate the same name, which
       // is the scan identity. Say what was created, and put the
       // cursor on the field the next event most likely differs in.
-      setJustCreated(_data.name)
+      setJustCreated(saved.name)
       if (namingFieldIds[0] !== undefined) focusFormField(`field-${namingFieldIds[0]}`)
       else formRef.current?.querySelector<HTMLElement>('[id^="field-"]')?.focus()
     },
@@ -880,15 +900,16 @@ export function EventForm({
   const save = (closeAfterSave: boolean) => {
     // What is left in the chip inputs becomes chips now, so the form shows what
     // was sent.
-    setTags(effectiveTags)
+    patch({ tags: effectiveTags, metricBreakdownColumns: effectiveBreakdownColumns })
     setTagInput('')
-    setMetricBreakdownColumns(effectiveBreakdownColumns)
     setBreakdownInput('')
     saveMut.mutate({
       closeAfterSave,
       snapshot: draftSnapshot,
-      tags: effectiveTags,
-      breakdownColumns: effectiveBreakdownColumns,
+      sent: draftToSend,
+      base,
+      update: updatePatch,
+      ticket: saveScope.begin(),
     })
   }
 
@@ -1209,7 +1230,7 @@ export function EventForm({
               <EvInput
                 id="form-title"
                 value={title}
-                onChange={e => setTitle(e.target.value)}
+                onChange={e => patch({ title: e.target.value })}
                 maxLength={500}
                 placeholder="Human-readable label, e.g. Tap on a model card"
               />
@@ -1230,13 +1251,13 @@ export function EventForm({
                 id="form-description"
                 rows={2}
                 value={description}
-                onChange={e => setDescription(e.target.value)}
+                onChange={e => patch({ description: e.target.value })}
                 placeholder="What does this event represent?"
               />
               {!isNew && aiEnabled && (
                 <button
                   type="button"
-                  onClick={() => aiDescribeMut.mutate()}
+                  onClick={() => aiDescribeMut.mutate(description)}
                   disabled={aiDescribeMut.isPending}
                   className="mt-[6px] inline-flex items-center gap-[5px] text-caption text-fg-subtle transition-colors hover:text-accent"
                 >
@@ -1246,13 +1267,37 @@ export function EventForm({
                   Suggest with AI
                 </button>
               )}
+              {suggestion !== null && (
+                <div role="status" className="mt-2 rounded-md border bg-(--surface) p-3 text-body-sm">
+                  <p className="text-caption text-fg-tertiary">
+                    The description changed while this was being written, so yours was kept.
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap">{suggestion}</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        patch({ description: suggestion })
+                        setSuggestion(null)
+                      }}
+                    >
+                      Use suggestion
+                    </Button>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => setSuggestion(null)}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              )}
             </EvField>
 
             <EvField label={EVENT_ATTRIBUTE_LABEL.status} htmlFor="form-status">
               <SelectControl
                 id="form-status"
                 value={status}
-                onChange={v => setStatus(v as EventStatus)}
+                onChange={v => patchLifecycle({ status: v as EventStatus })}
                 options={EVENT_STATUSES.map(s => ({ value: s, label: EVENT_STATUS_LABELS[s] }))}
               />
             </EvField>
@@ -1266,7 +1311,7 @@ export function EventForm({
               <SelectControl
                 id="form-owner"
                 value={ownerId}
-                onChange={setOwnerId}
+                onChange={next => patch({ ownerId: next })}
                 options={owners.options(event ? event.owner_id : seed?.ownerId)}
               />
             </EvField>
@@ -1282,7 +1327,7 @@ export function EventForm({
                   id="form-sunset"
                   label={EVENT_ATTRIBUTE_LABEL.sunset_at}
                   value={sunsetAt}
-                  onChange={setSunsetAt}
+                  onChange={next => patchLifecycle({ sunsetAt: next })}
                   clearable
                 />
               </EvField>
@@ -1297,7 +1342,7 @@ export function EventForm({
                 branchId={branchId}
                 eventId={event.id}
                 value={supersededBy}
-                onChange={setSupersededBy}
+                onChange={next => patchLifecycle({ supersededBy: next })}
                 eventTypes={eventTypes}
               />
             )}
@@ -1313,7 +1358,7 @@ export function EventForm({
 
           <TagsBreakdownsCard
             tags={tags}
-            onTagsChange={setTags}
+            onTagsChange={next => patch({ tags: next })}
             tagInput={tagInput}
             onTagInputChange={setTagInput}
             onCommitTag={commitTag}
@@ -1351,7 +1396,8 @@ export function EventForm({
             slug={slug}
             metaFields={metaFields}
             metaValues={metaValues}
-            onMetaValuesChange={(id, next) => setMetaValues(current => ({ ...current, [id]: next }))}
+            onMetaValuesChange={(id, next) =>
+              setDraft(current => ({ ...current, metaValues: { ...current.metaValues, [id]: next } }))}
             variables={projectVariables}
           />
         </EvFormDisabledContext.Provider>

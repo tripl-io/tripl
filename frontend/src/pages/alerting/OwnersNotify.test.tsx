@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { OwnersNotify } from './OwnersNotify'
 
 const OWNERS = [
@@ -10,8 +11,11 @@ const OWNERS = [
   { user_id: 'u-2', name: 'oleg' },
 ]
 
-function wrap(ui: ReactNode) {
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+function newClient() {
+  return new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+}
+
+function wrap(ui: ReactNode, client = newClient()) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
 
@@ -47,10 +51,13 @@ describe('OwnersNotify (F07, #260)', () => {
 
   it('reports a refused request', async () => {
     const notify = vi.fn().mockRejectedValue(new Error('Forbidden'))
-    wrap(<OwnersNotify owners={OWNERS} scopeType="event_type" canNotify notify={notify} target="checkout" />)
+    const client = newClient()
+    wrap(<OwnersNotify owners={OWNERS} scopeType="event_type" canNotify notify={notify} target="checkout" />, client)
 
     fireEvent.click(screen.getByRole('button', { name: 'Email owners of checkout now' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not notify owners: Forbidden')
+    // Shown here, so no toast repeats it.
+    expect(client.getMutationCache().getAll()[0]?.options.meta).toEqual(SILENT_ERROR_META)
   })
 })

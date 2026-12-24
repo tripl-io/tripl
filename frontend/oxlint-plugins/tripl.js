@@ -188,6 +188,23 @@ const noMutedForeground = {
 // its own passes APP_LOCALE.
 const LOCALE_METHODS = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'])
 
+// The Intl formatters take the locale first, with or without `new`.
+const LOCALE_FORMATTERS = new Set([
+  'DateTimeFormat',
+  'ListFormat',
+  'NumberFormat',
+  'PluralRules',
+  'RelativeTimeFormat',
+])
+
+const isBare = (locale) => !locale || (locale.type === 'Identifier' && locale.name === 'undefined')
+
+const isIntlFormatter = (callee) =>
+  callee.type === 'MemberExpression' &&
+  !callee.computed &&
+  callee.object.name === 'Intl' &&
+  LOCALE_FORMATTERS.has(callee.property.name)
+
 const noBareLocale = {
   meta: {
     type: 'problem',
@@ -199,15 +216,22 @@ const noBareLocale = {
     schema: [],
   },
   create(context) {
+    const report = (node) => context.report({ node, messageId: 'bareLocale' })
+    const checkFormatter = (node) => {
+      if (!isIntlFormatter(node.callee) || !isBare(node.arguments[0])) return
+      // `.resolvedOptions()` reads the browser's zone; it formats nothing.
+      const { parent } = node
+      if (parent.type === 'MemberExpression' && parent.property.name === 'resolvedOptions') return
+      report(node)
+    }
     return {
+      NewExpression: checkFormatter,
       CallExpression(node) {
+        checkFormatter(node)
         const callee = node.callee
         if (callee.type !== 'MemberExpression' || callee.computed) return
         if (!LOCALE_METHODS.has(callee.property.name)) return
-        const locale = node.arguments[0]
-        if (!locale || (locale.type === 'Identifier' && locale.name === 'undefined')) {
-          context.report({ node, messageId: 'bareLocale' })
-        }
+        if (isBare(node.arguments[0])) report(node)
       },
     }
   },

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 /** Scroll the Volume tab's annotation form into view and focus its label. */
 function focusAnnotationForm() {
   window.setTimeout(() => {
-    document.getElementById('chart-annotations')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    document.getElementById('chart-annotations')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
     document.getElementById('annotation-label')?.focus({ preventScroll: true })
   }, 0)
 }
@@ -33,6 +34,9 @@ export function useAnnotateHandoff({
   const navigate = useNavigate()
   const location = useLocation()
   const [annotatePrefill, setAnnotatePrefill] = useState<string | null>(null)
+  // The card takes the bucket once: left here, it would reopen the form on
+  // every return to the tab, and a second Annotate on it would change nothing.
+  const consumeAnnotatePrefill = useCallback(() => setAnnotatePrefill(null), [])
   const startAnnotation = (bucket: string) => {
     showVolumeTab()
     setAnnotatePrefill(bucket)
@@ -65,5 +69,5 @@ export function useAnnotateHandoff({
     focusAnnotationForm()
   }, [ready, pendingAnnotateBucket])
 
-  return { annotatePrefill, startAnnotation }
+  return { annotatePrefill, startAnnotation, consumeAnnotatePrefill }
 }

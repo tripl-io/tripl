@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { FileQuestion } from 'lucide-react'
@@ -7,6 +7,7 @@ import { usersApi } from '@/api/users'
 import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useActiveBranchId } from '@/hooks/useBranch'
+import { useRequestScope } from '@/hooks/useRequestScope'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
@@ -73,6 +74,8 @@ import { usersKey } from '@/lib/queryKeys'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { countOf } from '@/lib/plural'
 
+const MemoTabMetricsCard = memo(TabMetricsCard)
+
 interface EventsPageProps {
   /** Lock the page to a single event type (by name), decoupling it from the
    *  `:tab` route segment. Set when embedding the table in another surface. */
@@ -80,6 +83,29 @@ interface EventsPageProps {
   /** Embedded mode: hide the page-level header + aggregate chart and drop the
    *  full-height min-height so the table fits inside a host container/tab. */
   embedded?: boolean
+}
+
+/**
+ * The rows to ask health for: every row the table has shown, while it stays
+ * loaded. Scores are fetched in index-aligned batches, so the list only grows
+ * at its end: following the column filters instead re-keyed every batch and
+ * blanked the scores on screen. Nothing is added while `paused`.
+ */
+function useHealthRows(
+  shown: readonly EventListItem[],
+  loaded: readonly EventListItem[],
+  paused: boolean,
+): readonly EventListItem[] {
+  const [rows, setRows] = useState<readonly EventListItem[]>([])
+  const next = useMemo(() => {
+    const loadedIds = new Set(loaded.map(event => event.id))
+    const kept = rows.filter(event => loadedIds.has(event.id))
+    const keptIds = new Set(kept.map(event => event.id))
+    const added = paused ? [] : shown.filter(event => !keptIds.has(event.id))
+    return added.length === 0 && kept.length === rows.length ? rows : [...kept, ...added]
+  }, [rows, shown, loaded, paused])
+  if (next !== rows) setRows(next)
+  return next
 }
 
 /**
@@ -145,12 +171,17 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   const usersQuery = useQuery({ queryKey: usersKey(), queryFn: () => usersApi.list() })
   // The bulk bar offers project members only; rows still name owners from the roster.
   const owners = useOwnerCandidates(slug, { enabled: canWrite })
+  // The status rides along so a row can tell an owner it cannot name yet from
+  // an event nobody owns.
   const usersById = useMemo(
     () =>
-      new Map(
-        (usersQuery.data ?? []).map((u) => [u.id, { name: u.name, email: u.email }]),
+      Object.assign(
+        new Map(
+          (usersQuery.data ?? []).map((u) => [u.id, { name: u.name, email: u.email }]),
+        ),
+        { status: usersQuery.status },
       ),
-    [usersQuery.data],
+    [usersQuery.data, usersQuery.status],
   )
   // Same shape as showForm above: the toolbar entry flips a flag and the
   // render below redirects, so both authoring surfaces are reached the one way.
@@ -224,7 +255,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     fetchAllMatching,
   } = useEventsQuery({ slug, activeTab, eventTypes, eventTypesLoaded, branchId })
 
-  const { projectTotalSignal, eventTypeSignals, signalsPending } = useEventsSignals({ slug })
+  const { projectTotalSignal, eventTypeSignals, signalsPending, signalsError } = useEventsSignals({ slug })
 
   const activeEt = useMemo(
     () => eventTypes.find(e => e.name === activeTab) ?? null,
@@ -317,6 +348,11 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     projectTotalSignal,
   })
 
+  // A selection belongs to the result set it was made in: a new tab, branch
+  // or server filter drops it. Sort order is not part of it: it reorders the
+  // same set, so switching sort keeps the selection.
+  const selectionScopeKey = JSON.stringify([activeTab, branchId, { ...serverFilters, order_by: undefined }])
+
   const {
     selectedEventIds,
     selectedCount,
@@ -332,11 +368,29 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     clearSelection,
   } = useEventsSelection({
     events,
-    // A selection belongs to the result set it was made in: a new tab, branch
-    // or server filter drops it. Sort order is not part of it: it
-    // reorders the same set, so switching sort keeps the selection.
-    scopeKey: JSON.stringify([activeTab, branchId, { ...serverFilters, order_by: undefined }]),
+    scopeKey: selectionScopeKey,
   })
+
+  // A "Select all matching" answer is only wanted for the view it was asked in,
+  // column filters included: they decide which rows it keeps.
+  const sweepKey = JSON.stringify([
+    slug,
+    selectionScopeKey,
+    fieldFilters,
+    metaFilters,
+    debouncedFieldFilters,
+    debouncedMetaFilters,
+  ])
+  const { begin: beginSelectAll, cancel: cancelSelectAll } = useRequestScope(sweepKey)
+  // The view whose sweep locks the bulk bar. An abandoned sweep lets go at
+  // once: its answer will be dropped, so there is nothing to wait for.
+  const [lockingSweep, setLockingSweep] = useState<string | null>(null)
+  if (lockingSweep !== null && lockingSweep !== sweepKey) setLockingSweep(null)
+  const handleClearSelection = useCallback(() => {
+    cancelSelectAll()
+    setLockingSweep(null)
+    clearSelection()
+  }, [cancelSelectAll, clearSelection])
 
   const mutations = useEventMutations({
     slug,
@@ -415,7 +469,12 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   })
 
   const eventSignals = useEventRowSignals({ slug, events, virtualItems })
-  const healthByEvent = useEventsHealth({ slug, events: rawEvents, enabled: !hideHealth })
+  const healthRows = useHealthRows(
+    events,
+    rawEvents,
+    isScanningForMatches && !eventsQuery.isFetchNextPageError,
+  )
+  const healthByEvent = useEventsHealth({ slug, events: healthRows, enabled: !hideHealth })
 
   // Schema drift, once per event type. `drift_count` on a row is its
   // type's count, so the loaded rows name every drifting type they cover.
@@ -563,21 +622,23 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   // accept or archive an entire prefix/queue in one bulk action. The column
   // filters apply here too: selecting the server's 5,000 under a column filter
   // showing 12 rows, then deleting, deleted 5,000 events.
-  const [isSelectingAll, setIsSelectingAll] = useState(false)
   const handleSelectAllMatching = useCallback(async () => {
-    setIsSelectingAll(true)
+    const ticket = beginSelectAll()
+    setLockingSweep(sweepKey)
     try {
       const ids = applyColumnFilters(await fetchAllMatching()).map(event => event.id)
-      if (ids.length) selectAll(ids)
+      if (ticket.isCurrent() && ids.length) selectAll(ids)
     } catch (error) {
       // The sweep is a bare awaited request — no query cache, no mutation, so
       // nothing else reports it and the button would just stop spinning with
       // the selection unchanged.
+      if (!ticket.isCurrent()) return
       toast.error(`Could not select all matching events — ${getErrorMessage(error)}`)
     } finally {
-      setIsSelectingAll(false)
+      // An abandoned sweep must not unlock a newer one.
+      if (ticket.isCurrent()) setLockingSweep(null)
     }
-  }, [applyColumnFilters, fetchAllMatching, selectAll])
+  }, [applyColumnFilters, beginSelectAll, fetchAllMatching, selectAll, sweepKey])
 
   // CSV of the WHOLE filtered view, not just the pages scrolled so far: the
   // catalog runs to thousands of events and the only previous way out of it was
@@ -663,6 +724,36 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   }, [eventsQuery, refetchPageData])
 
   const blockingError = eventsQuery.error ?? dataError
+
+  // Held stable so a scroll of the table, which re-renders this page as the
+  // virtual window moves, does not redraw the chart.
+  const chartFilters = useMemo(
+    () => ({ filterEtId, debouncedSearch, queryStatuses, filterTag }),
+    [filterEtId, debouncedSearch, queryStatuses, filterTag],
+  )
+  const hasColumnFilters =
+    Object.values(fieldFilters).some(Boolean) || Object.values(metaFilters).some(Boolean)
+  const chartUnappliedFilters = useMemo(
+    () =>
+      unappliedChartFilters({
+        filterSilentDays,
+        filterReviewed,
+        filterOpenQuestions,
+        filterOwnedByMe,
+        filterNeedsOwner,
+        filterProperty,
+        hasColumnFilters,
+      }),
+    [
+      filterSilentDays,
+      filterReviewed,
+      filterOpenQuestions,
+      filterOwnedByMe,
+      filterNeedsOwner,
+      filterProperty,
+      hasColumnFilters,
+    ],
+  )
 
   // A project with no events yet has nothing to filter, sort, column, or chart,
   // so the page is a first-run empty state instead: no toolbar, no stat strip,
@@ -751,6 +842,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
           projectTotalSignal={projectTotalSignal}
           eventTypeSignals={eventTypeSignals}
           signalsPending={signalsPending}
+          signalsError={signalsError}
           activeType={activeEt}
           activeTab={activeTab}
           slug={slug}
@@ -846,7 +938,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
             // so the button offers "all matching" without a number.
             matchingTotal={isClientFiltered ? null : total}
             onSelectAllMatching={() => { void handleSelectAllMatching() }}
-            isSelectingAll={isSelectingAll}
+            isSelectingAll={lockingSweep !== null}
             isDeleting={bulkDeleteMut.isPending}
             isUpdating={bulkUpdateMut.isPending || bulkUndoMut.isPending}
             onSetStatus={handleBulkSetStatus}
@@ -854,11 +946,11 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
             onAssignOwner={handleBulkAssignOwner}
             owners={owners.people}
             onDelete={() => { void handleBulkDelete() }}
-            onClear={clearSelection}
+            onClear={handleClearSelection}
           />
 
           {slug && !embedded && !hasNoEvents && (
-            <TabMetricsCard
+            <MemoTabMetricsCard
               slug={slug}
               activeEt={activeEt}
               activeTabLabel={activeTabLabel}
@@ -866,22 +958,8 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
               isOpen={isTabChartOpen}
               onOpenChange={setIsTabChartOpen}
               branchId={branchId}
-              filters={{
-                filterEtId,
-                debouncedSearch,
-                queryStatuses,
-                filterTag,
-              }}
-              unappliedFilters={unappliedChartFilters({
-                filterSilentDays,
-                filterReviewed,
-                filterOpenQuestions,
-                filterOwnedByMe,
-                filterNeedsOwner,
-                filterProperty,
-                hasColumnFilters:
-                  Object.values(fieldFilters).some(Boolean) || Object.values(metaFilters).some(Boolean),
-              })}
+              filters={chartFilters}
+              unappliedFilters={chartUnappliedFilters}
             />
           )}
 

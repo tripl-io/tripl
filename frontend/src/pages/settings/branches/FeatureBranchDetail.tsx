@@ -42,6 +42,7 @@ import {
   planBranchConflictsKey,
   planBranchDetailKey,
   planBranchDiffKey,
+  myBranchReviewsKey,
   planBranchesKey,
   projectMetaFieldsKey,
 } from '@/lib/queryKeys'
@@ -68,6 +69,7 @@ import {
   fieldRevertPrompt,
   isConflictRefusal,
   mergePrompt,
+  unknownMergePrompt,
   pairedDiffCounts,
   revertOutcome,
 } from './branchDiffModel'
@@ -330,6 +332,9 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
       navigate(projectPath(currentOrgSlug(), slug, '/branches'))
       qc.removeQueries({ queryKey: planBranchDetailKey(slug, branch.id) })
       qc.removeQueries({ queryKey: planBranchDiffKey(slug, branch.id) })
+      // A deleted branch waits for nobody's review: Home would keep linking to it.
+      void qc.invalidateQueries({ queryKey: myBranchReviewsKey() })
+      invalidateBranchCounts(qc, slug)
       return qc.invalidateQueries({ queryKey: planBranchesKey(slug) })
     },
   })
@@ -413,15 +418,20 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
 
   // Every merge asks first, with what is about to land.
   const handleMerge = async () => {
-    const ok = await confirm(
-      mergePrompt(
-        counts,
-        removedVariables,
-        behind,
-        visibleEntries.map((entry) => entry.name),
-        unresolvedConflicts,
-      ),
-    )
+    // A diff that failed to load is not an empty one, and one kept from before a
+    // failed refresh may miss newer deletions: counting either would hide the
+    // properties this merge may delete.
+    const prompt =
+      diffLoad.status !== 'success'
+        ? unknownMergePrompt(unresolvedConflicts)
+        : mergePrompt(
+            counts,
+            removedVariables,
+            behind,
+            visibleEntries.map((entry) => entry.name),
+            unresolvedConflicts,
+          )
+    const ok = await confirm(prompt)
     if (ok) actionMut.mutate('merge')
   }
 

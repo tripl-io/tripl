@@ -10,8 +10,8 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    // Pre-compress JS/CSS/SVG/JSON to .br and .gz files served via nginx
-    // brotli_static / gzip_static. Both: browsers only offer brotli over HTTPS,
+    // Pre-compress JS/CSS/SVG/JSON to .br and .gz files which the API serves as is
+    // (backend/src/tripl/middleware/static_cache.py). Both: browsers only offer brotli over HTTPS,
     // so a plain-HTTP self-hosted install is served the gzip copy.
     compression({
       // [algorithm, options] — build-time, so max quality is fine.

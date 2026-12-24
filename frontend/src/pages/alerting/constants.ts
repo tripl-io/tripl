@@ -529,6 +529,17 @@ export function ruleToForm(rule: AlertRule): RuleFormState {
   }
 }
 
+/**
+ * The payload for saving an existing rule. `enabled` belongs to the row switch
+ * alone: the form's copy dates from when it opened, and sending it would switch
+ * a rule a colleague has since turned off back on.
+ */
+export function ruleFormToUpdatePayload(ruleForm: RuleFormState) {
+  const { enabled: _enabled, ...payload } = ruleFormToPayload(ruleForm)
+  void _enabled
+  return payload
+}
+
 export function ruleFormToPayload(ruleForm: RuleFormState) {
   const normalizedTemplate = normalizeRuleTemplate(ruleForm.message_template)
   const normalizedItemsTemplate = normalizeRuleTemplate(ruleForm.items_template)

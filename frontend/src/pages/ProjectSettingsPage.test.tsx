@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { createMemoryRouter, createRoutesFromElements, Link, MemoryRouter, Outlet, Route, RouterProvider, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
+import { projectAnomalySettingsKey } from '@/lib/queryKeys'
 import { PROJECT_SURFACES_MOVED_FROM_SETTINGS } from '@/lib/navigation'
 import ProjectSettingsPage from './ProjectSettingsPage'
 import ProjectScansPage from './ProjectScansPage'
@@ -257,6 +258,62 @@ describe('ProjectSettingsPage', () => {
         expect.objectContaining({ sigma_threshold: 5.5, recent_signal_window_hours: 48 }),
       )
     })
+  })
+
+  it.each([
+    ['still to load', false],
+    ['already cached', true],
+  ])('drops a discarded detection draft when the next project is %s', async (_name, cached) => {
+    const settingsOf = (project: string, sigma: number) => ({
+      id: `settings-${project}`,
+      project_id: project,
+      anomaly_detection_enabled: true,
+      detect_project_total: true,
+      detect_event_types: true,
+      detect_events: true,
+      detect_metrics: true,
+      baseline_window_buckets: 21,
+      min_history_buckets: 9,
+      sigma_threshold: sigma,
+      min_expected_count: 25,
+      recent_signal_window_hours: 36,
+      anomaly_ingestion_settling_minutes: 120,
+      holiday_country: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.endsWith('/demo/anomaly-settings')) return mockJsonResponse(settingsOf('demo', 3))
+      if (url.endsWith('/other/anomaly-settings')) return mockJsonResponse(settingsOf('other', 4))
+      if (url.includes('/scope-overrides')) return mockJsonResponse({ items: [], total: 0 })
+      if (url.includes('/holiday-countries')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    if (cached) queryClient.setQueryData(projectAnomalySettingsKey('other'), settingsOf('other', 4))
+    // A data router, because only there does the unsaved-changes prompt block.
+    const router = createMemoryRouter(
+      createRoutesFromElements(
+        <Route element={<><Link to="/p/other/settings/monitoring">Switch project</Link><Outlet /></>}>
+          {projectSettingsRoutes()}
+        </Route>,
+      ),
+      { initialEntries: ['/p/demo/settings/monitoring'] },
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByDisplayValue('3'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Switch project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+
+    expect(await screen.findByDisplayValue('4')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/p/other/settings/monitoring')
+    expect(screen.queryByDisplayValue('5')).not.toBeInTheDocument()
   })
 
   it('shows added signals in scan job results', async () => {

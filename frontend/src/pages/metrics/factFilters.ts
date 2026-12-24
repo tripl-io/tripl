@@ -382,21 +382,22 @@ function storedConditionPayload(condition: FactConditionConfig): FactConditionPa
  * Rebuild the editable filter list from a stored operand config. Rows come
  * back grouped by type — named, then conditions, then SQL — because the
  * contract stores three separate lists; the editor says so next to the list.
+ *
+ * Ids come from the row's place in the config, not from {@link uid}: an open
+ * edit compares its rows with the stored ones after every refetch, and fresh
+ * ids would make equal filters look edited.
  */
 export function filtersFromConfig(
   config: Pick<FactOperandConfig, 'rowFilters' | 'conditions' | 'filterSql'>,
 ): FactFilter[] {
-  const out: FactFilter[] = config.rowFilters.map(name => makeNamedFilter(name))
-  for (const condition of config.conditions) {
-    out.push({
-      id: uid(),
+  return [
+    ...config.rowFilters.map((name, index): FactFilter => ({ id: `stored-named-${index}`, kind: 'named', name })),
+    ...config.conditions.map((condition, index): FactFilter => ({
+      id: `stored-condition-${index}`,
       kind: 'condition',
       ...conditionRowFields(condition),
       stored: condition,
-    })
-  }
-  for (const sql of sqlFiltersFromStored(config.filterSql)) {
-    out.push(makeSqlFilter(sql))
-  }
-  return out
+    })),
+    ...sqlFiltersFromStored(config.filterSql).map((sql, index): FactFilter => ({ id: `stored-sql-${index}`, kind: 'sql', sql })),
+  ]
 }

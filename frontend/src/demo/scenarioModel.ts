@@ -1018,7 +1018,7 @@ const STORAGE_PREFIX = SCENARIO_STORAGE_PREFIX
 
 /** The localStorage key a slug's progress lives under — for cross-tab sync. */
 export function scenarioStorageKey(slug: string): string {
-  return `${STORAGE_PREFIX}${slug}`
+  return orgStorageKey(`${STORAGE_PREFIX}${slug}`)
 }
 
 function isScanArtifact(value: unknown): value is ScenarioScanArtifact {
@@ -1186,7 +1186,7 @@ function parseV3(candidate: Record<string, unknown>): ScenarioState | null {
 export function readScenarioState(slug: string): ScenarioState {
   if (typeof window === 'undefined') return initialScenarioState()
   try {
-    const raw = window.localStorage.getItem(orgStorageKey(`${STORAGE_PREFIX}${slug}`))
+    const raw = window.localStorage.getItem(scenarioStorageKey(slug))
     if (raw === null) return initialScenarioState()
     return parseScenarioState(raw) ?? initialScenarioState()
   } catch {
@@ -1197,7 +1197,7 @@ export function readScenarioState(slug: string): ScenarioState {
 export function writeScenarioState(slug: string, state: ScenarioState): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(orgStorageKey(`${STORAGE_PREFIX}${slug}`), JSON.stringify(state))
+    window.localStorage.setItem(scenarioStorageKey(slug), JSON.stringify(state))
   } catch {
     /* ignore — a scenario that cannot remember its place still coaches this session */
   }

@@ -65,6 +65,24 @@ describe('TemplateEditor — the variable combobox works from the keyboard', () 
     expect(textarea).toHaveAttribute('aria-activedescendant', options.at(-1)!.id)
   })
 
+  it('scrolls the highlighted suggestion into view as the arrows move', () => {
+    const scrolled: string[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      render(<Harness />)
+      const textarea = screen.getByRole('combobox', { name: 'Message Template' })
+      typeInto(textarea, '${')
+      fireEvent.keyDown(textarea, { key: 'ArrowUp' })
+
+      expect(scrolled.at(-1)).toBe(screen.getAllByRole('option').at(-1)!.id)
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
   it('closes the list on Escape and leaves the text alone', () => {
     render(<Harness />)
     const textarea = screen.getByRole('combobox', { name: 'Message Template' })

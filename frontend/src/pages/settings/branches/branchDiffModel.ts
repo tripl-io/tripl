@@ -404,6 +404,27 @@ export function mergePrompt(
   }
 }
 
+/** The merge confirm when the branch's diff could not be loaded: what lands,
+ * and which properties go, is not known, so it says that instead of counting. */
+export function unknownMergePrompt(unresolvedConflicts = 0): ConfirmPrompt {
+  const lines = [
+    'The list of changes could not be loaded, so what this merge changes or deletes on main is unknown.',
+    'If the branch removes properties, their documented values, per-event overrides and drift history are deleted with them.',
+    'Cancel and retry loading the changes to review them first.',
+  ]
+  if (unresolvedConflicts > 0) {
+    lines.push(
+      `${countOf(unresolvedConflicts, 'field was', 'fields were')} also changed on main: pick the value to keep for each in the Conflicts panel below, or update from main, before merging.`,
+    )
+  }
+  return {
+    title: 'Merge without seeing the changes',
+    message: lines.join(' '),
+    confirmLabel: 'Merge anyway',
+    variant: 'danger',
+  }
+}
+
 export function diffEntryDetail(entry: PlanDiffEntry): string {
   if (entry.changes?.length) return entry.changes.join(', ')
   return entry.parent ? `${entry.entity_type} · ${entry.parent}` : entry.entity_type

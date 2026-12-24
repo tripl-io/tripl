@@ -165,6 +165,63 @@ describe('CommentThread', () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith('raised for discussion', null))
   })
 
+  // Typed while the post was in flight, including text that begins like the posted one.
+  it.each([
+    ['unrelated', 'first thought', 'a second'],
+    ['a longer word', 'ok', 'okay, but rename it'],
+    ['the posted text and more', 'ok', 'ok then, rename it'],
+    ['the posted text again', 'ok', 'ok'],
+  ])('keeps the next comment whole when it is %s', async (_how, posted, typed) => {
+    let answer = () => {}
+    const create = vi.fn(() => new Promise<unknown>(resolve => { answer = () => resolve({ id: 'c9' }) }))
+    const onCreated = vi.fn()
+    renderThread([], { create, onCreated })
+    await screen.findByText('No comments yet. Start the thread.')
+    const box = screen.getByLabelText('Write a comment')
+    fireEvent.change(box, { target: { value: posted } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(create).toHaveBeenCalledWith(posted, null))
+    expect(box).toHaveValue('')
+    fireEvent.change(box, { target: { value: typed } })
+    answer()
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(box).toHaveValue(typed)
+  })
+
+  it.each([
+    ['nothing was typed since', '', 'first thought'],
+    ['more was typed since', 'a second', 'first thought\na second'],
+  ])('gives a refused comment back when %s', async (_when, typed, left) => {
+    let refuse = () => {}
+    const create = vi.fn(() => new Promise<unknown>((_resolve, reject) => { refuse = () => reject(new Error('offline')) }))
+    renderThread([], { create })
+    await screen.findByText('No comments yet. Start the thread.')
+    const box = screen.getByLabelText('Write a comment')
+    fireEvent.change(box, { target: { value: 'first thought' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    fireEvent.change(box, { target: { value: typed } })
+    refuse()
+    await waitFor(() => expect(box).toHaveValue(left))
+  })
+
+  it('keeps a reply target chosen while another post was in flight', async () => {
+    let answer = () => {}
+    const create = vi.fn(() => new Promise<unknown>(resolve => { answer = () => resolve({ id: 'c9' }) }))
+    const onCreated = vi.fn()
+    renderThread([comment({ id: 'c1' })], { create, onCreated })
+    const reply = await screen.findByRole('button', { name: 'reply' })
+    const box = screen.getByLabelText('Write a comment')
+    fireEvent.change(box, { target: { value: 'top level' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    fireEvent.click(reply)
+    answer()
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(screen.getByText('Replying to comment')).toBeInTheDocument()
+    expect(box).toHaveValue('')
+  })
+
   it('will not post an empty comment', async () => {
     const { create } = renderThread([])
     await screen.findByText('No comments yet. Start the thread.')

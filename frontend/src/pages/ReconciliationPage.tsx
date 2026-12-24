@@ -2,7 +2,7 @@ import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { TermHint } from '@/components/term-hint'
 import { TERM_HINTS } from '@/lib/termHints'
-import { Fragment, useState } from 'react'
+import { Fragment, useState, useRef } from 'react'
 import { NativeSelect, Panel } from '@/components/settings/kit'
 import { Link, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -38,7 +38,7 @@ import { Switch } from '@/components/ui/switch'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
-import { useConfirm } from '@/hooks/useConfirm'
+import { useConfirm, type ConfirmOptions } from '@/hooks/useConfirm'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { DEAD_EVENT_DAYS, dataMatchHelp, splitDeadEvents } from '@/lib/coverage'
 import { formatRelativeTime } from '@/lib/datetime'
@@ -187,8 +187,17 @@ export default function ReconciliationPage() {
   const [bulkProgress, setBulkProgress] = useState<BulkProgress | null>(null)
   const [bulkNotice, setBulkNotice] = useState<string | null>(null)
   const [acceptingId, setAcceptingId] = useState<string | null>(null)
-  // The row whose accept is waiting on the duplicate check (F12, #265).
-  const [checkingAcceptId, setCheckingAcceptId] = useState<string | null>(null)
+  // Every row whose accept is under way: duplicate check (F12, #265), its
+  // question, then the request. Several rows can be at it at once.
+  const [checkingAcceptIds, setCheckingAcceptIds] = useState<ReadonlySet<string>>(() => new Set())
+  // One question at a time: a second `confirm` would answer the first "no" and
+  // swap the dialog under the cursor, and a duplicate check can answer late.
+  const openQuestions = useRef<Promise<unknown>>(Promise.resolve())
+  const askInTurn = (options: ConfirmOptions) => {
+    const question = openQuestions.current.then(() => confirm(options))
+    openQuestions.current = question
+    return question
+  }
   const [selectedEventType, setSelectedEventType] = useState<Record<string, string>>({})
   const [rowError, setRowError] = useState<Record<string, string>>({})
   // A Set, not an array: select-all used `includes` over arrays, O(n²) on a
@@ -346,7 +355,6 @@ export default function ReconciliationPage() {
   // the name is never offered for rewriting: it is what the app sends.
   const confirmNotDuplicate = async (item: ShadowEvent, eventTypeId: string | undefined) => {
     if (!slug || !eventTypeId) return true
-    setCheckingAcceptId(item.id)
     let result: DuplicateCheckResult | undefined
     try {
       const response = await duplicatesApi.check(
@@ -357,11 +365,10 @@ export default function ReconciliationPage() {
       result = response.items[0]
     } catch {
       return true
-    } finally {
-      setCheckingAcceptId(null)
     }
     if (!result || visibleDuplicates(result).length === 0) return true
-    return confirm({
+    const duplicates = result.duplicates
+    return askInTurn({
       title: 'Accept a possible duplicate?',
       message: (
         <>
@@ -371,7 +378,7 @@ export default function ReconciliationPage() {
           <DuplicateHints
             slug={slug}
             name={item.event_name}
-            result={{ duplicates: result.duplicates, lint: [], suggestion: null }}
+            result={{ duplicates, lint: [], suggestion: null }}
           />
         </>
       ),
@@ -381,8 +388,18 @@ export default function ReconciliationPage() {
   }
 
   const acceptWithCheck = async (item: ShadowEvent, eventTypeId: string | undefined) => {
-    if (!(await confirmNotDuplicate(item, eventTypeId))) return
-    acceptMutation.mutate({ id: item.id, eventTypeId })
+    setCheckingAcceptIds((prev) => new Set(prev).add(item.id))
+    try {
+      if (!(await confirmNotDuplicate(item, eventTypeId))) return
+      // The row's own error is set by the mutation's `onError`.
+      await acceptMutation.mutateAsync({ id: item.id, eventTypeId }).catch(() => undefined)
+    } finally {
+      setCheckingAcceptIds((prev) => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
+    }
   }
 
   const handleAccept = (item: ShadowEvent) => {
@@ -564,7 +581,7 @@ export default function ReconciliationPage() {
   const handleArchive = async () => {
     const ids = selectedDeadIds
     if (ids.length === 0) return
-    const ok = await confirm({
+    const ok = await askInTurn({
       title: 'Archive missing events',
       message: `Archive ${countOf(ids.length, 'planned event', 'planned events')}? Archived events leave the active plan and stop counting towards Coverage.`,
       confirmLabel: 'Archive',
@@ -808,7 +825,7 @@ export default function ReconciliationPage() {
               {shadow?.items.map((item) => {
                 const isActing =
                   bulkRunning ||
-                  checkingAcceptId === item.id ||
+                  checkingAcceptIds.has(item.id) ||
                   (acceptMutation.isPending && acceptMutation.variables?.id === item.id) ||
                   (dismissMutation.isPending && dismissMutation.variables === item.id)
                 const needsEventTypeSelect = acceptingId === item.id && !item.event_type_name

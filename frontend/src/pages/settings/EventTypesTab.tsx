@@ -57,6 +57,7 @@ import {
   projectEventTypesKey,
   projectKey,
   projectMembersQueryOptions,
+  projectsKey,
   usersKey,
 } from '@/lib/queryKeys'
 import { TEXT_INPUT_CLASS } from '@/pages/events/eventFormLayout'
@@ -457,6 +458,7 @@ function CreateEventTypeView({ slug, branchId, onDone }: CreateEventTypeViewProp
       qc.invalidateQueries({ queryKey: projectEventTypesKey(slug) })
       // The sidebar's event-type count reads the project summary.
       qc.invalidateQueries({ queryKey: projectKey(slug) })
+      qc.invalidateQueries({ queryKey: projectsKey() })
       // A type is useful once it has fields, so it opens where they are
       // added rather than back on the list.
       if (created?.id) navigate(projectPath(currentOrgSlug(), slug, `/event-types/${created.id}?tab=settings`))
@@ -622,6 +624,7 @@ export function FieldsEditor({
   eventType,
   branchId,
   onEditingChange,
+  otherUnsaved = false,
 }: {
   slug: string
   eventType: EventType
@@ -631,6 +634,11 @@ export function FieldsEditor({
    * its other cards away: one title and one Save in view.
    */
   onEditingChange?: (editing: boolean) => void
+  /**
+   * A draft elsewhere on the page. The field page's guard is the only one
+   * mounted while it is open, so it has to cover that draft too.
+   */
+  otherUnsaved?: boolean
 }) {
   const qc = useQueryClient()
   const canWrite = useCanWriteProject()
@@ -739,6 +747,8 @@ export function FieldsEditor({
     })
 
   const deleteMut = useMutation({
+    // Its error is rendered above the table.
+    meta: SILENT_ERROR_META,
     mutationFn: (id: string) => fieldsApi.del(slug, eventType.id, id, branchId),
     onSuccess: invalidate,
   })
@@ -783,6 +793,14 @@ export function FieldsEditor({
     else setFocusRequest(null)
   }
 
+  // A refusal belongs to the form that got it: it must not show on another
+  // field, or hide that field's own error.
+  const openEditor = (next: FieldDefinition | 'new' | null) => {
+    createMut.reset()
+    updateMut.reset()
+    setEditing(next)
+  }
+
   if (editing) {
     const field = editing === 'new' ? null : editing
     const pending = createMut.isPending || updateMut.isPending
@@ -796,7 +814,8 @@ export function FieldsEditor({
         field={field}
         pending={pending}
         error={error}
-        onCancel={() => setEditing(null)}
+        otherUnsaved={otherUnsaved}
+        onCancel={() => openEditor(null)}
         onSubmit={(draft) => {
           if (field) updateMut.mutate({ id: field.id, draft })
           else createMut.mutate(draft)
@@ -812,7 +831,7 @@ export function FieldsEditor({
       subtitle={`${sortedFields.length} field definitions applied to every ${eventType.display_name.toLowerCase()} event.`}
       right={
         canWrite && (
-          <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
+          <Button variant="outline" size="sm" onClick={() => openEditor('new')}>
             <Plus className="size-3" />
             New field
           </Button>
@@ -879,7 +898,7 @@ export function FieldsEditor({
                 canWrite={canWrite}
                 onMoveUp={() => moveField(idx, -1)}
                 onMoveDown={() => moveField(idx, 1)}
-                onEdit={() => setEditing(f)}
+                onEdit={() => openEditor(f)}
                 onDelete={() => handleDelete(f)}
                 usedByOpen={usedByOpen.has(f.id)}
                 usedByRegion={`field-used-by-${f.id}`}
@@ -1053,9 +1072,10 @@ interface FieldEditPageProps {
   error: string | null
   onCancel: () => void
   onSubmit: (draft: FieldDraft) => void
+  otherUnsaved: boolean
 }
 
-function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditPageProps) {
+function FieldEditPage({ field, pending, error, onCancel, onSubmit, otherUnsaved }: FieldEditPageProps) {
   const isEdit = !!field
   const [initialDraft] = useState<FieldDraft>(() => (field ? draftFromField(field) : emptyDraft()))
   const [draft, setDraft] = useState<FieldDraft>(initialDraft)
@@ -1068,11 +1088,16 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
   // reload; a successful save unmounts this page, so it needs no release.
   // A read-only visitor has nothing to lose, so the guard never arms for one.
   const canWrite = useCanWriteProject()
-  const unsaved = useUnsavedChangesGuard(
-    canWrite
-      && (JSON.stringify(draft) !== JSON.stringify(initialDraft) || enumInput.trim() !== ''),
-  )
-  const cancel = () => unsaved.requestLeave(onCancel)
+  const fieldDirty =
+    JSON.stringify(draft) !== JSON.stringify(initialDraft) || enumInput.trim() !== ''
+  const unsaved = useUnsavedChangesGuard(canWrite && (fieldDirty || otherUnsaved))
+  // Cancel drops the field draft only, so only that draft is worth a question.
+  const cancel = () => {
+    // Not while saving: a late success would close whichever editor is open by then.
+    if (pending) return
+    if (fieldDirty) unsaved.requestLeave(onCancel)
+    else onCancel()
+  }
   const set = <K extends keyof FieldDraft>(key: K, value: FieldDraft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
 
@@ -1113,7 +1138,19 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
       })
       return
     }
-    onSubmit(draft)
+    // An option still in the box when Save is pressed was meant to be in the
+    // list; it joins the chips, so a refused save shows what was sent.
+    const pendingOption = draft.field_type === 'enum' ? enumInput.trim() : ''
+    if (!pendingOption) {
+      onSubmit(draft)
+      return
+    }
+    const complete = draft.enum_options.includes(pendingOption)
+      ? draft
+      : { ...draft, enum_options: [...draft.enum_options, pendingOption] }
+    setDraft(complete)
+    setEnumInput('')
+    onSubmit(complete)
   }
   // What blocks Save, in red next to it; the sticky bar keeps it
   // on screen from anywhere in the form.
@@ -1336,7 +1373,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit }: FieldEditP
         }
         error={error}
       >
-        <Button type="button" variant="outline" size="sm" onClick={cancel}>
+        <Button type="button" variant="outline" size="sm" onClick={cancel} disabled={pending}>
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={pending}>
@@ -1357,10 +1394,15 @@ export function OwnersEditor({ slug, eventType }: { slug: string; eventType: Eve
   const { confirm, dialog } = useConfirm()
   const ownerSelectId = useId()
 
-  const { data: owners = [] } = useQuery({
+  const ownersQuery = useQuery({
     queryKey: eventTypeOwnersKey(slug, eventType.id),
     queryFn: () => eventTypeOwnersApi.list(slug, eventType.id),
+    // Rendered in the card, with a retry.
+    meta: SILENT_ERROR_META,
   })
+  const owners = ownersQuery.data ?? []
+  // Until the list answers, "no owners" would be a guess about who can merge.
+  const ownersKnown = ownersQuery.data !== undefined
   // Only the project's members, and the organization's owners and admins who
   // see every project without a member row, can own its event types: anyone else cannot see the
   // project, and the server refuses them.
@@ -1425,7 +1467,18 @@ export function OwnersEditor({ slug, eventType }: { slug: string; eventType: Eve
     >
       {dialog}
       <div className="flex flex-col gap-3 px-4 py-3.5">
-        {owners.length === 0 ? (
+        {ownersQuery.isLoadingError ? (
+          <ErrorState
+            compact
+            title="Couldn't load owners"
+            error={ownersQuery.error}
+            onRetry={() => { void ownersQuery.refetch() }}
+          />
+        ) : !ownersKnown ? (
+          <div aria-busy="true" aria-label="Loading owners">
+            <Skeleton className="h-8 w-full" />
+          </div>
+        ) : owners.length === 0 ? (
           <p className="m-0 text-body-sm text-fg-tertiary">
             No owners — anyone can merge a branch touching this type.
           </p>
@@ -1456,7 +1509,7 @@ export function OwnersEditor({ slug, eventType }: { slug: string; eventType: Eve
             ))}
           </div>
         )}
-        {canWrite && availableUsers.length > 0 && (
+        {canWrite && ownersKnown && availableUsers.length > 0 && (
           <div className="flex flex-wrap gap-2">
             <div className="max-w-[320px] min-w-0 flex-1">
               <SSelect

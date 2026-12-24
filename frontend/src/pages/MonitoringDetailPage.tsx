@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { GitBranch, GitCompareArrows, Grid3x3, Layers } from 'lucide-react'
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { eventCommentsApi } from '@/api/eventComments'
 import { eventTypesApi } from '@/api/eventTypes'
 import { eventsApi } from '@/api/events'
@@ -16,6 +17,7 @@ import { DemoHistoryFillNotice } from '@/demo/DemoHistoryFillNotice'
 import { isHoldingSignals } from '@/lib/sourceFreshness'
 import { PageContainer } from '@/components/primitives/page-container'
 import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { EntityBranchBanner } from '@/components/EntityBranchBanner'
 import EventPhotosSection from '@/components/event-photos-section'
 import { EventValueDriftPanel } from '@/pages/events/EventValueDriftPanel'
@@ -28,7 +30,7 @@ import { MetricDefinitionCard } from '@/components/monitoring/metric-definition-
 import { UsedBySection } from '@/components/dependencies/UsedBySection'
 import { DocNotesSection } from '@/components/docs/DocNotesSection'
 import { SeasonalityHeatmap } from '@/components/monitoring/seasonality-heatmap'
-import { EntityNotFound, PageSkeleton, QueryErrorState, SectionSkeleton } from '@/components/states'
+import { EntityNotFound, isNotFoundError, PageSkeleton, QueryErrorState, RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
@@ -58,7 +60,7 @@ import {
   variablesKey,
 } from '@/lib/queryKeys'
 import { useAdaptiveRefetchInterval } from '@/realtime/streamContext'
-import type { EventType, FieldDefinition, MetaFieldDefinition, Variable } from '@/types'
+import type { EventMetricsResponse, EventType, FieldDefinition, MetaFieldDefinition, Variable } from '@/types'
 import { BreakdownsTab } from './monitoring/BreakdownsTab'
 import { DistributionTab, type DistributionScope } from './monitoring/DistributionTab'
 import { EventDetailHero, EventDetailSkeleton } from './monitoring/event/EventDetailHero'
@@ -266,7 +268,17 @@ export default function MonitoringDetailPage() {
     placeholderData: keepPreviousData,
     meta: SILENT_ERROR_META,
   })
+  // A range change that fails has no data for its new key. The last series of
+  // this scope still feeds the header and the signal, so the Signal card keeps
+  // what was typed into it; only the chart area shows the failure.
+  const seriesScope = `${slug}|${scope}|${scopeId}`
+  const [heldSeries, setHeldSeries] = useState<{ scope: string; data: EventMetricsResponse } | null>(null)
+  if (metricsQuery.data && !metricsQuery.isPlaceholderData && metricsQuery.data !== heldSeries?.data) {
+    setHeldSeries({ scope: seriesScope, data: metricsQuery.data })
+  }
   const metrics = metricsQuery.data
+    ?? (heldSeries?.scope === seriesScope ? heldSeries.data : undefined)
+  const chartError = metricsQuery.isLoadingError ? metricsQuery.error : undefined
   // One default rule for every scope: the range's readable default,
   // never finer than the collection interval. A manual pick wins and stays
   // sticky across range changes — but is bumped coarser when it would draw more
@@ -384,7 +396,7 @@ export default function MonitoringDetailPage() {
     }
   }
   const jumpToDiscussion = () => {
-    document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
     // Only a writer has a composer; a viewer just lands on the thread.
     document.getElementById('event-detail-discussion-body')?.focus({ preventScroll: true })
   }
@@ -511,18 +523,23 @@ export default function MonitoringDetailPage() {
   )
   const isEventScope = scope === 'event'
 
-  // Only the queries that define the entity blank the page; every tab renders
-  // its own failure inside itself. A disabled query never errors, so
-  // the list covers every scope.
+  // Only the queries that define the entity blank the page, and only when they
+  // have nothing to show: a failed refetch keeps the page, and what is typed
+  // into it, under a notice. The series never blanks it, except when a scan
+  // total (which has no other definition) does not exist. A disabled query
+  // never errors, so the list covers every scope.
   const entityQueries = [eventQuery, eventTypesQuery, metricDefinitionQuery, metricsQuery]
-  const failedEntityQuery = entityQueries.find(query => query.isError)
+  const scanTotalMissing = scope === 'project_total' && !metrics && isNotFoundError(chartError)
+  const failedEntityQuery = [eventQuery, eventTypesQuery, metricDefinitionQuery]
+    .find(query => query.isLoadingError)
+    ?? (scanTotalMissing ? metricsQuery : undefined)
   // Whether the Volume tab is on screen rather than a skeleton or an error —
   // the moment an annotation handed over from the Anomalies list can take focus.
   const detailReady = !failedEntityQuery
     && !(scope === 'metric' && metricDefinitionQuery.isPending)
     && !(scope === 'event_type' && eventTypesQuery.isPending)
     && !(isEventScope && !event)
-  const { annotatePrefill, startAnnotation } = useAnnotateHandoff({
+  const { annotatePrefill, startAnnotation, consumeAnnotatePrefill } = useAnnotateHandoff({
     ready: detailReady,
     showVolumeTab: () => searchActions.setTab('volume'),
   })
@@ -636,11 +653,17 @@ export default function MonitoringDetailPage() {
           }
         />
       )}
+      <RefreshFailedNotice
+        queries={[...entityQueries, historyQuery]}
+        what={`this ${entityNoun}`}
+      />
+
       {isEventScope && event ? (
         <EventDetailHero
           event={event}
           eventType={eventType}
           metrics={metrics}
+          metricsFailed={!metrics && !!chartError}
           // Branch-aware: a bare path would drop the branch out of the URL and
           // leave the editor relying on context alone.
           onEdit={canWrite ? () => {
@@ -648,8 +671,7 @@ export default function MonitoringDetailPage() {
               projectPath(currentOrgSlug(), slug, `/events/${event.event_type?.name ?? 'all'}/${event.id}/edit`),
               event.branch_id ?? branchId,
             )
-            link.onClick()
-            navigate(link.to)
+            navigate(link.to, { state: link.state })
           } : undefined}
           onOpenCharts={() => {
             selectSection('monitoring')
@@ -683,15 +705,12 @@ export default function MonitoringDetailPage() {
       )}
 
       {/* The verdict on the flagged bucket, where it is investigated (#254). */}
-      {slug && latestSignal && (
+      {/* Mounted without a signal too: a draft outlives the signal closing. */}
+      {slug && (
         <SignalVerdictCard
-          // Re-seeded when the bucket or its verdict changes underneath it.
-          key={[
-            latestSignal.bucket,
-            latestSignal.verdict?.verdict ?? '',
-            latestSignal.verdict?.created_at ?? '',
-            latestSignal.incident?.status ?? latestSignal.incident_status ?? '',
-          ].join('|')}
+          // One card per scope: it re-seeds itself from a newer signal, and
+          // keeps an unsaved verdict on the bucket it was written for.
+          key={`${scope}|${scopeId}`}
           slug={slug}
           signal={latestSignal}
           canWrite={canWrite}
@@ -785,6 +804,8 @@ export default function MonitoringDetailPage() {
               metricUnit={metricUnit}
               chartData={chartData}
               chartIsLoading={chartIsLoading}
+              chartError={chartError}
+              onRetryChart={() => void metricsQuery.refetch()}
               chartEmptyDescription={chartEmptyDescription}
               chartColor={eventType?.color || metricDefinition?.color || undefined}
               granularity={granularity}
@@ -797,6 +818,7 @@ export default function MonitoringDetailPage() {
               tooltipFormatter={metricTooltipFormatter}
               annotationsQuery={annotationsQuery}
               annotatePrefill={annotatePrefill}
+              onAnnotatePrefillConsumed={consumeAnnotatePrefill}
               dataEnd={dataEnd}
               canWrite={canWrite}
               onAnnotate={canWrite ? startAnnotation : undefined}
@@ -840,6 +862,14 @@ export default function MonitoringDetailPage() {
                 rangeDays={rangeDays}
                 timeRange={timeRange}
                 color={eventType?.color || 'var(--chart-3)'}
+              />
+            ) : metricsQuery.isPending ? (
+              <SectionSkeleton variant="chart" label="Loading heatmap…" />
+            ) : chartError && !metrics ? (
+              <ErrorState
+                title="Could not load the heatmap"
+                error={chartError}
+                onRetry={() => void metricsQuery.refetch()}
               />
             ) : (
               <Card>
@@ -932,8 +962,8 @@ export default function MonitoringDetailPage() {
             slug={slug ?? ''}
             event={event}
             eventType={eventType}
-            history={historyQuery.data ?? []}
-            historyError={historyQuery.isError ? historyQuery.error : undefined}
+            history={historyQuery.data}
+            historyError={historyQuery.isLoadingError ? historyQuery.error : undefined}
             onRetryHistory={() => void historyQuery.refetch()}
             metaFieldMap={metaFieldMap}
           />

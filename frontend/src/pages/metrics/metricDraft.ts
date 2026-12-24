@@ -111,6 +111,29 @@ export interface MetricDraft {
   denominatorOp: FactOperandState
 }
 
+/**
+ * The fields that say what the metric measures. The API takes them as one
+ * `definition`, so a draft keeps, or takes from the server, all of them at once.
+ */
+export const DEFINITION_FIELDS = [
+  'kind',
+  'dataSourceId',
+  'interval',
+  'replayChunkInterval',
+  'metricSql',
+  'sqlTimeColumn',
+  'sqlValueColumn',
+  'composition',
+  'userIdColumn',
+  'numeratorEventId',
+  'denominatorEventId',
+  'numeratorEventTypeId',
+  'denominatorEventTypeId',
+  'factComposition',
+  'numeratorOp',
+  'denominatorOp',
+] as const satisfies readonly (keyof MetricDraft)[]
+
 /** How an aggregation is painted: the form's select and its validation say the
  *  same word, never the wire code (`count_distinct`). */
 export const AGGREGATION_LABEL: Record<MetricAggregation, string> = {

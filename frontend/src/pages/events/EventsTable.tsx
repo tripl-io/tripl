@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Inbox, Layers, ListPlus,
 import {
   DndContext,
   closestCenter,
+  type Announcements,
   type DragEndEvent,
   type SensorDescriptor,
   type SensorOptions,
@@ -41,7 +42,7 @@ import type { EventHealth } from '@/types/health'
 
 import { ColumnFilter, FilterableHead, type ColumnFilterType } from './ColumnFilter'
 import { eventsEmptyCopy, type EventsEmptyContext } from './emptyState'
-import { EventRow, type RowAction } from './EventRow'
+import { EventRow, type RowAction, type RowUsersById } from './EventRow'
 import {
   TABLE_CLUSTER_MIN_SIZE,
   groupEventNames,
@@ -64,6 +65,7 @@ import { eventColumn } from './eventColumns'
 import { variablesKey } from '@/lib/queryKeys'
 import { useCanWriteProject } from '@/lib/permissions'
 import { formatNumber } from '@/lib/format'
+import { eventNameLabel } from '@/lib/eventName'
 import { pluralize } from '@/lib/plural'
 
 /** Cap the cluster list so the summary header stays compact; the rest fold into a count. */
@@ -117,7 +119,7 @@ export type EventsTableProps = {
   healthByEvent?: ReadonlyMap<string, EventHealth>
   hideOwner: boolean
   hideDelta: boolean
-  usersById: Map<string, { name: string | null; email: string }>
+  usersById: RowUsersById
   hideTags: boolean
   hideLastSeen: boolean
   allTags: string[]
@@ -370,6 +372,28 @@ export function EventsTable({
   const leastHealthyFirst = sortOrder === 'health'
   const filteredEmpty = !!emptyContext && (emptyContext.hasActiveFilters || !!emptyContext.search.trim())
 
+  // dnd-kit's own announcements read the row ids, which are UUIDs.
+  const dragRow = (id: string | number) => {
+    const index = events.findIndex((ev) => ev?.id === id)
+    const row = events[index]
+    return { name: row ? eventNameLabel(row.name) : 'event', position: index + 1 }
+  }
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => {
+      const { name, position } = dragRow(active.id)
+      return `Picked up ${name} at position ${position}.`
+    },
+    onDragOver: ({ active, over }) =>
+      over
+        ? `${dragRow(active.id).name} is over position ${dragRow(over.id).position}.`
+        : `${dragRow(active.id).name} is not over a row.`,
+    onDragEnd: ({ active, over }) =>
+      over
+        ? `${dragRow(active.id).name} was dropped at position ${dragRow(over.id).position}.`
+        : `${dragRow(active.id).name} was not moved.`,
+    onDragCancel: ({ active }) => `Moving ${dragRow(active.id).name} was cancelled.`,
+  }
+
   // Spacer rows stand in for the virtualized rows above and below the window.
   const firstVirtual = virtualItems[0]
   const lastVirtual = virtualItems[virtualItems.length - 1]
@@ -378,7 +402,12 @@ export function EventsTable({
     // Tooltips here take the app-wide provider's 300ms delay (main.tsx): at 0
     // every 48h cell the pointer crossed mounted its lazy chart on the way past.
     // The local provider this used to mount is no longer needed.
-    <DndContext sensors={dndSensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+    <DndContext
+      sensors={dndSensors}
+      collisionDetection={closestCenter}
+      onDragEnd={handleDragEnd}
+      accessibility={{ announcements }}
+    >
         <SortableContext
           items={visibleEventIds}
           strategy={verticalListSortingStrategy}

@@ -62,7 +62,7 @@ export function OverviewPlanHealthPanel({
       }
       right={
         data && data.scored_events > 0 ? (
-          <PanelLink to={sortLink.to} onClick={sortLink.onClick}>
+          <PanelLink {...sortLink}>
             Least healthy first
           </PanelLink>
         ) : undefined

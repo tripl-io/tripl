@@ -273,3 +273,24 @@ describe('DocMarkdown (F22)', () => {
     })
   })
 })
+
+describe('DocMarkdown links that leave the app', () => {
+  it.each([
+    '//evil.example/auth',
+    'https://evil.example/auth',
+    'HTTP://evil.example',
+    'irc://evil.example/room',
+    'xmpp:someone@evil.example',
+  ])('treats %s as external', href => {
+    renderMarkdown(`[sign in](${href})`)
+    const link = screen.getByRole('link', { name: 'sign in' })
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow')
+    expect(link.querySelector('svg')).not.toBeNull()
+  })
+
+  it.each(['/p/demo/events', '#section', 'files/report.csv'])('keeps %s in the same tab', href => {
+    renderMarkdown(`[here](${href})`)
+    expect(screen.getByRole('link', { name: 'here' })).not.toHaveAttribute('target')
+  })
+})

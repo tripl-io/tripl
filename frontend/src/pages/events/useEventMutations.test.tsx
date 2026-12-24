@@ -19,6 +19,7 @@ vi.mock('@/api/events', () => ({
 }))
 
 import { eventsApi } from '@/api/events'
+import { eventKey } from '@/lib/queryKeys'
 import { at } from '@/test/at'
 
 const SLUG = 'demo'
@@ -118,6 +119,23 @@ describe('useEventMutations optimistic apply/rollback', () => {
     expect(flatItems().map(e => e.id)).toEqual(['b'])
     await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
   })
+
+  it.each(['bulkUpdateMut', 'bulkDeleteMut', 'bulkUndoMut'] as const)(
+    '%s marks the cached single events stale, which their edit form opens on',
+    async (name) => {
+      vi.mocked(eventsApi.bulkUpdate).mockResolvedValue(undefined as never)
+      vi.mocked(eventsApi.bulkDelete).mockResolvedValue(undefined as never)
+      const key = eventKey(SLUG, BRANCH, 'a')
+      queryClient.setQueryData(key, { id: 'a', status: 'draft' })
+      const { result } = renderMutations()
+
+      if (name === 'bulkUpdateMut') result.current[name].mutate({ eventIds: ['a'], status: 'live' })
+      else if (name === 'bulkUndoMut') result.current[name].mutate([{ eventIds: ['a'], status: 'live' }])
+      else result.current[name].mutate(['a'])
+
+      await waitFor(() => expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true))
+    },
+  )
 
   it('keeps the selection when a bulk mutation fails', async () => {
     // Clearing it optimistically lost a "select all 2,400" sweep on a 4xx/5xx,
@@ -237,9 +255,9 @@ describe('useEventMutations optimistic apply/rollback', () => {
     expect(infiniteItems().map(e => e.status)).toEqual(['draft', 'live'])
     // The selection made since the original action is not the undo's to clear.
     expect(onUpdateSuccess).not.toHaveBeenCalled()
-    // Once for the lists, once for the main plan's health scores (F15).
+    // Once each for the lists, the single events and the main plan's health scores (F15).
     const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey)
-    expect(keys).toHaveLength(2)
+    expect(keys).toHaveLength(3)
     expect(keys).toContainEqual(['events', SLUG, 'health'])
   })
 

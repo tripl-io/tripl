@@ -39,7 +39,22 @@ describe('eventRosterQuery', () => {
       'demo',
       { search: 'pay', limit: EVENT_PICKER_PAGE_SIZE, offset: 0 },
       'b-1',
+      expect.any(AbortSignal),
     )
+  })
+
+  it('hands the request the signal that cancels a superseded search', async () => {
+    let signal: AbortSignal | undefined
+    vi.mocked(eventsApi.list).mockImplementation((_slug, _params, _branch, passed) => {
+      signal = passed
+      return new Promise(() => {})
+    })
+    const client = newClient()
+    const options = eventRosterQuery('demo', null, 'pa')
+    void client.fetchQuery(options).catch(() => {})
+    await waitFor(() => expect(signal).toBeDefined())
+    await client.cancelQueries({ queryKey: options.queryKey })
+    expect(signal?.aborted).toBe(true)
   })
 
   it('sends no search for an empty one', async () => {
@@ -49,6 +64,7 @@ describe('eventRosterQuery', () => {
       'demo',
       { search: undefined, limit: EVENT_PICKER_PAGE_SIZE, offset: 0 },
       null,
+      expect.any(AbortSignal),
     )
   })
 })

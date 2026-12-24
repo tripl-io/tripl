@@ -314,3 +314,19 @@ describe('DetectorDryRunPanel', () => {
     expect(await screen.findByText(/The preview failed: The worker stopped\./)).toBeInTheDocument()
   })
 })
+
+describe('DetectorDryRunPanel — the difference tabs', () => {
+  it('moves between the two with the arrow keys and ties each to its list', async () => {
+    mockApi({ get: () => json(job({ status: 'completed', result_summary: summary() })) })
+    renderPanel('/settings?dryRun=job-1', '5')
+    const first = await screen.findByRole('tab', { name: 'Disappeared (121)' })
+    const second = screen.getByRole('tab', { name: 'Appeared (3)' })
+    expect(screen.getByRole('tabpanel', { name: 'Disappeared (121)' })).toBeInTheDocument()
+
+    act(() => first.focus())
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+
+    await waitFor(() => expect(second).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.getByRole('tabpanel', { name: 'Appeared (3)' })).toBeInTheDocument()
+  })
+})

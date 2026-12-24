@@ -9,7 +9,7 @@ import { InfoTip } from '@/components/info-tip'
 import { Kbd } from '@/components/primitives/kbd'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
-import { EntityNotFound, isNotFoundError, PageSkeleton, SectionSkeleton } from '@/components/states'
+import { EntityNotFound, isNotFoundError, PageSkeleton, RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { usePageTitle } from '@/components/shell-chrome-context'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -19,7 +19,7 @@ import { docsTreeKey } from '@/lib/docsQueryKeys'
 import { formatRelativeTime } from '@/lib/datetime'
 import { lazyWithReload } from '@/lib/lazyWithReload'
 import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
-import type { DocMoveResponse, DocScope, DocSummary, DocTreeResponse } from '@/types/docs'
+import type { DocFileResponse, DocMoveResponse, DocScope, DocSummary, DocTreeResponse } from '@/types/docs'
 import { MoveDocDialog, NewDocDialog, type MoveRequest, type NewDocRequest } from './DocFileDialogs'
 import { moveErrorMessage } from './docMoveError'
 import { DocHistoryPanel } from './DocHistoryPanel'
@@ -40,6 +40,13 @@ const DocEditor = lazyWithReload(() => import('./DocEditor').then(m => ({ defaul
 
 /** Quick open's key in this reader's own spelling; the handler takes either. */
 const QUICK_OPEN_SHORTCUT = shortcutLabel('P')
+
+/** What the open editor was started from. */
+interface EditSession {
+  key: string
+  doc: DocFileResponse
+  translation: { lang: string; revision: number } | null
+}
 
 /**
  * The docs catalog (F22, GH #299): Markdown notes for people and AI agents,
@@ -77,7 +84,20 @@ export default function DocsPage() {
   // shared with them view-only, or someone else's private note opened by an
   // organization admin (break-glass, audited), is read-only.
   const canEditNote = canEditScope(scope) && file.data?.my_permission === 'edit'
-  const editing = canEditNote && searchParams.get('edit') === '1'
+  const editRequested = searchParams.get('edit') === '1'
+  // The editor keeps the note it was opened on: a translation landing, a failed
+  // poll or a new default language would otherwise remount it and drop the draft.
+  const editKey = JSON.stringify([slug, scope, path, searchParams.get('lang')])
+  const [heldSession, setSession] = useState<EditSession | null>(null)
+  let session = editRequested && heldSession?.key === editKey ? heldSession : null
+  if (!session && editRequested && canEditNote && file.data) {
+    session = {
+      key: editKey,
+      doc: file.data,
+      translation: servedTranslation ? { lang: servedTranslation.lang, revision: servedTranslation.revision } : null,
+    }
+  }
+  if (session !== heldSession) setSession(session)
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const [languagesOpen, setLanguagesOpen] = useState(false)
@@ -164,7 +184,7 @@ export default function DocsPage() {
   }, [])
 
   if (tree.isPending) return <PageSkeleton variant="detail" label="Loading docs…" />
-  if (tree.isError) {
+  if (tree.isLoadingError) {
     return (
       <PageContainer>
         <ErrorState title="Couldn't load the docs" error={tree.error} onRetry={() => void tree.refetch()} />
@@ -254,7 +274,7 @@ export default function DocsPage() {
         onMoveFolder: (s: DocScope, prefix: string) => setMoveReq({ scope: s, from: prefix, folder: true }),
         // Not while the editor is open: moving the note (or its folder) under
         // an unsaved draft would pull the page away from it.
-        onDropMove: editing ? undefined : (drop: DropMove) => void onDropMove(drop),
+        onDropMove: session ? undefined : (drop: DropMove) => void onDropMove(drop),
         onDeleteFolder: (s: DocScope, prefix: string, count: number) => void onDeleteFolder(s, prefix, count),
         onShareFolder: (s: DocScope, prefix: string) => setShareTarget({ kind: 'folder', scope: s, path: prefix }),
         canEditScope,
@@ -302,18 +322,34 @@ export default function DocsPage() {
         }
       />
 
+      <RefreshFailedNotice queries={[tree]} what="the docs" />
+
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
         <aside className="min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
           <DocsTree slug={slug} tree={data} active={scope && path ? { scope, path } : null} actions={folderActions} />
         </aside>
         <main className="min-w-0">
+          <RefreshFailedNotice queries={[file]} what="this note" className="mb-3" />
           {scopeParam !== undefined && !scope ? (
             <EntityNotFound title="Unknown notes scope" description="Notes live under /docs/project/… or /docs/organization/…." back={{ to: docsIndex, label: 'Back to docs' }} />
           ) : !scope || !path ? (
             <DocsIndex slug={slug} tree={data} canEdit={canEdit} onNew={() => setNewDoc({ scope: 'project', folder: '' })} onImport={() => setTransferOpen(true)} />
+          ) : session ? (
+            <Suspense fallback={<SectionSkeleton label="Loading editor…" />}>
+              <DocEditor
+                key={session.key}
+                slug={slug}
+                doc={session.doc}
+                // A translation may run up to three times the original's bytes
+                // (two- and three-byte scripts); the server holds the same line.
+                maxBytes={data.limits.max_file_bytes * (session.translation ? 3 : 1)}
+                translation={session.translation}
+                onDone={() => setEditing(false)}
+              />
+            </Suspense>
           ) : file.isPending ? (
             <SectionSkeleton label="Loading note…" />
-          ) : file.isError ? (
+          ) : file.isLoadingError ? (
             isNotFoundError(file.error) ? (
               <EntityNotFound
                 title="Note not found"
@@ -323,19 +359,6 @@ export default function DocsPage() {
             ) : (
               <ErrorState compact title="Couldn't load this note" error={file.error} onRetry={() => void file.refetch()} />
             )
-          ) : editing ? (
-            <Suspense fallback={<SectionSkeleton label="Loading editor…" />}>
-              <DocEditor
-                key={`${file.data.scope}:${file.data.path}:${file.data.lang ?? ORIGINAL_LANG}`}
-                slug={slug}
-                doc={file.data}
-                // A translation may run up to three times the original's bytes
-                // (two- and three-byte scripts); the server holds the same line.
-                maxBytes={data.limits.max_file_bytes * (servedTranslation ? 3 : 1)}
-                translation={servedTranslation ? { lang: servedTranslation.lang, revision: servedTranslation.revision } : null}
-                onDone={() => setEditing(false)}
-              />
-            </Suspense>
           ) : (
             <DocView
               slug={slug}
@@ -404,15 +427,19 @@ export default function DocsPage() {
         projectDocs={data.project_docs}
         organizationDocs={data.organization_docs}
       />
-      <DocImportExportDialog
-        slug={slug}
-        open={transferOpen}
-        onOpenChange={setTransferOpen}
-        canEdit={canEdit}
-        isOrgAdmin={isOrgAdmin}
-        organizationName={data.organization.name}
-        limits={data.limits}
-      />
+      {/* Mounted only while open: a dry run left from last time would still
+          enable Import, and Mirror would delete against that stale list. */}
+      {transferOpen && (
+        <DocImportExportDialog
+          slug={slug}
+          open
+          onOpenChange={setTransferOpen}
+          canEdit={canEdit}
+          isOrgAdmin={isOrgAdmin}
+          organizationName={data.organization.name}
+          limits={data.limits}
+        />
+      )}
       <NewDocDialog
         slug={slug}
         request={newDoc ?? linkedNewDoc}

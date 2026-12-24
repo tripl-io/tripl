@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import ProjectsPage from './ProjectsPage'
+import { Link } from 'react-router-dom'
 import { at } from '@/test/at'
 import type { Role } from '@/types'
 
@@ -55,6 +56,32 @@ function jsonResponse(data: unknown, status = 200) {
 }
 
 describe('ProjectsPage', () => {
+  it('opens the create dialog when "?new=1" arrives while the page is already open', async () => {
+    mockSingleProject()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue('owner')}>
+          <MemoryRouter>
+            {/* The sidebar switcher's "New project" item. */}
+            <Link to="?new=1">switcher new project</Link>
+            <ProjectsPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Beta')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'switcher new project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // A second click opens it again.
+    fireEvent.click(screen.getByRole('link', { name: 'switcher new project' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
   it('shows portfolio metrics and project summaries', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       const url =
@@ -245,7 +272,7 @@ describe('ProjectsPage', () => {
     renderProjectsPage('member')
 
     expect(await screen.findByText('Alpha')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Delete Alpha/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Project actions for Alpha/i })).not.toBeInTheDocument()
   })
 
   it('enters a project at its home, from the title or the Open button', async () => {

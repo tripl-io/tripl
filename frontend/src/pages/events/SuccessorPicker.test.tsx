@@ -1,9 +1,23 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { disambiguate } from './successorLabels'
 
 const base = (item: { name: string }) => `${item.name} · Screen`
 
 describe('disambiguate', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("prints the viewer's local day, not the UTC one", () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    const names = disambiguate(
+      [
+        { id: 'a', name: 'checkout', status: 'live', created_at: '2026-01-02T03:00:00Z' },
+        { id: 'b', name: 'checkout', status: 'deprecated', created_at: '2026-01-02T03:00:00Z' },
+      ],
+      base,
+    ).map(option => option.name)
+    expect(names[0]).toBe('checkout · Screen · live · added Jan 1, 2026')
+  })
+
   it('leaves labels that are already unique alone', () => {
     expect(disambiguate(
       [
@@ -25,8 +39,8 @@ describe('disambiguate', () => {
       ],
       base,
     ).map(option => option.name)).toEqual([
-      'checkout · Screen · deprecated · added 2025-11-02',
-      'checkout · Screen · live · added 2026-01-02',
+      'checkout · Screen · deprecated · added Nov 2, 2025',
+      'checkout · Screen · live · added Jan 2, 2026',
     ])
   })
 
@@ -39,8 +53,8 @@ describe('disambiguate', () => {
       base,
     ).map(option => option.name)
     expect(names).toEqual([
-      'checkout · Screen · live · added 2026-01-02 · #aaaaaaaa',
-      'checkout · Screen · live · added 2026-01-02 · #bbbbbbbb',
+      'checkout · Screen · live · added Jan 2, 2026 · #aaaaaaaa',
+      'checkout · Screen · live · added Jan 2, 2026 · #bbbbbbbb',
     ])
   })
 })

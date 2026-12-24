@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { SignalsHeldNotice } from '@/components/source-freshness/signals-held-notice'
@@ -15,7 +16,7 @@ import { ConnectDataSourceButton, GoToScansButton } from '@/components/first-sca
 import { FilterBar, FilterSelect } from '@/components/ui/filter-bar'
 import { Dot } from '@/components/primitives/dot'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
-import { SectionSkeleton, StatValueSkeleton } from '@/components/states'
+import { RefreshFailedNotice, SectionSkeleton, StatValueSkeleton } from '@/components/states'
 import { formatRelativeTime, formatShortTimestamp, formatUtcOffset } from '@/lib/datetime'
 import { formatNumber } from '@/lib/format'
 import { formatSignalEffect, formatSignalEffectDetail, getMonitoringPath } from '@/lib/monitoring'
@@ -56,7 +57,13 @@ import { pickCoachedIncident, pickCulpritIncident } from '@/demo/coachedIncident
 import { useDemoScenario } from '@/demo/demoScenarioContext'
 import { SignalActions } from './anomalies/SignalActions'
 import { VerdictSummary } from './anomalies/VerdictSummary'
-import { countHiddenSignals, signalIncidentId, triageStatusLabel } from './anomalies/signalTriage'
+import {
+  countHiddenSignals,
+  signalIncidentId,
+  triageStatusLabel,
+  useSignalTriage,
+} from './anomalies/signalTriage'
+import { SignalVerdictDialog } from './anomalies/SignalVerdictDialog'
 
 // Change sits right after the scope and its trend, the one figure a reader
 // scans for. The trend column is sm+ only: its cell is `hidden` below,
@@ -211,6 +218,22 @@ export default function AnomaliesPage() {
   // Each signal carries its own `scope_name`, so no catalog fetch is needed to
   // label the rows.
   const signalsQuery = useExpandedSignals(slug)
+  // The verdict dialog and the signal it was opened for, held here: a row is
+  // keyed on its bucket, so the next anomaly on a scope replaces the row.
+  const [verdictTarget, setVerdictTarget] = useState<{
+    slug: string
+    signal: MonitoringSignal
+    verdict: SignalVerdictKind
+  } | null>(null)
+  const triage = useSignalTriage(slug ?? '')
+  // The held signal names the bucket; a refetched copy of it may since have been
+  // routed into an incident. The held one stands in once the bucket is gone.
+  const verdictSignal =
+    verdictTarget &&
+    (signalsQuery.data?.find(
+      (candidate) => signalRowKey(candidate) === signalRowKey(verdictTarget.signal),
+    ) ??
+      verdictTarget.signal)
 
   // Scan names for the facet below. Shares the app-wide ['scans', slug] key, so
   // no extra request when the user has already opened a scan settings page.
@@ -391,7 +414,7 @@ export default function AnomaliesPage() {
   const drops = filtered.filter((s) => s.direction === 'drop').length
   // Loaded with nothing open at all — distinct from loading, from the error
   // state, and from "hidden by the filter" (which keeps the panel + control).
-  const isEmpty = !signalsQuery.isError && !!signalsQuery.data && total === 0
+  const isEmpty = !!signalsQuery.data && total === 0
   // A demo between incidents has nothing for the anomaly step to point at; it
   // offers the project's volume chart instead, the drilldown an incident would
   // have opened, so the step still has a way forward.
@@ -429,7 +452,7 @@ export default function AnomaliesPage() {
   const monitoringIsOff =
     isEmpty && hiddenTotal === 0 && scansQuery.isSuccess && !(scansQuery.data ?? []).some((scan) => scan.interval)
   // First load: a skeleton of the stat strip and the table, never zeros.
-  const isFirstLoad = signalsQuery.isPending && !signalsQuery.isError
+  const isFirstLoad = signalsQuery.isPending
 
   return (
     <PageContainer
@@ -465,10 +488,12 @@ export default function AnomaliesPage() {
 
       {slug && <SignalsHeldNotice slug={slug} items={heldScans} />}
 
+      <RefreshFailedNotice queries={[signalsQuery]} what="signals" />
+
       {/* Rollup */}
       {isFirstLoad ? (
         <SectionSkeleton variant="table" rows={5} label="Loading signals…" />
-      ) : signalsQuery.isError ? (
+      ) : signalsQuery.isLoadingError ? (
         <ErrorState
           title="Signals unavailable"
           error={signalsQuery.error}
@@ -510,7 +535,7 @@ export default function AnomaliesPage() {
       <VerdictSummary slug={slug} />
 
       {/* Signals table — or a centered empty state when nothing is firing */}
-      {!signalsQuery.isError && !isFirstLoad &&
+      {!signalsQuery.isLoadingError && !isFirstLoad &&
         (isEmpty ? (
           <div className="flex flex-1 items-center justify-center">
             {monitoringIsOff ? (
@@ -735,6 +760,9 @@ export default function AnomaliesPage() {
                         }
                         coached={signal === coachedSignal}
                         coachStep={anomalyCoachStep}
+                        onPickVerdict={(picked, verdict) => {
+                          if (slug) setVerdictTarget({ slug, signal: picked, verdict })
+                        }}
                       />
                     ))}
                   </div>
@@ -743,6 +771,24 @@ export default function AnomaliesPage() {
             )}
           </Panel>
         ))}
+
+      {verdictTarget && verdictSignal && verdictTarget.slug === slug && (
+        <SignalVerdictDialog
+          verdict={verdictTarget.verdict}
+          bucket={verdictSignal.bucket}
+          scopeLabel={signalScopeLabel(verdictSignal) ?? unnamedScopeLabel(verdictSignal)}
+          routed={signalIncidentId(verdictSignal) !== null}
+          pending={triage.isPending}
+          onClose={() => setVerdictTarget(null)}
+          onConfirm={({ expectedReason, note }) =>
+            triage.run(
+              verdictSignal,
+              { kind: 'verdict', verdict: verdictTarget.verdict, expectedReason, note },
+              () => setVerdictTarget(null),
+            )
+          }
+        />
+      )}
     </PageContainer>
   )
 }
@@ -772,6 +818,7 @@ function AnomalyRow({
   seriesPending,
   coached = false,
   coachStep = 'explore/visit-anomaly',
+  onPickVerdict,
 }: {
   slug?: string
   signal: MonitoringSignal
@@ -781,6 +828,7 @@ function AnomalyRow({
   coached?: boolean
   /** Which demo step points at it. */
   coachStep?: AnomalyCoachStep
+  onPickVerdict: (signal: MonitoringSignal, verdict: SignalVerdictKind) => void
 }) {
   const sparkline = signalSparkline(series)
   const label = signalScopeLabel(signal)
@@ -974,7 +1022,7 @@ function AnomalyRow({
         role="cell"
         className="relative col-start-3 row-span-2 row-start-1 flex justify-end sm:col-start-auto sm:row-span-1 sm:row-start-auto"
       >
-        {slug && <SignalActions slug={slug} signal={signal} href={href} />}
+        {slug && <SignalActions slug={slug} signal={signal} href={href} onPickVerdict={onPickVerdict} />}
       </span>
     </div>
   )

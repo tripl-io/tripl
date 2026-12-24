@@ -3,8 +3,16 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 import { cn } from "@/lib/utils"
 import { type VariantProps } from "class-variance-authority"
 import { buttonVariants } from "@/components/ui/button-variants"
+import { OpenerContext, useFocusReturn, useOpener } from "@/components/ui/focus-return"
 
-const AlertDialog = AlertDialogPrimitive.Root
+function AlertDialog(props: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
+  const opener = useOpener(props.open)
+  return (
+    <OpenerContext.Provider value={opener}>
+      <AlertDialogPrimitive.Root {...props} />
+    </OpenerContext.Provider>
+  )
+}
 const AlertDialogTrigger = AlertDialogPrimitive.Trigger
 const AlertDialogPortal = AlertDialogPrimitive.Portal
 
@@ -24,6 +32,12 @@ function AlertDialogOverlay({
   )
 }
 
+// Its own component so it mounts with the content, not with the closed dialog.
+function AlertDialogSurface(props: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+  const onCloseAutoFocus = useFocusReturn(props.onCloseAutoFocus)
+  return <AlertDialogPrimitive.Content {...props} onCloseAutoFocus={onCloseAutoFocus} />
+}
+
 function AlertDialogContent({
   className,
   ...props
@@ -31,7 +45,7 @@ function AlertDialogContent({
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
+      <AlertDialogSurface
         data-slot="alert-dialog-content"
         className={cn(
           // Inset 1rem from the screen edge with rounded corners on phones too,

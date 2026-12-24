@@ -35,8 +35,7 @@ export function HealthWorstList({
             <HealthBadge score={item.score} grade={item.grade} />
             <div className="min-w-0 flex-1">
               <Link
-                to={link.to}
-                onClick={link.onClick}
+                {...link}
                 className="block truncate text-body-sm text-fg hover:underline underline-offset-4"
                 title={item.name}
               >

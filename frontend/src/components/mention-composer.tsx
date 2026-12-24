@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { AnchoredListbox } from '@/components/ui/anchored-listbox'
 import {
   activeMentionQuery,
@@ -43,6 +43,13 @@ export function MentionComposer({
   const options = mention && candidates ? filterMentionCandidates(candidates, mention.query) : []
   const open = options.length > 0
   const activeIndex = Math.min(highlight, Math.max(options.length - 1, 0))
+
+  // The list scrolls, so the arrows must carry it along with the highlight.
+  // Optional call: jsdom has no scrollIntoView.
+  useEffect(() => {
+    if (!open) return
+    document.getElementById(`${listId}-opt-${activeIndex}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, activeIndex, listId])
 
   const track = (text: string, caret: number | null) => {
     const next = caret === null || !candidates ? null : activeMentionQuery(text, caret)

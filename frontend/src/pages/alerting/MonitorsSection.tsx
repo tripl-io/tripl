@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { formatNumber } from '@/lib/format'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -19,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ReadOnlyNotice, StatValueSkeleton } from '@/components/states'
+import { usePendingIds } from './usePendingIds'
 import { EmptyState } from '@/components/empty-state'
 import { Panel } from '@/components/settings/kit'
 import { Chip } from '@/components/primitives/chip'
@@ -58,6 +60,7 @@ import {
   ruleConditionSummary,
   makeFilterUid,
   ruleFormToPayload,
+  ruleFormToUpdatePayload,
   ruleToForm,
   scopeSummary,
   withMessageFormat,
@@ -295,7 +298,7 @@ export function MonitorsSection({
         slug,
         editingRule.destination_id,
         editingRule.id,
-        ruleFormToPayload(ruleForm),
+        ruleFormToUpdatePayload(ruleForm),
       )
     },
     onSuccess: saved => {
@@ -312,10 +315,16 @@ export function MonitorsSection({
   // silence, request reference and dedupe (`surfaceError`).
   const reportRowWriteError = (error: unknown) => surfaceError(error)
 
+  const deletingRules = usePendingIds()
+  const togglingRules = usePendingIds()
+  const mutingRules = usePendingIds()
+
   const deleteRuleMut = useMutation({
     meta: SILENT_ERROR_META,
     mutationFn: (rule: RuleWithDestination) =>
       alertingApi.deleteRule(slug, rule.destination_id, rule.id),
+    onMutate: rule => deletingRules.start(rule.id),
+    onSettled: (_data, _error, rule) => deletingRules.finish(rule.id),
     onSuccess: (_, rule) => {
       invalidateAlertingConfig(qc, slug)
       toast.success(`Rule "${rule.name}" deleted`)
@@ -331,6 +340,8 @@ export function MonitorsSection({
     meta: SILENT_ERROR_META,
     mutationFn: ({ rule, enabled }: { rule: RuleWithDestination; enabled: boolean }) =>
       alertingApi.updateRule(slug, rule.destination_id, rule.id, { enabled }),
+    onMutate: ({ rule }) => togglingRules.start(rule.id),
+    onSettled: (_data, _error, { rule }) => togglingRules.finish(rule.id),
     onSuccess: () => invalidateAlertingConfig(qc, slug),
     onError: reportRowWriteError,
   })
@@ -344,6 +355,8 @@ export function MonitorsSection({
       mutedUntil === null
         ? alertingApi.unmuteMonitor(slug, rule.id)
         : alertingApi.muteMonitor(slug, rule.id, mutedUntil),
+    onMutate: ({ rule }) => mutingRules.start(rule.id),
+    onSettled: (_data, _error, { rule }) => mutingRules.finish(rule.id),
     onSuccess: () => invalidateAlertingConfig(qc, slug),
     onError: reportRowWriteError,
   })
@@ -476,9 +489,9 @@ export function MonitorsSection({
       confirmLabel: 'Delete',
       variant: 'danger',
     })
-    // Not while a delete is already in flight: a second confirm used to fire a
-    // second DELETE for the same rule.
-    if (ok && !deleteRuleMut.isPending) deleteRuleMut.mutate(rule)
+    // Never a second DELETE for the same rule; another rule's delete in flight
+    // does not hold this one back.
+    if (ok && !deletingRules.isInFlight(rule.id)) deleteRuleMut.mutate(rule)
   }
 
   const ruleMutation = editingRule ? updateRuleMut : createRuleMut
@@ -653,11 +666,9 @@ export function MonitorsSection({
                       setExpandedRuleId(current => (current === rule.id ? null : rule.id))
                     }
                     canWrite={canWrite}
-                    isTogglePending={
-                      toggleRuleMut.isPending && toggleRuleMut.variables?.rule.id === rule.id
-                    }
-                    isMutePending={muteMut.isPending && muteMut.variables?.rule.id === rule.id}
-                    isDeletePending={deleteRuleMut.isPending && deleteRuleMut.variables?.id === rule.id}
+                    isTogglePending={togglingRules.pending.has(rule.id)}
+                    isMutePending={mutingRules.pending.has(rule.id)}
+                    isDeletePending={deletingRules.pending.has(rule.id)}
                     onToggle={enabled => toggleRuleMut.mutate({ rule, enabled })}
                     onMute={mutedUntil => muteMut.mutate({ rule, mutedUntil })}
                     onReplay={() => { setReplayDraft(null); setReplayingRule(rule) }}
@@ -783,7 +794,7 @@ function RuleRow({
   const rowRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // `?.`: jsdom has no scrollIntoView, and a highlight is not worth a throw.
-    if (highlighted) rowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    if (highlighted) rowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: scrollBehavior() })
   }, [highlighted])
 
   return (

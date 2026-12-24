@@ -10,6 +10,7 @@ import {
   formatTooltipLabel,
   SERIES_COLORS,
   seriesNounPlural,
+  summarizeAnomalies,
   summarizeBuckets,
   summarizeForecastRange,
 } from './chart-format'
@@ -306,4 +307,16 @@ describe('SERIES_COLORS', () => {
       })
     })
   })
+})
+
+it('reads the newest anomalies when there are more than it can list', () => {
+  const points = Array.from({ length: 8 }, (_, index) => ({
+    bucket: `2026-06-0${index + 1}T00:00:00Z`,
+    count: index + 1,
+    is_anomaly: true,
+  }))
+  const text = summarizeAnomalies(points, 'day', String)
+  for (const day of [4, 5, 6, 7, 8]) expect(text).toContain(`Jun ${day}, 2026 (actual ${day})`)
+  for (const day of [1, 2, 3]) expect(text).not.toContain(`Jun ${day}, 2026`)
+  expect(text).toMatch(/, and 3 earlier$/)
 })

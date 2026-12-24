@@ -360,6 +360,80 @@ describe('useScanForm — a query edit keeps the saved selections', () => {
     expect(result.current.state.jsonValuePaths).toEqual(['props.plan'])
     expect(result.current.state.distributionDriftFields).toEqual([])
   })
+  // A breakdown or drift entry may be a property (`<json_column>.<path>`), which
+  // is never one of the preview's columns.
+  it('keeps saved property breakdowns and drift fields while their column is returned', async () => {
+    vi.spyOn(scansApi, 'dryRun').mockResolvedValue({ events: [] } as unknown as ScanDryRunResponse)
+    vi.spyOn(scansApi, 'preview').mockResolvedValue({
+      columns: [
+        { name: 'event_name', type_name: 'String', is_nullable: false },
+        { name: 'event_ts', type_name: 'DateTime', is_nullable: false },
+        { name: 'country', type_name: 'String', is_nullable: true },
+        { name: 'props', type_name: 'JSON', is_nullable: true },
+      ],
+      rows: [],
+      // The sample rows carried none of the saved paths.
+      json_columns: [{ column: 'props', paths: [] }],
+    })
+    // Kept: a column, a property, a nested property. Dropped: a column and a
+    // property of a column the query no longer returns, and the time column.
+    const entries = ['country', 'props.plan', 'props.user.tier', 'gone', 'context.locale', 'event_ts']
+    const { result } = renderHook(
+      () => useScanForm('demo', { ...saved, metric_breakdown_columns: entries, distribution_drift_fields: entries }),
+      { wrapper },
+    )
+
+    act(() => result.current.loadPreview())
+    await waitFor(() => expect(result.current.preview).not.toBeNull())
+
+    const payload = result.current.toBackendPayload()
+    expect(payload.metric_breakdown_columns).toEqual(['country', 'props.plan', 'props.user.tier'])
+    expect(payload.distribution_drift_fields).toEqual(['country', 'props.plan', 'props.user.tier'])
+  })
+
+  // The pickers list properties of JSON columns only, so one left behind on a
+  // text column would be saved with no control to remove it.
+  it.each([
+    { name: 'still ticked', untick: false, kept: ['payload.plan', 'props.plan'] },
+    { name: 'unticked', untick: true, kept: ['props.plan'] },
+  ])('after a reload with the parsed text column $name, keeps $kept', async ({ untick, kept }) => {
+    vi.spyOn(scansApi, 'dryRun').mockResolvedValue({ events: [] } as unknown as ScanDryRunResponse)
+    vi.spyOn(scansApi, 'preview').mockImplementation(async (_slug, request) => {
+      const parsed = (request.json_string_columns ?? []).includes('payload')
+      return {
+        columns: [
+          { name: 'event_name', type_name: 'String', is_nullable: false },
+          { name: 'event_ts', type_name: 'DateTime', is_nullable: false },
+          { name: 'payload', type_name: parsed ? 'JSON' : 'String', is_nullable: true },
+          { name: 'props', type_name: 'JSON', is_nullable: true },
+        ],
+        rows: [],
+        json_columns: [
+          ...(parsed ? [{ column: 'payload', paths: [] }] : []),
+          { column: 'props', paths: [] },
+        ],
+      }
+    })
+    const entries = ['payload.plan', 'props.plan']
+    const { result } = renderHook(
+      () =>
+        useScanForm('demo', {
+          ...saved,
+          json_string_columns: ['payload'],
+          metric_breakdown_columns: entries,
+          distribution_drift_fields: entries,
+        }),
+      { wrapper },
+    )
+
+    if (untick) act(() => result.current.toggleJsonStringColumn('payload'))
+    act(() => result.current.loadPreview())
+    await waitFor(() => expect(result.current.preview).not.toBeNull())
+
+    const payload = result.current.toBackendPayload()
+    expect(payload.metric_breakdown_columns).toEqual(kept)
+    expect(payload.distribution_drift_fields).toEqual(kept)
+  })
 })
 
 describe('useScanForm — answers belong to the draft that asked', () => {
@@ -448,6 +522,31 @@ describe('scanFieldErrors — numeric limits the backend would refuse', () => {
 
   it('requires a cardinality threshold rather than sending a cleared field as 0', () => {
     expect(scanFieldErrors(formState({ cardinalityThreshold: '' })).cardinalityThreshold).toBeTruthy()
+  })
+
+  it('does not refuse a preset scan over the threshold only the custom setup shows', () => {
+    for (const cardinalityThreshold of ['', '0', '-3', '2.5']) {
+      const custom = formState({
+        cardinalityThreshold,
+        eventNameColumn: 'event',
+        propertiesColumn: 'props',
+      })
+      expect(scanFormBlocker(custom)).toBe('Fix Cardinality threshold.')
+      const preset: ScanFormState = { ...custom, setupPreset: 'event_properties' }
+      expect(scanFieldErrors(preset)).toEqual({})
+      expect(scanFormBlocker(preset)).toBeNull()
+      expect(toBackendPayload(preset).cardinality_threshold).toBe(100)
+    }
+  })
+
+  it('says what leaving each limit empty does: no window and unlimited values, a default row cap', () => {
+    const errors = scanFieldErrors(
+      formState({ scanLookbackHours: '0', metricBreakdownValuesLimit: '0', scanRowLimit: '0', metricsRowLimit: '0' }),
+    )
+    expect(errors.scanLookbackHours).toMatch(/empty for no limit/)
+    expect(errors.metricBreakdownValuesLimit).toMatch(/empty for no limit/)
+    expect(errors.scanRowLimit).toMatch(/empty for the default/)
+    expect(errors.metricsRowLimit).toMatch(/empty for the default/)
   })
 
   it('refuses an out-of-range traffic share instead of saving the default in its place', () => {

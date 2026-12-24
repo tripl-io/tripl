@@ -1,3 +1,4 @@
+import { formatDate } from '@/lib/datetime'
 import type { Event } from '@/types'
 
 export type SuccessorCandidate = Pick<Event, 'id' | 'name'> & Partial<Pick<Event, 'event_type_id' | 'status' | 'created_at'>>
@@ -18,7 +19,7 @@ export function disambiguate(
   const detailed = items.map((item, i) => {
     const label = bases[i] ?? ''
     if (!baseRepeats(label)) return label
-    const added = item.created_at ? `added ${item.created_at.slice(0, 10)}` : undefined
+    const added = item.created_at ? `added ${formatDate(item.created_at)}` : undefined
     return [label, item.status, added].filter(Boolean).join(' · ')
   })
   const detailRepeats = repeated(detailed)

@@ -172,8 +172,9 @@ function VariableDetailBody({
 }) {
   const canWrite = useCanWriteProject()
   const draft = useVariableDefinitionDraft({ slug, branchId, variable, canWrite })
-  // Leaving the page with an unsaved definition asks first.
-  const unsaved = useUnsavedChangesGuard(canWrite && draft.dirty)
+  const [overridesDirty, setOverridesDirty] = useState(false)
+  // Leaving the page with an unsaved definition or override asks first.
+  const unsaved = useUnsavedChangesGuard(canWrite && (draft.dirty || overridesDirty))
   const { data: overrides } = useQuery({
     queryKey: variableOverridesKey(slug, branchId, variable.id),
     queryFn: () => variableOverridesApi.list(slug, variable.id, branchId),
@@ -313,7 +314,14 @@ function VariableDetailBody({
           />
         </TabsContent>
 
-        <TabsContent value="overrides">
+        {/* Kept mounted while it holds edited values, so they survive a tab
+            switch as the definition draft does. Radix leaves a force-mounted
+            panel visible, hence `hidden`. */}
+        <TabsContent
+          value="overrides"
+          forceMount={overridesDirty || undefined}
+          hidden={tab !== 'overrides'}
+        >
           <VariableOverridesSection
             slug={slug}
             branchId={branchId}
@@ -321,6 +329,7 @@ function VariableDetailBody({
             variableType={variable.variable_type}
             canWrite={canWrite}
             note="Save override applies it at once."
+            onDirtyChange={setOverridesDirty}
           />
         </TabsContent>
 

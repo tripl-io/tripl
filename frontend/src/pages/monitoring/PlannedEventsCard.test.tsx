@@ -72,3 +72,31 @@ describe('PlannedEventsCard (F18)', () => {
     expect(screen.getByRole('button', { name: 'Actions for Promo' })).toBeInTheDocument()
   })
 })
+
+describe('PlannedEventsCard when its list request fails', () => {
+  it.each([
+    { name: 'refresh', isRefetchError: true, isLoadingError: false, data: [{ ...BASE, label: 'Kept row' }] },
+    { name: 'first load', isRefetchError: false, isLoadingError: true, data: undefined },
+  ])('keeps what was loaded after a failed $name', ({ name, ...state }) => {
+    const query = {
+      ...state,
+      isError: true,
+      isFetching: false,
+      error: new Error('boom'),
+      refetch: () => Promise.resolve(),
+    } as unknown as ReturnType<typeof usePlannedEvents>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PlannedEventsCard slug="demo" scope="event" scopeId="e-1" canWrite={false} query={query} />
+      </QueryClientProvider>,
+    )
+
+    if (name === 'refresh') {
+      expect(screen.getByText('Kept row')).toBeInTheDocument()
+      expect(screen.getByText('Could not refresh planned events. Showing older data.')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent('Could not load')
+    }
+  })
+})

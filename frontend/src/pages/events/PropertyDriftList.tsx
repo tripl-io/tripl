@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { propertyDriftsApi, type PropertyDrift, type PropertyDriftAction } from '@/api/propertyDrifts'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/primitives/chip'
@@ -72,6 +73,7 @@ export function PropertyDriftList({
   })
 
   const actionMut = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: ({ driftId, body }: { driftId: string; body: PropertyDriftAction }) =>
       propertyDriftsApi.act(slug, driftId, body),
     onSuccess: () => {

@@ -271,10 +271,13 @@ export default function OverviewPage() {
   // `isPending`, not `isLoading`: while the query waits on the projectQuery gate
   // it is pending but NOT fetching, so an `isLoading` check let the card claim
   // "No volume data yet." before it had even asked.
-  const isVolumePending = volumeQuery.isPending && !projectQuery.isError
+  // With no project there is nothing the gated panels could have asked, so
+  // none of them may report "no data"; "Home unavailable" speaks for them.
+  const projectUnavailable = projectQuery.isLoadingError
+  const isVolumePending = volumeQuery.isPending && !projectUnavailable
   // Same for every project-gated panel: pending-and-waiting is still pending.
-  const isSignalsPending = signalsQuery.isPending && !projectQuery.isError
-  const isTopEventsPending = topEventsQuery.isPending && !projectQuery.isError
+  const isSignalsPending = signalsQuery.isPending && !projectUnavailable
+  const isTopEventsPending = topEventsQuery.isPending && !projectUnavailable
   // The card's headline: the last 24 hours against the 24 before, not the
   // newest (partial) bucket, and a caption in dates rather than "167 buckets".
   const volumeSummary = summarizeVolume(volumePoints)
@@ -489,7 +492,15 @@ export default function OverviewPage() {
             <MiniStat
               label="Significant signals"
               labelAddon={<ScopeNote>any scope</ScopeNote>}
-              value={signalsQuery.data ? formatNumber(signalCount) : <StatValueSkeleton />}
+              value={
+                signalsQuery.data ? (
+                  formatNumber(signalCount)
+                ) : signalsQuery.isError ? (
+                  '—'
+                ) : (
+                  <StatValueSkeleton />
+                )
+              }
               tone={signalsQuery.data && signalCount > 0 ? 'danger' : 'neutral'}
               valueTone={signalsQuery.data && signalCount > 0 ? 'danger' : undefined}
               // The one pulse on the page: the rows below are static. MiniStat
@@ -590,6 +601,7 @@ export default function OverviewPage() {
 
       {/* Volume — one scan config, named. Once labelled "project total", where it plotted 2.4 % of
           acme-ios's volume directly above a "Top events" row 12× larger. */}
+      {!projectUnavailable && (
       <Panel
         // The window is in the title because the card is capped at it; the
         // sibling panel below already names its own ("Top events · 48h").
@@ -706,10 +718,12 @@ export default function OverviewPage() {
         )}
         </div>
       </Panel>
+      )}
 
       {/* Top events by volume — summed across EVERY scan config, unlike the
           volume card above it, which charts one. Saying so is what stops the
           two panels reading as a contradiction. */}
+      {!projectUnavailable && (
       <Panel title="Top events · 48h" subtitle="Across every scan in this project.">
         <div className="p-4">
         {topEventsQuery.isError && (
@@ -808,9 +822,10 @@ export default function OverviewPage() {
         )}
         </div>
       </Panel>
+      )}
 
       {/* Recent activity — not while the rail shows the same feed beside it. */}
-      {!railShowsActivity && (
+      {!railShowsActivity && !projectUnavailable && (
       <Panel title="Recent activity">
         <div className="p-4">
         {activityQuery.isError && (

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw } from 'lucide-react'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { scansApi } from '@/api/scans'
 import type { IntervalCode, ScanConfig } from '@/types'
 import { Button } from '@/components/ui/button'
@@ -121,6 +122,7 @@ export function ReplayDialog({
   const toError = submitted && !to ? REQUIRED_MESSAGE : null
 
   const replayMut = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: () => {
       if (!from || !to) throw new Error('Select a period to replay')
       const fromDate = new Date(from)

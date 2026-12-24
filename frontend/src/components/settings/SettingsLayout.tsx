@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { Link, useBlocker, useNavigate, type Location } from 'react-router-dom'
+import { Link, useBlocker, useLocation, useNavigate, type Location } from 'react-router-dom'
 import { ArrowUpRight, Check, ChevronLeft, ChevronsUpDown, LogOut, Menu, X } from 'lucide-react'
 import { useAuth } from '@/components/auth-context'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -43,6 +43,21 @@ const RAIL_ID = 'settings-rail'
 const RAIL_PINNED_QUERY = '(min-width: 768px)'
 /** The height of the rail's bottom fade: the 24px in its mask-image class. */
 const RAIL_FADE_PX = 24
+
+/**
+ * The settings path whose shell effect was cleaned up in the commit being
+ * applied; null at any other time. React runs a commit's cleanups and its new
+ * effects in one go, so the next shell reads it before the microtask clears it,
+ * while a page load, or a return to settings from the app, finds nothing.
+ */
+let pathJustLeft: string | null = null
+
+function markPathLeft(pathname: string) {
+  pathJustLeft = pathname
+  queueMicrotask(() => {
+    pathJustLeft = null
+  })
+}
 
 function firstFocusable(root: HTMLElement | null): HTMLElement | null {
   return (
@@ -95,6 +110,7 @@ export function SettingsLayout({
 }) {
   const auth = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const { confirm, dialog } = useConfirm()
   // The role in the organization on screen, read from the memberships:
   // `user.role` is the default organization's wherever ActiveOrgProvider
@@ -146,6 +162,21 @@ export function SettingsLayout({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
     setRailOpen(true)
   }, [])
+  // A client-side navigation leaves focus on the rail link that was followed,
+  // so a keyboard user had to walk the rest of the rail to reach the section.
+  // The app shell (Layout) does the same for its sidebar: focus goes to the
+  // content unless it is already there, and a page load moves nothing. Before
+  // the drawer's effect below, which hands focus to the opener only when
+  // nothing else has taken it. The previous path comes from the cleanup, not
+  // from a ref: half of the settings routes render through another wrapper, so
+  // a move between the halves mounts a new shell that never saw the old path.
+  const mainRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const main = mainRef.current
+    const moved = pathJustLeft !== null && pathJustLeft !== pathname
+    if (moved && main && !main.contains(document.activeElement)) main.focus({ preventScroll: true })
+    return () => markPathLeft(pathname)
+  }, [pathname])
   const wasDrawerActive = useRef(false)
   useEffect(() => {
     if (railDrawerActive) {
@@ -598,6 +629,7 @@ export function SettingsLayout({
       {/* Content */}
       <main
         id={SETTINGS_CONTENT_ID}
+        ref={mainRef}
         tabIndex={-1}
         inert={railDrawerActive}
         className="min-w-0 flex-1 overflow-y-auto focus:outline-none"

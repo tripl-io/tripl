@@ -490,6 +490,72 @@ describe('MonitorsSection rule writes', () => {
   })
 })
 
+describe('MonitorsSection writes to two rules at once', () => {
+  const rules = () => [makeRule(), makeRule({ id: 'rule-2', name: 'Stage drops' })]
+  const never = <T,>() => new Promise<T>(() => {})
+
+  it('keeps the first switch busy while a second one is flipped', async () => {
+    vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
+    vi.spyOn(alertingApi, 'updateRule').mockImplementation(never)
+    renderSection({ rules: rules() })
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Toggle Prod drops' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Toggle Stage drops' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'Toggle Stage drops' })).toBeDisabled(),
+    )
+    expect(screen.getByRole('switch', { name: 'Toggle Prod drops' })).toBeDisabled()
+  })
+
+  it('keeps the first rule\'s mute busy while a second rule is muted', async () => {
+    vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
+    const mute = vi.spyOn(alertingApi, 'muteMonitor').mockImplementation(never)
+    renderSection({ rules: rules() })
+
+    for (const name of ['Prod drops', 'Stage drops']) {
+      await openRowMenu(name)
+      fireEvent.click(screen.getByRole('menuitem', { name: `Mute rule ${name} for 24h` }))
+    }
+    await waitFor(() => expect(mute).toHaveBeenCalledTimes(2))
+
+    await openRowMenu('Prod drops')
+    expect(screen.getByRole('menuitem', { name: 'Mute rule Prod drops for 24h' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
+  it('sends a second confirmed delete while the first is still in flight', async () => {
+    vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
+    const remove = vi.spyOn(alertingApi, 'deleteRule').mockImplementation(never)
+    renderSection({ rules: rules() })
+
+    for (const name of ['Prod drops', 'Stage drops']) {
+      await openRowMenu(name)
+      fireEvent.click(screen.getByRole('menuitem', { name: `Delete rule ${name}` }))
+      const dialog = await screen.findByRole('alertdialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    }
+
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(2))
+  })
+
+  it('never sends the form\'s copy of the on/off switch when saving a rule', async () => {
+    vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())
+    const update = vi.spyOn(alertingApi, 'updateRule').mockResolvedValue(makeRule({ name: 'Renamed' }))
+    renderSection({ entry: '/?edit=rule-1' })
+
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0]![3]).toHaveProperty('name', 'Renamed')
+    expect(update.mock.calls[0]![3]).not.toHaveProperty('enabled')
+  })
+})
+
 describe('MonitorsSection guided-setup handoff', () => {
   it('opens the rule form prefilled for the destination just created', async () => {
     vi.spyOn(alertingApi, 'getMonitorsSummary').mockResolvedValue(makeSummary())

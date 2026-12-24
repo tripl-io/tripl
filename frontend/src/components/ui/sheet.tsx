@@ -1,6 +1,8 @@
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
+import { keepOpenForDemoGuide } from "@/components/ui/demo-guide-layer"
+import { OpenerContext, useFocusReturn, useOpener } from "@/components/ui/focus-return"
 import { cn } from "@/lib/utils"
 
 /*
@@ -18,7 +20,14 @@ import { cn } from "@/lib/utils"
  *   </Sheet>
  */
 
-const Sheet = DialogPrimitive.Root
+function Sheet(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const opener = useOpener(props.open)
+  return (
+    <OpenerContext.Provider value={opener}>
+      <DialogPrimitive.Root {...props} />
+    </OpenerContext.Provider>
+  )
+}
 const SheetTrigger = DialogPrimitive.Trigger
 const SheetClose = DialogPrimitive.Close
 
@@ -29,11 +38,18 @@ const SIDE_CLASS = {
     "inset-y-0 right-0 h-full w-[min(400px,100vw)] border-l data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right",
 } as const
 
+// Its own component so it mounts with the content, not with the closed sheet.
+function SheetSurface(props: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  const onCloseAutoFocus = useFocusReturn(props.onCloseAutoFocus)
+  return <DialogPrimitive.Content {...props} onCloseAutoFocus={onCloseAutoFocus} />
+}
+
 function SheetContent({
   side = "bottom",
   className,
   children,
   showCloseButton = true,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   side?: keyof typeof SIDE_CLASS
@@ -45,9 +61,11 @@ function SheetContent({
         data-slot="sheet-overlay"
         className="data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-(--z-modal) bg-black/50"
       />
-      <DialogPrimitive.Content
+      <SheetSurface
         data-slot="sheet-content"
         data-side={side}
+        // As in Dialog: the demo guide coaches the open sheet and must not close it.
+        onInteractOutside={keepOpenForDemoGuide(onInteractOutside)}
         className={cn(
           "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-(--z-modal) flex flex-col gap-4 p-4 shadow-lg duration-200",
           SIDE_CLASS[side],
@@ -62,7 +80,7 @@ function SheetContent({
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}
-      </DialogPrimitive.Content>
+      </SheetSurface>
     </DialogPrimitive.Portal>
   )
 }

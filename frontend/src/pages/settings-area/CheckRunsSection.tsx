@@ -91,9 +91,10 @@ function CodeLinkCard({ slug, canEdit }: { slug: string; canEdit: boolean }) {
     meta: SILENT_ERROR_META,
     mutationFn: (template: string) =>
       checkRunsApi.updateSettings(slug, { code_url_template: template.trim() || null }),
-    onSuccess: (next) => {
+    onSuccess: (next, sent) => {
       qc.setQueryData(checkRunSettingsKey(slug), next)
-      setDraft(null)
+      // A template typed on while this one was saving is still a draft.
+      setDraft((current) => (current === sent ? null : current))
       setSaved(true)
       // "Used in code" carries the template, so every event's copy is stale.
       return qc.invalidateQueries({ queryKey: checkRunsRootKey(slug) })

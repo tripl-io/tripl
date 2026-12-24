@@ -30,6 +30,7 @@ import {
   ORG_SECTIONS,
   ORG_SECTION_PATHS,
   buildOrgUpdate,
+  draftAfterSave,
   draftInvalid,
   hasChanges,
   orgSourceLegend,
@@ -161,10 +162,15 @@ function OrgSettingsForm({ org, section }: { org: string; section: OrgSection })
     meta: SILENT_ERROR_META,
     mutationFn: ({ target, draft }: { target: OrgSection; draft: OrgDraft }) =>
       orgSettingsApi.update(org, buildOrgUpdate(target, draft)),
-    onSuccess: (data, { target }) => {
+    onSuccess: (data, { target, draft: sent }) => {
+      const before = qc.getQueryData<OrgSettings>(orgSettingsKey(org)) ?? data
       qc.setQueryData(orgSettingsKey(org), data)
-      // A save settles its own section only; another section's edits stand.
-      setDrafts(current => ({ ...current, [target]: {} }))
+      // A save settles its own section only; another section's edits stand,
+      // and so does anything typed here since it was sent.
+      setDrafts(current => ({
+        ...current,
+        [target]: draftAfterSave(current[target], sent, target, before, data),
+      }))
       if (target === 'ai') void qc.invalidateQueries({ queryKey: aiStatusRootKey() })
       // A self-hosted default organization's relay IS the account relay.
       if (target === 'email') void qc.invalidateQueries({ queryKey: authStatusKey() })

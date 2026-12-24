@@ -14,7 +14,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { PageSkeleton, QueryErrorState, ReadOnlyNotice } from '@/components/states'
+import {
+  isNotFoundError,
+  PageSkeleton,
+  QueryErrorState,
+  ReadOnlyNotice,
+  RefreshFailedNotice,
+} from '@/components/states'
 import { FormRow } from '@/components/ui/form-row'
 import { Chip } from '@/components/primitives/chip'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
@@ -122,7 +128,9 @@ export default function MonitorDetailPage() {
   // The list this rule lives in: Alerting, on its Rules section.
   const rulesListPath = projectPath(currentOrgSlug(), slug, '/alerting?section=monitors')
 
-  if (monitorQuery.isError) {
+  // A failed poll keeps what is on screen; only a rule that is gone, or one that
+  // never loaded, takes the whole page.
+  if (monitorQuery.isLoadingError || isNotFoundError(monitorQuery.error)) {
     // A rule that does not exist is not a failure to retry (#237): a
     // deleted rule's link from an old alert lands on "not found" and a way back.
     return (
@@ -223,6 +231,8 @@ export default function MonitorDetailPage() {
         </ReadOnlyNotice>
       )}
 
+      <RefreshFailedNotice queries={[monitorQuery, historyQuery]} what="this alert rule" />
+
       <RecencyStrip monitor={monitor} />
 
       <FiringNowPanel slug={slug} scopes={monitor.firing_scopes ?? []} />
@@ -238,7 +248,7 @@ export default function MonitorDetailPage() {
         items={historyQuery.data?.items ?? []}
         total={historyQuery.data?.total ?? 0}
         isLoading={historyQuery.isLoading}
-        isError={historyQuery.isError}
+        isError={historyQuery.isLoadingError}
         onRetry={canWrite ? (deliveryId) => retryMut.mutate(deliveryId) : undefined}
         retryingId={retryMut.isPending ? (retryMut.variables ?? null) : null}
         retryError={retryError}

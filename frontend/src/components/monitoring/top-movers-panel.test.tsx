@@ -10,6 +10,7 @@ import { topMoversKey } from '@/lib/queryKeys'
 import { formatSeriesValue, type SeriesNoun } from '@/components/ui/chart-format'
 
 import { TopMoversPanel } from './top-movers-panel'
+import source from './top-movers-panel.tsx?raw'
 
 // Pass-through wrapper: the real chart renders, and the noun it was handed is
 // kept for the tooltip-grammar assertion (the tooltip never paints in jsdom).
@@ -88,6 +89,16 @@ describe('TopMoversPanel', () => {
     expect(screen.getByRole('button', { name: 'Why no baseline' })).toBeInTheDocument()
     // The absolute move is what there is to report, and it stays beside it.
     expect(screen.getByText('+137')).toBeInTheDocument()
+  })
+
+  it('treats a negative expectation as a baseline', async () => {
+    vi.mocked(eventMetricsApi.getTopMovers).mockResolvedValue([
+      mover({ actual_count: -20, expected_count: -100 }),
+    ])
+    renderPanel()
+
+    expect(await screen.findByText('+80%')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Why no baseline' })).not.toBeInTheDocument()
   })
 
   it('still prints nothing for a real change too small to round to a percent', async () => {
@@ -251,7 +262,7 @@ describe('TopMoversPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /platform=ios/ }))
     const chart = await screen.findByRole('img', { name: 'events (platform=ios) over time' })
-    expect(chart).toHaveAccessibleDescription(/3 data points\. 1 anomal/)
+    expect(chart).toHaveAccessibleDescription(/3 data points\..*lowest 90, highest 240\. 1 anomaly detected/)
   })
 
   // the drilldown handed the chart a plain string, so a one-event
@@ -291,5 +302,12 @@ describe('TopMoversPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /platform=ios/ }))
     expect(await screen.findByText('Timeline unavailable')).toBeInTheDocument()
     expect(screen.queryByText(/No timeline data/)).not.toBeInTheDocument()
+  })
+})
+
+describe('TopMoversPanel bundle', () => {
+  it('takes the chart through the lazy wrapper, so the page does not wait for recharts', () => {
+    expect(source).toContain("from '@/components/ui/chart-lazy'")
+    expect(source).not.toMatch(/^import (?!type )[^\n]*from '@\/components\/ui\/chart'/m)
   })
 })
