@@ -1097,7 +1097,9 @@ function mockCatalogFetch({
   listGate,
   withFieldlessType = false,
   listFor,
+  signalsStatus = 200,
 }: {
+  signalsStatus?: number
   events: ReturnType<typeof makeEvent>[]
   listGate?: Promise<void>
   /** The list a request gets, when it depends on the request's filters. */
@@ -1164,7 +1166,11 @@ function mockCatalogFetch({
         data: [],
       })
     }
-    if (url.includes('/api/v1/projects/demo/anomalies/signals')) return mockJsonResponse([])
+    if (url.includes('/api/v1/projects/demo/anomalies/signals')) {
+      return signalsStatus === 200
+        ? mockJsonResponse([])
+        : new Response(JSON.stringify({ detail: 'boom' }), { status: signalsStatus })
+    }
     if (url.endsWith('/api/v1/projects/demo/events/bulk-delete') && init?.method === 'POST') {
       bulkDeleteBodies.push(JSON.parse(String(init.body)))
       return new Response(null, { status: 204 })
@@ -1173,7 +1179,7 @@ function mockCatalogFetch({
       bulkUpdateBodies.push(JSON.parse(String(init.body)))
       return new Response(null, { status: 204 })
     }
-    if (url.includes('/api/v1/projects/demo/events') && url.includes('status=in_review') && url.includes('limit=1')) {
+    if (url.includes('/api/v1/projects/demo/events') && url.includes('status=in_review') && /[?&]limit=1(&|$)/.test(url)) {
       return mockJsonResponse({ items: [], total: 0 })
     }
     if (url.includes('/api/v1/projects/demo/events')) {
@@ -1457,5 +1463,124 @@ describe('EventsPage current view', () => {
     expect(
       screen.getByRole('button', { name: '2 schema drifts on this event type' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('EventsPage late and failed answers', () => {
+  const catalog = () => [
+    screenEvent('event-1', 'checkout_view', 'checkout'),
+    screenEvent('event-2', 'home_view', 'home'),
+    screenEvent('event-3', 'cart_view', 'cart'),
+  ]
+
+  /** Holds the "select all" sweep (the 10 000-row pages) until released. */
+  async function startSelectAll() {
+    let release: () => void = () => {}
+    let fail: (error: Error) => void = () => {}
+    const gate = new Promise<void>((resolve, reject) => {
+      release = resolve
+      fail = reject
+    })
+    const events = catalog()
+    mockCatalogFetch({
+      events,
+      listFor: (url) => ({ events, gate: url.includes('limit=10000') ? gate : undefined }),
+    })
+    vi.mocked(toast.error).mockClear()
+    renderEventsPage()
+    expect(await screen.findByText('checkout_view')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select checkout_view'))
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 3' }))
+    await waitFor(() =>
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => String(input).includes('limit=10000'))).toBe(true),
+    )
+    const settle = async (finish: () => void) => {
+      await act(async () => {
+        finish()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+    return { release: () => settle(release), fail: () => settle(() => fail(new Error('offline'))) }
+  }
+
+  it('does not bring a cleared selection back', async () => {
+    const sweep = await startSelectAll()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+
+    await sweep.release()
+
+    for (const name of ['checkout_view', 'home_view', 'cart_view']) {
+      expect(screen.getByLabelText(`Select ${name}`)).not.toBeChecked()
+    }
+  })
+
+  it('does not select the old view after a column filter changed', async () => {
+    const sweep = await startSelectAll()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter Screen' }))
+    fireEvent.change(screen.getByPlaceholderText('Contains…'), { target: { value: 'checkout' } })
+    await waitFor(() => expect(screen.queryByText('home_view')).not.toBeInTheDocument())
+
+    await sweep.release()
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Selecting…' })).not.toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(await screen.findByText('home_view')).toBeInTheDocument()
+    expect(screen.getByLabelText('Select checkout_view')).toBeChecked()
+    expect(screen.getByLabelText('Select home_view')).not.toBeChecked()
+  })
+
+  it('says nothing about a sweep that failed after it was abandoned', async () => {
+    const sweep = await startSelectAll()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+
+    await sweep.fail()
+
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('does not report "0 · none" when the signals could not be loaded', async () => {
+    mockCatalogFetch({ events: catalog(), signalsStatus: 500 })
+
+    renderEventsPage()
+
+    expect(await screen.findByText('checkout_view')).toBeInTheDocument()
+    const stat = () => screen.getByText('Chart signals').closest('dl')
+    await waitFor(() => expect(stat()).toHaveTextContent('unavailable'))
+    expect(stat()).not.toHaveTextContent(/none|0/)
+  })
+
+  it('asks for health only for the rows a column filter leaves', async () => {
+    mockCatalogFetch({ events: catalog() })
+
+    renderEventsPage(['/p/demo/events?f.screen=checkout'])
+
+    expect(await screen.findByText('checkout_view')).toBeInTheDocument()
+    const healthUrls = () =>
+      vi
+        .mocked(globalThis.fetch)
+        .mock.calls.map(([input]) => String(input))
+        .filter((url) => url.includes('health'))
+    await waitFor(() => expect(healthUrls().length).toBeGreaterThan(0))
+    expect(healthUrls().join()).toContain('event-1')
+    expect(healthUrls().join()).not.toMatch(/event-[23]/)
+  })
+
+  it('names the event, not its id, to a screen reader dragging a row', async () => {
+    mockCatalogFetch({ events: catalog() })
+    renderEventsPage()
+    const handle = await screen.findByRole('button', { name: 'Drag to reorder home_view' })
+
+    handle.focus()
+    fireEvent.keyDown(handle, { key: ' ', code: 'Space' })
+    const live = () =>
+      screen.getAllByRole('status').find((node) => node.id.startsWith('DndLiveRegion'))
+    await waitFor(() => expect(live()).toHaveTextContent(/home_view (is over|at) position \d/))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    fireEvent.keyDown(handle, { key: 'Escape', code: 'Escape' })
+
+    await waitFor(() => expect(live()).toHaveTextContent('Moving home_view was cancelled.'))
+    expect(live()).not.toHaveTextContent('event-2')
   })
 })

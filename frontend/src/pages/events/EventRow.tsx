@@ -27,6 +27,7 @@ import { REVIEW_STATUS, rowSignalLevel } from '@/lib/statusLexicon'
 import { getMonitoringPath } from '@/lib/monitoring'
 import { resolveMetaFieldHref } from '@/lib/metaFields'
 import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
+import { USER_PENDING_LABEL, USER_UNAVAILABLE_LABEL } from '@/hooks/useUsersById'
 import { VariableValueContextTrigger } from '@/components/variable-value-contexts'
 import { EventName } from '@/components/event-name'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
@@ -149,7 +150,7 @@ export type EventRowProps = {
   health?: EventHealth
   hideOwner: boolean
   hideDelta: boolean
-  usersById: Map<string, { name: string | null; email: string }>
+  usersById: RowUsersById
   hideTags: boolean
   hideLastSeen: boolean
   fieldColumns: FieldDefinition[]
@@ -183,6 +184,11 @@ export type EventRowProps = {
   /** Created by the form the reader just left: marked so it can be found in a
    *  long list. */
   justCreated?: boolean
+}
+
+/** `user id -> person`, with where the roster request stands when known. */
+export type RowUsersById = Map<string, { name: string | null; email: string }> & {
+  readonly status?: 'pending' | 'error' | 'success'
 }
 
 export const EventRow = memo(function EventRow({
@@ -661,10 +667,18 @@ export const EventRow = memo(function EventRow({
         <TableCell className={`text-caption ${PHONE_DROPPED_CELL}`}>
           {(() => {
             const u = ev.owner_id ? usersById.get(ev.owner_id) : undefined
-            return u ? (
-              <span className="text-fg-tertiary">{u.name ?? u.email}</span>
-            ) : (
-              <NoData title="No owner" />
+            if (u) return <span className="text-fg-tertiary">{u.name ?? u.email}</span>
+            if (!ev.owner_id) return <NoData title="No owner" />
+            // Owned, but not nameable: the roster is loading, failed, or no
+            // longer lists the account. None of those is "No owner".
+            return (
+              <span className="text-fg-tertiary">
+                {usersById.status === 'pending'
+                  ? USER_PENDING_LABEL
+                  : usersById.status === 'error'
+                    ? USER_UNAVAILABLE_LABEL
+                    : 'Unknown user'}
+              </span>
             )
           })()}
         </TableCell>
