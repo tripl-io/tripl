@@ -1380,6 +1380,37 @@ describe('chart summaries reach assistive tech', () => {
     expect(chart).toHaveAccessibleDescription(/ios: 1 anomaly detected/)
   })
 
+  it('reads out the values of a series and of its flagged buckets', () => {
+    const flaggedDay = { ...flagged, bucket: '2026-01-02T00:00:00Z', count: 3, expected_count: 40 }
+    render(
+      <MetricsChart
+        granularity="day"
+        data={[{ ...point, bucket: '2026-01-01T00:00:00Z', count: 57 }, flaggedDay, { ...point, bucket: '2026-01-03T00:00:00Z', count: 21 }]}
+      />,
+    )
+
+    const chart = screen.getByRole('img', { name: 'events over time' })
+    expect(chart).toHaveAccessibleDescription(/Latest 21 at .*Jan 3, 2026; lowest 3, highest 57\./)
+    expect(chart).toHaveAccessibleDescription(/Jan 2, 2026 \(actual 3, expected 40\)/)
+  })
+
+  it('reads out the values of every series of a breakdown', () => {
+    const at = (day: number, count: number) => ({ ...point, bucket: `2026-01-0${day}T00:00:00Z`, count })
+    render(
+      <MetricsMultiSeriesChart
+        granularity="day"
+        series={[
+          { label: 'ios', data: [at(1, 8), at(2, 5)] },
+          { label: 'android', data: [at(1, 2), { ...flagged, bucket: '2026-01-02T00:00:00Z', count: 90, expected_count: 4 }] },
+        ]}
+      />,
+    )
+
+    const chart = screen.getByRole('img', { name: 'events breakdown over time' })
+    expect(chart).toHaveAccessibleDescription(/ios: Latest 5 at .*; lowest 5, highest 8\./)
+    expect(chart).toHaveAccessibleDescription(/android: 1 anomaly detected: .*Jan 2, 2026 \(actual 90, expected 4\)\. Latest 90/)
+  })
+
   it('describes the mini chart', () => {
     render(<MiniMetricsChart data={[point, flagged]} label="Event volume trend" />)
 

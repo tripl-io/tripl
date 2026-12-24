@@ -234,6 +234,43 @@ export function summarizeBuckets(
   return remaining > 0 ? `${preview}, and ${remaining} more` : preview
 }
 
+export interface SummaryPoint {
+  bucket: string
+  count: number
+  expected_count?: number | null
+  is_anomaly?: boolean | null
+}
+
+/**
+ * The flagged buckets with their values, for sr-only text: the plot's tooltip
+ * is pointer-only, so this is where a screen reader learns them.
+ */
+export function summarizeAnomalies(
+  points: readonly SummaryPoint[],
+  granularity: MetricsGranularity,
+  format: (value: number) => string,
+): string {
+  const flagged = points.filter(point => point.is_anomaly)
+  const shown = flagged.slice(0, BUCKET_PREVIEW_LIMIT).map(point => {
+    const expected = point.expected_count == null ? '' : `, expected ${format(point.expected_count)}`
+    return `${formatTooltipLabel(point.bucket, granularity)} (actual ${format(point.count)}${expected})`
+  })
+  const remaining = flagged.length - shown.length
+  return remaining > 0 ? `${shown.join(', ')}, and ${remaining} more` : shown.join(', ')
+}
+
+/** The latest, lowest and highest value of a series, for sr-only text. */
+export function summarizeValues(
+  points: readonly SummaryPoint[],
+  granularity: MetricsGranularity,
+  format: (value: number) => string,
+): string {
+  const last = points[points.length - 1]
+  if (!last) return ''
+  const counts = points.map(point => point.count)
+  return `Latest ${format(last.count)} at ${formatTooltipLabel(last.bucket, granularity)}; lowest ${format(Math.min(...counts))}, highest ${format(Math.max(...counts))}.`
+}
+
 // Collapse a forecast series (one bucket per point) into a single humanized
 // range ("Forecast from <start> to <end>") instead of one span per bucket.
 export function summarizeForecastRange(

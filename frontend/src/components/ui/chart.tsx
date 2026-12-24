@@ -27,9 +27,10 @@ import {
   formatTick,
   formatTooltipLabel,
   isSubDayGranularity,
+  summarizeAnomalies,
+  summarizeValues,
   SERIES_COLORS,
   seriesNounPlural,
-  summarizeBuckets,
   summarizeForecastRange,
   type SeriesNoun,
 } from '@/components/ui/chart-format'
@@ -1036,8 +1037,8 @@ export function MetricsChart({
     )
   }
 
-  const anomalyBuckets = data.filter(point => point.is_anomaly).map(point => point.bucket)
-  const anomalyCount = anomalyBuckets.length
+  const anomalyCount = data.filter(point => point.is_anomaly).length
+  const spokenValue = tooltipFormatter ?? valueFormatter ?? formatNumber
   const forecastBuckets = (forecast ?? []).map(point => point.bucket)
   const hasPartial = Boolean(partial?.first || partial?.last)
   const curve = curveFor(data.length)
@@ -1063,7 +1064,7 @@ export function MetricsChart({
       style={{ height }}
     >
       <div id={descId} className="sr-only">
-        {data.length} data points.
+        {data.length} data points. {summarizeValues(data, granularity, spokenValue)}
         {/* The separating spaces sit OUTSIDE the spans: an accessible name or
             description is built from each element's trimmed text, so a space
             inside a span was dropped and the sentences ran together
@@ -1072,7 +1073,12 @@ export function MetricsChart({
           <>
             {' '}
             <span data-testid="anomaly-dot">
-              {formatAnomalyCount(anomalyCount)}: {summarizeBuckets(anomalyBuckets, granularity)}.
+              {formatAnomalyCount(anomalyCount)}:{' '}
+              {summarizeAnomalies(
+                chartData.filter((row): row is ChartDataPoint & { count: number } => row.count != null),
+                granularity,
+                spokenValue,
+              )}.
             </span>
           </>
         )}
@@ -1532,10 +1538,16 @@ export function MetricsMultiSeriesChart({
       <div id={descId} className="sr-only">
         <p>Chart with {chartSeries.length} series: {chartSeries.map(s => s.label).join(', ')}.</p>
         {chartSeries.map(item => {
-          const anomalies = item.data.filter(point => point.is_anomaly)
-          return anomalies.length > 0 ? (
-            <p key={item.key}>{item.label}: {formatAnomalyCount(anomalies.length)}.</p>
-          ) : null
+          const format = tooltipFormatter ?? valueFormatter ?? formatNumber
+          const anomalies = item.data.filter(point => point.is_anomaly).length
+          return (
+            <p key={item.key}>
+              {item.label}:{' '}
+              {anomalies > 0 &&
+                `${formatAnomalyCount(anomalies)}: ${summarizeAnomalies(item.data, granularity, format)}. `}
+              {summarizeValues(item.data, granularity, format)}
+            </p>
+          )
         })}
       </div>
       {containerReady ? (
