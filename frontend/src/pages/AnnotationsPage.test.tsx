@@ -186,6 +186,13 @@ describe('AnnotationsPage', () => {
   it('offers a viewer no delete', async () => {
     renderPage(personaAuth('viewer'))
     await screen.findByTestId('annotations-list')
-    expect(screen.queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument()
+    // Delete sits behind each row's menu, so the menu trigger is what to look for.
+    expect(screen.queryByRole('button', { name: /^Actions for / })).not.toBeInTheDocument()
+  })
+
+  it('offers an editor a delete menu on the rows', async () => {
+    renderPage(personaAuth('member'))
+    await screen.findByTestId('annotations-list')
+    expect(screen.getAllByRole('button', { name: /^Actions for / }).length).toBeGreaterThan(0)
   })
 })
