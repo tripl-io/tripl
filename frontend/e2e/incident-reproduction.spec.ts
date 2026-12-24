@@ -2,24 +2,27 @@ import { demoTest, expect, waitForDemoHistory } from './fixtures'
 
 demoTest('an incident captures a reproducible assertion on its note draft', async ({ page, demo }) => {
   await waitForDemoHistory(page, demo)
-  let savedNote = 'Initial investigation'
+  const inboxUrl = `/api/v1/projects/${demo}/alert-inbox`
+  let listed: { correlation_group_id: string; note: string | null } | undefined
+  let groupId = ''
+  let noteSaved = false
   // A deterministic event-scoped incident while preserving the demo's real page and permissions.
+  // Only the scope is made up: the note is saved to and read back from the server.
   await page.route(url => url.pathname.endsWith(`/projects/${demo}/alert-inbox`), async route => {
     const response = await route.fetch()
     const body = await response.json()
-    expect(body.items.length).toBeGreaterThan(0)
-    const group = { ...body.items[0], scope_type: 'event', scope_types: ['event'],
-      scope_names: ['purchase'], note: savedNote }
+    if (!listed) {
+      expect(body.items.length).toBeGreaterThan(0)
+      listed = body.items[0]
+      groupId = body.items[0].correlation_group_id
+    }
+    // By id: a later listing may put another incident first.
+    const note = noteSaved
+      ? (await (await page.request.get(`${inboxUrl}/${groupId}`)).json()).note
+      : 'Initial investigation'
+    const group = { ...listed, scope_type: 'event', scope_types: ['event'],
+      scope_names: ['purchase'], note }
     await route.fulfill({ response, json: { ...body, items: [group], total: 1, next_cursor: null } })
-  })
-  await page.route(url => url.pathname.includes(`/projects/${demo}/alert-inbox/`) && url.pathname.endsWith('/actions'), async route => {
-    expect(route.request().method()).toBe('POST')
-    const body = route.request().postDataJSON()
-    expect(body.action).toBe('note')
-    savedNote = body.note
-    const response = await page.request.get(route.request().url().replace(/\/actions$/, ''))
-    expect(response.ok()).toBe(true)
-    await route.fulfill({ json: { group: { ...await response.json(), note: savedNote }, action: 'note' } })
   })
   await page.goto(`/p/${demo}/alerting?section=inbox`)
   await page.getByText('Reproduce tracking regression', { exact: true }).click({ timeout: 60_000 })
@@ -34,8 +37,20 @@ demoTest('an incident captures a reproducible assertion on its note draft', asyn
   const draft = page.getByPlaceholder('Replace the note…')
   await expect(draft).toHaveValue(/Initial investigation[\s\S]*Reproduction: reproduced/)
   await expect(draft).toHaveValue(/tripl reproduce/)
+  const saving = page.waitForResponse(response => response.url().endsWith(`${inboxUrl}/${groupId}/actions`))
   await page.getByRole('button', { name: 'Save note' }).click()
-  await expect.poll(() => savedNote).toContain('suspect.json: https://ci.example/artifacts/suspect')
+  const saved = await saving
+  expect(saved.status(), await saved.text()).toBe(200)
+  noteSaved = true
+  const stored = await (await page.request.get(`${inboxUrl}/${groupId}`)).json()
+  expect(stored.note).toContain('suspect.json: https://ci.example/artifacts/suspect')
   await page.reload()
   await expect(page.locator('p').filter({ hasText: /Initial investigation.*Reproduction: reproduced/s })).toBeVisible()
+
+  // The demo is shared with other specs: put the note back.
+  const restored = await page.request.post(`${inboxUrl}/${groupId}/actions`, {
+    data: { action: 'note', note: listed?.note ?? '' },
+  })
+  expect(restored.status(), await restored.text()).toBe(200)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
