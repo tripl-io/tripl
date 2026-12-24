@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -237,6 +237,66 @@ describe('General card draft', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toMatch(/\/event-types$/))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('General card against a changing server', () => {
+  const refreshed = { ...CHECKOUT, description: 'Rewritten by a colleague.' }
+
+  it('adopts a refetched value without asking, and does not send it back', async () => {
+    let server = CHECKOUT
+    const writes = mockApi(({ url, method }) =>
+      method === 'GET' && url.endsWith('/event-types') ? json([server]) : undefined,
+    )
+    const { queryClient } = renderDetail()
+    await screen.findByDisplayValue('Revenue.')
+
+    server = refreshed
+    await act(() => queryClient.refetchQueries())
+    expect(await screen.findByDisplayValue('Rewritten by a colleague.')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByDisplayValue('Checkout'), { target: { value: 'Purchase' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(at(writes, 0).body).toEqual({ display_name: 'Purchase' })
+  })
+
+  it('does not ask after a save whose refetch failed', async () => {
+    let failing = false
+    mockApi(({ url, method }) => {
+      if (method === 'PATCH') {
+        failing = true
+        return json({ ...CHECKOUT, description: 'Rewritten.' })
+      }
+      return failing && url.endsWith('/event-types') ? json({ detail: 'boom' }, 500) : undefined
+    })
+    renderDetail()
+    await editDescription()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    expect(await screen.findByText('Another page')).toBeInTheDocument()
+  })
+})
+
+describe('a field save still in flight', () => {
+  it.each([
+    { open: 'New field', save: 'Create field' },
+    { open: 'Edit field order_id', save: 'Save' },
+  ])('cannot be cancelled out of ($save)', async ({ open, save }) => {
+    mockApi(({ method }) => (method === 'GET' ? undefined : new Promise<Response>(() => {})))
+    renderFields()
+    fireEvent.click(screen.getByRole('button', { name: open }))
+    if (save === 'Create field') {
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'store' } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: save }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Fields' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 })
 

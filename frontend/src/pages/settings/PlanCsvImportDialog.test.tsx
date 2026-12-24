@@ -193,6 +193,28 @@ describe('PlanCsvImportDialog — a second pick and the answer', () => {
     expect(await screen.findAllByText('open')).toHaveLength(2)
   })
 
+  it('stays open while the import runs, so its refusal is still said', async () => {
+    let refuse: (response: Response) => void = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input)
+      return url.endsWith('/preview')
+        ? jsonResponse(PREVIEW)
+        : new Promise<Response>((resolve) => { refuse = resolve })
+    })
+    const onOpenChange = renderDialog()
+    pickFile('event,event_type\n')
+    await screen.findByTestId('plan-csv-counts')
+    fireEvent.click(screen.getByRole('button', { name: 'Apply import' }))
+    await screen.findByRole('button', { name: 'Importing…' })
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    await act(async () => { refuse(jsonResponse({ detail: 'Refused.' }, 422)) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused.')
+  })
+
   it.each(['preview', 'apply'])('reports a refused %s in the dialog only', async (step) => {
     const toastError = vi.spyOn(toast, 'error')
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

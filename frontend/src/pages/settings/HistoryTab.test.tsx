@@ -6,7 +6,7 @@
  * makes it recoverable and the separator-joined metadata are.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -230,6 +230,35 @@ describe('HistoryTab — what wrote each revision', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Snapshot now' }))
     expect(await screen.findByText(/named checkpoint of the plan/)).toBeInTheDocument()
+  })
+})
+
+describe('HistoryTab — the snapshot dialog and its save', () => {
+  async function openAndCreate() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Snapshot now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create snapshot' }))
+  }
+
+  it('stays open while saving, and opens without the refusal next time', async () => {
+    let refuse: (error: Error) => void = () => {}
+    vi.mocked(planRevisionsApi.create).mockImplementation(
+      () => new Promise((_resolve, reject) => { refuse = reject }),
+    )
+    renderHistory()
+    await openAndCreate()
+    await screen.findByRole('button', { name: 'Snapshotting…' })
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await act(async () => { refuse(new Error('Refused')) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Snapshot now' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 

@@ -121,7 +121,15 @@ export function PlanCsvImportDialog({
   const changes = preview?.changes.filter((change) => change.action !== 'skip') ?? []
 
   return (
-    <Dialog open={open} dirty={!!file} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    // Not closable while the import runs: its refusal is reported only here.
+    <Dialog
+      open={open}
+      dirty={!!file && !applyMutation.isPending}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true)
+        else if (!applyMutation.isPending) close()
+      }}
+    >
       <DialogContent className="max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-3xl min-w-0 overflow-hidden">
         <DialogHeader className="pr-10 text-left">
           <DialogTitle>Import tracking plan from CSV</DialogTitle>

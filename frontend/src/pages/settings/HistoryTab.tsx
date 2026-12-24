@@ -224,7 +224,11 @@ export function HistoryTab({ slug }: { slug: string }) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setSnapshotOpen(true)}
+              onClick={() => {
+                // A refusal belongs to the dialog that got it.
+                createMut.reset()
+                setSnapshotOpen(true)
+              }}
               disabled={createMut.isPending}
             >
               <Plus className="size-3.5" />
@@ -379,7 +383,12 @@ export function HistoryTab({ slug }: { slug: string }) {
       </div>
       )}
 
-      <Dialog open={snapshotOpen} dirty={summaryText.trim() !== ''} onOpenChange={setSnapshotOpen}>
+      {/* Not closable while the snapshot saves: a refusal is reported only here. */}
+      <Dialog
+        open={snapshotOpen}
+        dirty={summaryText.trim() !== '' && !createMut.isPending}
+        onOpenChange={(next) => { if (next || !createMut.isPending) setSnapshotOpen(next) }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Snapshot plan</DialogTitle>

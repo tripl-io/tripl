@@ -331,7 +331,12 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
       {!canWrite && <ReadOnlyNotice />}
 
       {/* Create dialog */}
-      <Dialog open={showForm} dirty={createDirty} onOpenChange={setShowForm}>
+      {/* Neither dialog closes while its save runs: a refusal is reported only inside it. */}
+      <Dialog
+        open={showForm}
+        dirty={createDirty && !createMut.isPending}
+        onOpenChange={v => { if (v || !createMut.isPending) setShowForm(v) }}
+      >
         <DialogContent>
           <form
             noValidate
@@ -431,7 +436,11 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
       </Dialog>
 
       {/* Edit dialog */}
-      <Dialog open={!!editingMf} dirty={editDirty} onOpenChange={v => { if (!v) setEditingMf(null) }}>
+      <Dialog
+        open={!!editingMf}
+        dirty={editDirty && !updateMut.isPending}
+        onOpenChange={v => { if (!v && !updateMut.isPending) setEditingMf(null) }}
+      >
         <DialogContent>
           <form
             noValidate

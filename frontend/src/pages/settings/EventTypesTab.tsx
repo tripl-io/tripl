@@ -1093,6 +1093,8 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit, otherUnsaved
   const unsaved = useUnsavedChangesGuard(canWrite && (fieldDirty || otherUnsaved))
   // Cancel drops the field draft only, so only that draft is worth a question.
   const cancel = () => {
+    // Not while saving: a late success would close whichever editor is open by then.
+    if (pending) return
     if (fieldDirty) unsaved.requestLeave(onCancel)
     else onCancel()
   }
@@ -1371,7 +1373,7 @@ function FieldEditPage({ field, pending, error, onCancel, onSubmit, otherUnsaved
         }
         error={error}
       >
-        <Button type="button" variant="outline" size="sm" onClick={cancel}>
+        <Button type="button" variant="outline" size="sm" onClick={cancel} disabled={pending}>
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={pending}>
