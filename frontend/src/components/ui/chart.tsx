@@ -60,6 +60,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { useShowReleases } from '@/hooks/useShowReleases'
 import { signalDirectionColor } from '@/lib/statusLexicon'
 import { windowPaddingBuckets } from '@/components/ui/chart-window'
+import {
+  ChartViewToggle,
+  MetricsDataTable,
+  MetricsMultiSeriesTable,
+} from '@/components/ui/chart-table'
 
 /**
  * The default colour of a single-series chart: the first categorical
@@ -135,6 +140,8 @@ interface MetricsChartProps {
   partial?: PartialWindow
   /** Draw the legend under the plot: only the marks the chart has. */
   legend?: boolean
+  /** Offer a "Show as table" toggle so every bucket is readable by keyboard and screen reader. */
+  allowTableView?: boolean
 }
 
 export interface PartialWindow {
@@ -181,6 +188,8 @@ interface MetricsMultiSeriesChartProps {
   /** See MetricsChartProps.from / .to. */
   from?: string
   to?: string
+  /** Offer a "Show as table" toggle so every bucket is readable by keyboard and screen reader. */
+  allowTableView?: boolean
 }
 
 function collectChartYValues(data: ChartDataPoint[]): number[] {
@@ -940,15 +949,20 @@ export function AutomaticAnnotationLabel({
 function ShowReleasesToggle({
   checked,
   onCheckedChange,
+  inline = false,
 }: {
   checked: boolean
   onCheckedChange: (checked: boolean) => void
+  inline?: boolean
 }) {
   const id = useId()
   return (
     <div
       data-testid="show-releases-toggle"
-      className="mt-2 flex items-center gap-1.5 text-caption text-fg-tertiary"
+      className={cn(
+        'flex items-center gap-1.5 text-caption text-fg-tertiary',
+        !inline && 'mt-2',
+      )}
     >
       <Checkbox
         id={id}
@@ -980,7 +994,9 @@ export function MetricsChart({
   to,
   partial,
   legend = false,
+  allowTableView = true,
 }: MetricsChartProps) {
+  const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart')
   const { chartStyle } = useTheme()
   const chartColor = color || SINGLE_SERIES_COLOR
   const gradientId = useId().replace(/:/g, '')
@@ -1052,7 +1068,7 @@ export function MetricsChart({
   const showLegend = legend && (
     hasExpected || hasBand || anomalyCount > 0 || hasPartial || forecastBuckets.length > 0
   )
-  const hasFooter = showLegend || hasAutomaticAnnotations
+  const hasFooter = showLegend || hasAutomaticAnnotations || allowTableView
 
   const chart = (
     <div
@@ -1365,22 +1381,46 @@ export function MetricsChart({
   )
 
   if (!hasFooter) return chart
+  const showingTable = allowTableView && viewMode === 'table'
   return (
     <div className={cn('w-full', className)}>
-      {chart}
-      {showLegend && (
-        <ChartLegend
-          color={chartColor}
-          expected={hasExpected}
-          band={hasBand ? sigmaLabel : null}
-          anomaly={anomalyCount > 0}
-          partial={hasPartial}
-          forecast={forecastBuckets.length > 0}
+      {showingTable ? (
+        <MetricsDataTable
+          rows={chartData}
+          granularity={granularity}
+          seriesLabel={seriesLabel}
+          formatValue={spokenValue}
+          height={height}
+          annotations={snappedAnnotations}
+          plannedWindows={plannedWindows}
         />
+      ) : (
+        chart
       )}
-      {hasAutomaticAnnotations && (
-        <ShowReleasesToggle checked={showReleases} onCheckedChange={setShowReleases} />
-      )}
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        {!showingTable && showLegend && (
+          <ChartLegend
+            color={chartColor}
+            expected={hasExpected}
+            band={hasBand ? sigmaLabel : null}
+            anomaly={anomalyCount > 0}
+            partial={hasPartial}
+            forecast={forecastBuckets.length > 0}
+            inline
+          />
+        )}
+        {hasAutomaticAnnotations && (
+          <ShowReleasesToggle checked={showReleases} onCheckedChange={setShowReleases} inline />
+        )}
+        {allowTableView && (
+          <div className="ml-auto">
+            <ChartViewToggle
+              viewMode={viewMode}
+              onToggle={() => setViewMode(prev => (prev === 'chart' ? 'table' : 'chart'))}
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -1397,6 +1437,7 @@ export function ChartLegend({
   anomaly,
   partial,
   forecast,
+  inline = false,
 }: {
   color: string
   expected: boolean
@@ -1405,12 +1446,16 @@ export function ChartLegend({
   anomaly: boolean
   partial: boolean
   forecast: boolean
+  inline?: boolean
 }) {
   return (
     <ul
       aria-label="Chart legend"
       data-testid="chart-legend"
-      className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-fg-tertiary"
+      className={cn(
+        'flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-fg-tertiary',
+        !inline && 'mt-2',
+      )}
     >
       <li className="inline-flex items-center gap-1.5">
         <LegendSwatch stroke={color} />
@@ -1475,7 +1520,9 @@ export function MetricsMultiSeriesChart({
   tooltipFormatter,
   from,
   to,
+  allowTableView = true,
 }: MetricsMultiSeriesChartProps) {
+  const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart')
   // On a phone the finger sits on the plot and the tooltip beside it covered
   // the y-axis: pin it to the top edge instead, free to leave the plot.
   const coarsePointer = useMediaQuery(COARSE_POINTER_QUERY)
@@ -1524,7 +1571,8 @@ export function MetricsMultiSeriesChart({
     )
   }
 
-  return (
+  const spokenValue = tooltipFormatter ?? valueFormatter ?? formatNumber
+  const chart = (
     <div
       ref={containerRef}
       role="img"
@@ -1532,20 +1580,19 @@ export function MetricsMultiSeriesChart({
       // role="img" makes its children presentational, so the summary is only
       // read through this reference.
       aria-describedby={descId}
-      className={cn('w-full', className)}
+      className={cn('w-full', !allowTableView && className)}
       style={{ height }}
     >
       <div id={descId} className="sr-only">
         <p>Chart with {chartSeries.length} series: {chartSeries.map(s => s.label).join(', ')}.</p>
         {chartSeries.map(item => {
-          const format = tooltipFormatter ?? valueFormatter ?? formatNumber
           const anomalies = item.data.filter(point => point.is_anomaly).length
           return (
             <p key={item.key}>
               {item.label}:{' '}
               {anomalies > 0 &&
-                `${formatAnomalyCount(anomalies)}: ${summarizeAnomalies(item.data, granularity, format)}. `}
-              {summarizeValues(item.data, granularity, format)}
+                `${formatAnomalyCount(anomalies)}: ${summarizeAnomalies(item.data, granularity, spokenValue)}. `}
+              {summarizeValues(item.data, granularity, spokenValue)}
             </p>
           )
         })}
@@ -1620,6 +1667,31 @@ export function MetricsMultiSeriesChart({
         </ComposedChart>
         </ResponsiveContainer>
       ) : null}
+    </div>
+  )
+
+  if (!allowTableView) return chart
+  const showingTable = viewMode === 'table'
+  return (
+    <div className={cn('w-full', className)}>
+      {showingTable ? (
+        <MetricsMultiSeriesTable
+          series={chartSeries}
+          rows={chartData}
+          granularity={granularity}
+          seriesLabel={seriesLabel}
+          formatValue={spokenValue}
+          height={height}
+        />
+      ) : (
+        chart
+      )}
+      <div className="mt-2 flex items-center justify-end">
+        <ChartViewToggle
+          viewMode={viewMode}
+          onToggle={() => setViewMode(prev => (prev === 'chart' ? 'table' : 'chart'))}
+        />
+      </div>
     </div>
   )
 }
