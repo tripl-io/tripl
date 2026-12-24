@@ -29,8 +29,12 @@ test('creates a project, renders core routes without horizontal overflow, and op
   const openNav = page.getByRole('button', { name: 'Open navigation' })
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
 
-  const assertNoHorizontalOverflow = async (route: string) => {
-    await expect(page.locator('main').first()).toBeVisible({ timeout: 60_000 })
+  const assertNoHorizontalOverflow = async (route: string, heading: string) => {
+    const main = page.locator('main').first()
+    await expect(main).toBeVisible({ timeout: 60_000 })
+    await expect(main.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible({
+      timeout: 60_000,
+    })
     const overflow = await page.locator('html').evaluate((el) => ({
       scrollWidth: el.scrollWidth,
       innerWidth: el.ownerDocument.defaultView?.innerWidth ?? el.clientWidth,
@@ -44,9 +48,12 @@ test('creates a project, renders core routes without horizontal overflow, and op
   // Already on `${projectBase}/overview` after project creation — navigate
   // between project surfaces via SPA links instead of full-document `page.goto`
   // reloads, which tear down in-flight background fetches in WebKit.
-  await assertNoHorizontalOverflow('overview')
+  await assertNoHorizontalOverflow('overview', 'Home')
 
-  for (const route of ['events', 'alerting']) {
+  for (const [route, heading] of [
+    ['events', 'Events'],
+    ['alerting', 'Alerts'],
+  ] as const) {
     if (isDrawerNav) {
       await expect(openNav).toHaveAttribute('aria-expanded', 'false')
       await openNav.click()
@@ -57,7 +64,7 @@ test('creates a project, renders core routes without horizontal overflow, and op
       (url) => url.pathname === `${projectBase}/${route}`,
       { timeout: 60_000 },
     )
-    await assertNoHorizontalOverflow(route)
+    await assertNoHorizontalOverflow(route, heading)
   }
 
   if (isDrawerNav) {

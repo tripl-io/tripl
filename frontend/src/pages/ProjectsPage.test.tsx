@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import ProjectsPage from './ProjectsPage'
@@ -1411,14 +1411,27 @@ describe('ProjectsPage ?new=1 (#238)', () => {
       }
       return Promise.reject(new Error(`Unexpected request: ${url}`))
     })
+    function BackTrigger() {
+      const navigate = useNavigate()
+      return (
+        <div>
+          <span>Opened project overview</span>
+          <button type="button" onClick={() => navigate(-1)}>
+            Back
+          </button>
+        </div>
+      )
+    }
+
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={queryClient}>
         <AuthContext.Provider value={authValue('owner')}>
-          <MemoryRouter initialEntries={['/workspace?new=1']}>
+          <MemoryRouter initialEntries={['/previous', '/workspace?new=1']} initialIndex={1}>
             <Routes>
+              <Route path="/previous" element={<div>Previous screen</div>} />
               <Route path="/workspace" element={<ProjectsPage />} />
-              <Route path="/p/:slug/overview" element={<div>Opened project overview</div>} />
+              <Route path="/p/:slug/overview" element={<BackTrigger />} />
             </Routes>
           </MemoryRouter>
         </AuthContext.Provider>
@@ -1431,5 +1444,9 @@ describe('ProjectsPage ?new=1 (#238)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
 
     expect(await screen.findByText('Opened project overview')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Previous screen')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

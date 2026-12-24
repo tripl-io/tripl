@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ApiError } from '@/api/client'
 import { projectsApi } from '@/api/projects'
 import { ErrorState } from '@/components/error-state'
@@ -59,6 +59,7 @@ export function CreateProjectDialog({
   existingSlugs: readonly string[]
 }) {
   const queryClient = useQueryClient()
+  const location = useLocation()
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
@@ -97,6 +98,7 @@ export function CreateProjectDialog({
         created.template_branch_id
           ? projectPath(currentOrgSlug(), created.slug, `/branches/${created.template_branch_id}`)
           : projectPath(currentOrgSlug(), created.slug, '/overview'),
+        { replace: new URLSearchParams(location.search).get('new') === '1' },
       )
       ;(onCreated ?? onClose)()
     },
