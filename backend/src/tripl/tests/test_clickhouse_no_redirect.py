@@ -36,6 +36,9 @@ class _FakeResponse:
     def __init__(self, status: int, location: str | None = None) -> None:
         self.status = status
         self._location = location
+        # urllib3 2.8.1 reads ``response.headers.get("Retry-After")`` inside
+        # ``Retry.get_retry_after`` while handling a redirect.
+        self.headers: dict[str, str] = {}
 
     def get_redirect_location(self) -> str | bool:
         return self._location or False

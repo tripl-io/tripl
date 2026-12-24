@@ -5,7 +5,6 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import Delete, delete, func, select, text, update
@@ -93,7 +92,7 @@ def _session_expires_at() -> datetime:
 
 async def _get_user_by_email(session: AsyncSession, email: str) -> User | None:
     statement = select(User).where(User.email == email)
-    return cast(User | None, await session.scalar(statement))
+    return await session.scalar(statement)
 
 
 async def has_any_users(session: AsyncSession) -> bool:
@@ -445,7 +444,7 @@ async def get_session_by_token(session: AsyncSession, session_token: str) -> Use
         .options(selectinload(UserSession.user))
         .where(UserSession.session_token_hash == hash_session_token(session_token))
     )
-    db_session = cast(UserSession | None, await session.scalar(statement))
+    db_session = await session.scalar(statement)
     if db_session is None:
         return None
 
@@ -603,13 +602,10 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
     Password strength is enforced upstream at the schema boundary (same policy
     as register), so an invalid password never reaches here.
     """
-    row = cast(
-        PasswordResetToken | None,
-        await session.scalar(
-            select(PasswordResetToken).where(
-                PasswordResetToken.token_hash == _hash_reset_token(raw_token)
-            )
-        ),
+    row = await session.scalar(
+        select(PasswordResetToken).where(
+            PasswordResetToken.token_hash == _hash_reset_token(raw_token)
+        )
     )
     now = datetime.now(UTC)
     if row is None or row.used_at is not None or row.expires_at <= now:

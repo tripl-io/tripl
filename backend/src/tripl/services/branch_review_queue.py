@@ -28,7 +28,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy import Row, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,7 +69,7 @@ _OPEN_STATUSES = (BranchStatus.ready_for_review.value, BranchStatus.approved.val
 
 def _candidates_stmt(
     *, user_id: uuid.UUID | None, project_ids: Iterable[uuid.UUID] | None
-) -> Select[Any]:
+) -> Select[*tuple[Any, ...]]:
     """Open (reviewer, branch) pairs, one row each, with the project and author."""
     author = User.__table__.alias("author")
     stmt = (
@@ -112,7 +112,7 @@ def _candidates_stmt(
     return stmt
 
 
-def _last_request_stmt(*, branch_ids: Iterable[uuid.UUID]) -> Select[Any]:
+def _last_request_stmt(*, branch_ids: Iterable[uuid.UUID]) -> Select[uuid.UUID, uuid.UUID, Any]:
     """Newest real review request (not a reminder) per (user, branch), every recipient."""
     stmt = (
         select(
@@ -128,7 +128,7 @@ def _last_request_stmt(*, branch_ids: Iterable[uuid.UUID]) -> Select[Any]:
         )
         .group_by(Notification.user_id, Notification.entity_id)
     )
-    return cast("Select[Any]", stmt)
+    return stmt
 
 
 def requested_at_of(

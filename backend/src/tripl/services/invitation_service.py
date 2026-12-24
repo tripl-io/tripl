@@ -5,7 +5,6 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, or_, select, text
@@ -398,15 +397,12 @@ async def get_valid_invitation(session: AsyncSession, raw_token: str) -> Invitat
 
     Unknown, expired and already-used tokens are indistinguishable to the caller.
     """
-    invitation = cast(
-        Invitation | None,
-        await session.scalar(
-            select(Invitation)
-            .join(Organization, Organization.id == Invitation.organization_id)
-            # An invitation into an organization being deleted is dead (F20 PR6).
-            .where(Invitation.token_hash == _hash_token(raw_token), ORG_IS_ACTIVE)
-            .execution_options(populate_existing=True)
-        ),
+    invitation = await session.scalar(
+        select(Invitation)
+        .join(Organization, Organization.id == Invitation.organization_id)
+        # An invitation into an organization being deleted is dead (F20 PR6).
+        .where(Invitation.token_hash == _hash_token(raw_token), ORG_IS_ACTIVE)
+        .execution_options(populate_existing=True)
     )
     if (
         invitation is None
