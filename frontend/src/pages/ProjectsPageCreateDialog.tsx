@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ApiError } from '@/api/client'
 import { projectsApi } from '@/api/projects'
 import { ErrorState } from '@/components/error-state'
@@ -45,13 +45,21 @@ function isSlugConflict(error: unknown): error is ApiError {
  */
 export function CreateProjectDialog({
   onClose,
+  onCreated,
   existingSlugs,
 }: {
   onClose: () => void
+  /**
+   * Called instead of `onClose` when creation succeeds and navigates into
+   * the new project, so `/workspace?new=1` query cleanup does not issue a
+   * competing `setSearchParams` navigation back to `/workspace`.
+   */
+  onCreated?: () => void
   /** Slugs already taken, so a name with no Latin letters gets a free `project-<n>`. */
   existingSlugs: readonly string[]
 }) {
   const queryClient = useQueryClient()
+  const location = useLocation()
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
@@ -90,8 +98,9 @@ export function CreateProjectDialog({
         created.template_branch_id
           ? projectPath(currentOrgSlug(), created.slug, `/branches/${created.template_branch_id}`)
           : projectPath(currentOrgSlug(), created.slug, '/overview'),
+        { replace: new URLSearchParams(location.search).get('new') === '1' },
       )
-      onClose()
+      ;(onCreated ?? onClose)()
     },
     onError: (error) => {
       if (!isSlugConflict(error)) return

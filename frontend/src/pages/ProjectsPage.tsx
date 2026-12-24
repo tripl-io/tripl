@@ -288,6 +288,7 @@ export default function MainPage() {
       {showForm && canCreateBlank && (
         <CreateProjectDialog
           onClose={() => setShowForm(false)}
+          onCreated={() => setShowFormState(false)}
           existingSlugs={projects.map((project) => project.slug)}
         />
       )}

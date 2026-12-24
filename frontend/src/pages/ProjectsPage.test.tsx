@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import ProjectsPage from './ProjectsPage'
@@ -1379,5 +1379,74 @@ describe('ProjectsPage ?new=1 (#238)', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByLabelText(/project name/i)).toBeInTheDocument()
+  })
+
+  it('navigates into the newly created project instead of bouncing back to /workspace', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (init?.method === 'POST' && url.endsWith('/api/v1/projects')) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              id: 'p1',
+              name: 'Shop Web',
+              slug: 'shop-web',
+              description: '',
+              app_version_keep_releases: 5,
+              created_at: '2026-09-27T00:00:00Z',
+              updated_at: '2026-09-27T00:00:00Z',
+              summary: {},
+              template_branch_id: null,
+            },
+            201,
+          ),
+        )
+      }
+      if (
+        url.endsWith('/api/v1/projects') ||
+        url.endsWith('/api/v1/data-sources') ||
+        url.endsWith('/api/v1/project-templates')
+      ) {
+        return Promise.resolve(jsonResponse([]))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+    function BackTrigger() {
+      const navigate = useNavigate()
+      return (
+        <div>
+          <span>Opened project overview</span>
+          <button type="button" onClick={() => navigate(-1)}>
+            Back
+          </button>
+        </div>
+      )
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue('owner')}>
+          <MemoryRouter initialEntries={['/previous', '/workspace?new=1']} initialIndex={1}>
+            <Routes>
+              <Route path="/previous" element={<div>Previous screen</div>} />
+              <Route path="/workspace" element={<ProjectsPage />} />
+              <Route path="/p/:slug/overview" element={<BackTrigger />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByLabelText(/project name/i), {
+      target: { value: 'Shop Web' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+
+    expect(await screen.findByText('Opened project overview')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Previous screen')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
