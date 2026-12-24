@@ -137,7 +137,7 @@ def render_install_plan(plan: InstallPlan) -> str:
 
 
 # What to do INSTEAD, per setting. `--force` is not on this list for any of them
-# and never will be: it reaches compose.yaml and rabbitmq.conf only, because
+# and never will be: it reaches compose.yaml only, because
 # rewriting .env would destroy ENCRYPTION_KEY and with it every stored warehouse
 # credential. Naming a flag that does not do the thing would be worse than
 # saying nothing - and so would naming a command that refuses: the pin is moved

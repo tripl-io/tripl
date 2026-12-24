@@ -59,33 +59,34 @@ running API process enforces the checks.
 
 ---
 
-## Database & Broker
+## Database, Cache & Worker
 
 | Variable | Default | Required in prod? | Purpose |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | `postgresql+asyncpg://tripl:tripl@localhost:5432/tripl` | Yes (must not keep dev creds) | **Async** SQLAlchemy URL used by the FastAPI app and Alembic migrations (asyncpg driver). |
-| `SYNC_DATABASE_URL` | `postgresql+psycopg://tripl:tripl@localhost:5432/tripl` | Yes (must not keep dev creds) | **Sync** SQLAlchemy URL used by the Celery worker (psycopg driver). |
-| `RABBITMQ_URL` | `amqp://guest:guest@localhost:5672//` | Yes (must not keep dev creds) | Celery broker AMQP URL. |
+| `SYNC_DATABASE_URL` | `postgresql+psycopg://tripl:tripl@localhost:5432/tripl` | Yes (must not keep dev creds) | **Sync** SQLAlchemy URL used by the background `worker` processes (`psycopg` driver). |
 | `REDIS_URL` | `""` (empty) | No | Cache backend. **Empty disables caching entirely** — every read falls through to PostgreSQL. |
+| `WORKER_CONCURRENCY` | `4` | No | Forked child worker processes per `worker` supervisor container. |
+| `WORKER_FAST_RESERVED` | `1` | No | Child slots reserved exclusively for `fast`-lane jobs so long warehouse scans cannot starve UI/alert tasks. |
+| `WORKER_MAX_WAREHOUSE_PER_ORG` | `2` | No | Maximum concurrent `warehouse`-lane jobs per organization (enforced via PostgreSQL advisory locks). |
+| `WORKER_PAUSED` | `false` | No | Starts the `worker` supervisor idle (heartbeating without claiming or scheduling jobs) for maintenance/restore windows. |
 
 :::danger Async vs sync URLs are not interchangeable
 tripl maintains **two** PostgreSQL URLs pointing at the same database:
-`DATABASE_URL` uses the async `asyncpg` driver for the web app, while
-Alembic, while `SYNC_DATABASE_URL` uses the synchronous `psycopg` driver for
-Celery. Keep host, port, database, and credentials identical between them; only
-the `+asyncpg` / `+psycopg` driver suffix differs. Percent-encode reserved
-characters in URL credentials (for example, `@` as `%40`); Alembic preserves
-the encoded URL when loading its configuration.
+`DATABASE_URL` uses the async `asyncpg` driver for the web app and Alembic,
+while `SYNC_DATABASE_URL` uses the synchronous `psycopg` driver for the
+background worker. Keep host, port, database, and credentials identical between
+them; only the `+asyncpg` / `+psycopg` driver suffix differs. Percent-encode
+reserved characters in URL credentials (for example, `@` as `%40`); Alembic
+preserves the encoded URL when loading its configuration.
 :::
 
 In the production [`compose.yaml`](https://github.com/tripl-io/tripl/blob/main/compose.yaml)
-these are derived from compose-level secrets (the broker user is `tripl`, not
-`guest`):
+these are derived from compose-level secrets:
 
 ```yaml
 DATABASE_URL: postgresql+asyncpg://tripl:${POSTGRES_PASSWORD}@postgres:5432/tripl
 SYNC_DATABASE_URL: postgresql+psycopg://tripl:${POSTGRES_PASSWORD}@postgres:5432/tripl
-RABBITMQ_URL: amqp://tripl:${RABBITMQ_PASSWORD}@rabbitmq:5672//
 REDIS_URL: redis://redis:6379/0
 ```
 
@@ -217,7 +218,7 @@ Single sign-on per organization (OpenID Connect or SAML 2.0) is part of the
 
 `tripl-admin` is a console command installed with the backend (it is on the
 `PATH` of the tripl image). It works on the database directly, over the same
-`SYNC_DATABASE_URL` the Celery workers use, so it needs no running app, no
+`SYNC_DATABASE_URL` the background workers use, so it needs no running app, no
 session and no mail. It is how the operator of a hosted instance makes the
 first platform admin, and the way back in when every platform admin has lost
 access; after that, the [platform console](../administer/admin-guide.md#platform-console)
@@ -266,6 +267,12 @@ built-in default**, subject to three rules:
   `search_embedding_base_url` at your own server therefore never sends the
   operator's key or password there, and an organization's own bucket is never
   written with the server's GCS credentials.
+  The organization's own stored password or key stays with its endpoint too.
+  A save that changes the SMTP host or port, the AI base URL or the embeddings
+  base URL (clearing it included) without entering that secret again is refused
+  with `422`. Another path on the same base URL is not a change.
+  The operator's SMTP password and AI key saved in **Settings** follow the same
+  rule. A secret set by an environment variable is not covered.
 - **Operator ceilings.** An organization's `scan_row_limit_default`,
   `metrics_row_limit_default`, `ai_timeout_seconds`, `ai_max_output_tokens`
   and `photo_max_size_mb` may lower the operator's value, never raise it: a
@@ -354,7 +361,7 @@ must be `https` and public (checked on save and before every call).
 | Search embeddings: switch, provider, model, key, base URL | Organization (the operator's base URL is env-only) | **Settings → Organization → Semantic search** |
 | `SEARCH_EMBEDDING_DIMENSIONS` | Operator, env-only (1536) | read-only |
 | Jira / Linear tracker defaults (site, account, token, project; key, team) | Organization (no operator layer; projects override) | **Settings → Organization → Trackers** |
-| Database, broker, Redis, `ENCRYPTION_KEY`, `SECRET_KEY` (the "system" block) | Operator, env-only | read-only in **Settings → Platform** |
+| Database, Redis, `ENCRYPTION_KEY`, `SECRET_KEY` (the "system" block) | Operator, env-only | read-only in **Settings → Platform** |
 | Email / SMTP (6 fields) | Organization | **Settings → Organization → Email** |
 | AI chat: switch, base URL, model, key, timeout, output tokens, the three prompts | Organization | **Settings → Organization → AI** |
 | `SCAN_ROW_LIMIT_DEFAULT`, `METRICS_ROW_LIMIT_DEFAULT` | Organization (capped by the operator) | **Settings → Organization → Limits** |
@@ -421,20 +428,21 @@ the proxy's one bucket.
 | `REQUEST_ID_HEADER` | `X-Request-ID` | No | Header used to read/emit a per-request correlation ID. |
 | `LOG_LEVEL` | `INFO` | No | Log level (uppercased and trimmed). |
 | `LOG_JSON` | `false` | No | Emit one-line JSON logs instead of plain text. Compose/k8s should enable this. |
-| `PROMETHEUS_METRICS_ENABLED` | `false` | No | Exposes the `/metrics` endpoint and Celery task instrumentation. |
+| `PROMETHEUS_METRICS_ENABLED` | `false` | No | Exposes the `/metrics` endpoint and worker task instrumentation. |
 | `PROMETHEUS_METRICS_TOKEN` | empty | No | Optional bearer token required on `/metrics` when `PROMETHEUS_METRICS_ENABLED=true`. Scrapers send `Authorization: Bearer <token>`; without it the endpoint answers `401` with `WWW-Authenticate: Bearer`. Empty leaves `/metrics` unauthenticated, so keep it on an internal-only path. |
-| `PROMETHEUS_MULTIPROC_DIR` | unset outside Compose | No | Shared writable directory for Prometheus metrics from all API and Celery worker processes. Compose sets `/app/var/prometheus` and mounts it in both services. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | No | Setting a non-empty value opts the API and worker into FastAPI/SQLAlchemy/Celery auto-instrumentation via an OTLP exporter. The production image includes the optional tracing dependencies; a blank endpoint disables export. |
+| `PROMETHEUS_MULTIPROC_DIR` | unset outside Compose | No | Shared writable directory for Prometheus metrics from all API and background worker processes. Compose sets `/app/var/prometheus` and mounts it in both services. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | No | Setting a non-empty value opts the API and worker into FastAPI/SQLAlchemy/worker auto-instrumentation via an OTLP exporter. The production image includes the optional tracing dependencies; a blank endpoint disables export. |
 | `OTEL_SERVICE_NAME` | `tripl` | No | Service name reported by the OTLP exporter. |
 
 :::tip
-`compose.yaml` defaults `LOG_JSON` to `true` (overridable); the API, Celery
-worker, and beat use the configured log level and format. Expose `/metrics`
+`compose.yaml` defaults `LOG_JSON` to `true` (overridable); the API and
+background worker use the configured log level and format. Expose `/metrics`
 only on an internal-only ingress path or scrape via a sidecar. Compose shares
 the Prometheus multiprocess directory between the API and worker and clears old
 metric files before those processes start. When running without Compose, create
 a writable shared directory and clear stale files before each deployment. Each
-failed Celery task contributes one failure count to `tripl_celery_tasks_total`.
+failed worker task contributes one failure count to `tripl_worker_tasks_total`
+(also exported under the legacy `tripl_celery_tasks_total` alias).
 :::
 
 ---
@@ -677,7 +685,7 @@ only place the failure surfaces.
 
 **Orphan photo sweep.** Deleting an event, an event type, a project or a plan
 branch removes the photo rows attached to it but not their files. Every day at
-05:30 UTC a Celery task deletes photo files that no photo row references any
+05:30 UTC a background worker task deletes photo files that no photo row references any
 more and that are older than `PHOTO_ORPHAN_SWEEP_GRACE_HOURS`. Newer files are
 never touched, because an upload writes its file before it saves the row. When
 no photo row at all references a backend, the sweep skips that backend and logs
@@ -690,7 +698,7 @@ backend and, when `GCS_PHOTO_BUCKET` is set, the `gcs` backend, including rows
 written before a backend switch; and each organization's own bucket, with the
 organization's own key and under its own prefix only. A file any photo row
 names is kept, in any store. It
-runs on `celery-worker`, which therefore mounts the same `photos` volume as
+runs on `worker`, which therefore mounts the same `photos` volume as
 `app`. A worker without that mount sees an empty directory and deletes nothing.
 
 **Switching `PHOTO_STORAGE_BACKEND` does not move anything.** Every photo row
@@ -762,7 +770,7 @@ When `DEBUG=false`, the FastAPI lifespan refuses to start and raises a
 6. **Resolved CORS origins are exactly `["*"]`** — browsers reject credentialed
    (cookie) requests against a wildcard origin, breaking session auth. Set an
    explicit origin.
-7. **`DATABASE_URL`, `SYNC_DATABASE_URL`, or `RABBITMQ_URL` still contain
+7. **`DATABASE_URL` or `SYNC_DATABASE_URL` still contain
    dev-default credentials** — any of the markers `tripl:tripl` or `guest:guest`
    surviving into a non-debug deploy fails the check.
 
@@ -784,7 +792,6 @@ one `.env` covers the whole stack.
 | Variable | Default | Used by | Purpose |
 | --- | --- | --- | --- |
 | `POSTGRES_PASSWORD` | — (required) | Compose | Builds the DB URLs. The prod stack **requires** a non-default value. |
-| `RABBITMQ_PASSWORD` | — (required) | Compose | Builds `RABBITMQ_URL`; broker user is `tripl`. |
 | `TRIPL_IMAGE` | `ghcr.io/tripl-io/tripl` | Compose | Published image to run. |
 | `TRIPL_VERSION` | `latest` | Compose | Image tag — pin to a released tag in production. |
 
@@ -792,10 +799,10 @@ Both stacks name the database user and the database `tripl`; neither is a
 setting.
 
 :::warning Compose enforces required secrets too
-In `compose.yaml`, `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD`, `ENCRYPTION_KEY`,
-`SECRET_KEY`, and `APP_BASE_URL` use the `${VAR:?...}` form, so `docker compose`
-fails fast with a clear message if any is unset — before the app even runs its
-own `assert_production_ready()` checks.
+In `compose.yaml`, `POSTGRES_PASSWORD`, `ENCRYPTION_KEY`, `SECRET_KEY`, and
+`APP_BASE_URL` use the `${VAR:?...}` form, so `docker compose` fails fast with
+a clear message if any is unset — before the app even runs its own
+`assert_production_ready()` checks.
 :::
 
 ---

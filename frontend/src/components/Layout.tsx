@@ -28,6 +28,7 @@ import { ProjectNotFound } from '@/components/states/project-not-found'
 import { OrgSuspendedState } from '@/components/states/org-suspended'
 import { ShellStandIn } from '@/components/states/shell-stand-in'
 import { PublicDemoBanner } from '@/components/shell/public-demo-banner'
+import { ActivityRailFallback } from '@/components/shell/activity-rail-fallback'
 import { useActiveOrg } from '@/components/active-org-context'
 import { extensionShellBanners, extensionShellGates } from '@/extensions'
 import { orgIsSuspended } from '@/lib/orgStatus'
@@ -38,7 +39,7 @@ import { useShellShortcuts } from '@/components/shell/shell-shortcuts'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { projectQueryOptions, projectsQueryOptions } from '@/lib/queryKeys'
-import { lazyWithReload } from '@/lib/lazyWithReload'
+import { isChunkLoadError, lazyWithReload } from '@/lib/lazyWithReload'
 import { forgetLastProjectSlug } from '@/lib/lastProjectSlug'
 
 // Demo-only chrome, rendered for a demo project alone. Loaded on demand so the
@@ -585,9 +586,23 @@ export default function Layout() {
 
               {/* Activity rail, inline from ACTIVITY_INLINE_MIN_WIDTH up. */}
               {isWideActivity && (
-                <Suspense fallback={null}>
-                  <ActivityPanel open={activityOpen && !railSuppressed} slug={slug} inline />
-                </Suspense>
+                // Outside the route boundary, so it needs its own: a rail that
+                // fails to load or render must not take the page down with it.
+                <ErrorBoundary
+                  // Another project's feed may well render.
+                  resetKey={slug}
+                  fallback={(error, reset) =>
+                    activityOpen && !railSuppressed ? (
+                      <ActivityRailFallback
+                        onRetry={isChunkLoadError(error) ? undefined : reset}
+                      />
+                    ) : null
+                  }
+                >
+                  <Suspense fallback={null}>
+                    <ActivityPanel open={activityOpen && !railSuppressed} slug={slug} inline />
+                  </Suspense>
+                </ErrorBoundary>
               )}
             </div>
           </div>
@@ -607,9 +622,19 @@ export default function Layout() {
                 ref={activityDrawerRef}
                 className="fixed inset-y-0 right-0 z-(--z-drawer) pb-[env(safe-area-inset-bottom)] shadow-xl bg-bg-sunken"
               >
-                <Suspense fallback={null}>
-                  <ActivityPanel open slug={slug} onClose={closeDrawers} />
-                </Suspense>
+                <ErrorBoundary
+                  resetKey={slug}
+                  fallback={(error, reset) => (
+                    <ActivityRailFallback
+                      onClose={closeDrawers}
+                      onRetry={isChunkLoadError(error) ? undefined : reset}
+                    />
+                  )}
+                >
+                  <Suspense fallback={null}>
+                    <ActivityPanel open slug={slug} onClose={closeDrawers} />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
             </>
           )}

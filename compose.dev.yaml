@@ -20,8 +20,11 @@ x-backend-build: &backend-build
 x-backend-environment: &backend-environment
   DATABASE_URL: postgresql+asyncpg://tripl:tripl@postgres:5432/tripl
   SYNC_DATABASE_URL: postgresql+psycopg://tripl:tripl@postgres:5432/tripl
-  RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672//
   REDIS_URL: redis://redis:6379/0
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+  WORKER_FAST_RESERVED: ${WORKER_FAST_RESERVED:-1}
+  WORKER_MAX_WAREHOUSE_PER_ORG: ${WORKER_MAX_WAREHOUSE_PER_ORG:-2}
+  WORKER_PAUSED: ${WORKER_PAUSED:-false}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
   APP_BASE_URL: ${APP_BASE_URL:-http://127.0.0.1:5173}
   SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
@@ -118,28 +121,6 @@ services:
     mem_limit: 1g
     mem_reservation: 512m
 
-  rabbitmq:
-    logging: *logging
-    image: rabbitmq:4.3-management
-    # consumer_timeout raised above the Celery collect_metrics hard limit so long
-    # metrics replays aren't force-requeued mid-run. See infra/rabbitmq/rabbitmq.conf.
-    volumes:
-      - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
-    ports:
-      - "127.0.0.1:5672:5672"
-      - "127.0.0.1:15672:15672"
-    healthcheck:
-      # As the rabbitmq user: run as root, a probe that fires before the server
-      # has written its Erlang cookie writes a root-owned one, and the server then
-      # dies with eacces reading it.
-      test: ["CMD", "gosu", "rabbitmq", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
-    mem_limit: 512m
-    mem_reservation: 256m
-
   redis:
     logging: *logging
     image: redis:8.8.3-alpine
@@ -204,13 +185,10 @@ services:
         - action: rebuild
           path: ./backend/Dockerfile
 
-  celery-worker:
+  worker:
     logging: *logging
     build: *backend-build
-    # One fork per core by default: eight ~250 MB forks overrun the 1 GB limit
-    # below and the kernel kills them mid-task. Compose fills in
-    # CELERY_WORKER_CONCURRENCY from the shell or .env when it reads this file.
-    command: ["sh", "-c", "exec celery -A tripl.worker.celery_app worker --loglevel=info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}"]
+    command: ["sh", "-c", "exec python -m tripl.worker --concurrency ${WORKER_CONCURRENCY:-2}"]
     environment: *backend-environment
     volumes:
       - prometheus-multiproc:/app/var/prometheus
@@ -219,57 +197,10 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      # The api runs `python -m tripl.migrate` (alembic, then the demo
-      # warehouse) before uvicorn, and its
-      # healthcheck only passes afterwards. Without this a fresh clone
-      # boots the worker against an unmigrated schema, where
-      # apply_startup_service_overrides degrades to warn-and-skip and
-      # that worker silently ignores persisted settings until restarted.
       api:
         condition: service_healthy
     mem_limit: 1g
     mem_reservation: 512m
-    develop:
-      watch:
-        - action: sync+restart
-          path: ./backend/src
-          target: /app/src
-        - action: sync+restart
-          path: ./backend/alembic
-          target: /app/alembic
-        - action: sync+restart
-          path: ./backend/alembic.ini
-          target: /app/alembic.ini
-        - action: rebuild
-          path: ./backend/pyproject.toml
-        - action: rebuild
-          path: ./backend/uv.lock
-        - action: rebuild
-          path: ./backend/.python-version
-        - action: rebuild
-          path: ./backend/Dockerfile
-
-  celery-beat:
-    logging: *logging
-    build: *backend-build
-    command: ["celery", "-A", "tripl.worker.celery_app", "beat", "--loglevel=info", "--schedule", "/tmp/celerybeat-schedule"]
-    environment: *backend-environment
-    volumes:
-      - prometheus-multiproc:/app/var/prometheus
-    depends_on:
-      metrics-init:
-        condition: service_completed_successfully
-      rabbitmq:
-        condition: service_healthy
-      # Same reason as celery-worker: wait for the api's inline migration.
-      api:
-        condition: service_healthy
-    mem_limit: 256m
-    mem_reservation: 128m
     develop:
       watch:
         - action: sync+restart

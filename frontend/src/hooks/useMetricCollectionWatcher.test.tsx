@@ -12,6 +12,7 @@ vi.mock('sonner', () => ({
 import { toast } from 'sonner'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { ApiError, AUTH_SIGNED_OUT_EVENT, AUTH_UNAUTHORIZED_EVENT } from '@/api/client'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
 import {
   startMetricCollectionWatch,
   stopAllMetricCollectionWatches,
@@ -227,5 +228,86 @@ describe('startMetricCollectionWatch', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(metricsCatalogApi.get).toHaveBeenCalledTimes(polls)
     expect(toast.success).not.toHaveBeenCalled()
+  })
+})
+
+describe('a watch and the organization it was started in', () => {
+  afterEach(() => {
+    stopAllMetricCollectionWatches()
+    setCurrentOrgSlug(null)
+    vi.unstubAllGlobals()
+  })
+
+  /** The server: `m-1` exists in `acme` only, and answers each poll in turn. */
+  function serveAcme(statuses: string[]) {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      urls.push(url)
+      if (!url.includes('/orgs/acme/')) return new Response('{"detail":"Not found"}', { status: 404 })
+      return new Response(JSON.stringify(definitionWith(statuses.shift() ?? 'success')), { status: 200 })
+    }))
+    return urls
+  }
+
+  // Before the switch the ordinary API wrapper answers; after it, asking that
+  // wrapper would ask the other organization, which has no such metric.
+  function wrapperFollowsActiveOrg(activeOrg: () => string) {
+    vi.mocked(metricsCatalogApi.get).mockImplementation(async () => {
+      if (activeOrg() !== 'acme') throw new ApiError('Not found', 404)
+      return definitionWith('running')
+    })
+  }
+
+  it('keeps asking that organization after the user switches to another', async () => {
+    let active = 'acme'
+    setCurrentOrgSlug(active)
+    wrapperFollowsActiveOrg(() => active)
+    const urls = serveAcme(['running', 'success'])
+    const onSettled = vi.fn()
+
+    startMetricCollectionWatch(
+      { slug: 'demo', metricId: 'm-1', displayName: 'Checkout errors' },
+      { onSettled, pollIntervalMs: 10 },
+    )
+    active = 'globex'
+    setCurrentOrgSlug(active)
+
+    await waitFor(() => expect(onSettled).toHaveBeenCalledWith('m-1', 'success'))
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(urls).toEqual([
+      '/api/v1/orgs/acme/projects/demo/metrics/m-1',
+      '/api/v1/orgs/acme/projects/demo/metrics/m-1',
+    ])
+  })
+
+  it('uses the organization the collect was fired in when the switch came before the watch', async () => {
+    setCurrentOrgSlug('globex')
+    wrapperFollowsActiveOrg(() => 'globex')
+    serveAcme(['success'])
+
+    startMetricCollectionWatch(
+      { org: 'acme', slug: 'demo', metricId: 'm-1', displayName: 'Checkout errors' },
+      { pollIntervalMs: 10 },
+    )
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it("does not mark another organization's metric of the same project slug as collecting", () => {
+    setCurrentOrgSlug('acme')
+    vi.mocked(metricsCatalogApi.get).mockResolvedValue(definitionWith('running'))
+    startMetricCollectionWatch(
+      { slug: 'demo', metricId: 'm-1', displayName: 'Checkout errors' },
+      { pollIntervalMs: 60_000 },
+    )
+
+    const { unmount } = render(<WatchedBadge metricId="m-1" />)
+    expect(screen.getByText('watching')).toBeInTheDocument()
+    unmount()
+
+    setCurrentOrgSlug('globex')
+    render(<WatchedBadge metricId="m-1" />)
+    expect(screen.getByText('idle')).toBeInTheDocument()
   })
 })

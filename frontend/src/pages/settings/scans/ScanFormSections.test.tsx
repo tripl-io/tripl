@@ -9,6 +9,7 @@ import { ScanConfigurationTab, ScanCreatePage } from './ScanConfigForm'
 import { at } from '@/test/at'
 import { personaAuth, type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 // CodeMirror needs real layout measurement jsdom can't provide; a plain textarea
 // keeps the SQL field queryable and the suite deterministic.
@@ -74,7 +75,7 @@ const previewPayload = {
 }
 
 function setupFetch(eventTypes: unknown[] = []) {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.includes('/data-sources/') && url.includes('/schema')) {
       return mockJsonResponse({ tables: [] })
@@ -91,7 +92,10 @@ function setupFetch(eventTypes: unknown[] = []) {
       })
     }
     if (url.includes('/event-types')) return mockJsonResponse(eventTypes)
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.includes('/scans/dry-run')) return mockJsonResponse({ matched_events: [], new_events: [], warnings: [], sample_size: 0, total_rows: 0 })
+    const ambient = matchAmbientGet(input, ['row-limits'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -504,6 +508,35 @@ describe('ScanFormSections — the mode choice', () => {
     expect(screen.getByLabelText('Lookback (hours)')).toHaveValue(24)
   })
 
+  // A null lookback is sent as null, and `resolve_lookback_window` then bounds
+  // nothing: the old hint promised 24 hours for a full read of the source.
+  it.each([
+    { interval: null, mode: 'Catalog only', scheduled: false },
+    { interval: '1h', mode: 'Catalog + monitoring', scheduled: true },
+  ])('says an empty lookback reads the whole query in $mode', async ({ interval, scheduled }) => {
+    setupFetch()
+    renderConfigurationTab({
+      id: 'sc-1',
+      data_source_id: 'ds-1',
+      name: 'Nightly',
+      base_query: 'SELECT * FROM analytics.events',
+      event_type_column: 'event_name',
+      time_column: 'event_ts',
+      interval,
+      scan_lookback_hours: null,
+      cardinality_threshold: 100,
+    } as unknown as ScanConfig)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Limits/ }))
+
+    expect(screen.getByLabelText('Lookback (hours)')).toHaveAttribute('placeholder', 'No limit')
+    const hint = screen.getByText(/How far back each run reads/)
+    expect(hint).toHaveTextContent(/Empty means no limit: a run reads everything the base query returns/)
+    expect(hint).not.toHaveTextContent(/default/)
+    if (scheduled) expect(hint).toHaveTextContent(/except scheduled collections/)
+    else expect(hint).not.toHaveTextContent(/scheduled/)
+  })
+
   // "Row cap per metrics run" caps `collect_metrics`, which the scheduler
   // dispatches only for a config with both a schedule and a time column. In
   // Catalog only there is no metrics run to cap, so the field asked for a bound
@@ -690,7 +723,7 @@ describe('ScanFormSections — field labelling', () => {
 
 describe('ScanFormSections — source scoping', () => {
   it("offers only this project's and workspace-wide sources", async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/data-sources')) {
         return mockJsonResponse([
@@ -700,7 +733,10 @@ describe('ScanFormSections — source scoping', () => {
         ])
       }
       if (url.includes('/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/scans/dry-run')) return mockJsonResponse({ matched_events: [], new_events: [], warnings: [], sample_size: 0, total_rows: 0 })
+      const ambient = matchAmbientGet(input, ['row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(

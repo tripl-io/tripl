@@ -346,8 +346,13 @@ function ProjectNotifications({
             )}
           </NotificationSection>
 
-          <NotificationSection title="Active signals" count={signals.length}>
-            {signals.length === 0 ? (
+          <NotificationSection
+            title="Active signals"
+            count={signalsQuery.isPending ? undefined : signals.length}
+          >
+            {signalsQuery.isPending ? (
+              <EmptySectionText>Loading signals…</EmptySectionText>
+            ) : signals.length === 0 ? (
               <EmptySectionText>No active monitoring signals.</EmptySectionText>
             ) : (
               <>

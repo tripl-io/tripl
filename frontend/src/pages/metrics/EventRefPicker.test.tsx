@@ -110,7 +110,7 @@ describe('EventRefPicker combobox', () => {
     expect(within(listbox).getByRole('option', { name: 'Every App event' })).toBeInTheDocument()
     expect(within(listbox).queryByRole('option', { name: 'Every Web event' })).toBeNull()
     await waitFor(() =>
-      expect(eventsApi.list).toHaveBeenCalledWith('demo', expect.objectContaining({ search: 'app' }), null),
+      expect(eventsApi.list).toHaveBeenCalledWith('demo', expect.objectContaining({ search: 'app' }), null, expect.any(AbortSignal)),
     )
   })
 
@@ -184,7 +184,7 @@ describe('EventRefPicker combobox', () => {
     expect(await within(listbox).findByRole('option', { name: /event_000/ })).toBeInTheDocument()
     expect(within(listbox).getByRole('option', { name: /event_002/ })).toBeInTheDocument()
     await waitFor(() =>
-      expect(eventsApi.list).toHaveBeenCalledWith('demo', expect.objectContaining({ search: 'event_00' }), null),
+      expect(eventsApi.list).toHaveBeenCalledWith('demo', expect.objectContaining({ search: 'event_00' }), null, expect.any(AbortSignal)),
     )
   })
 

@@ -50,8 +50,8 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.source_freshness import STATUS_OVERDUE
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics.alert_payload import (
     _build_alert_scope_names,
@@ -338,7 +338,7 @@ def _sweep_overdue_sources(
     return summary, delivery_ids
 
 
-@celery_app.task(name="tripl.worker.tasks.metrics.sweep_overdue_sources")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.metrics.sweep_overdue_sources", lane="fast")
 def sweep_overdue_sources() -> dict[str, int]:
     """Beat entry point: alert on every scheduled scan that stopped collecting."""
     from tripl.worker.tasks.alerts import send_alert_delivery

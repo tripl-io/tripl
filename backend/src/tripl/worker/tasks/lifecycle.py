@@ -46,8 +46,8 @@ from tripl.services.lifecycle_rules import (
     lookback_start,
     window_volume,
 )
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks.notification_producers import produce_notifications
 
 logger = logging.getLogger(__name__)
@@ -288,7 +288,7 @@ def load_open_findings(
     )
 
 
-@celery_app.task(name="tripl.worker.tasks.lifecycle.check_lifecycle_findings")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.lifecycle.check_lifecycle_findings", lane="fast")
 def check_lifecycle_findings() -> dict[str, int]:
     """Daily beat entry (``check-lifecycle-findings`` in celery_app.py)."""
     session = _get_sync_session()

@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 # survive. This file reaches into ``metrics.schedule`` and ``metrics.freshness_sweep``,
 # so it must enter the same way rather than rely on an alphabetically earlier test file
 # having done it.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event_metric import EventMetric

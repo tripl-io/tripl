@@ -408,7 +408,8 @@ feature, so pin the `oxlint` version and re-run the rule tests on every bump):
 - `tripl/no-bare-locale`: numbers and dates print in the app locale
   (`APP_LOCALE`), not the browser's: no `toLocaleString()` /
   `toLocaleDateString()` / `toLocaleTimeString()` with no locale or with
-  `undefined`. Use `formatNumber` (`src/lib/format.ts`), `countOf` /
+  `undefined`, and no `Intl` number, date, list or plural formatter built the
+  same way (reading `.resolvedOptions()` is fine). Use `formatNumber` (`src/lib/format.ts`), `countOf` /
   `pluralize` (`src/lib/plural.ts`) or `src/lib/datetime.ts`, or pass
   `APP_LOCALE` where a call needs its own options.
 
@@ -432,10 +433,7 @@ on TypeScript 6 (its command is `tsc6`), and
 ## Coverage
 
 CI measures coverage on both sides and fails when it drops below a recorded
-floor. **No floor is recorded yet:** every threshold is `0` until a baseline
-is measured on CI (the `Pytest` job log and the `frontend-coverage-summary`
-artifact) and written in by a maintainer, so today the numbers are reported but
-nothing fails on them.
+floor, so code added without tests can turn the run red.
 
 ```bash
 # backend, from backend/
@@ -459,8 +457,7 @@ bun run test:coverage
   behind the average. CI uploads `coverage/coverage-summary.json` as the
   `frontend-coverage-summary` artifact, from red runs too.
 
-The floors are a ratchet, starting from that recorded baseline — a PR does not
-set the first one. Once it is in, when your change raises coverage, raise the matching
+The floors are a ratchet: when your change raises coverage, raise the matching
 threshold to the new measured value (rounded down) in the same PR. Never lower
 one to get a red run through: write the missing test instead, or, if code with
 its tests really was deleted, say so in the PR description where the reviewer

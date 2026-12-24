@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { alertingApi } from '@/api/alerting'
 import type { AlertRule, AlertRuleSimulateResponse } from '@/types'
 import { RuleReplayDialog } from './RuleReplayDialog'
@@ -427,6 +428,8 @@ describe('RuleReplayDialog with unsaved edits', () => {
 
     // …and again with the override, beside a fresh run of the edits alone.
     await waitFor(() => expect(simulate).toHaveBeenCalledTimes(3))
+    // The dialog shows its own failure, so no toast repeats it.
+    expect(queryClient.getMutationCache().getAll()[0]?.options.meta).toEqual(SILENT_ERROR_META)
     expect(simulate).toHaveBeenCalledWith('demo', 'destination-1', 'rule-1', 7, undefined, draft)
     expect(simulate).toHaveBeenCalledWith(
       'demo', 'destination-1', 'rule-1', 7, { sigmaThreshold: 4.5 }, draft,

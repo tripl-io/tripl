@@ -28,6 +28,21 @@ export const NO_DELIVERY_FILTERS: DeliveryFilters = {
   date_to: '',
 }
 
+/** How far back the tab's "N failed" count and its "Show N failed" filter look. */
+export const FAILED_WINDOW_DAYS = 30
+
+/**
+ * Where the failed-delivery window starts: the start of the calendar day
+ * {@link FAILED_WINDOW_DAYS} ago, an instant the log's own `date_from` filter
+ * can hold (it round-trips through the URL as that day). The count and the
+ * filter both take it from here, so the number and the list it leads to agree.
+ */
+export function failedWindowFrom(now: Date = new Date()): string {
+  const from = new Date(now)
+  from.setDate(from.getDate() - FAILED_WINDOW_DAYS)
+  return dayBoundaryIso(formatIsoDate(from.toISOString()), 'start') ?? from.toISOString()
+}
+
 /** The statuses the Status select offers, and the only ones a URL may name. */
 export const DELIVERY_STATUSES = ['pending', 'sent', 'failed'] as const
 

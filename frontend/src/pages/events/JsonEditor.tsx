@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { relaxedToJson } from './jsonRelaxed'
-import { formatJsonTemplate, templateJsonError, validateJsonWithVars } from './jsonTemplate'
+import { formatJsonTemplate, jsonKeyProblem, templateJsonError, validateJsonWithVars } from './jsonTemplate'
 import { JsonTemplateGrid } from './JsonTemplateGrid'
 import { parseTemplateRows } from './jsonTemplateGrid'
 import { SuggestionListbox } from './VariableInput'
@@ -92,7 +92,11 @@ export function JsonEditor({
     [variables, filter],
   )
   const menuOpen = showMenu && filtered.length > 0
-  const describedBy = useEvDescribedBy(error ? errorId : undefined)
+  // A repeated or empty key is named on its own row in the grid; the line under
+  // the editor covers the JSON view and what a nested value holds.
+  const keyProblem = useMemo(() => jsonKeyProblem(raw), [raw])
+  const message = error ?? (keyProblem && (!showGrid || keyProblem.nested) ? keyProblem.message : null)
+  const describedBy = useEvDescribedBy(message ? errorId : undefined)
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -107,7 +111,9 @@ export function JsonEditor({
 
   const insertVar = useCallback((varName: string) => {
     const before = raw.slice(0, insertPos)
-    const after = raw.slice(textareaRef.current?.selectionEnd ?? insertPos)
+    // Not from the live caret: it can have moved since the list opened, and the
+    // text in between would be dropped or doubled.
+    const after = raw.slice(insertPos)
     const dollarIdx = before.lastIndexOf('$')
     const newValue = before.slice(0, dollarIdx) + '${' + varName + '}' + after
     setRaw(newValue)
@@ -154,8 +160,15 @@ export function JsonEditor({
     }
   }
 
+  // The list belongs to the `${` the caret was in when it opened.
+  const handleSelect = () => {
+    const box = textareaRef.current
+    if (showMenu && (box?.selectionStart !== insertPos || box.selectionEnd !== insertPos)) setShowMenu(false)
+  }
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!showMenu) return
+    // With no match there is no list on screen, and the keys are the textarea's.
+    if (!menuOpen) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setHighlightIdx(i => Math.min(i + 1, filtered.length - 1))
@@ -262,7 +275,7 @@ export function JsonEditor({
           value={raw}
           onChange={handleGridChange}
           variables={variables}
-          invalid={!!error || invalid}
+          invalid={!!message || invalid}
         />
       ) : (
       <div ref={wrapperRef} className="relative">
@@ -276,13 +289,14 @@ export function JsonEditor({
           value={raw}
           onChange={e => handleChange(e.target.value)}
           onKeyDown={handleKeyDown}
+          onSelect={handleSelect}
           className={cn(EV_INPUT_CLASS, 'block min-h-[96px] py-2 font-mono leading-[1.5]')}
           rows={4}
           placeholder='{ "key": "value" }'
           aria-required={required || undefined}
           spellCheck={false}
           role="combobox"
-          aria-invalid={error || invalid ? 'true' : 'false'}
+          aria-invalid={message || invalid ? 'true' : 'false'}
           aria-expanded={menuOpen}
           aria-haspopup="listbox"
           aria-autocomplete="list"
@@ -301,7 +315,7 @@ export function JsonEditor({
         />
       </div>
       )}
-      <p id={errorId} className="min-w-0 text-body-sm text-destructive empty:hidden">{error}</p>
+      <p id={errorId} className="min-w-0 text-body-sm text-destructive empty:hidden">{message}</p>
       {repair && (
         <div className="flex items-start justify-between gap-2" aria-live="polite">
           <p className="min-w-0 text-body-sm text-fg-tertiary">

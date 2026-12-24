@@ -24,7 +24,7 @@ describe('WorkspaceWelcome', () => {
     const props = renderWelcome()
 
     expect(screen.getByText('Tracking plan operations')).toBeInTheDocument()
-    expect(screen.getByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(screen.getByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     expect(
       screen.getByText(/single place where your team writes down what you/),
     ).toBeInTheDocument()
@@ -80,7 +80,7 @@ describe('WorkspaceWelcome', () => {
 
     const note = screen.getByRole('heading', { name: 'You see a project here once you are added to it' })
     // The first thing on the screen, above the product story.
-    expect(note.compareDocumentPosition(screen.getByText('Keep your product analytics honest'))).toBe(
+    expect(note.compareDocumentPosition(screen.getByText('Your tracking plan, checked against your warehouse.'))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     )
     expect(screen.getByText(/If your team already has projects/)).toHaveTextContent(

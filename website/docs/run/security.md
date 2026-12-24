@@ -98,7 +98,7 @@ If you lose `ENCRYPTION_KEY` and have no backup, the encrypted secrets are unrec
 | `SESSION_COOKIE_SECURE` | `false` → cookies would be sent over plain HTTP |
 | CORS origins resolved | Empty → no browser can call the API |
 | CORS not wildcard | Resolves to `*` → credentialed cookie requests break |
-| No dev DB/broker creds | `DATABASE_URL`, `SYNC_DATABASE_URL`, or `RABBITMQ_URL` still contain the dev-default credentials `tripl:tripl` / `guest:guest` |
+| No dev DB creds | `DATABASE_URL` or `SYNC_DATABASE_URL` still contain the dev-default credentials `tripl:tripl` / `guest:guest` |
 
 After these checks, the active secret cipher runs its own check: a no-op for the Fernet key, and for an Enterprise instance under a key management service, a round trip through it ([Key management](../enterprise/kms.md#startup-check)). The worker runs the same check when it starts.
 
@@ -1046,7 +1046,7 @@ Configuration (all enforced by the startup checks unless noted — see [Configur
 - [ ] `ENCRYPTION_KEY` set to a valid Fernet key, **backed up separately** from the database.
 - [ ] `SESSION_COOKIE_SECURE=true`.
 - [ ] `CORS_ALLOW_ORIGINS` (or `APP_BASE_URL`) set to your exact frontend origin — never `*`.
-- [ ] `DATABASE_URL`, `SYNC_DATABASE_URL`, `RABBITMQ_URL` use real credentials, not `tripl:tripl` / `guest:guest`.
+- [ ] `DATABASE_URL`, `SYNC_DATABASE_URL` use real credentials, not `tripl:tripl` / `guest:guest`.
 
 Transport and headers (your responsibility — not checked by the app):
 

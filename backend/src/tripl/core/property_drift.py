@@ -9,7 +9,9 @@ Three findings, each a ``PropertyDrift`` row keyed on (variable, event, kind):
   event's threshold, or the path was absent from every row of the event.
 * ``type_change`` — the sampled values of a typed variable are of a kind its
   type does not admit. Per variable, ``event_id`` NULL: the sampler reads the
-  whole scan config and cannot attribute a value to an event.
+  whole scan config and cannot attribute a value to an event. One sample may
+  agree and the next disagree, so the row stays across scans and counts them
+  (``settle_type_findings``) rather than clearing on the first agreement.
 
 The scan never writes the property list (a user-owned table): drift is how it
 reports disagreement. Rows are refreshed in place; ``status`` is never touched
@@ -22,7 +24,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -33,11 +35,16 @@ from tripl.core.analyzers._event_generator_variables import (
     SCAN_PROVENANCE_DESCRIPTION,
     VariableIndex,
 )
-from tripl.core.property_schema import object_schema_changes
+from tripl.core.bucketing import to_utc
+from tripl.core.property_schema import (
+    merge_nested_changes,
+    object_schema_changes,
+    union_object_schemas,
+)
 from tripl.models.event import Event
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
-from tripl.models.variable import Variable
+from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 
 # Owner decision 6 sets the threshold per event; this is what an event that
@@ -45,9 +52,17 @@ from tripl.models.variable_event_value_override import VariableEventValueOverrid
 # meant to carry and a tracking bug drops now and then.
 DEFAULT_REQUIRED_PRESENCE = 0.95
 
+# How long a type change must go without a disagreeing scan before an agreeing
+# one clears it. Each scan judges a small sample, so a type that disagrees now
+# and then agrees in one sample, disagrees in the next; clearing on the first
+# agreement would turn one finding into a new row, and a new alert, per scan.
+TYPE_CHANGE_CLEAR_GRACE = timedelta(days=7)
+
 # The observed type a variable type admits besides its own: a string may hold
 # dates, a date-time may be sampled as a bare date, and ``json`` is any
-# container.
+# container. The frontend mirrors this table (``ALSO_ADMITS`` in
+# ``frontend/src/lib/propertyDrift.ts``) to name the type Accept writes: change
+# both together.
 _ALSO_ADMITS: dict[str, frozenset[str]] = {
     "string": frozenset({"date", "datetime"}),
     "datetime": frozenset({"date"}),
@@ -61,6 +76,18 @@ def effective_threshold(event_threshold: float | None) -> float:
 
 def type_admits(expected: str, observed: str) -> bool:
     return expected == observed or observed in _ALSO_ADMITS.get(expected, frozenset())
+
+
+def admitting_type(observed_types: Sequence[str]) -> str | None:
+    """The one variable type admitting every observed type, or ``None``.
+
+    An observed type is preferred over a wider one nobody saw: a date beside a
+    date-time is ``datetime``, not ``string``.
+    """
+    for candidate in (*observed_types, *(kind.value for kind in VariableType)):
+        if all(type_admits(candidate, observed) for observed in observed_types):
+            return candidate
+    return None
 
 
 def is_typed_by_hand_or_scan(variable: Variable) -> bool:
@@ -136,6 +163,18 @@ def event_findings(
     return findings
 
 
+def _reopen_if_accepted(row: PropertyDrift) -> bool:
+    """Reopen an accepted row whose finding came back; whether it was one."""
+    if row.status != SCHEMA_DRIFT_STATUS_ACCEPTED:
+        return False
+    # Acceptance changed the plan so this finding could not recur; that it did
+    # is new.
+    row.status = SCHEMA_DRIFT_STATUS_OPEN
+    row.resolved_at = None
+    row.resolved_by = None
+    return True
+
+
 def upsert_findings(
     session: Session,
     *,
@@ -169,12 +208,8 @@ def upsert_findings(
             )
             session.add(row)
             existing[(finding.variable_id, finding.event_id, finding.kind.value)] = row
-        elif row.status == SCHEMA_DRIFT_STATUS_ACCEPTED:
-            # Acceptance changed the plan so this finding could not recur;
-            # that it did is new.
-            row.status = SCHEMA_DRIFT_STATUS_OPEN
-            row.resolved_at = None
-            row.resolved_by = None
+        else:
+            _reopen_if_accepted(row)
         row.detail = dict(finding.detail)
         row.scan_config_id = scan_config_id
         row.detected_at = now
@@ -297,6 +332,138 @@ def clear_stale_findings(
     return len(stale)
 
 
+def _type_change_detail(
+    previous: Mapping[str, Any] | None, found: Mapping[str, Any], now: datetime
+) -> dict[str, Any]:
+    """A disagreeing scan's detail, folded into what the row already holds.
+
+    ``previous`` is ``None`` for a row this scan opens or reopens, whose
+    evidence starts here. A row written before the counters existed reads as
+    checked by no scan, its one observed type the one it names. A nested
+    finding (keys inside an object) and a plain one (the whole value of another
+    type) describe different schemas, so when the shape changes the nested
+    changes, the observed schema and the observed types start again; the
+    counts carry on.
+    """
+    observed_type = found["observed_type"]
+    detail = dict(found)
+    shape_changed = previous is not None and bool(previous.get("nested_changes")) != bool(
+        found.get("nested_changes")
+    )
+    if previous is None or shape_changed:
+        nested = merge_nested_changes([], found.get("nested_changes") or [])
+    else:
+        detail["observed_schema"] = union_object_schemas(
+            previous.get("observed_schema"), found.get("observed_schema")
+        )
+        nested = merge_nested_changes(
+            previous.get("nested_changes") or [], found.get("nested_changes") or []
+        )
+    if previous is None:
+        detail["observed_types"] = list(found.get("observed_types") or [observed_type])
+        detail["scans_checked"] = 1
+        detail["scans_disagreed"] = 1
+    else:
+        # "json" beside "string" would name the declared type as one of the
+        # types that disagreed with it.
+        observed_types = (
+            []
+            if shape_changed
+            else list(
+                previous.get("observed_types") or [previous.get("observed_type") or observed_type]
+            )
+        )
+        for seen in found.get("observed_types") or [observed_type]:
+            if seen not in observed_types:
+                observed_types.append(seen)
+        detail["observed_types"] = observed_types
+        if not shape_changed and previous.get("mixed_sample"):
+            detail["mixed_sample"] = True
+        detail["scans_checked"] = int(previous.get("scans_checked") or 0) + 1
+        detail["scans_disagreed"] = int(previous.get("scans_disagreed") or 0) + 1
+    if nested:
+        detail["nested_changes"] = nested
+    detail["last_disagreed"] = now.isoformat()
+    return detail
+
+
+def settle_type_findings(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
+    findings: Iterable[Finding],
+    checked: Collection[uuid.UUID],
+    now: datetime | None = None,
+) -> int:
+    """Write one scan's ``type_change`` findings into the rows that carry them.
+
+    ``checked``: the variables this scan inferred a type for. Each keeps one
+    row across scans: a disagreeing scan updates it (same id, so an alert's
+    cooldown and incident follow it) and folds its evidence in; an agreeing
+    scan only counts itself. An open row nobody wrote a note on is deleted by
+    an agreeing scan once no scan has disagreed for
+    ``TYPE_CHANGE_CLEAR_GRACE``. Variables outside ``checked`` are left alone.
+    Snoozed and false-positive rows are triage and stay; an accepted row
+    freezes, and reopens with fresh evidence when its finding comes back.
+    Returns how many findings were written.
+    """
+    findings = [f for f in findings if f.kind is PropertyDriftKind.type_change]
+    found = {finding.variable_id: finding for finding in findings}
+    scope = set(checked) | set(found)
+    if not scope:
+        return 0
+    now = to_utc(now) if now is not None else datetime.now(UTC)
+    existing = {
+        row.variable_id: row
+        for row in session.execute(
+            select(PropertyDrift).where(
+                PropertyDrift.project_id == project_id,
+                PropertyDrift.kind == PropertyDriftKind.type_change.value,
+                PropertyDrift.event_id.is_(None),
+                PropertyDrift.variable_id.in_(scope),
+            )
+        ).scalars()
+    }
+    for variable_id, finding in found.items():
+        row = existing.get(variable_id)
+        if row is None:
+            row = PropertyDrift(
+                project_id=project_id,
+                variable_id=variable_id,
+                event_id=None,
+                kind=PropertyDriftKind.type_change.value,
+            )
+            session.add(row)
+            previous = None
+        else:
+            previous = None if _reopen_if_accepted(row) else row.detail
+        # A new dict every time: SQLAlchemy does not see a JSON value change
+        # in place.
+        row.detail = _type_change_detail(previous, finding.detail, now)
+        row.scan_config_id = scan_config_id
+        row.detected_at = now
+    for variable_id, row in existing.items():
+        # Every row loaded is in ``found`` or in ``checked``; what is left
+        # here was checked and agreed.
+        if variable_id in found:
+            continue
+        if row.status == SCHEMA_DRIFT_STATUS_ACCEPTED:
+            continue
+        if (
+            row.status == SCHEMA_DRIFT_STATUS_OPEN
+            and row.resolution_note is None
+            and row.detected_at is not None
+            and now - to_utc(row.detected_at) > TYPE_CHANGE_CLEAR_GRACE
+        ):
+            session.delete(row)
+            continue
+        detail = dict(row.detail or {})
+        detail["scans_checked"] = int(detail.get("scans_checked") or 0) + 1
+        row.detail = detail
+    return len(findings)
+
+
 def _object_finding(
     variable: Variable,
     inferred: tuple[str, dict[str, Any] | None],
@@ -317,7 +484,13 @@ def _object_finding(
     observed_schema = inferred[1] or {}
     expected_kind, observed_kind = schema.get("type"), observed_schema.get("type")
     kinds = {expected_kind, observed_kind}
-    if kinds == {"object", "array"}:
+    # A scalar array infers as its own type, with no schema to read a kind off.
+    scalar_array = inferred[0] in ("string_array", "number_array")
+    # An array of objects, too, is no longer one when its items are scalars.
+    holds_objects = expected_kind == "object" or (
+        expected_kind == "array" and (schema.get("items") or {}).get("type") == "object"
+    )
+    if kinds == {"object", "array"} or (holds_objects and scalar_array):
         return Finding(
             variable.id,
             None,
@@ -346,28 +519,62 @@ def _object_finding(
     )
 
 
+def judged_token(
+    variable: Variable,
+    observed: Collection[str],
+    mixed_objects: Collection[str],
+) -> str | None:
+    """The token ``type_findings`` judges *variable* on, or ``None``.
+
+    A mixed sample is judged for an object property alone.
+    """
+    holds_object = (
+        variable.variable_type == "json" and (variable.json_schema or {}).get("type") == "object"
+    )
+    return next(
+        (
+            token
+            for token in VariableIndex.source_tokens_of(variable)
+            if token in observed or (holds_object and token in mixed_objects)
+        ),
+        None,
+    )
+
+
 def type_findings(
     variables: Iterable[Variable],
     observed: Mapping[str, tuple[str, dict[str, Any] | None]],
     *,
     object_samples: Mapping[str, Sequence[object]] | None = None,
+    mixed_objects: Mapping[str, Sequence[tuple[str, dict[str, Any] | None]]] | None = None,
 ) -> list[Finding]:
     """``type_change`` findings for variables whose samples disagree. Pure.
 
     ``observed``: raw token (``column.path``) -> the inferred type pair.
     ``object_samples``: raw token -> the decoded objects sampled for it, which
-    an object property's sub-schema is checked against.
+    an object property's sub-schema is checked against. ``mixed_objects``: raw
+    token -> the type pairs of what was sampled beside objects, in a sample that
+    mixes the two and so has no type in ``observed``.
     """
     object_samples = object_samples or {}
+    mixed_objects = mixed_objects or {}
     findings: list[Finding] = []
     for variable in variables:
         if variable.excluded_from_scans or not is_typed_by_hand_or_scan(variable):
             continue
-        token = next((t for t in VariableIndex.source_tokens_of(variable) if t in observed), None)
+        token = judged_token(variable, observed, mixed_objects)
         if token is None:
             continue
-        inferred = observed[token]
-        if type_admits(variable.variable_type, inferred[0]):
+        mixed: dict[str, Any] = {}
+        inferred = observed.get(token)
+        if inferred is None:
+            others = mixed_objects[token]
+            inferred = others[0]
+            # The objects were seen too, so Accept must write a type that fits
+            # them as well as the rest, or be refused.
+            names = [name for name, _schema in others if name != "json"]
+            mixed = {"observed_types": ["json", *names], "mixed_sample": True}
+        if token in observed and type_admits(variable.variable_type, inferred[0]):
             nested = _object_finding(variable, inferred, object_samples.get(token, ()))
             if nested is not None:
                 findings.append(nested)
@@ -381,6 +588,7 @@ def type_findings(
                     "expected_type": variable.variable_type,
                     "observed_type": inferred[0],
                     "observed_schema": inferred[1],
+                    **mixed,
                 },
             )
         )

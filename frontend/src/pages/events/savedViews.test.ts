@@ -67,3 +67,16 @@ describe('saved view params', () => {
     expect(next.has('m.owner')).toBe(false)
   })
 })
+
+describe('the list filters a view keeps', () => {
+  const FILTERS = ['property=currency', 'ready=needs-owner']
+
+  it.each(FILTERS)('keeps %s', (filter) => {
+    expect(viewParamsOf(`${filter}&branch=b-1`)).toBe(filter)
+  })
+
+  it.each(FILTERS)('drops %s when a view without it is applied', (filter) => {
+    const next = applyViewParams(new URLSearchParams(`${filter}&branch=b-1`), 'q=checkout')
+    expect(next.toString()).toBe('branch=b-1&q=checkout')
+  })
+})

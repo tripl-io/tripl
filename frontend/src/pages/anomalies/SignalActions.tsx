@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   BellOff,
@@ -31,10 +30,8 @@ import {
 import { useConfirm } from '@/hooks/useConfirm'
 import { getAlertingPath } from '@/lib/navigation'
 import { useCanWriteProject } from '@/lib/permissions'
-import { signalScopeLabel, unnamedScopeLabel } from '@/lib/signalScope'
 import { signalCommentDraft } from '@/lib/signalVerdict'
 import type { MonitoringSignal, SignalVerdictKind } from '@/types'
-import { SignalVerdictDialog } from './SignalVerdictDialog'
 import {
   CLEAR_AND_REOPEN_CONFIRM,
   MUTE_OPTIONS,
@@ -74,16 +71,19 @@ export function SignalActions({
   slug,
   signal,
   href,
+  onPickVerdict,
 }: {
   slug: string
   signal: MonitoringSignal
   href: string | undefined
+  /** Opens the verdict dialog. The page owns it: this row is replaced when the
+   *  scope's signal moves to a new bucket, and the typed note must survive. */
+  onPickVerdict: (signal: MonitoringSignal, verdict: SignalVerdictKind) => void
 }) {
   const navigate = useNavigate()
   const canWrite = useCanWriteProject()
   const triage = useSignalTriage(slug)
   const { confirm, dialog } = useConfirm()
-  const [verdictOpen, setVerdictOpen] = useState<SignalVerdictKind | null>(null)
   const triageable = canWrite && canTriageSignal(signal)
   const verdictable = canWrite && canSetVerdict(signal)
   const incidentId = signalIncidentId(signal)
@@ -197,7 +197,7 @@ export function SignalActions({
                       value={item.verdict}
                       className="text-body-sm"
                       disabled={triage.isPending}
-                      onSelect={() => setVerdictOpen(item.verdict)}
+                      onSelect={() => onPickVerdict(signal, item.verdict)}
                     >
                       <Icon className={ICON_CLASS} style={ICON_STYLE} aria-hidden="true" /> {item.label}
                     </DropdownMenuRadioItem>
@@ -229,23 +229,6 @@ export function SignalActions({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {verdictOpen && (
-        <SignalVerdictDialog
-          verdict={verdictOpen}
-          bucket={signal.bucket}
-          scopeLabel={signalScopeLabel(signal) ?? unnamedScopeLabel(signal)}
-          routed={incidentId !== null}
-          pending={triage.isPending}
-          onClose={() => setVerdictOpen(null)}
-          onConfirm={({ expectedReason, note }) =>
-            triage.run(
-              signal,
-              { kind: 'verdict', verdict: verdictOpen, expectedReason, note },
-              () => setVerdictOpen(null),
-            )
-          }
-        />
-      )}
       {dialog}
     </>
   )

@@ -9,6 +9,14 @@ import type {
   ConnectionSettingsResponse,
   DataSource,
   DataSourceScanRef,
+  BigQueryConnectionSettings,
+  PostgresConnectionSettings,
+  DatabricksConnectionSettings,
+  SnowflakeConnectionSettings,
+  TrinoConnectionSettings,
+  AthenaConnectionSettings,
+  DataSourceTestResult,
+  DataSourceDraftTestResult,
 } from './dataSources'
 import type {
   DependenciesResponse,
@@ -44,6 +52,12 @@ import type {
   DocTranslationWrite,
   DocTreeResponse,
   DocWriteRequest,
+  DocFileResponse,
+  DocRevisionDetail,
+  DocSharing,
+  DocWriteResponse,
+  DocTreeLimits,
+  DocShare,
 } from './docs'
 import type {
   DuplicateCheckResponse,
@@ -52,6 +66,13 @@ import type {
   DuplicateClusterEvent,
   NameLintIssue,
   NamingConvention,
+  DuplicateClusterDismissResponse,
+  DuplicateDismissResponse,
+  DuplicateMatch,
+  DuplicateClustersResponse,
+  DuplicateCandidate,
+  DuplicateDismissBody,
+  DuplicateClusterDismissBody,
 } from './duplicates'
 import type {
   Event,
@@ -70,12 +91,18 @@ import type {
   PhotoLimits,
   SchemaDrift,
   SchemaDriftList,
+  EventMutationResponse,
+  Variable,
+  VariableValueContext,
+  VariableListPage,
 } from './events'
 import type {
   EventType,
   EventTypeBrief,
   FieldDefinition,
   MetaFieldUsage,
+  EventTypeRelation,
+  MetaFieldDefinition,
 } from './eventTypes'
 import type {
   ComponentAverage,
@@ -104,6 +131,9 @@ import type {
   NotificationPage,
   NotificationPrefs,
   SubscriptionState,
+  AppNotification,
+  UnreadNotificationCount,
+  MarkNotificationsReadResponse,
 } from './notifications'
 import type {
   ActivityItem,
@@ -117,6 +147,7 @@ import type {
   SearchResult,
   SearchVariant,
   SearchVariantGroup,
+  SearchEventVariableValue,
 } from './search'
 import type {
   ImplementationTicket,
@@ -129,6 +160,7 @@ import type {
   AuthUser,
   OrgMembership,
   UserListItem,
+  ApiKeyWithToken,
 } from './users'
 import type {
   AiAskResponse,
@@ -147,6 +179,7 @@ import type {
   Invitation,
   InvitationCreated,
   InvitationPreview,
+  InvitationCreateInput,
 } from '../api/invitations'
 import type {
   OrgUpdate,
@@ -168,20 +201,47 @@ import type {
   ShadowEventBatchItem,
   ShadowEventBatchItemResult,
   ShadowEventBatchResponse,
+  ShadowEvent,
+  ShadowEventsResponse,
+  AcceptShadowEventResponse,
+  DismissShadowEventResponse,
+  DeadEvent,
+  DeadEventsResponse,
+  ArchiveDeadEventsResponse,
 } from '../api/reconciliation'
 import type {
   VariableEventOverride,
 } from '../api/variableOverrides'
+import type {
+  ChartAnnotationInput,
+} from '../api/chartAnnotations'
+import type {
+  DataSourceCreatePayload,
+} from '../api/dataSources'
+import type {
+  PlanSchemaBundle,
+} from '../api/planExport'
+import type {
+  PlannedEventInput,
+} from '../api/plannedEvents'
+import type {
+  EventPropertyEntry,
+  PropertyEventEntry,
+  PropertyEntriesBulkPatch,
+  PropertyEntriesBulkResult,
+} from '../api/propertyEntries'
 
 /**
  * Compile-time drift checks for API types that are still written by hand
  * instead of aliased from the generated schema (`api.gen.ts`). Each entry
  * fails `tsc` the moment the backend adds or drops a field the hand-written
- * type does not (or the other way round), so a regenerated `api.gen.ts` cannot
- * drift away from them silently. Optionality and value types are not compared
- * here, only the field names, except where a check says otherwise: turning one
- * of these into `type X = components['schemas']['X']` is the full fix, and
- * its entry goes when it is.
+ * type does not (or the other way round), or starts sending null where the
+ * hand-written type does not allow it, so a regenerated `api.gen.ts` cannot
+ * drift away from them silently. Optionality and other value types are not
+ * compared, except where a check says otherwise: turning one of these into
+ * `type X = components['schemas']['X']` is the full fix, and its entry goes
+ * when it is. `tests/apiDrift.test.ts` fails on a hand-written type that is
+ * not listed although it shares a schema's name or has exactly its fields.
  *
  * Nothing imports this module at runtime; it exists for `tsc -b`, which checks
  * every file under `src/`.
@@ -191,7 +251,19 @@ type Schemas = components['schemas']
 /** True when A and B are the same type (not merely mutually assignable). */
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
-type SameKeys<Hand, Generated> = Equal<keyof Hand, keyof Generated>
+type SameRequestKeys<Hand, Generated> = Equal<keyof Hand, keyof Generated>
+/** Fields the server may send as null while the hand-written type says never. */
+type MissingNull<Hand, Generated> = {
+  [K in keyof Hand & keyof Generated]-?: null extends Generated[K]
+    ? null extends Hand[K]
+      ? never
+      : K
+    : never
+}[keyof Hand & keyof Generated]
+/** For responses. A failure names the fields that lack `| null`. */
+type SameKeys<Hand, Generated> = [MissingNull<Hand, Generated>] extends [never]
+  ? Equal<keyof Hand, keyof Generated>
+  : MissingNull<Hand, Generated>
 /** Same fields with the same value types, whichever side marks one optional. */
 type SameShapeIgnoringOptional<Hand, Generated> = [Required<Hand>] extends [Required<Generated>]
   ? [Required<Generated>] extends [Required<Hand>]
@@ -223,6 +295,10 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<ImpactResponse, Schemas['ImpactResponse']>,
     // types/docs.ts
     SameKeys<DocSummary, Schemas['DocSummary']>,
+    SameKeys<DocFileResponse, Schemas['DocFileResponse']>,
+    SameKeys<DocWriteResponse, Schemas['DocWriteResponse']>,
+    SameKeys<DocRevisionDetail, Schemas['DocRevisionDetail']>,
+    SameKeys<DocSharing, Schemas['DocSharingResponse']>,
     SameKeys<DocTreeResponse, Schemas['DocTreeResponse']>,
     SameKeys<DocLinkResolution, Schemas['DocLinkResolution']>,
     SameKeys<DocLinkSuggestion, Schemas['DocLinkSuggestion']>,
@@ -254,6 +330,8 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<DuplicateCheckResponse, Schemas['DuplicateCheckResponse']>,
     SameKeys<DuplicateClusterEvent, Schemas['DuplicateClusterEvent']>,
     SameKeys<DuplicateCluster, Schemas['DuplicateCluster']>,
+    SameKeys<DuplicateDismissResponse, Schemas['DuplicateDismissResponse']>,
+    SameKeys<DuplicateClusterDismissResponse, Schemas['DuplicateClusterDismissResponse']>,
     // types/events.ts
     SameKeys<EventFieldVariableValue, Schemas['EventFieldVariableValueResponse']>,
     SameKeys<EventFieldValue, Schemas['EventFieldValueResponse']>,
@@ -262,6 +340,9 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<EventMetaValue, Schemas['EventMetaValueResponse']>,
     SameKeys<EventTag, Schemas['EventTagResponse']>,
     SameKeys<Event, Schemas['EventResponse']>,
+    SameKeys<EventMutationResponse, Schemas['EventMutationResponse']>,
+    SameKeys<Variable, Schemas['VariableResponse']>,
+    SameKeys<VariableValueContext, Schemas['VariableValueContextResponse']>,
     SameKeys<EventChange, Schemas['EventChangeResponse']>,
     SameKeys<SchemaDrift, Schemas['SchemaDriftResponse']>,
     SameKeys<SchemaDriftList, Schemas['SchemaDriftListResponse']>,
@@ -313,7 +394,7 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<SearchResponse, Schemas['SearchResponse']>,
     // types/tracker.ts
     SameKeys<ProjectTrackerConfig, Schemas['ProjectTrackerConfigResponse']>,
-    SameKeys<ProjectTrackerConfigUpdate, Schemas['ProjectTrackerConfigUpdate']>,
+    SameRequestKeys<ProjectTrackerConfigUpdate, Schemas['ProjectTrackerConfigUpdate']>,
     SameKeys<ImplementationTicket, Schemas['ImplementationTicketResponse']>,
     // types/users.ts
     SameKeys<OrgMembership, Schemas['OrgMembershipOut']>,
@@ -331,13 +412,13 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<PasswordResetRequestResponse, Schemas['PasswordResetRequestResponse']>,
     SameKeys<PasswordResetConfirmResponse, Schemas['PasswordResetConfirmResponse']>,
     SameKeys<AuthStatusResponse, Schemas['AuthStatusResponse']>,
-    SameKeys<RegisterRequest, Schemas['RegisterRequest']>,
+    SameRequestKeys<RegisterRequest, Schemas['RegisterRequest']>,
     // api/invitations.ts
     SameKeys<Invitation, Schemas['InvitationResponse']>,
     SameKeys<InvitationCreated, Schemas['InvitationCreatedResponse']>,
     SameKeys<InvitationPreview, Schemas['InvitationPreview']>,
     // api/orgs.ts
-    SameKeys<OrgUpdate, Schemas['OrgUpdate']>,
+    SameRequestKeys<OrgUpdate, Schemas['OrgUpdate']>,
     // api/projects.ts
     SameKeys<DetectionResetPeriod, Schemas['DetectionResetPeriod']>,
     SameKeys<AnomalyResetCounts, Schemas['AnomalyResetCounts']>,
@@ -347,7 +428,7 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<PropertyDrift, Schemas['PropertyDriftResponse']>,
     SameKeys<PropertyDriftList, Schemas['PropertyDriftListResponse']>,
     // api/reconciliation.ts
-    SameKeys<ShadowEventBatchItem, Schemas['ShadowEventBatchItem']>,
+    SameRequestKeys<ShadowEventBatchItem, Schemas['ShadowEventBatchItem']>,
     SameKeys<ShadowEventBatchItemResult, Schemas['ShadowEventBatchItemResult']>,
     SameKeys<ShadowEventBatchResponse, Schemas['ShadowEventBatchResponse']>,
     SameKeys<CoverageBucket, Schemas['CoverageBucket']>,
@@ -355,5 +436,59 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<CoverageResponse, Schemas['CoverageResponse']>,
     // api/variableOverrides.ts
     SameKeys<VariableEventOverride, Schemas['VariableEventOverrideResponse']>,
+    // types/search.ts
+    SameKeys<SearchEventVariableValue, Schemas['SearchEventVariableValue']>,
+    // types/dataSources.ts, under another schema name
+    SameKeys<BigQueryConnectionSettings, Schemas['BigQuerySettings']>,
+    SameKeys<PostgresConnectionSettings, Schemas['PostgresSettings']>,
+    SameKeys<DatabricksConnectionSettings, Schemas['DatabricksSettings']>,
+    SameKeys<SnowflakeConnectionSettings, Schemas['SnowflakeSettings']>,
+    SameKeys<TrinoConnectionSettings, Schemas['TrinoSettings']>,
+    SameKeys<AthenaConnectionSettings, Schemas['AthenaSettings']>,
+    SameKeys<DataSourceTestResult, Schemas['DataSourceTestResponse']>,
+    SameKeys<DataSourceDraftTestResult, Schemas['DataSourceConnectionTestResponse']>,
+    // types/docs.ts, under another schema name
+    SameKeys<DocTreeLimits, Schemas['DocLimits']>,
+    SameKeys<DocShare, Schemas['DocShareItem']>,
+    // types/duplicates.ts, under another schema name
+    SameKeys<DuplicateMatch, Schemas['DuplicateHit']>,
+    SameKeys<DuplicateClustersResponse, Schemas['DuplicateClusterPage']>,
+    SameRequestKeys<DuplicateCandidate, Schemas['DuplicateCandidateIn']>,
+    SameRequestKeys<DuplicateDismissBody, Schemas['DuplicateDismissRequest']>,
+    SameRequestKeys<DuplicateClusterDismissBody, Schemas['DuplicateClusterDismissRequest']>,
+    // types/eventTypes.ts, under another schema name
+    SameKeys<EventTypeRelation, Schemas['RelationResponse']>,
+    SameKeys<MetaFieldDefinition, Schemas['MetaFieldResponse']>,
+    // types/events.ts, under another schema name
+    SameKeys<VariableListPage, Schemas['VariableListResponse']>,
+    // types/notifications.ts, under another schema name
+    SameKeys<AppNotification, Schemas['NotificationResponse']>,
+    SameKeys<UnreadNotificationCount, Schemas['UnreadCountResponse']>,
+    SameKeys<MarkNotificationsReadResponse, Schemas['MarkReadResponse']>,
+    // types/users.ts, under another schema name
+    SameKeys<ApiKeyWithToken, Schemas['ApiKeyCreateResponse']>,
+    // api/chartAnnotations.ts, under another schema name
+    SameRequestKeys<ChartAnnotationInput, Schemas['ChartAnnotationCreate']>,
+    // api/dataSources.ts, under another schema name
+    SameRequestKeys<DataSourceCreatePayload, Schemas['DataSourceCreate']>,
+    // api/invitations.ts, under another schema name
+    SameRequestKeys<InvitationCreateInput, Schemas['InvitationCreate']>,
+    // api/planExport.ts, under another schema name
+    SameKeys<PlanSchemaBundle, Schemas['PlanExportJsonSchemaBundle']>,
+    // api/plannedEvents.ts, under another schema name
+    SameRequestKeys<PlannedEventInput, Schemas['PlannedEventCreate']>,
+    // api/propertyEntries.ts, under another schema name
+    SameKeys<EventPropertyEntry, Schemas['EventPropertyResponse']>,
+    SameKeys<PropertyEventEntry, Schemas['PropertyEventResponse']>,
+    SameRequestKeys<PropertyEntriesBulkPatch, Schemas['VariableEventOverrideUpsert']>,
+    SameKeys<PropertyEntriesBulkResult, Schemas['PropertyEventsBulkResult']>,
+    // api/reconciliation.ts, under another schema name
+    SameKeys<ShadowEvent, Schemas['ShadowEventCandidateResponse']>,
+    SameKeys<ShadowEventsResponse, Schemas['ShadowEventListResponse']>,
+    SameKeys<AcceptShadowEventResponse, Schemas['ShadowEventAcceptResponse']>,
+    SameKeys<DismissShadowEventResponse, Schemas['ShadowEventDismissResponse']>,
+    SameKeys<DeadEvent, Schemas['DeadEventItem']>,
+    SameKeys<DeadEventsResponse, Schemas['DeadEventListResponse']>,
+    SameKeys<ArchiveDeadEventsResponse, Schemas['DeadEventArchiveResponse']>,
   ]
 >

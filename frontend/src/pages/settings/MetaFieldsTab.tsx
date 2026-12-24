@@ -128,6 +128,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
         linkTemplate: linkTemplateError(displayAsLink, linkTemplate),
       }
     : { name: null, displayName: null, linkTemplate: null }
+  const editDisplayNameError = editSubmitted && !editDisplayName.trim() ? REQUIRED_MESSAGE : null
   const editLinkError = editSubmitted ? linkTemplateError(editDisplayAsLink, editLinkTemplate) : null
 
   // IDs for create dialog form controls
@@ -178,10 +179,12 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
   const invalidateMetaFields = () => qc.invalidateQueries({ queryKey: projectMetaFieldsKey(slug) })
 
   const createMut = useMutation({
-    mutationFn: () => metaFieldsApi.create(slug, {
+    // Its error is rendered in the dialog.
+    meta: SILENT_ERROR_META,
+    mutationFn: (options: string[]) => metaFieldsApi.create(slug, {
       name, display_name: displayName, field_type: fieldType, is_required: isRequired,
       allow_multiple: canAllowMultiple && allowMultiple,
-      ...(fieldType === 'enum' && enumOptions.length > 0 ? { enum_options: enumOptions } : {}),
+      ...(fieldType === 'enum' && options.length > 0 ? { enum_options: options } : {}),
       ...(defaultValue ? { default_value: defaultValue } : {}),
       ...(displayAsLink ? { link_template: normalizeLinkTemplate(linkTemplate) || null } : {}),
       sensitivity,
@@ -209,10 +212,12 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
   })
 
   const updateMut = useMutation({
-    mutationFn: (id: string) => metaFieldsApi.update(slug, id, {
+    // Its error is rendered in the dialog.
+    meta: SILENT_ERROR_META,
+    mutationFn: ({ id, options }: { id: string; options: string[] }) => metaFieldsApi.update(slug, id, {
       display_name: editDisplayName, field_type: editFieldType as MetaFieldDefinition['field_type'], is_required: editIsRequired,
       allow_multiple: canEditAllowMultiple && editAllowMultiple,
-      ...(editFieldType === 'enum' ? { enum_options: editEnumOptions } : { enum_options: null }),
+      ...(editFieldType === 'enum' ? { enum_options: options } : { enum_options: null }),
       default_value: editDefaultValue || null,
       link_template: editDisplayAsLink ? (normalizeLinkTemplate(editLinkTemplate) || null) : null,
       sensitivity: editSensitivity,
@@ -253,6 +258,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
   })
 
   const startEdit = (mf: MetaFieldDefinition) => {
+    updateMut.reset()
     setEditSubmitted(false)
     setEditingMf(mf)
     setEditDisplayName(mf.display_name)
@@ -265,6 +271,18 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
     setEditDisplayAsLink(Boolean(mf.link_template))
     setEditLinkTemplate(mf.link_template ?? '')
     setEditSensitivity(mf.sensitivity)
+  }
+
+  // An option still in the box when the form is submitted was meant to be in the
+  // list; it joins the chips, so a refused save shows what was sent.
+  const takePendingOption = (target: 'create' | 'edit'): string[] => {
+    const create = target === 'create'
+    const options = create ? enumOptions : editEnumOptions
+    const pending = (create ? enumInput : editEnumInput).trim()
+    if ((create ? fieldType : editFieldType) !== 'enum' || !pending) return options
+    const next = options.includes(pending) ? options : [...options, pending]
+    addMetaEnumOption(pending, target)
+    return next
   }
 
   const addMetaEnumOption = (option: string, target: 'create' | 'edit') => {
@@ -313,7 +331,12 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
       {!canWrite && <ReadOnlyNotice />}
 
       {/* Create dialog */}
-      <Dialog open={showForm} dirty={createDirty} onOpenChange={setShowForm}>
+      {/* Neither dialog closes while its save runs: a refusal is reported only inside it. */}
+      <Dialog
+        open={showForm}
+        dirty={createDirty && !createMut.isPending}
+        onOpenChange={v => { if (v || !createMut.isPending) setShowForm(v) }}
+      >
         <DialogContent>
           <form
             noValidate
@@ -326,7 +349,7 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
                 requestAnimationFrame(() => focusFirstInvalid(form))
                 return
               }
-              createMut.mutate()
+              createMut.mutate(takePendingOption('create'))
             }}
           >
             <DialogHeader><DialogTitle>New meta field</DialogTitle></DialogHeader>
@@ -413,7 +436,11 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
       </Dialog>
 
       {/* Edit dialog */}
-      <Dialog open={!!editingMf} dirty={editDirty} onOpenChange={v => { if (!v) setEditingMf(null) }}>
+      <Dialog
+        open={!!editingMf}
+        dirty={editDirty && !updateMut.isPending}
+        onOpenChange={v => { if (!v && !updateMut.isPending) setEditingMf(null) }}
+      >
         <DialogContent>
           <form
             noValidate
@@ -421,19 +448,23 @@ export function MetaFieldsTab({ slug }: { slug: string }) {
             onSubmit={e => {
               e.preventDefault()
               setEditSubmitted(true)
-              if (linkTemplateError(editDisplayAsLink, editLinkTemplate)) {
+              if (!editDisplayName.trim() || linkTemplateError(editDisplayAsLink, editLinkTemplate)) {
                 const form = e.currentTarget
                 requestAnimationFrame(() => focusFirstInvalid(form))
                 return
               }
-              if (editingMf) updateMut.mutate(editingMf.id)
+              if (editingMf) updateMut.mutate({ id: editingMf.id, options: takePendingOption('edit') })
             }}
           >
             {/* Named by what people read in the table, not the raw key. */}
             <DialogHeader className="pr-8"><DialogTitle>Edit meta field · {editingMf?.display_name}</DialogTitle></DialogHeader>
             <DialogBody className="grid gap-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="grid gap-2"><Label htmlFor={editDisplayNameId}>Display name</Label><Input id={editDisplayNameId} value={editDisplayName} onChange={e => setEditDisplayName(e.target.value)} /></div>
+                <div className="grid gap-2">
+                  <Label htmlFor={editDisplayNameId}>Display name</Label>
+                  <Input id={editDisplayNameId} value={editDisplayName} onChange={e => setEditDisplayName(e.target.value)} aria-required {...invalidAria(editDisplayNameId, editDisplayNameError)} />
+                  <FieldError inputId={editDisplayNameId} message={editDisplayNameError} />
+                </div>
                 <div className="grid gap-2">
                   <Label htmlFor={editTypeId}>Type</Label>
                   <NativeSelect id={editTypeId} value={editFieldType} onChange={setEditFieldType} options={metaFieldTypes} />

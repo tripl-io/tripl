@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -64,6 +66,11 @@ from tripl.services import demo_service
 from tripl.services.demo import DEMO_RECIPE_VERSION, noise, pipeline
 from tripl.services.demo.builders import alerts as alert_builder
 from tripl.services.demo.builders import warehouse as warehouse_builder
+from tripl.tests._full_demo_snapshot import (
+    FullDemoEnv,
+    ensure_full_demo_snapshot,
+    open_full_demo_env,
+)
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.utils.query_windows import resolve_lookback_window
 
@@ -91,19 +98,25 @@ def queued_deliveries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return queued
 
 
-@pytest.mark.usefixtures("_memory_warehouse")
+@pytest.fixture
+async def full_demo_env(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> AsyncIterator[FullDemoEnv]:
+    snapshot = await ensure_full_demo_snapshot(tmp_path_factory)
+    async with open_full_demo_env(snapshot, tmp_path) as env:
+        yield env
+
+
 async def test_a_v5_demo_is_the_roster_observed_by_the_real_pipeline(
-    client: AsyncClient, queued_deliveries: list[str], monkeypatch: pytest.MonkeyPatch
+    full_demo_env: FullDemoEnv,
 ) -> None:
-    # The full story: three weekly promo sends, the release train, the
-    # whole-history scoring pass. The conftest runs the history fill inline after the
-    # first build, so the request returns the filled demo.
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
-    started = time.perf_counter()
-    resp = await client.post("/api/v1/projects/demo")
-    elapsed = time.perf_counter() - started
-    assert resp.status_code == 202, resp.text
-    demo = resp.json()
+    # Shared full-history snapshot (copied per test for isolation).
+    snapshot = full_demo_env.snapshot
+    client = full_demo_env.client
+    queued_deliveries = list(snapshot.enqueued_deliveries)
+    elapsed = snapshot.elapsed_seconds
+    assert snapshot.response_status == 202, snapshot.response_json
+    demo = snapshot.response_json
     assert demo["generation_status"] == "ready", demo
     assert demo["generation_stage"] is None
     assert demo["generation_progress"] is None
@@ -113,7 +126,7 @@ async def test_a_v5_demo_is_the_roster_observed_by_the_real_pipeline(
     slug = demo["slug"]
     project_id = uuid.UUID(demo["id"])
 
-    async with TestSessionLocal() as session:
+    async with full_demo_env.session_factory() as session:
         # The plan is the roster: every name, nothing invented by the scan
         # among the planned events, the dead event's one authored observation.
         events = {

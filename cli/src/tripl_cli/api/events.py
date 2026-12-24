@@ -78,6 +78,10 @@ def list_events(
     # "which events carry this value".
     field_value: str | None = None,
     meta_value: str | None = None,
+    # Repeatable `<field_definition_id>:<substring>` / `<meta_field_definition_id>:<substring>`
+    # filters targeting one column rather than every value on the event.
+    field_filter: list[str] | None = None,
+    meta_filter: list[str] | None = None,
     event_type_id: str | None = None,
     silent_since_days: int | None = None,
     # The complement of `silent_since_days`: events seen within the last N days.
@@ -119,6 +123,8 @@ def list_events(
             "tag": tag,
             "field_value": field_value,
             "meta_value": meta_value,
+            "field_filter": field_filter,
+            "meta_filter": meta_filter,
             "event_type_id": event_type_id,
             "silent_since_days": silent_since_days,
             "active_since_days": active_since_days,

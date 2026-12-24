@@ -1,12 +1,14 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { createMemoryRouter, Link, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthContext } from '@/components/auth-context'
 import { MonitoringTab } from './MonitoringTab'
+import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 import { personaAuth } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -83,7 +85,7 @@ function mockSettingsFetch(
       }
       return jsonResponse(settingsPayload(overrides))
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return { patches, deletes }
 }
@@ -282,7 +284,7 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
         }
         return jsonResponse(settingsPayload())
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderTab()
 
@@ -417,7 +419,7 @@ describe('MonitoringTab — false-positive scope overrides', () => {
       if (url.includes('/anomaly-settings')) {
         return jsonResponse(settingsPayload())
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
     renderTab()
 
@@ -499,7 +501,7 @@ describe('MonitoringTab — a failed settings load', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderTab()
 
@@ -528,7 +530,7 @@ describe('MonitoringTab — a failed refresh after a save', () => {
               headers: { 'Content-Type': 'application/json' },
             })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderTab()
 
@@ -628,5 +630,71 @@ describe('MonitoringTab — holiday calendar (F18)', () => {
     await waitFor(() => expect(select).toHaveValue('US'))
     fireEvent.change(select, { target: { value: '' } })
     await waitFor(() => expect(patches).toEqual([{ holiday_country: null }]))
+  })
+})
+
+describe('MonitoringTab — unsaved settings', () => {
+  function renderRouted() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/settings',
+          element: (
+            <>
+              <Link to="/elsewhere">Leave</Link>
+              <Link to="/settings?dryRun=job-1">Same page</Link>
+              <MonitoringTab slug="demo" />
+            </>
+          ),
+        },
+        { path: '/elsewhere', element: <p>Another page</p> },
+      ],
+      { initialEntries: ['/settings'] },
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    return router
+  }
+
+  it('asks before leaving with a changed field, but not for a query-only change', async () => {
+    mockSettingsFetch()
+    const router = renderRouted()
+    fireEvent.click(await screen.findByLabelText('Metrics'))
+
+    fireEvent.click(screen.getByRole('link', { name: 'Same page' }))
+    await waitFor(() => expect(router.state.location.search).toBe('?dryRun=job-1'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Metrics')).not.toBeChecked()
+    expect(screen.queryByText('Another page')).not.toBeInTheDocument()
+  })
+
+  it('does not ask before a branch switch, which keeps the changed field', async () => {
+    mockSettingsFetch()
+    renderRouted()
+    fireEvent.click(await screen.findByLabelText('Metrics'))
+    const switchBranch = vi.fn()
+
+    act(() => requestPageLeave(switchBranch))
+
+    expect(switchBranch).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Metrics')).not.toBeChecked()
+  })
+
+  it('leaves at once when nothing was changed', async () => {
+    mockSettingsFetch()
+    renderRouted()
+    await screen.findByLabelText('Metrics')
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    expect(await screen.findByText('Another page')).toBeInTheDocument()
   })
 })

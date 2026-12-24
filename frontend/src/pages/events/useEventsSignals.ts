@@ -40,6 +40,8 @@ export function useEventsSignals({ slug }: { slug: string | undefined }) {
     eventTypeSignals,
     // "0 · none" before the query settles is a false all-clear.
     signalsPending: tabSignalsQuery.isPending,
+    // Nor is it one when the request failed and there is nothing to show.
+    signalsError: tabSignalsQuery.isLoadingError,
   }
 }
 

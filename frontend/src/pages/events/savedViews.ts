@@ -8,7 +8,7 @@ export type EventsSavedView = {
 }
 
 /** The URL keys that describe the list itself, and so belong in a view. */
-const VIEW_PARAM_KEYS = new Set(['q', 'status', 'tag', 'silent_days', 'reviewed', 'questions', 'owner', 'sort'])
+const VIEW_PARAM_KEYS = new Set(['q', 'status', 'tag', 'silent_days', 'reviewed', 'questions', 'owner', 'ready', 'property', 'sort'])
 
 function isViewParam(key: string): boolean {
   return VIEW_PARAM_KEYS.has(key) || key.startsWith('f.') || key.startsWith('m.')

@@ -279,12 +279,9 @@ def test_a_failing_up_is_the_documented_exit_one_and_never_polls_health(
         ("docker", "compose", "pull"),
         ("docker", "compose", "up", "-d"),
     ]
-    # The three files are on disk; a failed `up` never rolls them back.
+    # The two files are on disk; a failed `up` never rolls them back.
     assert listing(install_dir) == {
         "compose.yaml",
-        "infra",
-        "infra/rabbitmq",
-        "infra/rabbitmq/rabbitmq.conf",
         ".env",
     }
     # Nothing was polled: there is no instance to poll, and a /health timeout
@@ -385,7 +382,7 @@ def test_force_reports_the_copy_it_kept_of_the_operators_compose(
 # --- positives and pins ------------------------------------------------------
 
 
-def test_a_happy_install_writes_three_files_and_runs_two_commands(
+def test_a_happy_install_writes_two_files_and_runs_two_commands(
     install_dir: Path,
     fake_runner: FakeRunner,
     respx_mock: respx.MockRouter,
@@ -397,9 +394,6 @@ def test_a_happy_install_writes_three_files_and_runs_two_commands(
 
     assert listing(install_dir) == {
         "compose.yaml",
-        "infra",
-        "infra/rabbitmq",
-        "infra/rabbitmq/rabbitmq.conf",
         ".env",
     }
     if sys.platform != "win32":
@@ -740,7 +734,6 @@ def test_no_generated_secret_reaches_stdout_stderr_or_the_json_document(
         "ENCRYPTION_KEY": "KNOWN-ENCRYPTION-KEY-0000000000000000000000=",
         "SECRET_KEY": "KNOWN-SECRET-KEY-1111111111",
         "POSTGRES_PASSWORD": "deadbeef" * 6,
-        "RABBITMQ_PASSWORD": "cafebabe" * 6,
     }
     monkeypatch.setattr(secrets, "generate", lambda rng=None: dict(known))
 
@@ -781,7 +774,7 @@ def test_the_json_document_carries_argv_cwd_and_returncodes(
     ]
     assert {entry["cwd"] for entry in document["commands"]} == {str(install_dir)}
     assert [entry["returncode"] for entry in document["commands"]] == [0, 0]
-    assert [entry["action"] for entry in document["files"]] == ["create", "create", "create"]
+    assert [entry["action"] for entry in document["files"]] == ["create", "create"]
     assert document["health"]["status"] == "ok"
     assert document["bootstrap"] == {"has_users": False, "registration_enabled": True}
     assert document["exit_code"] == 0

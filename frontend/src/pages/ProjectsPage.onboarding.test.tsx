@@ -121,7 +121,7 @@ describe('ProjectsPage — an empty list for a member', () => {
 
     renderPage('member')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     await waitFor(() => expect(orgReads).toHaveLength(1))
     expect(screen.getByText(ACCESS_NOTE)).toBeInTheDocument()
     // The note comes first; the ways in stay, as links under it.
@@ -133,7 +133,7 @@ describe('ProjectsPage — an empty list for a member', () => {
 
     renderPage('member')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     await waitFor(() => expect(orgReads).toHaveLength(1))
     await waitFor(() => expect(screen.queryByText(ACCESS_NOTE)).toBeNull())
   })
@@ -143,7 +143,7 @@ describe('ProjectsPage — an empty list for a member', () => {
 
     renderPage('admin')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     expect(screen.queryByText(ACCESS_NOTE)).toBeNull()
     expect(orgReads).toHaveLength(0)
   })

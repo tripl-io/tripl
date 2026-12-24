@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FieldDefinition } from '@/types'
-import { buildExamplePayload, countRequired, fieldRequirement, parseJsonValue, type SpecRow } from './eventSpec'
+import { buildExamplePayload, buildSpecMarkdown, countRequired, fieldRequirement, parseJsonValue, type SpecRow } from './eventSpec'
 
 const row = (name: string, field_type: string, value: string): SpecRow => ({
   field: { id: name, name, field_type, is_required: false } as unknown as FieldDefinition,
@@ -67,5 +67,39 @@ describe('required-ness', () => {
     expect(fieldRequirement(fields[3]!, naming)).toBe('optional')
     expect(countRequired(fields, naming)).toBe(3)
     expect(countRequired(fields, new Set())).toBe(2)
+  })
+})
+
+describe('buildSpecMarkdown table', () => {
+  const tableRow = (r: SpecRow): string => {
+    const markdown = buildSpecMarkdown({
+      identity: 'x', title: '', eventTypeName: undefined, description: '', rule: null, rows: [r], payload: {},
+    })
+    const lines = markdown.split('\n')
+    const divider = lines.findIndex(line => line.startsWith('| ---'))
+    // One line per field: the table ends right after it.
+    expect(lines[divider + 2]).toBe('')
+    return lines[divider + 1]!
+  }
+  /** The cells as GitHub reads them: `\\` pairs up first, then `\|` is a literal pipe. */
+  const cells = (line: string) => line.match(/(?:\\.|[^|\\])+/g)!.map(cell => cell.trim()).filter(Boolean)
+
+  it.each([
+    ['a pipe', 'home|search', '`home\\|search`'],
+    ['a pipe already escaped', 'a\\|b', '`a\\\\\\|b`'],
+    ['line breaks', '{\n  "a": 1,\r\n  "b": 2\n}', '`{ "a": 1, "b": 2 }`'],
+    ['a backtick', 'a`b', '`` a`b ``'],
+  ])('keeps a value with %s in its own cell', (_case, value, expected) => {
+    const line = tableRow(row('page', 'string', value))
+    expect(line).toBe('| `page` | string |  | ' + expected + ' |  |')
+    expect(cells(line)).toHaveLength(3)
+  })
+
+  it('keeps documented values with a pipe or a line break in theirs', () => {
+    const line = tableRow({
+      ...row('page', 'string', 'x'),
+      contexts: [{ variable_name: 'v', values: ['a|b', 'c\nd'] }] as unknown as SpecRow['contexts'],
+    })
+    expect(line).toBe('| `page` | string |  | `x` | v: a\\|b, c d |')
   })
 })

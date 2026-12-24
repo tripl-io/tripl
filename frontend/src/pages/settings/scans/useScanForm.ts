@@ -14,6 +14,7 @@ import type {
 import { type UiEventGroupRule, stripUiIds, withUiIds } from './scanFormTypes'
 import { guessEventColumn, guessPropertiesColumn, jsonColumnNames } from './scanSetupPreset'
 import { type ScanFormMode, formModeOf } from './scanMode'
+import { isPropertyField } from './propertyFields'
 import {
   eligibleChunkIntervals,
   parseOptionalPositiveInt,
@@ -139,7 +140,7 @@ function initialState(scanConfig: ScanConfig | null): ScanFormState {
     interval: scanConfig?.interval ?? '',
     chunkInterval: scanConfig?.replay_chunk_interval ?? '',
     // New scans default to a 24h lookback (matches the create-page mockup); when
-    // editing an existing config an explicit null stays empty (backend default).
+    // editing an existing config a null stays empty: that scan has no window.
     scanLookbackHours: scanConfig
       ? (scanConfig.scan_lookback_hours == null ? '' : String(scanConfig.scan_lookback_hours))
       : '24',
@@ -198,7 +199,8 @@ export function toBackendPayload(state: ScanFormState): ScanFormPayload {
       : null,
     platform_column: state.platformColumn || null,
     // `scanFormBlocker` refuses anything but a whole number >= 1 before a save,
-    // so the fallback only ever reaches a dry run of a half-typed draft.
+    // so the fallback only ever reaches a dry run of a half-typed draft, or a
+    // preset scan whose hidden threshold was left invalid.
     cardinality_threshold: parseOptionalPositiveInt(state.cardinalityThreshold) ?? 100,
     interval: monitoring ? state.interval || null : null,
     replay_chunk_interval: monitoring ? state.chunkInterval || null : null,
@@ -282,14 +284,17 @@ export function scanFieldErrors(state: ScanFormState): Partial<Record<ScanNumeri
   const check = (field: ScanNumericField, error: string | null) => {
     if (error) errors[field] = error
   }
-  check('cardinalityThreshold', positiveIntError(state.cardinalityThreshold, { required: true }))
-  // The metrics fields are only on screen in Catalog + monitoring; refusing a
-  // save over an input the reader cannot see would leave no way to fix it.
+  // Refusing a save over an input the reader cannot see would leave no way to
+  // fix it: Event + properties hides the cardinality threshold, and the metrics
+  // fields are only on screen in Catalog + monitoring.
+  if (state.setupPreset !== 'event_properties') {
+    check('cardinalityThreshold', positiveIntError(state.cardinalityThreshold, { required: true }))
+  }
   const monitoring = state.mode === 'monitoring'
-  if (monitoring) check('metricBreakdownValuesLimit', positiveIntError(state.metricBreakdownValuesLimit))
+  if (monitoring) check('metricBreakdownValuesLimit', positiveIntError(state.metricBreakdownValuesLimit, { emptyMeans: 'no limit' }))
   // Not sent without a version column, so not a reason to refuse the save.
   if (state.appVersionColumn) check('appVersionActiveShareMin', shareError(state.appVersionActiveShareMin))
-  check('scanLookbackHours', positiveIntError(state.scanLookbackHours))
+  check('scanLookbackHours', positiveIntError(state.scanLookbackHours, { emptyMeans: 'no limit' }))
   check('scanRowLimit', positiveIntError(state.scanRowLimit))
   if (monitoring) check('metricsRowLimit', positiveIntError(state.metricsRowLimit))
   return errors
@@ -511,6 +516,13 @@ export function useScanForm(
         // else guessed from the column names so the common layout needs no
         // picking at all.
         const jsonColumns = jsonColumnNames(data, jsonStringColumns)
+        // A breakdown or drift entry is a column or a property under a JSON one
+        // (`props.plan`). A property is judged by its column, since a path the
+        // sample rows lack is still a valid choice; once the column is read as
+        // text the pickers no longer list its properties, so none may stay.
+        const hasEntry = (entry: string) =>
+          has(entry) ||
+          (isPropertyField(entry) && jsonColumns.includes(splitFullJsonPath(entry)?.column ?? ''))
         const eventNameColumn = has(current.eventNameColumn) && !jsonColumns.includes(current.eventNameColumn)
           ? current.eventNameColumn
           : guessEventColumn(data, jsonStringColumns)
@@ -532,10 +544,10 @@ export function useScanForm(
           appVersionPrereleasePattern: appVersionColumn ? current.appVersionPrereleasePattern : '',
           appVersionActiveShareMin: appVersionColumn ? current.appVersionActiveShareMin : '',
           metricBreakdownColumns: current.metricBreakdownColumns.filter(
-            column => has(column) && !reserved.has(column),
+            column => hasEntry(column) && !reserved.has(column),
           ),
           distributionDriftFields: current.distributionDriftFields.filter(
-            field => has(field) && !reserved.has(field),
+            field => hasEntry(field) && !reserved.has(field),
           ),
           // A path lives under a column; it goes only once its column has.
           jsonValuePaths: current.jsonValuePaths.filter(path => {

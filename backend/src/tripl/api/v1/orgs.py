@@ -68,8 +68,8 @@ from tripl.services import (
     password_reset_links,
     user_service,
 )
-from tripl.services._celery_dispatch import dispatch
 from tripl.services.org_resolution import ORG_NOT_FOUND, suspended_error
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -220,7 +220,7 @@ async def delete_org(
     from tripl.worker.tasks.org_delete import purge_organization
 
     try:
-        await dispatch(purge_organization.delay, str(org.id))
+        await enqueue_now(purge_organization, str(org.id))
     except Exception:
         logger.exception("could not queue the purge of organization %s", org.slug)
         await org_deletion_service.cancel_deletion(session, org.id, user=current_user)

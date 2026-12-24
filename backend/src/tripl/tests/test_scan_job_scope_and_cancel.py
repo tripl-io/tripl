@@ -817,44 +817,28 @@ class _FakeAsyncSession:
         return None
 
 
-async def test_cancel_scan_job_revokes_off_the_request_event_loop(
+async def test_cancel_scan_job_cancels_queued_worker_job_in_tx(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """A kombu broadcast must never run inline inside an ``async def``.
-
-    Recording ``celery_task_id`` on the scan tasks activates this branch on every
-    Stop run, and ``celery_app.control.revoke`` is synchronous socket I/O: inline
-    against a hung broker it freezes the whole uvicorn worker, not just the
-    caller. That is precisely what ``services._celery_dispatch`` exists to
-    prevent, and the rest of this module already routes through it.
-
-    DISABLE-THE-FIX: drop the ``await dispatch(...)`` wrapper and ``inline``
-    below records the call.
-    """
-    from tripl.worker.celery_app import celery_app
-
+    """Cancelling a scan cancels its queued ``worker_jobs`` row inside the same session."""
     job = ScanJob(
         id=uuid.uuid4(),
         scan_config_id=uuid.uuid4(),
         status=ScanJobStatus.running.value,
-        celery_task_id="task-abc",
+        celery_task_id="00000000-0000-0000-0000-000000000001",
     )
 
     async def _fake_get_scan_job(*args: object, **kwargs: object) -> ScanJob:
         return job
 
-    inline: list[object] = []
-    dispatched: list[tuple[object, tuple[object, ...]]] = []
+    cancelled: list[str | None] = []
 
-    def _revoke(*args: object, **kwargs: object) -> None:
-        inline.append(args)
-
-    async def _fake_dispatch(send: object, /, *args: object, **kwargs: object) -> None:
-        dispatched.append((send, args))
+    async def _fake_cancel(session: object, job_id: str | None) -> bool:
+        cancelled.append(job_id)
+        return True
 
     monkeypatch.setattr(scan_service, "get_scan_job", _fake_get_scan_job)
-    monkeypatch.setattr(scan_service, "dispatch", _fake_dispatch)
-    monkeypatch.setattr(celery_app.control, "revoke", _revoke)
+    monkeypatch.setattr(scan_service, "cancel_queued_job", _fake_cancel)
 
     session = _FakeAsyncSession()
     result = await scan_service.cancel_scan_job(
@@ -864,8 +848,7 @@ async def test_cancel_scan_job_revokes_off_the_request_event_loop(
         job.id,
     )
 
-    assert dispatched == [(celery_app.control.revoke, ("task-abc",))]
-    assert inline == [], "revoke was called inline on the event loop"
+    assert cancelled == ["00000000-0000-0000-0000-000000000001"]
     assert result.status == ScanJobStatus.cancelled.value
     assert result.error_message == "Cancelled by user"
     assert session.commits == 1

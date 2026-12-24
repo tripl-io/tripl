@@ -1,7 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { toast } from 'sonner'
+
+import { surfaceMutationError } from '@/lib/errorFeedback'
+import { projectKey, projectsKey } from '@/lib/queryKeys'
 import { at } from '@/test/at'
 import type { PlanCsvPreview } from '@/types/planImport'
 
@@ -132,5 +136,107 @@ describe('planCsvTemplate', () => {
     expect(header).toBe(PLAN_CSV_COLUMNS.join(','))
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) expect(row.split(',')).toHaveLength(PLAN_CSV_COLUMNS.length)
+  })
+})
+
+describe('PlanCsvImportDialog — a second pick and the answer', () => {
+  function previewNaming(name: string): PlanCsvPreview {
+    return { ...PREVIEW, changes: [{ line: 2, kind: 'event', action: 'create', name, detail: '' }] }
+  }
+
+  it('ignores the preview of a file picked before the current one', async () => {
+    const answers: ((response: Response) => void)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () => new Promise<Response>((resolve) => { answers.push(resolve) }),
+    )
+    renderDialog()
+    pickFile('first\n')
+    await waitFor(() => expect(answers).toHaveLength(1))
+    pickFile('second\n')
+    await waitFor(() => expect(answers).toHaveLength(2))
+
+    await act(async () => { at(answers, 1)(jsonResponse(previewNaming('from_second'))) })
+    expect(await screen.findByText('from_second')).toBeInTheDocument()
+    await act(async () => { at(answers, 0)(jsonResponse(previewNaming('from_first'))) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+
+    expect(screen.getByText('from_second')).toBeInTheDocument()
+    expect(screen.queryByText('from_first')).not.toBeInTheDocument()
+  })
+
+  it('refreshes both project reads the counts come from', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse(PREVIEW))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(projectKey('demo'), {})
+    queryClient.setQueryData(projectsKey(), [])
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PlanCsvImportDialog slug="demo" branchId={null} open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    pickFile('event,event_type\n')
+    await screen.findByTestId('plan-csv-counts')
+    fireEvent.click(screen.getByRole('button', { name: 'Apply import' }))
+
+    await waitFor(() => expect(queryClient.getQueryState(projectsKey())?.isInvalidated).toBe(true))
+    expect(queryClient.getQueryState(projectKey('demo'))?.isInvalidated).toBe(true)
+  })
+
+  it('lists two changes that share a kind and a name', async () => {
+    const twin = { kind: 'event', action: 'create', name: 'open', detail: '' } as const
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      jsonResponse({ ...PREVIEW, changes: [{ ...twin, line: 2 }, { ...twin, line: 3 }] }),
+    )
+    renderDialog()
+    pickFile('event,event_type\n')
+    // A duplicate React key would fail the test through console.error.
+    expect(await screen.findAllByText('open')).toHaveLength(2)
+  })
+
+  it('stays open while the import runs, so its refusal is still said', async () => {
+    let refuse: (response: Response) => void = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input)
+      return url.endsWith('/preview')
+        ? jsonResponse(PREVIEW)
+        : new Promise<Response>((resolve) => { refuse = resolve })
+    })
+    const onOpenChange = renderDialog()
+    pickFile('event,event_type\n')
+    await screen.findByTestId('plan-csv-counts')
+    fireEvent.click(screen.getByRole('button', { name: 'Apply import' }))
+    await screen.findByRole('button', { name: 'Importing…' })
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    await act(async () => { refuse(jsonResponse({ detail: 'Refused.' }, 422)) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused.')
+  })
+
+  it.each(['preview', 'apply'])('reports a refused %s in the dialog only', async (step) => {
+    const toastError = vi.spyOn(toast, 'error')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input)
+      return step === 'preview' || !url.endsWith('/preview')
+        ? jsonResponse({ detail: 'Refused.' }, 422)
+        : jsonResponse(PREVIEW)
+    })
+    const queryClient = new QueryClient({
+      mutationCache: new MutationCache({ onError: surfaceMutationError }),
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PlanCsvImportDialog slug="demo" branchId={null} open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    pickFile('event,event_type\n')
+    if (step === 'apply') {
+      await screen.findByTestId('plan-csv-counts')
+      fireEvent.click(screen.getByRole('button', { name: 'Apply import' }))
+    }
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused.')
+    expect(toastError).not.toHaveBeenCalled()
   })
 })

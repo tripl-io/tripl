@@ -189,10 +189,12 @@ async def test_cancel_with_celery_task_id_uses_dispatch(
 
     calls: list[str] = []
 
-    async def fake_dispatch(callback: object, task_id: str) -> None:
-        calls.append(task_id)
+    async def fake_cancel(_session: object, task_id: str | None) -> bool:
+        if task_id is not None:
+            calls.append(task_id)
+        return True
 
-    monkeypatch.setattr(scan_service, "dispatch", fake_dispatch)
+    monkeypatch.setattr(scan_service, "cancel_queued_job", fake_cancel)
     response = await client.post(f"{base}/{scan_id}/jobs/{job_id}/cancel")
     assert response.status_code == 200
     assert response.json()["status"] == "cancelled"

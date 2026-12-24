@@ -435,3 +435,19 @@ def test_dependencies_request_puts_kind_and_id_in_one_query_value() -> None:
     assert request.method == "GET"
     assert request.path == "/projects/prod/dependencies"
     assert request.params == {"entity": "variable:../x", "depth": 2, "branch": None}
+
+
+def test_list_events_passes_column_filters_only_when_set() -> None:
+    default_req = events_api.list_events("prod")
+    assert default_req.params is not None
+    assert default_req.params["field_filter"] is None
+    assert default_req.params["meta_filter"] is None
+
+    filtered_req = events_api.list_events(
+        "prod",
+        field_filter=["f1:checkout", "f2:ios"],
+        meta_filter=["m1:PROJ-42"],
+    )
+    assert filtered_req.params is not None
+    assert filtered_req.params["field_filter"] == ["f1:checkout", "f2:ios"]
+    assert filtered_req.params["meta_filter"] == ["m1:PROJ-42"]

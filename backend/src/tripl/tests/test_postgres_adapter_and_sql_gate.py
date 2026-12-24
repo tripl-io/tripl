@@ -33,7 +33,7 @@ import pytest
 # sensitive, and entering it anywhere but ``celery_app`` raises ImportError on a
 # half-initialised module. Only the _fact_conditions block needs it, but it has to
 # run before that import.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.core.adapters import postgres as postgres_module
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
 from tripl.core.adapters.measure_validator import (

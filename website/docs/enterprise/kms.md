@@ -108,10 +108,7 @@ services:
   app:
     environment: *kms-environment
     volumes: *kms-volumes
-  celery-worker:
-    environment: *kms-environment
-    volumes: *kms-volumes
-  celery-beat:
+  worker:
     environment: *kms-environment
     volumes: *kms-volumes
   migrate:

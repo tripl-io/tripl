@@ -330,6 +330,7 @@ export function useDemoScenarioRuntime(
       notifyMetricCollectStarted: (metricId) =>
         dispatch({ type: 'collectStarted', metricId, at: Date.now() }),
       notifyStepCompleted: (step) => dispatch({ type: 'stepCompleted', step }),
+      skipStep: (step) => dispatch({ type: 'skipStep', step }),
       startChapter: (chapterId) => dispatch({ type: 'startChapter', chapter: chapterId }),
       restartChapter: (chapterId) => {
         setHintsMuted(false)

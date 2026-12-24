@@ -10,7 +10,7 @@ import { eventsApi } from '@/api/events'
 import { refreshEventsLists } from '@/lib/eventsListCache'
 import type { EventStatus } from '@/lib/eventStatus'
 import type { EventListItem, EventListResponse } from '@/types'
-import { branchEventsKey, projectHealthRootKey } from '@/lib/queryKeys'
+import { branchEventsKey, projectEventKey, projectHealthRootKey } from '@/lib/queryKeys'
 
 // Both shapes coexist under the `['events', slug, ...]` prefix: the main
 // table uses `useInfiniteQuery` (InfiniteData), and in-review-count / alerting
@@ -172,6 +172,8 @@ export function useEventMutations({
   // scores, which live under their own key rather than the list's.
   const refreshEventsCaches = useCallback(() => {
     if (branchId === null) void qc.invalidateQueries({ queryKey: projectHealthRootKey(slug) })
+    // A single event's own cache fills its page and its edit form.
+    void qc.invalidateQueries({ queryKey: projectEventKey(slug) })
     return refreshEventsLists(qc, eventsKey)
   }, [qc, eventsKey, branchId, slug])
 

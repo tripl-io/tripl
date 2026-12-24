@@ -24,7 +24,9 @@ _SERVER: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.api.deps", ("_UNVERIFIED_ALLOWED_PREFIX", "_app_path")),
     ("tripl.api.v1._auth_redirects", ("app_base_url", "error_redirect")),
     ("tripl.api.v1.auth", ("_set_session_cookie",)),
-    ("tripl.services._celery_dispatch", ("dispatch",)),
+    ("tripl.worker.registry", ("worker_task", "TASKS", "TaskContext", "TaskHandle")),
+    ("tripl.worker.queue", ("enqueue_in_tx", "enqueue_in_tx_sync", "enqueue_now", "enqueue_sync")),
+    ("tripl.worker.schedules", ("CronSchedule", "IntervalSchedule", "ScheduleEntry")),
     ("tripl.services.demo_service", ("_new_demo_project", "_purge_audit_trail")),
     ("tripl.worker.db", ("_get_sync_session",)),
     # The escalation's destination step: the demo zero-egress check, then the

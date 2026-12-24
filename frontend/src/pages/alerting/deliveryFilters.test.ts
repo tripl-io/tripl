@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { readDeliveryFilters } from './deliveryFilters'
+import { formatIsoDate } from '@/lib/datetime'
+
+import { failedWindowFrom, readDeliveryFilters } from './deliveryFilters'
 
 const ID = '3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b'
 
@@ -23,5 +25,13 @@ describe('readDeliveryFilters — ids', () => {
     expect(filters.destination_id).toBe(ID)
     expect(filters.rule_id).toBe(ID.toUpperCase())
     expect(filters.scan_config_id).toBe(ID)
+  })
+})
+
+describe('failedWindowFrom', () => {
+  it('starts at the beginning of the day 30 days back, a day the date filter can hold', () => {
+    const from = failedWindowFrom(new Date(2026, 11, 21, 15, 30))
+    expect(new Date(from).getFullYear()).toBe(2026)
+    expect(formatIsoDate(from)).toBe('2026-11-21')
   })
 })

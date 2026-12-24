@@ -147,21 +147,26 @@ def _unorderable(current: str, target: str) -> str:
 
 
 def upgrade_commands(directory: Path, target: str) -> tuple[Command, ...]:
-    """``pull`` with the target in the ENVIRONMENT, then a plain ``up -d``.
-
-    The environment overlay on the pull is what makes it fetch the new tag while
-    ``.env`` still holds the old one — which is the whole point of pulling before
-    the pin is rewritten. ``up -d`` carries no overlay because by then the pin is
-    on disk (see the module docstring).
-    """
+    """``pull`` with the target in the ENVIRONMENT, then ``up -d --remove-orphans``."""
     return (
         Command(
             (docker.DOCKER, "compose", "pull"),
             cwd=directory,
             env={files.VERSION_KEY: target},
         ),
-        Command((docker.DOCKER, "compose", "up", "-d"), cwd=directory),
+        Command((docker.DOCKER, "compose", "up", "-d", "--remove-orphans"), cwd=directory),
     )
+
+
+def _reject_legacy_compose(directory: Path) -> None:
+    compose_path = directory / files.COMPOSE_NAME
+    compose_text = compose_path.read_text(encoding="utf-8")
+    if "\n  rabbitmq:" in compose_text or "\n  celery-worker:" in compose_text:
+        raise TriplConfigError(
+            f"{compose_path} still defines legacy RabbitMQ/Celery services. "
+            f"Run `tripl install --force --dir {directory} --no-start` (which updates "
+            "compose.yaml and never touches .env), then retry `tripl upgrade`."
+        )
 
 
 def require_installed(directory: Path) -> str:
@@ -194,6 +199,7 @@ def run_upgrade(args: Namespace, config: Config) -> int:
     directory = resolve_directory(args.directory)
     refuse_source_checkout(directory, "upgrade")
     env_text = require_installed(directory)
+    _reject_legacy_compose(directory)
 
     current = files.current_version(env_text)
     if current is None:

@@ -13,6 +13,9 @@ export const CONCEPTS_DOCS_URL = `${DOCS_SITE_URL}/use/concepts`
 /** Recording `tripl check` runs in tripl from CI (`tripl check --upload`). */
 export const CHECK_UPLOAD_DOCS_URL = `${DOCS_SITE_URL}/integrate/tripl-check#send-results-to-tripl`
 
+/** How an event type's score and the plan's score are made from event scores. */
+export const HEALTH_SCORE_DOCS_URL = `${DOCS_SITE_URL}/use/health-score#event-types-and-the-plan`
+
 /** Running tripl on one's own warehouse. */
 export const QUICK_START_URL = `${DOCS_SITE_URL}/quick-start`
 

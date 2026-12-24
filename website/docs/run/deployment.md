@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # Self-hosting & Deployment
 
-tripl ships as **one image** that serves the JSON API and the built React SPA from a single process. The same image is reused for the API, a one-shot database migration, and the Celery worker and beat scheduler — only the launch command differs. The default `compose.yaml` runs the **published release image**; there is no source build on the deploy host.
+tripl ships as **one image** that serves the JSON API and the built React SPA from a single process. The same image is reused for the API, a one-shot database migration, and the background worker (which also runs the DB-leased periodic scheduler) — only the launch command differs. The default `compose.yaml` runs the **published release image**; there is no source build on the deploy host.
 
 This page covers running that stack in production: prerequisites, the secrets it needs, the services in `compose.yaml`, connecting a warehouse, and upgrades.
 
@@ -21,24 +21,28 @@ For tuning individual settings (logging, rate limits, metrics, AI/search feature
 
 - **Docker Engine** with the Compose v2 plugin (`docker compose`, not the legacy `docker-compose`).
 - **A TLS terminator in front of the app.** The production stack forces secure session cookies on and refuses dev-default credentials, so it expects to sit behind HTTPS. Terminate TLS in front of port `8000` (reverse proxy, tunnel, load balancer, or platform ingress) and use an `https://` `APP_BASE_URL`. The stack publishes that port on `127.0.0.1` only, so a proxy on another host needs `APP_BIND_ADDRESS` (see [Running behind a proxy](#running-behind-a-proxy)). To preview the app over plain HTTP locally, use the dev stack instead (see [Local preview](#local-preview)).
-- **Files on the deploy host:** `compose.yaml`, your `.env`, and the `infra/rabbitmq/` directory (the RabbitMQ service mounts `infra/rabbitmq/rabbitmq.conf`). `tripl install` writes all three; place them by hand only on the "Without the CLI" path. The `rabbitmq.conf` is not optional — Docker's answer to a missing bind-mount source is to create a *directory* there, after which RabbitMQ fails to start with an error naming neither tripl nor the mount.
+- **Files on the deploy host:** `compose.yaml` and your `.env`. `tripl install` writes both; place them by hand only on the "Without the CLI" path.
 - **[`uv`](https://docs.astral.sh/uv/getting-started/installation/) on the deploy host — only if you take the CLI path.** `uvx tripl install` fetches the CLI from PyPI at run time and brings its own Python, so `uv` is the whole prerequisite; `pip install tripl` needs Python 3.12+ instead. The **"Without the CLI"** paths below need neither, only Docker.
-- **Outbound access to GHCR** (`ghcr.io`) to pull the image. If the package is private you must `docker login ghcr.io` first; see [Registry access](#registry-access).
+- **Outbound access to GHCR** (`ghcr.io`) to pull the image. The Community image needs no login; the Enterprise image does (see [Registry access](#registry-access)).
 - **A data warehouse to monitor** — ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, or PostgreSQL. This is connected from the UI after the stack is up, not via environment variables (see [Connecting a warehouse](#connecting-a-warehouse)).
 
 ### Rough resource sizing
 
-`compose.yaml` defines **nine services**: `postgres`, `rabbitmq`, `redis`, the one-shots `migrate` and `metrics-init`, `app`, `celery-worker`, `celery-beat`, and the profile-gated `mcp`. A default `docker compose up -d` starts eight of them — `mcp` sits behind `--profile mcp` — and `migrate` and `metrics-init` run once and exit, so the steady state is still **six long-running containers**. The `app` container runs **4 uvicorn workers by default** (`UVICORN_WORKERS=4`, baked into the image).
+`compose.yaml` defines **seven services**: `postgres`, `redis`, the one-shots `migrate` and `metrics-init`, `app`, `worker`, and the profile-gated `mcp`. A default `docker compose up -d` starts six of them — `mcp` sits behind `--profile mcp` — and `migrate` and `metrics-init` run once and exit, so the steady state is **four long-running containers** (`postgres`, `redis`, `app`, `worker`). The `app` container runs **4 uvicorn workers by default** (`UVICORN_WORKERS=4`, baked into the image).
 
-A modest single-host deployment is comfortable at roughly **2 vCPU / 4 GB RAM** for trials and small teams. Give it more headroom (4+ vCPU, 8 GB+) if you connect large warehouses or run frequent scans, since warehouse queries and scans execute on `celery-worker`. Redis is capped at 256 MB (`--maxmemory 256mb`, `allkeys-lru`) and runs without persistence (`--save ""`), so it is a pure cache — losing it costs nothing but a cache warm-up. PostgreSQL holds the durable application state in the `pgdata18` volume; uploaded event photos, while they use the default local photo backend, are files in the `photos` volume. Back up both ([runbook](./runbook.md#photo-volume-backup)).
+A modest single-host deployment is comfortable at roughly **2 vCPU / 4 GB RAM** for trials and small teams. Give it more headroom (4+ vCPU, 8 GB+) if you connect large warehouses or run frequent scans, since warehouse queries and scans execute on `worker`. Redis is capped at 256 MB (`--maxmemory 256mb`, `allkeys-lru`) and runs without persistence (`--save ""`), so it is a pure cache — losing it costs nothing but a cache warm-up. PostgreSQL holds the durable application state and background job queue in the `pgdata18` volume; uploaded event photos, while they use the default local photo backend, are files in the `photos` volume. Back up both ([runbook](./runbook.md#photo-volume-backup)).
 
 ## Registry access
 
-The image lives at `ghcr.io/tripl-io/tripl`. The first publish to a new GHCR package creates it as **private**, so anonymous pulls fail until it is made public (in the repo's *Packages → tripl → Package settings*). Until then, authenticate on the deploy host with a GitHub personal access token that has `read:packages`:
+The Community image, `ghcr.io/tripl-io/tripl`, is public. It pulls anonymously, with no `docker login`.
+
+The [Enterprise](../editions.md) image, `ghcr.io/tripl-io/tripl-enterprise`, is private. Before you pull it, log in on the deploy host with the credentials that come with your subscription, using a token that has `read:packages`:
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
 ```
+
+To install it with the CLI, pass `--edition enterprise` to `tripl install` (see the [CLI reference](./cli.md)).
 
 The image and tag are configurable via `.env`:
 
@@ -59,14 +63,14 @@ uvx tripl install --app-url https://tripl.example.com --version X.Y.Z --dir /srv
 
 Replace `X.Y.Z` with a released version from the [GitHub releases page](https://github.com/tripl-io/tripl/releases). The image and the CLI are released together under one number, so `uvx tripl --version` prints the CLI's own version, which names an image that exists.
 
-It writes three files into `--dir` (default `./tripl`) — `compose.yaml` and `infra/rabbitmq/rabbitmq.conf` verbatim, and a generated `0600` `.env` — then runs `docker compose pull` and `docker compose up -d` in that directory and polls `<--app-url>/health` until it answers. `--dry-run` prints exactly what a real run would do and writes nothing; it is worth typing first.
+It writes two files into `--dir` (default `./tripl`) — `compose.yaml` verbatim and a generated `0600` `.env` — then runs `docker compose pull` and `docker compose up -d` in that directory and polls `<--app-url>/health` until it answers. `--dry-run` prints exactly what a real run would do and writes nothing; it is worth typing first.
 
 Every flag, the plan output, the file actions and the safety rules live in [`tripl install`](./cli.md#tripl-install) and are not repeated here. What is left is what the command means for a *deployment*:
 
 - **The health poll goes to your public `--app-url`, never to `localhost`.** If your TLS terminator is not in front of port `8000` yet, that URL cannot answer however healthy the stack is, and the command [times out](./cli.md#waiting-for-health) and exits **1** — with the stack running and nothing rolled back. Bring the proxy up first, or pass `--wait 0` and `curl -fsS http://127.0.0.1:8000/health` from the host.
 - **Your data is not in `--dir`.** PostgreSQL lives in the named volume `pgdata18` and uploaded event photos in the named volume `photos`, so backing up the install directory backs up your configuration and none of your data.
 - **The `compose.yaml` it writes is the one described [below](#the-compose-stack)**, minus the `mcp` service's `build:` block: a fresh host has no source tree, so `--profile mcp` pulls the published image instead of building it.
-- **Re-running converges.** A second run leaves `.env` alone, reports the other two files as `unchanged` or `kept`, and still runs `pull` and `up -d` — which is how you apply an edit to `compose.yaml` or a `compose.override.yaml`.
+- **Re-running converges.** A second run leaves `.env` alone, reports `compose.yaml` as `unchanged` or `kept`, and still runs `pull` and `up -d` — which is how you apply an edit to `compose.yaml` or a `compose.override.yaml`.
 - **It stops at a running, empty instance.** The owner account and the warehouse connection are browser steps; see [Connecting a warehouse](#connecting-a-warehouse).
 - **Community sends one anonymous usage ping a day** unless you turn it off: `--no-telemetry` (needs a `tripl` CLI newer than 0.3.1; 0.3.1 writes `TELEMETRY_ENABLED=false` unless you pass `--telemetry`), or `TELEMETRY_ENABLED=false` (or `DO_NOT_TRACK=1`) in `.env` later and `docker compose up -d` to restart. `install` and the API's startup log both say so. What the ping holds, and what it never does, is in [Telemetry](./telemetry.md).
 
@@ -74,7 +78,7 @@ Every flag, the plan output, the file actions and the safety rules live in [`tri
 
 The production stack refuses to start without real secrets. The app's `assert_production_ready()` check (run from the FastAPI lifespan when `DEBUG` is off) rejects an empty or invalid `ENCRYPTION_KEY`, an empty `SECRET_KEY`, insecure session cookies, an unusable CORS origin, and any connection string still carrying the dev-default `tripl:tripl` / `guest:guest` credentials.
 
-Seven variables satisfy it, and that is the whole generated `.env`: `APP_BASE_URL`, `TRIPL_IMAGE` and `TRIPL_VERSION` from your flags and their defaults, plus the four `tripl install` generates — `ENCRYPTION_KEY`, `SECRET_KEY`, `POSTGRES_PASSWORD` and `RABBITMQ_PASSWORD`. What each one *does* is in the [configuration reference](./configuration#identity--secrets); how `install` derives each value, and why the two passwords are hex, is in [the generated `.env`](./cli.md#the-generated-env). No generated value is ever printed — the plan and the `--json` document name the keys and never the values, so if you need to read one, read the `0600` file.
+Six variables satisfy it, and that is the whole generated `.env`: `APP_BASE_URL`, `TRIPL_IMAGE` and `TRIPL_VERSION` from your flags and their defaults, plus the three `tripl install` generates — `ENCRYPTION_KEY`, `SECRET_KEY` and `POSTGRES_PASSWORD`. What each one *does* is in the [configuration reference](./configuration#identity--secrets); how `install` derives each value, and why the database password is hex, is in [the generated `.env`](./cli.md#the-generated-env). No generated value is ever printed — the plan and the `--json` document name the keys and never the values, so if you need to read one, read the `0600` file.
 
 :::danger Treat ENCRYPTION_KEY as irreplaceable
 Warehouse credentials and alert-destination secrets are encrypted with `ENCRYPTION_KEY`. If you lose or change it, those stored secrets can no longer be decrypted and must be re-entered. Back it up alongside (but separately from) your PostgreSQL data — a `pg_dump` does **not** contain it. It is also why no `tripl install` flag overwrites an existing `.env`.
@@ -82,7 +86,7 @@ Warehouse credentials and alert-destination secrets are encrypted with `ENCRYPTI
 
 ### Without the CLI: placing the files and generating the secrets
 
-On a host where you cannot run the CLI at all — no Python 3.12, or no route to PyPI — do the same three things by hand. Put `compose.yaml` and `infra/rabbitmq/rabbitmq.conf` on the host from a checkout of this repository, then generate the secrets — start from the example file and append, since appended lines win over the blanks in `.env.example`:
+On a host where you cannot run the CLI at all — no Python 3.12, or no route to PyPI — do the same two things by hand. Put `compose.yaml` on the host from a checkout of this repository, then generate the secrets — start from the example file and append, since appended lines win over the blanks in `.env.example`:
 
 ```bash
 cp .env.example .env
@@ -90,7 +94,6 @@ cp .env.example .env
   echo "ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"  # Fernet key
   echo "SECRET_KEY=$(openssl rand -hex 48)"
   echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
-  echo "RABBITMQ_PASSWORD=$(openssl rand -hex 24)"
   echo "APP_BASE_URL=https://tripl.example.com"   # your public https URL
   echo "TRIPL_VERSION=X.Y.Z"                       # a released version, see below
 } >> .env
@@ -130,23 +133,21 @@ Visitors behind one NAT address (conference Wi-Fi, an office) still count as one
 
 ## The compose stack
 
-`compose.yaml` defines the following services. The four application services all run the same `${TRIPL_IMAGE}:${TRIPL_VERSION}` image; the three infrastructure services and `mcp` run their own:
+`compose.yaml` defines the following services. The three application services (`migrate`, `app`, `worker`) plus `metrics-init` all run the same `${TRIPL_IMAGE}:${TRIPL_VERSION}` image; `postgres`, `redis`, and `mcp` run their own:
 
 | Service | Image | Role |
 |---|---|---|
-| `postgres` | `pgvector/pgvector:0.8.7-pg18-trixie` | Durable application state (also provides pgvector for hybrid search). Data lives in the `pgdata18` volume. Health-checked with `pg_isready`. |
-| `rabbitmq` | `rabbitmq:4.3-management` | Celery broker (user `tripl`). Mounts `infra/rabbitmq/rabbitmq.conf`. Health-checked with `rabbitmq-diagnostics ping`. |
+| `postgres` | `pgvector/pgvector:0.8.7-pg18-trixie` | Durable application state and PostgreSQL-backed job queue (also provides pgvector for hybrid search). Data lives in the `pgdata18` volume. Health-checked with `pg_isready`. |
 | `redis` | `redis:8.8.3-alpine` | Cache only — 256 MB cap, `allkeys-lru`, no persistence. Health-checked with `redis-cli ping`. |
-| `migrate` | tripl image | One-shot. Runs `python -m tripl.migrate` (`alembic upgrade head`, then the migrations of any installed extension), then exits. App and workers wait for it to complete successfully. |
+| `migrate` | tripl image | One-shot. Runs `python -m tripl.migrate` (`alembic upgrade head`, then the migrations of any installed extension), then exits. App and worker wait for it to complete successfully. |
 | `metrics-init` | tripl image | One-shot. Clears stale Prometheus multiprocess files from the shared `prometheus-multiproc` volume, then exits. Shows as `Exited (0)` in `docker compose ps -a`, like `migrate`. |
 | `app` | tripl image | The single API + SPA process on port `8000`. Runs uvicorn with `UVICORN_WORKERS` (default 4). Mounts the `photos` volume at `/app/var/photos`, where the local photo backend keeps uploaded event photos. |
-| `celery-worker` | tripl image | Runs `celery -A tripl.worker.celery_app worker`. Executes scans, warehouse queries, monitor evaluation, and alert delivery, plus the daily sweep of orphan photo files. It mounts the same `photos` volume as `app` for that sweep. Its container healthcheck is disabled. |
-| `celery-beat` | tripl image | Runs `celery -A tripl.worker.celery_app beat` with the schedule at `/tmp/celerybeat-schedule`. Enqueues periodic jobs. Its container healthcheck is disabled. |
+| `worker` | tripl image | Runs `python -m tripl.worker`. Supervises forked worker processes executing scans, warehouse queries, monitor evaluation, alert delivery, the DB-leased periodic scheduler, and the daily sweep of orphan photo files. It mounts the same `photos` volume as `app` for that sweep. |
 | `mcp` | `${TRIPL_MCP_IMAGE:-ghcr.io/tripl-io/tripl-mcp}:${TRIPL_VERSION}` | **Not started by default** — it is behind `profiles: [mcp]`, so it needs `docker compose --profile mcp up -d`. Serves the [MCP server](../integrate/mcp-server.md) over streamable HTTP for agents. |
 
 In a default run only `app` publishes a port, `127.0.0.1:8000:8000` — loopback unless `APP_BIND_ADDRESS` says otherwise (see [Running behind a proxy](#running-behind-a-proxy)). With the `mcp` profile on, `mcp` publishes `127.0.0.1:8765:8765` — bound to loopback on purpose, since it forwards write-capable `tk_w_` keys verbatim and has no auth of its own, so put it behind the same reverse proxy or trusted network as the app before widening that bind.
 
-The `app`, `celery-worker`, and `celery-beat` services all `depends_on` the `migrate` service completing, so workers never start against an un-migrated schema. `app` additionally waits for `postgres`, `rabbitmq`, and `redis` to be healthy.
+The `app` and `worker` services both `depends_on` the `migrate` service completing, so workers never start against an un-migrated schema. `app` additionally waits for `postgres` and `redis` to be healthy.
 
 The frontend is **not** a separate service — `SERVE_FRONTEND=true` and `FRONTEND_DIST_DIR=/app/frontend_dist` are baked into the image, and FastAPI serves the built SPA itself as a low-priority fallback behind the API routes.
 
@@ -157,8 +158,8 @@ The SPA shell is returned for unknown paths only on **navigation requests** — 
 Every service logs through Docker's `json-file` driver with rotation on: at
 most five files of 10 MB each per container (the `x-logging` anchor in
 `compose.yaml`). Without it Docker keeps everything a container writes for as
-long as the container lives. The worker and beat log every task, and an upgrade
-recreates the tripl containers but not `postgres`, `rabbitmq` or `redis`, so on
+long as the container lives. The worker logs every task, and an upgrade
+recreates the tripl containers but not `postgres` or `redis`, so on
 a long-running host those log files only grow. `docker compose logs` therefore
 reaches back about 50 MB per service; to keep more, ship the logs to your own
 collector (`LOG_JSON=true`, the stack's default, writes one JSON object a line).
@@ -273,7 +274,7 @@ tripl reads from your existing warehouse — it never writes to it. You connect 
 `POST /data-sources` requires an interactive **owner session** and answers `403` to an API key of any scope — see [what a key cannot reach](../administer/admin-guide.md#api-keys--governance). Step 1 *could* be automated and deliberately is not, because it would mean a password on a command line and a `Secure` session cookie that a plain-HTTP first run discards. Between them they are why `tripl install` finishes by [handing you this URL](./cli.md#what-install-deliberately-does-not-do) rather than by finishing the job.
 :::
 
-Warehouse queries and scans run on `celery-worker`, so make sure that container has network access to your warehouse. Adapter-specific details live in the [warehouse adapters](https://github.com/tripl-io/tripl/tree/main/backend/src/tripl/core/adapters) source.
+Warehouse queries and scans run on `worker`, so make sure that container has network access to your warehouse. Adapter-specific details live in the [warehouse adapters](https://github.com/tripl-io/tripl/tree/main/backend/src/tripl/core/adapters) source.
 
 ## Upgrading
 
@@ -304,7 +305,7 @@ TRIPL_VERSION=X.Y.Z docker compose pull
 
 # 2. Only now edit .env: TRIPL_VERSION=X.Y.Z
 # 3. Restart. The pin is on disk, so `up` starts the new tag.
-docker compose up -d
+docker compose up -d --remove-orphans
 ```
 
 After upgrading, confirm everything is healthy:

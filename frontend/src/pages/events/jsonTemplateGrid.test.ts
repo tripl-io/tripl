@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { validateJsonWithVars } from './jsonTemplate'
+import { formatJsonTemplate, jsonKeyProblem, validateJsonWithVars } from './jsonTemplate'
 import {
   cellText,
   cellToRaw,
@@ -35,6 +35,57 @@ describe('parseTemplateRows', () => {
     // Also beside a nested object, whose own keys are not the top level's.
     expect(parseTemplateRows('{"a":1,"cart":{"id":"x","n":2},"a":2}')).toBeNull()
     expect(parseTemplateRows('{"a":"x:\\"y","cart":[{"id":1}]}')).toHaveLength(2)
+  })
+})
+
+describe('numbers and keys as written', () => {
+  const NUMBERS = ['9007199254740993', '-12345678901234567890', '1e400', '1.0', '1.10', '0.1234567890123456789']
+
+  it.each(NUMBERS)('carries %s through Format and the grid', number => {
+    const text = `{"id":${number},"list":[${number}],"screen":"\${screen}"}`
+    expect(formatJsonTemplate(text)).toBe(
+      `{\n  "id": ${number},\n  "list": [\n    ${number}\n  ],\n  "screen": "\${screen}"\n}`,
+    )
+    const rows = parseTemplateRows(text)!
+    expect(rows[0]).toEqual({ key: 'id', raw: number })
+    expect(serializeTemplateRows(rows)).toBe(formatJsonTemplate(text))
+  })
+
+  it.each([
+    '{}', '[]', '{"a":{},"b":[]}', '[[1,[]],{"a":[{"b":null}]}]', '"plain"', 'true',
+    '{"s":"a, b: {c} [d] \\"e\\" \\\\"}', ' {"a" : 1 ,\n "b":2 } ',
+  ])('lays out %s the way JSON.stringify does', text => {
+    expect(formatJsonTemplate(text)).toBe(JSON.stringify(JSON.parse(text), null, 2))
+  })
+
+  it('keeps the order of keys that look like numbers', () => {
+    expect(parseTemplateRows('{"b":1,"2":2,"1":3}')!.map(row => row.key)).toEqual(['b', '2', '1'])
+  })
+
+  it('refuses text that is not JSON', () => {
+    for (const text of ['', '{"a":}', '{"a":1,}', "{'a':1}", '{a:1}', '{"a":01}']) {
+      expect(formatJsonTemplate(text)).toBeNull()
+    }
+  })
+})
+
+describe('jsonKeyProblem', () => {
+  it('names a repeated key at any depth, and an empty one at the top', () => {
+    expect(jsonKeyProblem('{"a":1,"a":2}')).toMatchObject({ nested: false })
+    expect(jsonKeyProblem('{"a":1,"\\u0061":2}')).toMatchObject({ nested: false })
+    expect(jsonKeyProblem('{"a":[{"b":1,"b":"${x}"}]}')).toMatchObject({ nested: true })
+    expect(jsonKeyProblem('{" ":1}')).toMatchObject({ nested: false })
+  })
+
+  it('reads a bare ${token} typed where a key belongs without failing', () => {
+    expect(jsonKeyProblem('{${x}: 1}')).toBeNull()
+    expect(parseTemplateRows('{${x}: 1}')).toBeNull()
+  })
+
+  it('accepts the same key in different objects, and leaves broken text to the validator', () => {
+    for (const text of ['', '[]', '{"a":{"a":1},"b":{"a":1}}', '[{"a":1},{"a":2}]', '{"a":"a","b":"a"}', '{"a":1,"a":']) {
+      expect(jsonKeyProblem(text)).toBeNull()
+    }
   })
 })
 
@@ -77,6 +128,24 @@ describe('value cells', () => {
     for (const typed of ['checkout', '42', '"42"', 'with space ', '${x}', '-']) {
       expect(cellText(cellToRaw(typed))).toBe(typed)
     }
+  })
+})
+
+describe('typing a value that starts like JSON', () => {
+  it.each(['3 days', '3.5 kg', 'true story', 'false alarm', 'null and void', '${currency} total', '-1 day', '[1] first'])(
+    'keeps the space in %s, one keystroke at a time',
+    text => {
+      let shown = ''
+      for (const ch of text) shown = cellText(cellToRaw(shown + ch))
+      expect(shown).toBe(text)
+    },
+  )
+
+  it('leaves a trailing space out of what is saved', () => {
+    expect(serializeTemplateRows([
+      { key: 'n', raw: cellToRaw('3 ') },
+      { key: 'v', raw: cellToRaw(' ${x} ') },
+    ])).toBe('{\n  "n": 3,\n  "v": "${x}"\n}')
   })
 })
 

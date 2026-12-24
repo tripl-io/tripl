@@ -32,8 +32,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  backend:
-    name: Backend (ruff + mypy + pytest)
+  backend-lint:
+    name: Backend (ruff + mypy + detector eval)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -54,14 +54,8 @@ jobs:
         run: uv sync --extra dev
 
       # The formatting check is the authoritative gate: the pre-commit hook can be
-      # skipped with --no-verify, CI cannot. Its absence here is exactly why the
-      # tree drifted out of format, even though `make lint-be` and CONTRIBUTING
-      # both already listed `ruff format --check` as a required check.
-      # No path argument on purpose: scope comes from pyproject.toml, the same
-      # way `make lint-be` resolves it. A hand-written `src/` here is how CI and
-      # the Makefile drifted apart — CI passed while alembic/versions sat
-      # unformatted, until someone formatted it explicitly and 12 migrations
-      # rewrote in one PR.
+      # skipped with --no-verify, CI cannot. No path argument on purpose: scope
+      # comes from pyproject.toml, the same way `make lint-be` resolves it.
       - name: Ruff
         run: |
           uv run ruff check
@@ -73,31 +67,99 @@ jobs:
       - name: Offline detector evaluation tests
         run: uv run python -m unittest discover -s scripts/detector_eval -t .
 
+  backend-tests:
+    name: Backend pytest (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: demo
+            shard: "demo"
+          - name: calendar
+            shard: "calendar"
+          - name: core-1
+            shard: "core:0/2"
+          - name: core-2
+            shard: "core:1/2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
       # The conformance gates need real warehouses, and the relevance harness and
       # the digest concurrency gate each need a real PostgreSQL, so all three run
       # in their own jobs (below) rather than skipping noisily here.
-      #
-      # -n auto: pytest-xdist, one worker per runner core. Each worker is its own
-      # process with its own in-memory SQLite database (the conftest engine is
-      # per process), so tests stay isolated. worksteal rebalances the long demo
-      # and anomaly tests that would otherwise pile up on one worker. The final
-      # summary line still counts every selected test: compare it with
-      # `pytest --collect-only -q` under the same -m expression.
-      #
-      # Coverage measures through sys.monitoring ([tool.coverage.run] core =
-      # "sysmon"): under the C settrace tracer this step took ~22 minutes, under
-      # sysmon ~8.5, with the same total.
-      #
-      # Coverage (pytest-cov, which combines the xdist workers' data): the floor
-      # is [tool.coverage.report] fail_under in pyproject.toml, which pytest-cov
-      # applies on its own, so no --cov-fail-under here to drift from it. It is
-      # 0 until the first measured baseline is recorded, so for now it reports
-      # and does not gate.
+      # Coverage is collected per shard via sysmon and combined by
+      # `backend-coverage`, which enforces [tool.coverage.report] fail_under = 92.
       - name: Pytest
+        env:
+          TRIPL_PYTEST_SHARD: ${{ matrix.shard }}
         run: >-
-          uv run pytest -q -n auto --dist worksteal --durations=30
+          uv run pytest -q -n auto --dist worksteal --durations=20
           -m "not conformance and not relevance and not pg_concurrency"
-          --cov=tripl --cov-report=term-missing:skip-covered
+          --cov=tripl --cov-report= --cov-fail-under=0
+
+      # Non-hidden filename: actions/upload-artifact@v7 skips dotfiles by
+      # default (`include-hidden-files: false`), which would silently drop
+      # `.coverage.<shard>` with only a warning.
+      - name: Label shard coverage file
+        run: mv .coverage "coverage.${{ matrix.name }}"
+
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-coverage-${{ matrix.name }}-${{ github.run_attempt }}
+          path: backend/coverage.${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 1
+
+  backend-coverage:
+    name: Backend coverage (92% floor)
+    needs: [backend-tests]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Download shard coverage files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-coverage-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: backend
+
+      - name: Combine and verify coverage floor
+        run: |
+          ls -la coverage.*
+          count=$(find . -maxdepth 1 -name 'coverage.*' | wc -l)
+          test "$count" -eq 4
+          for f in coverage.*; do mv "$f" ".$f"; done
+          uv run coverage combine
+          uv run coverage report --skip-covered --show-missing
 
   # The two client packages. NEITHER used to run in PR CI —
   # mcp-server's suite executed only in publish-mcp.yml, at tag time, and cli/
@@ -923,8 +985,7 @@ jobs:
 
       # Same test set as `bun run test`, plus v8 coverage. The thresholds in
       # vite.config.ts fail this step when coverage drops below them; they are
-      # 0 until the first measured baseline is recorded (CONTRIBUTING.md,
-      # "Coverage"), so for now this step reports and does not gate.
+      # a ratchet (CONTRIBUTING.md, "Coverage").
       - name: Test (with coverage)
         run: bun run test:coverage
 
@@ -944,26 +1005,85 @@ jobs:
   # one `compose.dev.yaml` gives a developer, with sign-up rate limits off so
   # every test can sign up an account of its own.
   e2e:
-    name: E2E (Playwright against the dev stack)
+    name: E2E (${{ matrix.suite }})
     runs-on: ubuntu-latest
-    # A full demo history fills in the background for ~5 min on a runner, and
-    # the specs that read the whole story wait for it (one worker).
-    timeout-minutes: 50
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: app
+            projects: "--project=chromium --project=webkit --project=mobile"
+            workers: "2"
+            prebuild_demo: "0"
+            browsers: "chromium webkit"
+            worker_concurrency: "3"
+          - suite: demo
+            projects: "--project=demo-mutating"
+            workers: "1"
+            prebuild_demo: "1"
+            browsers: "chromium"
+            worker_concurrency: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build dev backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          target: dev
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tripl-e2e-backend:ci
+          cache-from: type=gha,scope=e2e-dev-backend
+          cache-to: ${{ matrix.suite == 'app' && 'type=gha,mode=max,scope=e2e-dev-backend' || '' }}
+          provenance: false
+
+      - name: Build dev frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          target: dev
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tripl-e2e-frontend:ci
+          cache-from: type=gha,scope=e2e-dev-frontend
+          cache-to: ${{ matrix.suite == 'app' && 'type=gha,mode=max,scope=e2e-dev-frontend' || '' }}
+          provenance: false
+
       - name: Start the dev stack
         env:
           RATE_LIMIT_ENABLED: "false"
+          WORKER_CONCURRENCY: ${{ matrix.worker_concurrency }}
         run: |
-          docker compose -f compose.dev.yaml up --build -d api celery-worker celery-beat frontend
-          for i in $(seq 1 90); do
+          cat > /tmp/compose.e2e.yaml <<'EOF'
+          services:
+            metrics-init:
+              image: tripl-e2e-backend:ci
+            api:
+              image: tripl-e2e-backend:ci
+              command: ["sh", "-c", "python -m tripl.migrate && uvicorn tripl.main:app --host 0.0.0.0 --port 8000"]
+            worker:
+              image: tripl-e2e-backend:ci
+              mem_limit: 2g
+            frontend:
+              image: tripl-e2e-frontend:ci
+          EOF
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml up --no-build -d api worker frontend
+          for i in $(seq 1 180); do
             curl -sf -o /dev/null http://127.0.0.1:5173/api/v1/auth/status && exit 0
-            sleep 5
+            sleep 2
           done
-          docker compose -f compose.dev.yaml ps
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml ps
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 200 api worker frontend
           exit 1
 
       - name: Install Bun
@@ -975,9 +1095,27 @@ jobs:
         working-directory: frontend
         run: bun ci
 
-      - name: Install Chromium
+      - name: Read Playwright version
+        id: pw
         working-directory: frontend
-        run: bunx playwright install --with-deps chromium
+        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.browsers }}-${{ steps.pw.outputs.version }}
+
+      - name: Install Playwright browser deps
+        if: ${{ steps.pw-cache.outputs.cache-hit == 'true' }}
+        working-directory: frontend
+        run: bunx playwright install-deps ${{ matrix.browsers }}
+
+      - name: Install Playwright browsers
+        if: ${{ steps.pw-cache.outputs.cache-hit != 'true' }}
+        working-directory: frontend
+        run: bunx playwright install --with-deps ${{ matrix.browsers }}
 
       - name: Run the e2e tests
         working-directory: frontend
@@ -985,10 +1123,12 @@ jobs:
           # The `update-snapshots` label: write the missing and changed
           # screenshot baselines (uploaded below) instead of failing on them.
           E2E_UPDATE_SNAPSHOTS: ${{ contains(github.event.pull_request.labels.*.name, 'update-snapshots') }}
-        run: bun run test:e2e
+          E2E_WORKERS: ${{ matrix.workers }}
+          E2E_PREBUILD_DEMO: ${{ matrix.prebuild_demo }}
+        run: bun --bun playwright test ${{ matrix.projects }}
 
       - name: Upload the screenshot baselines
-        if: ${{ always() && contains(github.event.pull_request.labels.*.name, 'update-snapshots') }}
+        if: ${{ always() && matrix.suite == 'demo' && contains(github.event.pull_request.labels.*.name, 'update-snapshots') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-snapshots
@@ -996,15 +1136,124 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # A job that hits timeout-minutes is cancelled, not failed, and that is
+      # when the logs and the report are needed most.
       - name: Stack logs
-        if: ${{ failure() }}
-        run: docker compose -f compose.dev.yaml logs --no-color --tail 300 api celery-worker frontend
+        if: ${{ failure() || cancelled() }}
+        run: docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 300 api worker frontend
 
+      # Uploaded from green runs too: a test that passed on its retry leaves the
+      # job green, and the first attempt's trace and video are only here. The
+      # attempt number keeps a re-run from colliding with the earlier upload.
       - name: Upload the Playwright report
-        if: ${{ failure() }}
+        if: ${{ always() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Smoke test against the single-container production `runtime` image served
+  # via compose.yaml (FastAPI serves both /api/v1 and built dist/).
+  e2e-runtime-smoke:
+    name: E2E (production runtime image smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the app runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runtime
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tripl:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Start compose.yaml runtime stack
+        run: |
+          cat > /tmp/tripl-runtime.env <<EOF
+          TRIPL_IMAGE=tripl
+          TRIPL_VERSION=ci
+          POSTGRES_PASSWORD=ci-runtime-smoke-pg-secret
+          ENCRYPTION_KEY=$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')
+          SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+          APP_BASE_URL=http://localhost:8000
+          HSTS_ENABLED=false
+          RATE_LIMIT_REGISTER_PER_HOUR=0
+          RATE_LIMIT_LOGIN_PER_MINUTE=0
+          EOF
+          docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml up -d app
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://localhost:8000/health && exit 0
+            sleep 3
+          done
+          docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml ps
+          docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml logs --no-color --tail 200 migrate app
+          exit 1
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: frontend/package.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: bun ci
+
+      - name: Read Playwright version
+        id: pw
+        working-directory: frontend
+        run: echo "version=$(node -p "require('./package.json').devDependencies['@playwright/test']")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-${{ steps.pw.outputs.version }}
+
+      - name: Install Playwright browser deps
+        if: ${{ steps.pw-cache.outputs.cache-hit == 'true' }}
+        working-directory: frontend
+        run: bunx playwright install-deps chromium
+
+      - name: Install Playwright browsers
+        if: ${{ steps.pw-cache.outputs.cache-hit != 'true' }}
+        working-directory: frontend
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run the runtime smoke spec
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://localhost:8000
+          E2E_RUNTIME_SMOKE: "1"
+        run: bun --bun playwright test --project=chromium e2e/runtime-smoke.spec.ts
+
+      - name: Runtime stack logs
+        if: ${{ failure() || cancelled() }}
+        run: docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml logs --no-color --tail 300 migrate app
+
+      - name: Upload the Playwright report
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-runtime-smoke-report-${{ github.run_attempt }}
           path: |
             frontend/playwright-report
             frontend/test-results

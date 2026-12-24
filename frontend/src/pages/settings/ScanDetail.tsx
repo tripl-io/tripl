@@ -225,6 +225,7 @@ export function ScanDetail({
   }
 
   const applyGroupsMut = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: () => scansApi.applyEventGroups(slug, scanConfig.id),
     onMutate: () => setApplyGroupsMessage(''),
     onSuccess: (job) => {
@@ -240,6 +241,7 @@ export function ScanDetail({
   })
 
   const cancelMut = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: (jobId: string) => scansApi.cancelJob(slug, scanConfig.id, jobId),
     onSuccess: invalidateRuns,
   })
@@ -257,6 +259,7 @@ export function ScanDetail({
   }
 
   const retryMut = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: () => scansApi.run(slug, scanConfig.id),
     onSuccess: (job) => {
       // Bind the coached scenario to the job this retry created — the demo tick's

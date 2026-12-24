@@ -50,7 +50,6 @@ from tripl.schemas.docs import (
 )
 from tripl.services import _docs_store as store
 from tripl.services import app_settings_service, audit_service, llm_service, project_lookup
-from tripl.services._celery_dispatch import dispatch
 from tripl.services._docs_translation_rows import (
     STALE_PENDING_ERROR,
     apply_text,
@@ -79,6 +78,7 @@ from tripl.services.docs_translate_text import (
     normalize_lang,
     resolve_lang,
 )
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -107,9 +107,7 @@ async def _ai_config(session: AsyncSession, project: Project) -> AiConfig:
 
 
 async def _enqueue(translation_id: uuid.UUID) -> None:
-    from tripl.worker.celery_app import celery_app
-
-    await dispatch(celery_app.send_task, TASK_NAME, args=[str(translation_id)])
+    await enqueue_now(TASK_NAME, str(translation_id))
 
 
 def _path(raw: str) -> str:

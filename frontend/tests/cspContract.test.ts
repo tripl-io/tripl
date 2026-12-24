@@ -19,7 +19,7 @@ describe('production CSP contract', () => {
     const scriptTags = [...indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
 
     expect(scriptTags.length).toBeGreaterThan(0)
-    expect(scriptTags.every(([, attributes]) => /\bsrc=/.test(attributes))).toBe(true)
+    expect(scriptTags.every(([, attributes]) => /\bsrc=/.test(attributes ?? ''))).toBe(true)
     expect(indexHtml).toContain('<script src="/theme-init.js"></script>')
     expect(indexHtml.indexOf('/theme-init.js')).toBeLessThan(indexHtml.indexOf('/src/main.tsx'))
     expect(readFrontendFile('public/theme-init.js')).not.toHaveLength(0)

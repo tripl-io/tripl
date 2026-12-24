@@ -1,5 +1,83 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
 import pytest
 from httpx import AsyncClient
+
+from tripl.tests._anomaly_settings import drop_anomaly_settings
+
+
+@pytest.mark.asyncio
+async def test_a_new_project_has_detection_on(client: AsyncClient) -> None:
+    from sqlalchemy import select
+
+    from tripl.models.project_anomaly_settings import ProjectAnomalySettings
+    from tripl.tests.conftest import TestSessionLocal
+
+    project_resp = await client.post(
+        "/api/v1/projects", json={"name": "New Project", "slug": "new-project"}
+    )
+    assert project_resp.status_code == 201
+    url = "/api/v1/projects/new-project/anomaly-settings"
+
+    body = (await client.get(url)).json()
+    assert body["id"] is not None
+    assert body["anomaly_detection_enabled"] is True
+    assert body["holiday_country"] is None
+    async with TestSessionLocal() as session:
+        row = await session.scalar(select(ProjectAnomalySettings))
+        assert row is not None
+        assert str(row.project_id) == project_resp.json()["id"]
+
+    # Saving over the row written at creation, and turning it off, both stick.
+    saved = await client.patch(url, json={"anomaly_detection_enabled": False})
+    assert saved.status_code == 200
+    assert saved.json()["id"] == body["id"]
+    assert (await client.get(url)).json()["anomaly_detection_enabled"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_row", [True, False])
+async def test_detection_skips_only_the_project_with_no_row(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, has_row: bool
+) -> None:
+    from tripl.tests.conftest import TestSessionLocal
+    from tripl.worker.tasks.metrics import detect
+
+    project_resp = await client.post(
+        "/api/v1/projects", json={"name": "Detect", "slug": "detect-gate"}
+    )
+    project_id = uuid.UUID(project_resp.json()["id"])
+    if not has_row:
+        async with TestSessionLocal() as session:
+            await drop_anomaly_settings(session, project_id)
+
+    class Scored(Exception):
+        pass
+
+    def scored(*_args: object) -> None:
+        raise Scored
+
+    # The first thing scoring does once the settings let it through.
+    monkeypatch.setattr(detect, "_age_out_config_anomalies", scored)
+    config = SimpleNamespace(id=uuid.uuid4(), project_id=project_id, interval="1h")
+    now = datetime.now(UTC)
+
+    async with TestSessionLocal() as session:
+        run = session.run_sync(
+            lambda sync: detect._recalculate_metric_anomalies(
+                sync,
+                config,  # type: ignore[arg-type]
+                evaluation_start=now - timedelta(hours=1),
+                evaluation_end=now,
+            )
+        )
+        if has_row:
+            with pytest.raises(Scored):
+                await run
+        else:
+            assert await run == 0
 
 
 @pytest.mark.asyncio
@@ -16,6 +94,8 @@ async def test_get_project_anomaly_settings_reads_defaults_without_writing(
         json={"name": "Monitoring Project", "slug": "monitoring-project", "description": ""},
     )
     assert project_resp.status_code == 201
+    async with TestSessionLocal() as session:
+        await drop_anomaly_settings(session, uuid.UUID(project_resp.json()["id"]))
 
     resp = await client.get("/api/v1/projects/monitoring-project/anomaly-settings")
 

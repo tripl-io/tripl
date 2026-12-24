@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { draftOf, fieldError, previewChangesOf } from './detectorDraft'
 import { DetectorDryRunPanel } from './DetectorDryRunPanel'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 const SETTINGS = {
   id: 's1',
@@ -111,7 +112,7 @@ function mockApi(handlers: {
     }
     if (url.includes('/signals')) return json({ items: [], total: 0, next_cursor: null })
     if (url.includes('/dry-runs/')) return handlers.get?.() ?? json(job())
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return calls
 }
@@ -312,5 +313,21 @@ describe('DetectorDryRunPanel', () => {
     mockApi({ get: () => json(job({ status: 'failed', error_message: 'The worker stopped.' })) })
     renderPanel('/settings?dryRun=job-1')
     expect(await screen.findByText(/The preview failed: The worker stopped\./)).toBeInTheDocument()
+  })
+})
+
+describe('DetectorDryRunPanel — the difference tabs', () => {
+  it('moves between the two with the arrow keys and ties each to its list', async () => {
+    mockApi({ get: () => json(job({ status: 'completed', result_summary: summary() })) })
+    renderPanel('/settings?dryRun=job-1', '5')
+    const first = await screen.findByRole('tab', { name: 'Disappeared (121)' })
+    const second = screen.getByRole('tab', { name: 'Appeared (3)' })
+    expect(screen.getByRole('tabpanel', { name: 'Disappeared (121)' })).toBeInTheDocument()
+
+    act(() => first.focus())
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+
+    await waitFor(() => expect(second).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.getByRole('tabpanel', { name: 'Appeared (3)' })).toBeInTheDocument()
   })
 })

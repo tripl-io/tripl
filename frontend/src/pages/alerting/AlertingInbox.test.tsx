@@ -8,6 +8,7 @@ import { formatDateTime } from '@/lib/datetime'
 import type { AlertInboxGroup, AlertInboxListResponse, Role } from '@/types'
 
 import { AlertingInbox, type InboxActionVariables } from './AlertingInbox'
+import { INBOX_ACTION_CAPTIONS, INBOX_CONSEQUENCES_LINE } from './inboxActionCopy'
 import {
   EMPTY_INBOX_FILTERS,
   earliestReachableDay,
@@ -20,6 +21,7 @@ import { at } from '@/test/at'
 import { type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 import { APP_LOCALE } from '@/lib/format'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 /**
  * A session at one role.
@@ -1086,17 +1088,43 @@ describe('AlertingInbox — incidents can be picked for one decision', () => {
   })
 
   it('withdraws the control when the panel shows an error instead of cards', () => {
-    // The reachable case is a failed background refetch, not a cold failure:
-    // the inbox polls, and TanStack v5 sets status 'error' while KEEPING the
-    // last `data`. The body then renders only the error paragraph while `inbox`
-    // still holds the loaded page — so a header control derived from `inbox`
-    // read "Select all 2 shown" over an empty panel, and one click built a
-    // selection the bulk bar would then act on sight-unseen.
-    renderInbox({ inbox: twoIncidents, isError: true, loadError: new Error('boom') })
+    renderInbox({ inbox: undefined, isError: true, loadError: new Error('boom') })
 
     expect(screen.getByRole('alert')).toHaveTextContent(/Could not load the inbox/)
-    expect(screen.queryByRole('checkbox', { name: SELECT_ALL_SHOWN })).toBeNull()
     expect(screen.queryByText(/Select all \d+ shown/)).toBeNull()
+  })
+
+  it('keeps the cards, and says so, when only a refresh of them failed', () => {
+    const refetch = vi.fn(async () => {})
+    const error = new Error('boom')
+    renderInbox({
+      inbox: twoIncidents,
+      isError: true,
+      loadError: error,
+      refreshQuery: { isRefetchError: true, isFetching: false, error, refetch },
+    })
+
+    expect(screen.queryByText(/Could not load/)).toBeNull()
+    expect(screen.getByText(/Showing 2 of 2/)).toBeInTheDocument()
+    expect(screen.getByText('Select all 2 shown')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalled()
+  })
+
+  it('reports a failed "Show more" beside the button and retries it', () => {
+    const onLoadMore = vi.fn()
+    renderInbox({
+      inbox: makeInbox({ items: [makeGroup()], total: 2 }),
+      isError: true,
+      loadError: new Error('boom'),
+      hasMore: true,
+      loadMoreFailed: true,
+      onLoadMore,
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load more incidents: boom')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onLoadMore).toHaveBeenCalled()
   })
 
   it('reads mixed while only some of the page is picked', () => {
@@ -1520,33 +1548,28 @@ describe('AlertingInbox — owners (F07, #260)', () => {
 })
 
 describe('AlertingInbox — the reader who came from a message', () => {
-  it('says under each action what it does, not only in a tooltip', () => {
+  it('gives every action its consequence as tooltip and description', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ status: 'acknowledged' })] }) })
 
     const captions: ReadonlyArray<[RegExp, string]> = [
-      [/^Acknowledge /, "I'm on it"],
-      [/^Resolve /, 'Filed as handled'],
-      [/^Mute /, "Don't notify for a set time"],
-      [/^Reopen /, 'Back to open'],
-      [/as a false positive$/, 'Wrong alert: detection gets stricter for good'],
+      [/^Acknowledge /, INBOX_ACTION_CAPTIONS.acknowledge],
+      [/^Resolve /, INBOX_ACTION_CAPTIONS.resolve],
+      [/^Mute /, INBOX_ACTION_CAPTIONS.mute],
+      [/^Reopen /, INBOX_ACTION_CAPTIONS.reopen],
+      [/as a false positive$/, INBOX_ACTION_CAPTIONS.false_positive],
     ]
     for (const [name, caption] of captions) {
       const button = screen.getByRole('button', { name })
-      // Visible text beside the button, and the button's description.
-      expect(screen.getByText(caption)).toBeVisible()
+      expect(button).toHaveAttribute('title', caption)
       expect(button).toHaveAccessibleDescription(caption)
     }
-    // Resolve no longer explains itself as "a different bucket in the filter".
-    expect(screen.getByRole('button', { name: /^Resolve / })).not.toHaveAttribute(
-      'title',
-      expect.stringMatching(/bucket/),
-    )
+    expect(screen.queryByText(INBOX_CONSEQUENCES_LINE)).toBeNull()
   })
 
   it('captions the Unmute slot on a muted incident', () => {
     renderInbox({ inbox: makeInbox({ items: [makeGroup({ status: 'muted', muted: true })] }) })
 
-    expect(screen.getByRole('button', { name: /^Unmute / })).toHaveAccessibleDescription('Notify again now')
+    expect(screen.getByRole('button', { name: /^Unmute / })).toHaveAccessibleDescription(INBOX_ACTION_CAPTIONS.unmute)
   })
 
   it('maps the words above the incident a message linked to, and only that one', () => {
@@ -1563,6 +1586,7 @@ describe('AlertingInbox — the reader who came from a message', () => {
     expect(lines[0]).toHaveTextContent(
       'Messages call this an alert; here it is an incident. Check what changed, then say below what it was.',
     )
+    expect(lines[0]).toHaveTextContent(INBOX_CONSEQUENCES_LINE)
     // Directly above the linked card.
     expect(lines[0]!.nextElementSibling).toHaveAttribute('id', 'incident-grp-2')
   })
@@ -1574,14 +1598,18 @@ describe('AlertingInbox — the reader who came from a message', () => {
   })
 
   it('names who can act to a viewer', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       const body = url.includes('/users')
         ? [{ id: 'u-o', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' }]
         : url.includes('/projects/demo/members')
           ? [{ user_id: 'u-e', name: 'Ed', email: 'ed@example.com', role: 'editor', added_at: '2026-01-01T00:00:00Z' }]
           : null
-      if (body === null) throw new Error(`Unhandled fetch: ${url}`)
+      if (body === null) {
+        const ambient = matchAmbientGet(input, ['ai-status'], init)
+        if (ambient) return ambient
+        throw recordUnhandledFetch(url)
+      }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
     renderInbox({}, 'viewer')
@@ -1589,5 +1617,32 @@ describe('AlertingInbox — the reader who came from a message', () => {
     expect(await screen.findByText(/Owners: Olga\. Editors: Ed\./)).toHaveTextContent(
       /you have the viewer role in this project/,
     )
+  })
+
+  it('does not show a viewer the consequences line on the opened incident', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const body = url.includes('/users')
+        ? [{ id: 'u-o', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' }]
+        : url.includes('/projects/demo/members')
+          ? [{ user_id: 'u-e', name: 'Ed', email: 'ed@example.com', role: 'editor', added_at: '2026-01-01T00:00:00Z' }]
+          : null
+      if (body === null) {
+        const ambient = matchAmbientGet(input, ['ai-status'], init)
+        if (ambient) return ambient
+        throw recordUnhandledFetch(url)
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    renderInbox(
+      {
+        inbox: makeInbox({ items: [makeGroup()] }),
+        focusIncidentId: makeGroup().correlation_group_id,
+      },
+      'viewer',
+    )
+
+    expect(await screen.findByTestId('incident-from-message')).toBeInTheDocument()
+    expect(screen.queryByText(INBOX_CONSEQUENCES_LINE)).toBeNull()
   })
 })

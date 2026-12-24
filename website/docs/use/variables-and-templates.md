@@ -529,7 +529,17 @@ three kinds of **property drift**:
 - **Allowed variations.**
   - A `string` may hold dates.
   - A `datetime` may be sampled as a bare date.
-  - `json` accepts arrays, unless its schema says `object`.
+  - `json` accepts arrays, unless its schema says `object`. If the schema says
+    an array of objects, arrays of strings or numbers are reported.
+- **One finding per property.** A type or key drift is one finding per
+  property, not one per scan. A scan that disagrees adds to it and the finding
+  says how often (**3 of 7 scans**) and which other types it saw. A scan that
+  agrees does not remove it straight away: a scan sees only a small sample, so
+  an open finding with no note clears at the first agreeing scan once 7 days
+  have passed since the last scan that disagreed. Snoozed, false-positive or
+  annotated findings stay until someone resolves them. A property that
+  genuinely carries two kinds of value across events keeps reporting. Mark it
+  false positive, or give it a type that matches both.
 - **Nested keys.** A `type_change` on an object property lists
   `nested_changes` in its `detail`. Each one has a `path` inside the object
   (`[]` stands for an array's items) and a `change`:
@@ -551,9 +561,14 @@ Triage works like value drift: accept, snooze, mark as a false positive, or
 reopen.
 
 - An accepted drift reopens if the scan sees it again.
-- An open drift with no note disappears once a later scan no longer finds it,
-  for example when the property is back above the threshold or you added it to
-  the list yourself.
+- A `type_change` that saw several types is accepted as the one type that admits
+  them all (a date and a date-time: `datetime`). If none does (a string and a
+  number), **Accept** is disabled: dismiss the drift or exclude the property from
+  scans.
+- An open `new_property` or `missing_required` drift with no note disappears
+  once a later scan no longer finds it, for example when the property is back
+  above the threshold or you added it to the list yourself. A `type_change`
+  waits for the 7 days described above.
 - Archived events and properties excluded from scans are not checked.
 - Drift is kept for 30 days.
 
@@ -568,8 +583,8 @@ Where open property drift shows up:
   `open_property_drift_count`.
 - **The health score** counts an event's open drifts in its
   [Drifts component](./feature-reference.md#health-score), like value drift.
-- **Alerts**: a rule with **Property drift** on sends one alert per open drift
-  — see [Alerting › Property drift](./alerting.md#property-drift).
+- **Alerts**: a rule with **Property drift** on sends one alert per open drift,
+  and names the changed keys of an object property — see [Alerting › Property drift](./alerting.md#property-drift).
 - **The bell**: people watching an event are told once about each new drift on
   it.
 

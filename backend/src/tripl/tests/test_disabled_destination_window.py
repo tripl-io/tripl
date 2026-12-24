@@ -54,7 +54,7 @@ from sqlalchemy.orm import Session, sessionmaker
 # test_alert_message_content.py carries: celery_app's bottom-of-file registration is
 # what pulls the worker task modules in an order they all survive, and entering
 # the package at ``alerts`` or ``alerts_digest`` instead raises ImportError.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem

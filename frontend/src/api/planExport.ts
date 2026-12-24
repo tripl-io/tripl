@@ -1,3 +1,4 @@
+import type { components } from '@/types/api.gen'
 import { api, withBranch } from './client'
 
 /**
@@ -13,6 +14,8 @@ export interface PlanSchemaBundle {
   /** The branch's name ("main" for main) and id. */
   branch: string
   branch_id: string
+  /** Set when the export of a branch carries changes merged from main. */
+  merged_with_main?: components['schemas']['PlanMergedWithMain'] | null
   /** sha256 over the exported content. */
   plan_hash: string
   schemas: Record<string, Record<string, unknown>>

@@ -27,6 +27,8 @@ async def list_events(
     tag: str | None = None,
     field_value: str | None = None,
     meta_value: str | None = None,
+    field_filter: list[str] | None = None,
+    meta_filter: list[str] | None = None,
     event_type_id: str | None = None,
     silent_since_days: int | None = None,
     active_since_days: int | None = None,
@@ -53,6 +55,8 @@ async def list_events(
             tag=tag,
             field_value=field_value,
             meta_value=meta_value,
+            field_filter=field_filter,
+            meta_filter=meta_filter,
             event_type_id=event_type_id,
             silent_since_days=silent_since_days,
             active_since_days=active_since_days,
@@ -163,7 +167,9 @@ def register(mcp: MCPServer) -> None:
             "ready_for_dev/implemented/live/deprecated/archived, case-insensitive "
             "'tag', "
             "substring 'field_value' e.g. a screen name, substring 'meta_value' "
-            "e.g. a ticket key, 'event_type_id', 'silent_since_days', "
+            "e.g. a ticket key, repeatable 'field_filter' "
+            "('<field_definition_id>:<substring>'), repeatable 'meta_filter' "
+            "('<meta_field_definition_id>:<substring>'), 'event_type_id', 'silent_since_days', "
             "'active_since_days' (seen within the last N days), "
             "'reviewed' true/false, 'has_open_questions' true/false, 'property' "
             "- a property name or id, keeps events whose property list carries it, "

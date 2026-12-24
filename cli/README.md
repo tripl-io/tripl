@@ -281,12 +281,11 @@ absolute), `--wait SECONDS` (default 300, `0` skips), `--dry-run`, `--yes` and
 `--json`, and both are idempotent: `install` re-run converges, and `upgrade` to
 the tag already pinned prints `already at X; nothing to do.` and exits 0.
 
-`install` writes `compose.yaml`, `infra/rabbitmq/rabbitmq.conf` and a generated
+`install` writes `compose.yaml` and a generated
 **0600** `.env` into `--dir`, then runs `docker compose pull` and
 `docker compose up -d` in it and polls `<--app-url>/health`. It **never
 overwrites an existing `.env`**: that file is created, or appended to with your
-confirmation, or left alone. `--force` reaches `compose.yaml` and
-`rabbitmq.conf` only, and there is no flag that reaches `.env`, because losing
+confirmation, or left alone. `--force` reaches `compose.yaml` only, and there is no flag that reaches `.env`, because losing
 `ENCRYPTION_KEY` permanently destroys every stored warehouse credential.
 `--no-start` writes the files and runs nothing (and skips the Docker probe
 entirely). Note that the health poll targets the **public** `--app-url`, so on a

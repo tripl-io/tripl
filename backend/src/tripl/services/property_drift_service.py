@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
+from tripl.core.property_drift import admitting_type
 from tripl.core.property_schema import PropertySchemaError, check_schema_matches_type
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.user import User
@@ -62,11 +64,41 @@ async def list_property_drifts(
     return PropertyDriftListResponse(items=items, total=len(items))
 
 
+# The schema written when a history of several types settles on one of them: the
+# scans' schema is the latest type's, not that one's. ``json`` takes none, as
+# any schema there would report the other container kind again.
+_SETTLED_SCHEMAS: dict[str, dict[str, str]] = {
+    "string": {"type": "string"},
+    "datetime": {"type": "string", "format": "date-time"},
+}
+
+
+def _retype_target(detail: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """The type and schema accepting a ``type_change`` writes; 422 when none fits."""
+    observed_type = str(detail.get("observed_type") or "")
+    observed_types = detail.get("observed_types") or []
+    # A mixed sample saw objects too: its one listed type may be ``json``, and
+    # the sampled schema (an array's) would not fit them.
+    if len(observed_types) < 2 and not detail.get("mixed_sample"):
+        return observed_type, detail.get("observed_schema")
+    settled = admitting_type(observed_types)
+    if settled is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "The warehouse sends this property as more than one type"
+                f" ({', '.join(observed_types)}), so no single type can be accepted. Dismiss"
+                " it as a false positive or exclude the property from scans."
+            ),
+        )
+    schema = _SETTLED_SCHEMAS.get(settled)
+    return settled, dict(schema) if schema else None
+
+
 async def _accept(session: AsyncSession, drift: PropertyDrift, variable: Variable) -> None:
     kind = PropertyDriftKind(drift.kind)
     if kind is PropertyDriftKind.type_change:
-        observed_type = str(drift.detail.get("observed_type") or "")
-        observed_schema = drift.detail.get("observed_schema")
+        observed_type, observed_schema = _retype_target(drift.detail)
         try:
             check_schema_matches_type(observed_type, observed_schema)
         except PropertySchemaError as exc:

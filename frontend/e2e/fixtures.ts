@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 export interface Account {
@@ -70,7 +71,29 @@ async function deleteOwnDemos(page: Page): Promise<void> {
  * the first account becomes its owner; later ones join the default
  * organization as members, who may still generate a demo.
  */
-export const test = base.extend<{ account: Account }, { sharedDemo: SharedDemo }>({
+export const test = base.extend<
+  { account: Account; allowPageErrors: boolean; failOnPageError: void },
+  { sharedDemo: SharedDemo }
+>({
+  allowPageErrors: [false, { option: true }],
+  failOnPageError: [
+    async ({ page, allowPageErrors }, provide) => {
+      const errors: string[] = []
+      const onPageError = (error: Error) => {
+        errors.push(error.stack || error.message || String(error))
+      }
+      page.on('pageerror', onPageError)
+      try {
+        await provide()
+      } finally {
+        page.off('pageerror', onPageError)
+      }
+      if (!allowPageErrors) {
+        expect(errors, 'Uncaught pageerror(s) during test').toEqual([])
+      }
+    },
+    { auto: true },
+  ],
   account: async ({ page }, provide) => {
     await provide(await signUp(page, 'E2E Visitor'))
     await deleteOwnDemos(page)
@@ -80,6 +103,13 @@ export const test = base.extend<{ account: Account }, { sharedDemo: SharedDemo }
   // never handed to the next test.
   sharedDemo: [
     async ({ browser }, provide, workerInfo) => {
+      const prebuiltSlug = process.env.E2E_SHARED_DEMO_SLUG
+      const prebuiltState = process.env.E2E_SHARED_DEMO_STATE
+      if (prebuiltSlug && prebuiltState) {
+        const session = JSON.parse(readFileSync(prebuiltState, 'utf8')) as SessionState
+        await provide({ slug: prebuiltSlug, session })
+        return
+      }
       const context = await browser.newContext({ baseURL: workerInfo.project.use.baseURL })
       const page = await context.newPage()
       await signUp(page, 'E2E Shared Demo')

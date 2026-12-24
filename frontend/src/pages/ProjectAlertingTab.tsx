@@ -16,7 +16,7 @@ import { eventTypesApi } from '@/api/eventTypes'
 import { projectsApi } from '@/api/projects'
 import { scansApi } from '@/api/scans'
 import { ErrorState } from '@/components/error-state'
-import { SectionSkeleton, type SectionSkeletonVariant } from '@/components/states'
+import { isNotFoundError, SectionSkeleton, type SectionSkeletonVariant } from '@/components/states'
 import { useConfirm } from '@/hooks/useConfirm'
 import {
   ALERT_INBOX_STATUSES,
@@ -30,10 +30,12 @@ import { useCanWriteProject } from '@/lib/permissions'
 import { useAdaptiveRefetchInterval } from '@/realtime/streamContext'
 import type { AlertDestination, AlertInboxListResponse } from '@/types'
 
+import { usePendingIds } from './alerting/usePendingIds'
 import { invalidateAlertingConfig } from './alerting/alertingCache'
 import {
   DELIVERY_FILTER_PARAM_KEYS,
   DELIVERY_OFFSET_PARAM,
+  FAILED_WINDOW_DAYS,
   readDeliveryFilters,
   readDeliveryOffset,
   writeDeliveryFilters,
@@ -70,6 +72,7 @@ import {
   alertDeliveryKey,
   alertDestinationsKey,
   alertInboxGroupItemKey,
+  alertInboxGroupKey,
   alertInboxKey,
   alertInboxListKey,
   projectEventTypesKey,
@@ -376,13 +379,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   const activeDeliveryFilters = scanFilterIsKnown
     ? deliveryFilters
     : { ...deliveryFilters, scan_config_id: '' }
-  const {
-    data: deliveries,
-    isLoading: deliveriesLoading,
-    isError: deliveriesFailed,
-    isSuccess: deliveriesLoaded,
-    isPlaceholderData: deliveriesPlaceholder,
-  } = useQuery({
+  const deliveriesQuery = useQuery({
     queryKey: alertDeliveriesPageKey(slug, activeDeliveryFilters, deliveryOffset),
     queryFn: () => alertingApi.listDeliveries(slug, {
       ...activeDeliveryFilters,
@@ -405,6 +402,12 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
     // reports "loading" over a list the reader was reading.
     placeholderData: keepPreviousData,
   })
+  const {
+    data: deliveries,
+    isLoading: deliveriesLoading,
+    isError: deliveriesFailed,
+    isPlaceholderData: deliveriesPlaceholder,
+  } = deliveriesQuery
   // Has this project EVER delivered, asked WITHOUT the audit filters.
   //
   // The gate below decides whether the whole page collapses into guided setup,
@@ -612,12 +615,29 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   // rendered nothing at all: no card, no banner, no explanation.
   // Fetched by id through the route that ignores the 30-day list window, and
   // pinned, exactly as the deep-linked delivery above already is.
-  const { data: focusedIncident } = useQuery({
+  const focusedIncidentQuery = useQuery({
     queryKey: alertInboxGroupItemKey(slug, focusIncidentId),
     queryFn: () => alertingApi.getInboxGroup(slug, focusIncidentId!),
     enabled: !!focusIncidentId && section === 'inbox',
+    // The list's cadence: a pinned card must not stay "Open" beside a list that
+    // already shows a colleague's action. A 404 is final, so it ends the poll.
+    refetchInterval: query => (isNotFoundError(query.state.error) ? false : inboxRefetchInterval),
+    // Reported below, once: a query with no data would otherwise toast again on
+    // every poll and every invalidation.
+    meta: SILENT_ERROR_META,
   })
+  const focusedIncident = focusedIncidentQuery.data
+  const focusedIncidentLoadError =
+    focusedIncident === undefined ? focusedIncidentQuery.error : null
+  const reportedIncidentId = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!focusedIncidentLoadError || reportedIncidentId.current === focusIncidentId) return
+    reportedIncidentId.current = focusIncidentId
+    surfaceError(focusedIncidentLoadError)
+  }, [focusedIncidentLoadError, focusIncidentId])
+  // A 404 on a refetch keeps the old data, and every button on it would 404 too.
   const pinnedIncident = focusedIncident
+    && !isNotFoundError(focusedIncidentQuery.error)
     && !inbox?.items.some(
       item => item.correlation_group_id === focusedIncident.correlation_group_id,
     )
@@ -634,9 +654,12 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   // Create and update live in DestinationDialog and render their errors there.
   // Delete has no dialog of its own to report in, so it says why in a toast
   // rather than doing nothing visible.
+  const deletingDestinations = usePendingIds()
   const deleteDestinationMut = useMutation({
     meta: SILENT_ERROR_META,
     mutationFn: (destinationId: string) => alertingApi.deleteDestination(slug, destinationId),
+    onMutate: deletingDestinations.start,
+    onSettled: (_data, _error, destinationId) => deletingDestinations.finish(destinationId),
     onSuccess: () => invalidateAlertingConfig(qc, slug),
     onError: error => {
       surfaceError(error)
@@ -687,9 +710,9 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
       confirmLabel: 'Delete',
       variant: 'danger',
     })
-    // A second confirm while the first delete is in flight would send a
-    // second DELETE for a row that is already going.
-    if (ok && !deleteDestinationMut.isPending) deleteDestinationMut.mutate(destination.id)
+    // Never a second DELETE for a row that is already going; another row's
+    // delete in flight does not hold this one back.
+    if (ok && !deletingDestinations.isInFlight(destination.id)) deleteDestinationMut.mutate(destination.id)
   }
 
   // Draft note per group. The backend has accepted a note on every inbox action
@@ -730,7 +753,9 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
   // Everything an operator can currently SEE and therefore could have ticked:
   // the loaded pages, plus the pinned deep-linked card that sits outside them.
   const visibleIncidentIds = useMemo(() => {
-    const loaded = (inbox?.items ?? []).map(item => item.correlation_group_id)
+    // No list, no cards: the pinned one is not drawn over a skeleton or an error.
+    if (!inbox) return []
+    const loaded = inbox.items.map(item => item.correlation_group_id)
     return pinnedIncident ? [pinnedIncident.correlation_group_id, ...loaded] : loaded
   }, [inbox, pinnedIncident])
   const visibleIncidentIdSet = useMemo(
@@ -923,8 +948,14 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
       // what this list holds, how it is sorted, or what the filter admits. The
       // group the server returned is already written above, and refetching
       // every loaded page after a comment is pure cost.
-      if (variables.action === 'note') return
+      if (variables.action === 'note') {
+        // Other filters' cached lists still hold the old note: stale, so they
+        // refetch when next shown, and nothing is loaded now.
+        void qc.invalidateQueries({ queryKey: alertInboxKey(slug), refetchType: 'none' })
+        return
+      }
       qc.invalidateQueries({ queryKey: alertInboxKey(slug) })
+      qc.invalidateQueries({ queryKey: alertInboxGroupKey(slug) })
       qc.invalidateQueries({ queryKey: alertDeliveriesKey(slug) })
       // No `['scans']` invalidation: an inbox action cannot change a scan
       // config, and a 20-item triage pass refetched that list 20 times for
@@ -964,6 +995,17 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
         title: 'Mute this incident',
         message: muteConfirmMessage(variables.group, variables.mutedUntil ?? null),
         confirmLabel: 'Mute',
+      })
+      if (!ok) return
+    }
+    // An empty note deletes the stored one, and "Clear note" takes the place of
+    // "Save note" the moment a save lands, so a second press must not do it.
+    if (variables.action === 'note' && !noteDraftStore.get(variables.group.correlation_group_id).trim()) {
+      const ok = await confirm({
+        title: 'Clear note',
+        message: 'Delete the note on this incident? This cannot be undone.',
+        confirmLabel: 'Delete note',
+        variant: 'danger',
       })
       if (!ok) return
     }
@@ -1081,8 +1123,12 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
       // note-only batch moves no status on any of up to 200 incidents, so
       // invalidating would refetch every loaded page of an accumulating list to
       // arrive at the cards `onSuccess` has already written.
-      if (variables.action === 'note') return
+      if (variables.action === 'note') {
+        void qc.invalidateQueries({ queryKey: alertInboxKey(slug), refetchType: 'none' })
+        return
+      }
       qc.invalidateQueries({ queryKey: alertInboxKey(slug) })
+      qc.invalidateQueries({ queryKey: alertInboxGroupKey(slug) })
       qc.invalidateQueries({ queryKey: alertDeliveriesKey(slug) })
     },
   })
@@ -1267,9 +1313,11 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
                     out-of-pill name the trigger gives its number. */}
                 {countWord && count !== undefined && (
                   <>
-                    <CountBadge count={`${formatCompactNumber(count)} ${countWord}`} urgent />
+                    <span aria-hidden="true" title={`${count} ${countWord} in the last ${FAILED_WINDOW_DAYS} days`}>
+                      <CountBadge count={`${formatCompactNumber(count)} ${countWord}`} urgent />
+                    </span>
                     {' '}
-                    <span className="sr-only">{`(${count} ${countWord})`}</span>
+                    <span className="sr-only">{`(${count} ${countWord} in the last ${FAILED_WINDOW_DAYS} days)`}</span>
                   </>
                 )}
               </TabsTrigger>
@@ -1337,9 +1385,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           onCreateDestination={openCreate}
           onEditDestination={destination => openDestinationDialog({ mode: 'edit', destination })}
           onDeleteDestination={handleDeleteDestination}
-          deletingDestinationId={
-            deleteDestinationMut.isPending ? deleteDestinationMut.variables ?? null : null
-          }
+          deletingDestinationIds={deletingDestinations.pending}
         />
         )}
         </SectionSuspense>
@@ -1372,6 +1418,8 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           isLoading={inboxQuery.isLoading}
           isError={inboxQuery.isError}
           loadError={inboxQuery.error}
+          refreshQuery={inboxQuery}
+          loadMoreFailed={inboxQuery.isFetchNextPageError}
           pinnedGroup={pinnedIncident}
           // "No rules yet" is a claim, and a destinations list that failed or
           // has not answered cannot back it: unknown reads as "has rules",
@@ -1442,7 +1490,10 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           deliveries={deliveries}
           isLoading={deliveriesLoading}
           isError={deliveriesFailed}
-          deliveriesQuery={{ isSuccess: deliveriesLoaded, isPlaceholderData: deliveriesPlaceholder }}
+          refreshQuery={deliveriesQuery}
+          // "Has its own rows", not `isSuccess`: a page revisited after a failed
+          // refresh shows cached rows, and the paging has to describe those.
+          deliveriesQuery={{ isSuccess: deliveries !== undefined, isPlaceholderData: deliveriesPlaceholder }}
           pinnedDelivery={pinnedDelivery}
           focusDeliveryId={focusDeliveryId}
           focusItemKey={focusItemKey}
@@ -1453,6 +1504,7 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           deliveryOffset={deliveryOffset}
           onDeliveryOffsetChange={setDeliveryOffset}
           deliveryLimit={DELIVERY_PAGE_SIZE}
+          failedCount={tabCounts.failedDeliveries}
           destinations={destinations}
           allRules={allRules}
           scans={scans}

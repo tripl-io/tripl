@@ -76,11 +76,9 @@ Frontend:
 Local dev runtime in [compose.dev.yaml](compose.dev.yaml) (prod runs the
 published image via [compose.yaml](compose.yaml); see [website/docs/run/release.md](website/docs/run/release.md)):
 - `postgres`
-- `rabbitmq`
 - `redis`
 - `api`
-- `celery-worker`
-- `celery-beat`
+- `worker`
 - `frontend`
 - `mcp` (only with `--profile mcp`)
 
@@ -118,7 +116,7 @@ syntax or type error you have not reproduced with the pinned interpreter.
 Primary backend settings are in [backend/src/tripl/config.py](backend/src/tripl/config.py).
 
 Connectivity:
-- `DATABASE_URL`, `SYNC_DATABASE_URL`, `RABBITMQ_URL`, `REDIS_URL`
+- `DATABASE_URL`, `SYNC_DATABASE_URL`, `REDIS_URL`
 
 Identity and secrets:
 - `ENCRYPTION_KEY` — Fernet key for at-rest secrets. **Required** in non-debug mode.
@@ -175,7 +173,7 @@ Backend entrypoints:
 - [backend/src/tripl/main.py](backend/src/tripl/main.py): FastAPI app, middleware stack, lifespan, and `/health`.
 - [backend/src/tripl/extensions.py](backend/src/tripl/extensions.py): extension hooks (routers, access gates, project access, lifecycle, audit, demos, tenancy, stored secrets, plan policies, worker). Community bundles no extension: every Enterprise feature ([Editions](website/docs/editions.md)) lives in the private Enterprise package, which uses these hooks and also imports Community modules directly; `backend/src/tripl/tests/test_extension_api_surface.py` pins the names it relies on. Community still writes every audit row (`services/audit_service.py`) and serves a project's audit history from `api/v1/project_audit.py` ([extension points](website/docs/develop/extension-points.md)).
 - [backend/src/tripl/api/v1/router.py](backend/src/tripl/api/v1/router.py): all API router registration.
-- [backend/src/tripl/worker/celery_app.py](backend/src/tripl/worker/celery_app.py): Celery app and beat schedule.
+- [backend/src/tripl/worker/app.py](backend/src/tripl/worker/app.py): worker registry loader and periodic schedules (PostgreSQL-backed queue & supervisor in `worker/supervisor.py`).
 
 Backend layers:
 - `backend/src/tripl/models`: SQLAlchemy models.

@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models import Base
@@ -59,7 +59,7 @@ from tripl.services.lifecycle_rules import (
 )
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker import celery_app as celery_app_module
+from tripl.worker import app as worker_app_module
 from tripl.worker.tasks import lifecycle as lifecycle_tasks
 from tripl.worker.tasks import metrics as _metrics_package  # noqa: F401
 from tripl.worker.tasks.metrics import collect as metrics_collect
@@ -386,14 +386,27 @@ def test_first_seen_only_moves_earlier(sync_session_factory: sessionmaker[Sessio
 
 
 def test_ticket_comment_is_published_after_commit_only(
-    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    sent: list[tuple[str, list[Any]]] = []
+    from tripl.models.worker_queue import WorkerJob
 
-    def _send_task(name: str, args: list[Any] | None = None, **_kwargs: Any) -> None:
-        sent.append((name, list(args or [])))
+    with sync_session_factory() as wal_sess:
+        wal_sess.execute(text("PRAGMA journal_mode=WAL"))
+        wal_sess.commit()
 
-    monkeypatch.setattr(celery_app_module.celery_app, "send_task", _send_task)
+    def _committed_sent() -> list[tuple[str, list[Any]]]:
+        with sync_session_factory() as reader:
+            rows = (
+                reader.execute(
+                    select(WorkerJob).where(
+                        WorkerJob.task_name == metrics_collect.SEEN_IN_DATA_COMMENT_TASK
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [(row.task_name, list(row.args_json)) for row in rows]
+
     bucket = datetime(2026, 5, 1, 10, tzinfo=UTC)
     with sync_session_factory() as session:
         project, event_type, config = _seed_project(session)
@@ -428,7 +441,7 @@ def test_ticket_comment_is_published_after_commit_only(
             session, event_agg={(config.id, rolled_back.id, bucket): 2}
         )
         session.rollback()
-        assert sent == []
+        assert _committed_sent() == []
 
         metrics_collect._bump_event_last_seen(
             session,
@@ -437,10 +450,10 @@ def test_ticket_comment_is_published_after_commit_only(
                 (config.id, uncovered.id, bucket): 2,
             },
         )
-        assert sent == []  # nothing before the commit
+        assert _committed_sent() == []  # nothing visible to other readers before commit
         session.commit()
 
-    assert sent == [
+    assert _committed_sent() == [
         (
             metrics_collect.SEEN_IN_DATA_COMMENT_TASK,
             [ticket_id, [covered_id], bucket.isoformat()],
@@ -611,13 +624,11 @@ def test_sweep_ignores_traffic_before_the_sunset(
 
 
 def test_beat_schedules_the_sweep_daily() -> None:
-    entry = celery_app_module.celery_app.conf.beat_schedule["check-lifecycle-findings"]
-    assert entry["task"] == "tripl.worker.tasks.lifecycle.check_lifecycle_findings"
-    assert entry["schedule"].hour == {5}
-    assert (
-        "tripl.worker.tasks.lifecycle.check_lifecycle_findings"
-        in celery_app_module.celery_app.tasks
-    )
+    tasks, schedules = worker_app_module.load_worker_registry()
+    entry = schedules["check-lifecycle-findings"]
+    assert entry.task == "tripl.worker.tasks.lifecycle.check_lifecycle_findings"
+    assert entry.schedule.hour == frozenset({5})  # type: ignore[union-attr]
+    assert "tripl.worker.tasks.lifecycle.check_lifecycle_findings" in tasks
 
 
 # --------------------------------------------------------------------------- #

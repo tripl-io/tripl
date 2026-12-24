@@ -26,7 +26,7 @@ Every scan reads your warehouse and rolls the raw events up into **time-bucketed
 The very newest buckets are the one exception: they are collected and charted immediately, but held back from *scoring* until your warehouse has had time to finish delivering rows for them. That is the **ingestion-settling allowance**, and it is why a signal shows up somewhat after the bucket it describes — see [Detection latency](#detection-latency).
 
 :::note
-Anomaly detection is **off by default**. Nothing is flagged until an admin enables it in **Project settings → Monitoring** (where all the sensitivity controls below also live). See [Alerting](./alerting.md) for turning detected anomalies into notifications.
+Anomaly detection is **on for a new project**. A project created before this change keeps its setting, off until an admin turns it on in **Project settings → Monitoring** (where all the sensitivity controls below also live). See [Alerting](./alerting.md) for turning detected anomalies into notifications.
 :::
 
 ## Baselines: what "expected" is measured against
@@ -184,7 +184,7 @@ not look healthy.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `anomaly_detection_enabled` | `false` | Master switch. Nothing is detected until this is on. |
+| `anomaly_detection_enabled` | `true` for a new project | Master switch. Nothing is detected while it is off. A project created before this change keeps its setting, off until an admin turns it on. |
 | `detect_project_total` | `true` | Watch the project-wide total volume. |
 | `detect_event_types` | `true` | Watch each event type's volume. |
 | `detect_events` | `true` | Watch each individual event's volume. |

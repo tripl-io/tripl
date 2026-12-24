@@ -27,7 +27,7 @@ export const PRODUCT_PILLARS: Readonly<
  */
 export const PRODUCT_STORY = {
   eyebrow: 'Tracking plan operations',
-  headline: 'Keep your product analytics honest',
+  headline: 'Your tracking plan, checked against your warehouse.',
   /** The one pitch paragraph, for the sign-in page. */
   pitch:
     'Write down what you intend to track, check it against what your apps actually send, and hear about it the moment the numbers look wrong.',

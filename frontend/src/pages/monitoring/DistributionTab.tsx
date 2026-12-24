@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { eventMetricsApi } from '@/api/eventMetrics'
 import { ErrorState } from '@/components/error-state'
 import { Chip, type ChipTone } from '@/components/primitives/chip'
-import { SectionSkeleton } from '@/components/states'
+import { RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -58,15 +58,18 @@ export function DistributionTab({
     meta: SILENT_ERROR_META,
   })
   return (
+    <div className="space-y-4">
+    <RefreshFailedNotice queries={[query]} what="distribution drift" />
     <DistributionDriftPanel
       data={query.data?.data ?? []}
       fields={query.data?.fields ?? []}
       isLoading={query.isLoading}
-      error={query.isError ? query.error : undefined}
+      error={query.isLoadingError ? query.error : undefined}
       onRetry={() => void query.refetch()}
       selectedField={selectedField}
       onSelectedFieldChange={onSelectedFieldChange}
     />
+    </div>
   )
 }
 

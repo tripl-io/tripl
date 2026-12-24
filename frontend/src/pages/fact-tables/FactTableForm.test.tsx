@@ -1,12 +1,14 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { surfaceMutationError } from '@/lib/errorFeedback'
 import { createElement, type ReactNode } from 'react'
 import { AuthContext } from '@/components/auth-context'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import type { DataSource, FactTable } from '@/types'
 import { FactTableForm } from './FactTableForm'
+import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 
 vi.mock('@/api/factTables', () => ({
   factTablesApi: {
@@ -439,8 +441,8 @@ describe('FactTableForm', () => {
     await waitFor(() => expect(factTablesApi.update).toHaveBeenCalledTimes(1))
     const [, factTableId, payload] = at(vi.mocked(factTablesApi.update).mock.calls, 0)
     expect(factTableId).toBe('ft-9')
-    expect(payload).not.toHaveProperty('name')
-    expect(payload).toMatchObject({ display_name: 'Orders renamed' })
+    // Only what changed: the rest may be older than what the server has now.
+    expect(payload).toEqual({ display_name: 'Orders renamed' })
   })
 })
 
@@ -813,5 +815,166 @@ describe('FactTableForm follow-ups', () => {
     expect(screen.getByRole('button', { name: 'Sky' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Emerald' }))
     expect(document.getElementById('fact-color')).toHaveValue('#10b981')
+  })
+})
+
+describe('FactTableForm saves only what was changed', () => {
+  const sentPatch = async () => {
+    await waitFor(() => expect(factTablesApi.update).toHaveBeenCalledTimes(1))
+    return at(vi.mocked(factTablesApi.update).mock.calls, 0)[2]
+  }
+
+  it('sends the query, its columns and the picks made on them together', async () => {
+    renderForm(SAVED_ORDERS)
+    fireEvent.change(document.getElementById('fact-timestamp')!, { target: { value: 'id' } })
+    submit()
+
+    expect(await sentPatch()).toEqual({
+      data_source_id: SAVED_ORDERS.data_source_id,
+      sql: SAVED_ORDERS.sql,
+      columns: SAVED_ORDERS.columns,
+      identifier_columns: SAVED_ORDERS.identifier_columns,
+      timestamp_column: 'id',
+    })
+  })
+
+  it('closes without a request when nothing was changed', async () => {
+    const { onClose } = renderForm(SAVED_ORDERS)
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(factTablesApi.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('FactTableForm while a save reads the columns', () => {
+  const READ_SQL = 'SELECT id, user_id, created_at FROM orders'
+
+  /** Save pressed on a new table; the columns it reads first are on their way. */
+  async function saveWaitingForColumns() {
+    let answer!: (response: typeof PREVIEWED) => void
+    let fail!: (error: Error) => void
+    vi.mocked(factTablesApi.preview).mockReturnValue(
+      new Promise((resolve, reject) => {
+        answer = resolve
+        fail = reject
+      }),
+    )
+    const onClose = vi.fn()
+    const view = render(
+      <FactTableForm slug="demo" factTable={null} dataSources={DATA_SOURCES} onClose={onClose} />,
+      { wrapper },
+    )
+    fillRequired()
+    submit()
+    await waitFor(() => expect(factTablesApi.preview).toHaveBeenCalledTimes(1))
+    const settle = (send: () => void) =>
+      act(async () => {
+        send()
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    return {
+      onClose,
+      unmount: view.unmount,
+      answer: () => settle(() => answer(PREVIEWED)),
+      fail: () => settle(() => fail(new Error('timeout'))),
+    }
+  }
+
+  const sqlEditor = () => screen.getByLabelText('Fact table SQL')
+  const displayName = () => screen.getByLabelText('Display name', { exact: false })
+
+  it('locks the form, and saves the SQL those columns were read from', async () => {
+    const { answer } = await saveWaitingForColumns()
+
+    expect(sqlEditor()).toHaveAttribute('readonly')
+    expect(displayName()).toBeDisabled()
+    // Even an edit that gets through must not be paired with the other query's columns.
+    fireEvent.change(sqlEditor(), { target: { value: 'SELECT 1 AS other FROM elsewhere' } })
+    await answer()
+
+    expect(factTablesApi.create).toHaveBeenCalledTimes(1)
+    expect(at(vi.mocked(factTablesApi.create).mock.calls, 0)[1]).toMatchObject({
+      sql: READ_SQL,
+      columns: PREVIEWED.columns,
+    })
+  })
+
+  it('unlocks the form when the read fails', async () => {
+    const { fail } = await saveWaitingForColumns()
+    await fail()
+
+    expect(sqlEditor()).not.toHaveAttribute('readonly')
+    expect(displayName()).toBeEnabled()
+    expect(factTablesApi.create).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Cancel', () => screen.getByRole('button', { name: 'Cancel' })],
+    ['the back link', () => screen.getByRole('button', { name: 'Fact tables' })],
+  ])('withdraws the save on %s, and the form can still be edited if kept', async (_name, control) => {
+    const { onClose, answer } = await saveWaitingForColumns()
+    fireEvent.click(control())
+    expect(onClose).toHaveBeenCalledTimes(1)
+    await answer()
+
+    expect(factTablesApi.create).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(sqlEditor()).not.toHaveAttribute('readonly')
+    expect(displayName()).toBeEnabled()
+
+    // Pressing Save again is a new save.
+    vi.mocked(factTablesApi.preview).mockResolvedValue(PREVIEWED)
+    submit()
+    await waitFor(() => expect(factTablesApi.create).toHaveBeenCalledTimes(1))
+  })
+
+  it('saves nothing once the page was left another way', async () => {
+    const { onClose, unmount, answer } = await saveWaitingForColumns()
+    unmount()
+    await answer()
+
+    expect(factTablesApi.create).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a link or Back', (go: () => Promise<void>) => go()],
+    ['the branch switcher', async () => requestPageLeave(() => {})],
+  ])('saves nothing while it asks whether to leave by %s', async (_way, leaveBy) => {
+    let answerPreview: () => void = () => {}
+    vi.mocked(factTablesApi.preview).mockReturnValue(
+      new Promise(resolve => { answerPreview = () => resolve(PREVIEWED) }),
+    )
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/new',
+          element: (
+            <FactTableForm slug="demo" factTable={null} dataSources={DATA_SOURCES} onClose={() => {}} />
+          ),
+        },
+        { path: '/elsewhere', element: <p>Elsewhere</p> },
+      ],
+      { initialEntries: ['/new'] },
+    )
+    render(<RouterProvider router={router} />, { wrapper })
+    fillRequired()
+    submit()
+    await waitFor(() => expect(factTablesApi.preview).toHaveBeenCalledTimes(1))
+
+    await act(async () => { await leaveBy(() => router.navigate('/elsewhere')) })
+    await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    await act(async () => { answerPreview() })
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(factTablesApi.create).not.toHaveBeenCalled()
+    // The form is unlocked and the save can be asked for again.
+    expect(screen.getByLabelText('Display name', { exact: false })).toBeEnabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create fact table' })).toBeEnabled(),
+    )
+    submit()
+    await waitFor(() => expect(factTablesApi.create).toHaveBeenCalledTimes(1))
   })
 })

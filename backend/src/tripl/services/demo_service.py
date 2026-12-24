@@ -39,7 +39,6 @@ from tripl.services import (
     project_member_service,
     project_service,
 )
-from tripl.services._celery_dispatch import dispatch
 from tripl.services.demo import (
     DEMO_RECIPE_VERSION,
     DEMO_SEED,
@@ -48,6 +47,7 @@ from tripl.services.demo import (
     pipeline,
     seed_authored_plan,
 )
+from tripl.worker.queue import enqueue_now
 
 __all__ = [
     "DEMO_RECIPE_VERSION",
@@ -287,7 +287,7 @@ async def enqueue_demo_seed(
     del session
     from tripl.worker.tasks.demo_provision import seed_demo_project
 
-    await dispatch(seed_demo_project.delay, str(project_id), request_id)
+    await enqueue_now(seed_demo_project, str(project_id), request_id)
 
 
 async def _mark_failed(session: AsyncSession, project_id: uuid.UUID, error: str) -> None:
@@ -522,7 +522,7 @@ async def enqueue_demo_history_fill(
     del session
     from tripl.worker.tasks.demo_provision import fill_demo_history
 
-    await dispatch(fill_demo_history.delay, str(project_id), request_id)
+    await enqueue_now(fill_demo_history, str(project_id), request_id)
 
 
 async def _was_reset(session: AsyncSession, project_id: uuid.UUID) -> bool:
@@ -552,7 +552,7 @@ async def enqueue_alert_deliveries(delivery_ids: list[str]) -> None:
 
     for delivery_id in delivery_ids:
         try:
-            await dispatch(send_alert_delivery.delay, delivery_id)
+            await enqueue_now(send_alert_delivery, delivery_id)
         except Exception:
             logger.warning(
                 "demo.provision.deliveries_not_queued count=%d (the reaper re-dispatches them)",

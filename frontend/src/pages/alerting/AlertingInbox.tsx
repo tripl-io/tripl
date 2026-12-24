@@ -38,7 +38,7 @@ import {
 import { VIEWER_READ_ONLY_NOTICE, useCanWriteProject } from '@/lib/permissions'
 import { joinNames } from '@/lib/projectContacts'
 import { useProjectContacts } from '@/hooks/useProjectContacts'
-import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
+import { ReadOnlyNotice, SectionSkeleton, RefreshFailedNotice, type RefreshableQuery } from '@/components/states'
 import { countOf } from '@/lib/plural'
 import { cn, getErrorMessage } from '@/lib/utils'
 import type {
@@ -50,7 +50,11 @@ import type {
 
 import { noteBudgetLabel } from './constants'
 import { InboxFilterBar } from './InboxFilterBar'
-import { FROM_MESSAGE_LINE, INBOX_ACTION_CAPTIONS } from './inboxActionCopy'
+import {
+  FROM_MESSAGE_LINE,
+  INBOX_ACTION_CAPTIONS,
+  INBOX_CONSEQUENCES_LINE,
+} from './inboxActionCopy'
 import { liveInboxActionError, type InboxActionFailure } from './inboxActionErrors'
 import { incidentDeltaBadge, incidentHeadline, incidentItemsLabel } from './inboxCardLabels'
 import { IncidentScopeNames } from './IncidentScopeNames'
@@ -155,6 +159,10 @@ interface AlertingInboxProps {
   isLoading: boolean
   isError: boolean
   loadError: unknown
+  // The inbox query itself, for saying that a refresh of cards already on screen
+  // failed; and whether "Show more" was the request that failed.
+  refreshQuery?: RefreshableQuery
+  loadMoreFailed?: boolean
   // The `?incident=` group, fetched by id and pinned, when it is NOT in the
   // pages loaded below. An alert's own deep link used to dead-end: it only
   // pre-expanded a card that was never fetched.
@@ -241,6 +249,8 @@ export function AlertingInbox({
   isLoading,
   isError,
   loadError,
+  refreshQuery,
+  loadMoreFailed = false,
   pinnedGroup,
   hasRules,
   statusFilter,
@@ -268,6 +278,8 @@ export function AlertingInbox({
   focusIncidentId,
 }: AlertingInboxProps) {
   const items = inbox?.items ?? []
+  // A failed poll or "Show more" keeps the loaded pages, and the cards stay.
+  const loadFailed = isError && inbox === undefined
   const total = inbox?.total ?? 0
   // Every inbox action is editor-only server-side (deps.py `require_editor`),
   // and this page used to render all five buttons on all fifty rows to a viewer
@@ -312,16 +324,12 @@ export function AlertingInbox({
   // contract guarantees, so neither control can leave a selected id off screen.
   const selectableIds = useMemo(() => {
     // Empty in the loading and error branches, because the body renders zero
-    // cards in both. The error one is the reachable case: the inbox polls on an
-    // interval, and TanStack v5 sets status 'error' on a failed background
-    // refetch while KEEPING `data` — so `inbox` still holds the loaded pages
-    // under a panel that shows only "Could not load". Derived from `inbox`
-    // alone, the header offered "Select all 50 shown" over an empty panel, and
-    // one click built a selection of fifty incidents nobody could see.
-    if (isLoading || isError) return []
+    // cards in both: a header control over an empty panel would select
+    // incidents nobody can see.
+    if (isLoading || loadFailed) return []
     const loaded = (inbox?.items ?? []).map(group => group.correlation_group_id)
     return pinnedGroup ? [pinnedGroup.correlation_group_id, ...loaded] : loaded
-  }, [inbox, pinnedGroup, isLoading, isError])
+  }, [inbox, pinnedGroup, isLoading, loadFailed])
   const selectedShownCount = selectableIds.filter(id => selectedIncidents.has(id)).length
   // One string for the visible text and the accessible name (label-in-name).
   const selectAllLabel = pinnedGroup
@@ -387,7 +395,7 @@ export function AlertingInbox({
   const windowTruncatedAt = inbox?.window_truncated_at ?? null
   const subtitle = isLoading
     ? 'Loading…'
-    : isError
+    : loadFailed
       ? 'Could not load'
       : `Showing ${items.length} of ${total}${pinnedGroup ? ' + 1 opened by link' : ''} · ${coverageLabel(windowTruncatedAt)}`
 
@@ -423,9 +431,10 @@ export function AlertingInbox({
     // message called an alert, and what to do with it.
     return (
       <Fragment key={group.correlation_group_id}>
-        <p className="mb-1 text-body-sm text-fg-secondary" data-testid="incident-from-message">
-          {FROM_MESSAGE_LINE}
-        </p>
+        <div className="mb-1 text-body-sm text-fg-secondary" data-testid="incident-from-message">
+          <p>{FROM_MESSAGE_LINE}</p>
+          {canWrite && <p>{INBOX_CONSEQUENCES_LINE}</p>}
+        </div>
         {card}
       </Fragment>
     )
@@ -532,10 +541,11 @@ export function AlertingInbox({
               </p>
             </DashedNote>
           )}
+          {refreshQuery && <RefreshFailedNotice queries={[refreshQuery]} what="the inbox" />}
           {isLoading ? (
             // Card-shaped, not a sentence in a dashed box (#237).
             <SectionSkeleton variant="list" rows={3} label="Loading incidents…" />
-          ) : isError ? (
+          ) : loadFailed ? (
             <InlineAlert tone="error">
               Could not load the inbox: {getErrorMessage(loadError)}
             </InlineAlert>
@@ -594,15 +604,27 @@ export function AlertingInbox({
               )}
               <div className="space-y-2">{items.map(group => renderCard(group, false))}</div>
               {hasMore && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="max-sm:h-9"
-                  disabled={isLoadingMore}
-                  onClick={onLoadMore}
-                >
-                  {isLoadingMore ? 'Loading…' : `Show more (${total - items.length} left)`}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="max-sm:h-9"
+                    disabled={isLoadingMore}
+                    onClick={onLoadMore}
+                  >
+                    {isLoadingMore ? 'Loading…' : `Show more (${total - items.length} left)`}
+                  </Button>
+                  {loadMoreFailed && !isLoadingMore && (
+                    <>
+                      <span role="alert" className="text-body-sm text-destructive">
+                        Could not load more incidents: {getErrorMessage(loadError)}
+                      </span>
+                      <Button variant="ghost" size="sm" className="max-sm:h-9" onClick={onLoadMore}>
+                        Retry
+                      </Button>
+                    </>
+                  )}
+                </div>
               )}
             </>
           )}
@@ -1182,11 +1204,9 @@ const IncidentCard = memo(function IncidentCard({
               turned a snooze into the destructive action. Every
               slot now renders on every row; the inapplicable one is disabled.
 
-              Each slot is a fixed-width column holding its button and, under
-              it, what the action does in a few words. The words used to live
-              only in `title`, which a phone and a reader who never hovers
-              both miss. The width is the slot's, not its caption's, so the
-              buttons still sit at the same x on every row. */}
+              Each slot is a fixed-width column holding its button, so the
+              buttons sit at the same x on every row. What the action does is
+              the button's `title` and accessible description. */}
           <ActionSlot caption={INBOX_ACTION_CAPTIONS.acknowledge} captionId={`${captionId}-ack`}>
             <Button
               size="sm"
@@ -1212,6 +1232,7 @@ const IncidentCard = memo(function IncidentCard({
               size="sm"
               variant="ghost"
               className="max-sm:h-9 max-sm:px-3"
+              title={INBOX_ACTION_CAPTIONS.resolve}
               aria-label={`Resolve ${target}`}
               aria-describedby={`${captionId}-resolve`}
               disabled={isPending || group.status === 'resolved'}
@@ -1268,11 +1289,7 @@ const IncidentCard = memo(function IncidentCard({
             variant="outline"
             aria-label={isMuted ? unmuteName(target) : `Reopen ${target}`}
             aria-describedby={`${captionId}-reopen`}
-            title={
-              isMuted
-                ? 'Lifts the mute now — alerts for this resume immediately.'
-                : 'Puts this back in the open queue. Alerts resume.'
-            }
+            title={isMuted ? INBOX_ACTION_CAPTIONS.unmute : INBOX_ACTION_CAPTIONS.reopen}
             disabled={isPending || group.status === 'open'}
             // On an open card the slot is KEPT, so False positive stays at the
             // same x on every row, but not drawn: a greyed
@@ -1305,7 +1322,7 @@ const IncidentCard = memo(function IncidentCard({
               className="text-destructive max-sm:h-9 max-sm:px-3"
               aria-label={`Mark ${target} as a false positive`}
               aria-describedby={`${captionId}-fp`}
-              title="Closes this incident and permanently makes detection stricter on its scopes only. Asks first, and reports how many scopes it actually changed."
+              title={INBOX_ACTION_CAPTIONS.false_positive}
               disabled={isPending || group.status === 'false_positive'}
               onClick={() => runAction('false_positive')}
             >
@@ -1402,9 +1419,8 @@ function ActionSlot({
     <div className={cn('flex flex-col items-start sm:min-w-[6.5rem]', hidden && 'invisible max-sm:hidden')}>
       {children}
       {/* sr-only, not drawn: a hint under every button of every card was a wall
-          of grey text, and the buttons' own words now say the difference
-          ("Mute incident", "Resolve"). The caption stays the button's
-          accessible description. */}
+          of grey text. The caption is the button's tooltip and accessible
+          description; the linked card also gets one visible line above it. */}
       <span id={captionId} className="sr-only">
         {caption}
       </span>

@@ -168,7 +168,7 @@ function useSectionTab(to: string | null, search: string): HTMLElement | null {
 export function DemoGuideHost() {
   const { active, state, activeChapter, chapters, nextChapter, step, steps, hintsMuted } =
     useDemoScenario()
-  const { muteHints, unmuteHints, startChapter } = useDemoScenarioActions()
+  const { muteHints, unmuteHints, startChapter, skipStep } = useDemoScenarioActions()
   const { present } = useCoachPresence()
   const location = useLocation()
   const { slug } = useParams()
@@ -341,7 +341,16 @@ export function DemoGuideHost() {
         note={note}
         avoid={sectionTab}
         action={
-          hasPage && !onStepPage ? (
+          targetMissing ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              onClick={() => skipStep(step.id)}
+            >
+              Skip step
+            </Button>
+          ) : hasPage && !onStepPage ? (
             <Button asChild size="xs">
               <Link to={step.to}>
                 Take me there

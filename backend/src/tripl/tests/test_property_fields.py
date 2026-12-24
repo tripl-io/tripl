@@ -59,6 +59,13 @@ def test_split_property_field() -> None:
             split_property_field(bad)
 
 
+@pytest.mark.parametrize("entry", ["props.plan", "props.cart.total", "_p.a1"])
+def test_split_property_field_refuses_a_trailing_newline(entry: str) -> None:
+    assert split_property_field(entry) is not None
+    with pytest.raises(ValueError, match="Invalid property path"):
+        split_property_field(f"{entry}\n")
+
+
 def _create(**overrides: object) -> ScanConfigCreate:
     body: dict[str, object] = {
         "data_source_id": uuid.uuid4(),

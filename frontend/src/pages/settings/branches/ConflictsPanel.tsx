@@ -1,7 +1,9 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { planBranchesApi } from '@/api/planBranches'
+import { ErrorState } from '@/components/error-state'
 import { Panel } from '@/components/settings/kit'
+import { RefreshFailedNotice } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
@@ -223,11 +225,12 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
   // resolve — so a merged or closed one never asks.
   const open = branch.status !== 'merged' && branch.status !== 'closed'
   const conflictsKey = planBranchConflictsKey(slug, branch.id)
-  const { data: conflicts } = useQuery({
+  const conflictsQuery = useQuery({
     queryKey: conflictsKey,
     queryFn: () => planBranchesApi.getConflicts(slug, branch.id),
     enabled: open,
   })
+  const conflicts = conflictsQuery.data
 
   const resolutionMutationKey = ['plan-branch-resolution', slug, branch.id]
   // Rows save side by side, but one field waits for its own save: two in
@@ -321,7 +324,37 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
     },
   })
 
-  if (!open || !conflicts || conflicts.entities.length === 0) return null
+  if (!open) return null
+  // A refused merge points here, and Update from main waits for this answer, so
+  // a failed load has to be visible and retryable.
+  if (conflictsQuery.isLoadingError) {
+    return (
+      <Panel title="Conflicts" subtitle="unavailable" subtitleTone="danger">
+        <div className="p-4">
+          <ErrorState
+            compact
+            headingLevel={3}
+            title="Couldn't load the conflicts"
+            description="Whether main and this branch changed the same fields is unknown, and Update from main is offered only once this loads."
+            error={conflictsQuery.error}
+            onRetry={() => void conflictsQuery.refetch()}
+          />
+        </div>
+      </Panel>
+    )
+  }
+  if (!conflicts) return null
+  const refreshFailed = (
+    <RefreshFailedNotice queries={[conflictsQuery]} what="the conflicts" />
+  )
+  if (conflicts.entities.length === 0) {
+    // "None" from before a failed refresh is not an answer: main may have moved.
+    return conflictsQuery.isRefetchError ? (
+      <Panel title="Conflicts">
+        <div className="p-4">{refreshFailed}</div>
+      </Panel>
+    ) : null
+  }
 
   return (
     <Panel
@@ -330,6 +363,7 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
       subtitleTone={conflicts.unresolved_count > 0 ? 'danger' : 'neutral'}
     >
       <div className="space-y-3 p-4">
+        {refreshFailed}
         <p className="text-caption text-fg-tertiary">
           Main and this branch both changed these since the branch was opened. Pick the value to
           keep for each, or for a whole entity at once; Update from main brings the rest of main

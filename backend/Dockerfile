@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
 #
 # The backend's development image. compose.dev.yaml builds the `dev` target
-# for the api, celery-worker and celery-beat services and syncs ./src into it
+# for the api and worker services and syncs ./src into it
 # as you edit. The image tripl ships is the root Dockerfile's `runtime` target,
 # which serves the API and the SPA from one process.
 
 # uv pinned for a reproducible build; bump it together with the root
 # Dockerfile, mcp-server/Dockerfile, cli/Dockerfile and tripl-enterprise's
 # UV_IMAGE.
-FROM ghcr.io/astral-sh/uv:0.13.15-python3.14-trixie-slim AS base
+FROM ghcr.io/astral-sh/uv:0.14.0-python3.14-trixie-slim AS base
 
 WORKDIR /app
 ENV UV_LINK_MODE=copy

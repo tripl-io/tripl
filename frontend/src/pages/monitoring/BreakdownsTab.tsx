@@ -7,7 +7,7 @@ import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { ErrorState } from '@/components/error-state'
 import { Chip } from '@/components/primitives/chip'
 import { EmptyState } from '@/components/empty-state'
-import { ChartSkeleton } from '@/components/states'
+import { ChartSkeleton, RefreshFailedNotice } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
 import { MetricsMultiSeriesChart } from '@/components/ui/chart-lazy'
@@ -174,7 +174,8 @@ export function BreakdownsTab({
         />
       </ChartCardHeader>
       <CardContent>
-        {query.isError ? (
+        <RefreshFailedNotice queries={[query]} what="breakdowns" className="mb-3" />
+        {query.isLoadingError ? (
           // Not "No breakdown groups yet" — that told the reader to go
           // configure something that was already configured.
           <ErrorState

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bookmark, ChevronRight, Download, GitBranch, GitMerge, History, Plus } from 'lucide-react'
 
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { planBranchesApi } from '@/api/planBranches'
 import { planExportApi } from '@/api/planExport'
 import { planRevisionsApi } from '@/api/planRevisions'
@@ -170,6 +171,8 @@ export function HistoryTab({ slug }: { slug: string }) {
   })
 
   const createMut = useMutation({
+    // Its error is rendered in the dialog.
+    meta: SILENT_ERROR_META,
     mutationFn: (summary: string) => planRevisionsApi.create(slug, { summary }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: projectPlanRevisionsKey(slug) })
@@ -222,7 +225,11 @@ export function HistoryTab({ slug }: { slug: string }) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setSnapshotOpen(true)}
+              onClick={() => {
+                // A refusal belongs to the dialog that got it.
+                createMut.reset()
+                setSnapshotOpen(true)
+              }}
               disabled={createMut.isPending}
             >
               <Plus className="size-3.5" />
@@ -322,7 +329,7 @@ export function HistoryTab({ slug }: { slug: string }) {
                         // bring it into view, or the tap changes nothing visible.
                         if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches) {
                           requestAnimationFrame(() =>
-                            detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+                            detailRef.current?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() }),
                           )
                         }
                       }}
@@ -377,7 +384,12 @@ export function HistoryTab({ slug }: { slug: string }) {
       </div>
       )}
 
-      <Dialog open={snapshotOpen} dirty={summaryText.trim() !== ''} onOpenChange={setSnapshotOpen}>
+      {/* Not closable while the snapshot saves: a refusal is reported only here. */}
+      <Dialog
+        open={snapshotOpen}
+        dirty={summaryText.trim() !== '' && !createMut.isPending}
+        onOpenChange={(next) => { if (next || !createMut.isPending) setSnapshotOpen(next) }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Snapshot plan</DialogTitle>

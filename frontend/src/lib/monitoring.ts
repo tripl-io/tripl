@@ -1,6 +1,6 @@
 import type { MetricScopeType } from '@/types'
 import { APP_LOCALE } from '@/lib/format'
-import { ratioDelta } from '@/lib/percentDelta'
+import { ratioDelta, hasBaseline } from '@/lib/percentDelta'
 import { relativeEffect, signalMagnitudeWord } from '@/lib/signalMagnitude'
 import { currentOrgSlug, projectPath } from '@/lib/activeOrg'
 
@@ -287,7 +287,8 @@ export interface SignalEffectInput extends SignalSeverityInput {
  */
 export function formatSignalEffect(signal: SignalEffectInput): string {
   if (signal.direction === 'drop' && signal.actual_count === 0) return 'dropped to zero'
-  if (signal.direction !== 'drop' && signal.expected_count <= 0) return 'up from zero'
+  // A negative expectation is a real baseline (signed metrics): only zero is not.
+  if (signal.direction !== 'drop' && !hasBaseline(signal.expected_count)) return 'up from zero'
   const delta = ratioDelta(signal.actual_count, signal.expected_count)
   const pct = delta === null ? relativeEffect(signal) * 100 : Math.abs(delta)
   // Whole percent from 10% up; one decimal below, where rounding "4.6" to "5"

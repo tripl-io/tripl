@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -114,5 +114,21 @@ describe('Organization › Trackers', () => {
     expect(screen.getByLabelText('API token')).not.toHaveAttribute('aria-required')
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it('keeps what was typed while a save was in flight', async () => {
+    const { update } = renderSection()
+    let answer: (defaults: OrgTrackerDefaults) => void = () => {}
+    update.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    fireEvent.change(await screen.findByDisplayValue('ENG'), { target: { value: 'OPS' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('button', { name: /Saving/ })
+    fireEvent.change(screen.getByDisplayValue('OPS'), { target: { value: 'OPS2' } })
+    await act(async () =>
+      answer(orgTrackerDefaultsFixture({ linear: { api_key_configured: true, team_id: 'OPS' } })),
+    )
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByDisplayValue('OPS2')).toBeInTheDocument()
   })
 })

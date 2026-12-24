@@ -10,14 +10,15 @@ from __future__ import annotations
 import logging
 
 from tripl.services.holiday_calendar import projects_with_a_calendar, sync_project_holidays
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.holiday_calendar.sync_holiday_calendars",
+    lane="fast",
 )
 def sync_holiday_calendars() -> dict[str, int]:
     changed = 0

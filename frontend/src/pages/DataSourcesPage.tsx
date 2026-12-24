@@ -6,6 +6,8 @@ import { onboardingStepHref, parseOnboardingReturn } from '@/components/onboardi
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { dataSourcesApi } from '@/api/dataSources'
 import { dataSourceDeleteMessage, dataSourceDeleteRequireText } from './dataSourceDelete'
+import { useRequestScope } from '@/hooks/useRequestScope'
+import { rebaseDraft, sameValue } from '@/lib/draftRebase'
 import { useConfirm } from '@/hooks/useConfirm'
 import { UNSAVED_CHANGES_MESSAGE, useDirtySinceOpen } from '@/hooks/useUnsavedChangesGuard'
 import { LEAVE_CONFIRMED, useUnsavedChanges } from '@/components/settings/unsaved-changes'
@@ -74,7 +76,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { dataSourceHealthLexeme } from '@/lib/statusLexicon'
+import { dataSourceHealthLexeme, dataSourceLastSeenAt, isDataSourceStale } from '@/lib/statusLexicon'
 import { getErrorMessage } from '@/lib/utils'
 import { formatDate, formatRelativeTime } from '@/lib/datetime'
 import { dataSourcesKey } from '@/lib/queryKeys'
@@ -84,15 +86,10 @@ import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 
 const EMPTY_DATA_SOURCES: DataSource[] = []
 
-// A successful connection test older than this is no longer a trustworthy
-// "healthy" signal — connections can silently break between manual checks, so
-// we surface staleness instead of a confident green status.
-const HEALTH_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
-
-function isHealthCheckStale(ds: DataSource, now: number = Date.now()): boolean {
-  if (ds.last_test_status !== 'success' || !ds.last_test_at) return false
-  return now - new Date(ds.last_test_at).getTime() > HEALTH_STALE_AFTER_MS
-}
+// A source not seen working (successful test or scan) within the shared window
+// is no longer a trustworthy "healthy" signal, so we surface staleness instead
+// of a confident green status.
+const isHealthCheckStale = isDataSourceStale
 
 /**
  * Inline validation for the connection dialogs: a malformed service-account
@@ -254,6 +251,11 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     }
   }
 
+  // A save that answers after its dialog was closed must not close or clear
+  // whatever draft is open by then.
+  const { begin: beginCreate, cancel: cancelCreate } = useRequestScope('data-source-create')
+  const { begin: beginUpdate, cancel: cancelUpdate } = useRequestScope('data-source-edit')
+
   // Create and update render their error inside their dialog.
   const createMut = useMutation({
     meta: SILENT_ERROR_META,
@@ -261,8 +263,9 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     // A refusal may now mark a control, which then takes focus like a
     // client-side one does.
     onError: () => focusFirstInvalidSoon(createFormRef.current),
-    onSuccess: (created) => {
-      resetForm()
+    onMutate: beginCreate,
+    onSuccess: (created, _variables, ticket) => {
+      if (ticket.isCurrent()) resetForm()
       // Arrived from the Get-started checklist: the next step is one click
       // away rather than a trip back to Overview (#250).
       const onboarding = parseOnboardingReturn(location.pathname, location.search)
@@ -301,8 +304,9 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
       })
     },
     onError: () => focusFirstInvalidSoon(editFormRef.current),
-    onSuccess: (_saved, { id, retest }) => {
-      closeEdit()
+    onMutate: beginUpdate,
+    onSuccess: (_saved, { id, retest }, ticket) => {
+      if (ticket.isCurrent()) closeEdit()
       // A changed host, credential or TLS setting is re-tested right away, so
       // the card never keeps a "healthy" earned by the old connection.
       const refreshed = qc.invalidateQueries({ queryKey: dataSourcesKey() })
@@ -381,6 +385,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     if (editingDsIdRef.current === ds.id) return
     editingDsIdRef.current = ds.id
     // A failure from another source's save must not greet this one.
+    cancelUpdate()
     resetUpdate()
     setEditErrors(NO_CONNECTION_ERRORS)
     setEditNameError(null)
@@ -390,7 +395,24 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
     // `sslkey_set` booleans, never the credential itself.
     setEditCore(dataSourceToCoreForm(ds))
     setEditSettings(connectionSettingsToForm(ds.connection_settings))
-  }, [resetUpdate])
+  }, [cancelUpdate, resetUpdate])
+
+  // The open form follows its row, so that a save answering after the dialog was
+  // reopened is not reverted by the next one: untouched fields adopt the new
+  // values, edited ones stay. Adjusted during render, not in an effect.
+  const editingRow = editingDs ? dataSources.find((d) => d.id === editingDs.id) : undefined
+  if (editingDs && editingRow && editingRow !== editingDs) {
+    setEditingDs(editingRow)
+    if (editName === editingDs.name) setEditName(editingRow.name)
+    setEditCore(rebaseDraft(editCore, dataSourceToCoreForm(editingDs), dataSourceToCoreForm(editingRow)))
+    setEditSettings(
+      rebaseDraft(
+        editSettings,
+        connectionSettingsToForm(editingDs.connection_settings),
+        connectionSettingsToForm(editingRow.connection_settings),
+      ),
+    )
+  }
 
   const startEdit = useCallback((ds: DataSource) => {
     populateEditForm(ds)
@@ -401,6 +423,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
   // there was nothing to ask about, or it was just saved. LEAVE_CONFIRMED tells
   // the settings shell's blocker so, or it would ask a second time.
   const closeEdit = () => {
+    cancelUpdate()
     editingDsIdRef.current = null
     setEditingDs(null)
     // Drop the typed secret and any stale error with the dialog, rather than
@@ -416,6 +439,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
   useEffect(() => {
     if (!openDsId) {
       if (editingDsIdRef.current) {
+        cancelUpdate()
         editingDsIdRef.current = null
         setEditingDs(null)
       }
@@ -431,7 +455,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
       const ds = dataSources.find((d: DataSource) => d.id === openDsId)
       if (ds) populateEditForm(ds)
     }
-  }, [openDsId, dataSources, populateEditForm, canManageDataSources, navigate])
+  }, [openDsId, dataSources, populateEditForm, canManageDataSources, navigate, cancelUpdate])
 
   // Test connection before saving: the unsaved config goes to the
   // server, which probes it and stores nothing. The answer is for the inputs it
@@ -488,6 +512,7 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
   }
 
   const resetForm = () => {
+    cancelCreate()
     setShowForm(false)
     setName('')
     setCreateNameError(null)
@@ -553,7 +578,17 @@ function ConnectionsTab({ openDsId }: { openDsId?: string }) {
   // asks too, since it is the same loss. Cancel is disabled while a save is
   // pending (kit behaviour); Escape and an overlay click still close the dialog.
   const createDirty = useDirtySinceOpen(showForm, { name, dbType, core, settings })
-  const editDirty = useDirtySinceOpen(!!editingDs, { editName, editCore, editSettings })
+  // Against the row, not a snapshot taken on open: the form moves with the row.
+  const editDirty =
+    !!editingDs &&
+    !sameValue(
+      { editName, editCore, editSettings },
+      {
+        editName: editingDs.name,
+        editCore: dataSourceToCoreForm(editingDs),
+        editSettings: connectionSettingsToForm(editingDs.connection_settings),
+      },
+    )
   // The edit dialog has a URL of its own, so browser Back closes it without
   // any of the dialog's close requests running. Registering the draft with the
   // settings shell puts Back (and every other way out of this URL) behind the
@@ -869,6 +904,7 @@ function DataSourceCard({
   deleteError?: string
 }) {
   const lastTestAt = ds.last_test_at
+  const lastSeenAt = dataSourceLastSeenAt(ds)
   const stale = isHealthCheckStale(ds)
   // Canonical {label, tone} from the status lexicon: a failed test reads red
   // (an error — matching the inline failure banner below), a stale "healthy"
@@ -1007,7 +1043,7 @@ function DataSourceCard({
             <span className="shrink-0 font-semibold">{statusLabel}</span>
             <span aria-hidden="true">·</span>
             <span className="truncate" title={stale ? ds.last_test_message ?? undefined : undefined}>
-              {stale && lastTestAt ? `Last checked ${formatDate(lastTestAt)}` : ds.last_test_message}
+              {stale && lastSeenAt ? `Last tested or scanned ${formatDate(new Date(lastSeenAt).toISOString())}` : ds.last_test_message}
             </span>
             {lastTestAt && (
               <span

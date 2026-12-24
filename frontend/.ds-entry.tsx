@@ -42,7 +42,6 @@ export * from "./src/components/primitives/sparkline";
 export {
   Field,
   InfoRow,
-  PageHead,
   Panel,
   RadioCards,
   SCard,

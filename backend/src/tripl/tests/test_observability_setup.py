@@ -7,12 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from celery.signals import task_failure, task_postrun, task_prerun
-
 from tripl.observability.metrics import (
     celery_tasks_total,
-    install_celery_instrumentation,
+    record_worker_task,
     render_metrics,
+    worker_tasks_total,
 )
 from tripl.observability.tracing import _trace_export_endpoint
 
@@ -63,21 +62,20 @@ def test_multiprocess_shard_names_carry_the_hostname(tmp_path: Path) -> None:
     assert [path.name for path in tmp_path.iterdir()] == [f"counter_{identifier}.db"]
 
 
-def test_failed_celery_task_is_counted_once() -> None:
-    install_celery_instrumentation()
-    install_celery_instrumentation()
+def test_failed_worker_task_is_counted_once_in_new_and_legacy_series() -> None:
+    task_name = "batch10.failure_count"
+    before_new = worker_tasks_total.labels(task=task_name, status="failure")._value.get()
+    before_legacy = celery_tasks_total.labels(task=task_name, status="failure")._value.get()
 
-    class Task:
-        name = "batch10.failure_count"
+    record_worker_task(task_name, 0.25, "FAILURE")
 
-    task = Task()
-    before = celery_tasks_total.labels(task=task.name, status="failure")._value.get()
-
-    task_prerun.send(sender=task, task_id="batch10-failure", task=task)
-    task_failure.send(sender=task, task_id="batch10-failure")
-    task_postrun.send(sender=task, task_id="batch10-failure", task=task, state="FAILURE")
-
-    assert celery_tasks_total.labels(task=task.name, status="failure")._value.get() == before + 1
+    assert (
+        worker_tasks_total.labels(task=task_name, status="failure")._value.get() == before_new + 1
+    )
+    assert (
+        celery_tasks_total.labels(task=task_name, status="failure")._value.get()
+        == before_legacy + 1
+    )
 
 
 def test_otlp_http_base_url_gains_trace_path() -> None:

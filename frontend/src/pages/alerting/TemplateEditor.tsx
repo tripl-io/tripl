@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { renderTemplatePreview } from './templatePreview'
 import type { AlertDestinationType, AlertMessageFormat } from "@/types"
 import { CodeToken } from "@/components/primitives/code-token"
@@ -88,6 +88,13 @@ export function TemplateEditor({
     unknownVariables.length > 0 ? warningId : null,
     error ? fieldErrorId(textareaId) : null,
   ].filter(Boolean).join(' ') || undefined
+
+  // The list scrolls, so the arrows must carry it along with the highlight.
+  // Optional call — jsdom has no scrollIntoView.
+  useEffect(() => {
+    if (!listOpen) return
+    document.getElementById(`${listboxId}-${highlighted}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [listOpen, highlighted, listboxId])
 
   const updateToken = (nextValue: string, cursor: number) => {
     const next = findTemplateVariableToken(nextValue, cursor)

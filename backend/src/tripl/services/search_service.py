@@ -39,7 +39,6 @@ from tripl.schemas.search import (
     SearchVariantGroup,
 )
 from tripl.services import app_settings_service, docs_access
-from tripl.services._celery_dispatch import dispatch
 from tripl.services._id_chunks import chunked
 from tripl.services._search_documents import (
     DOCUMENT_BUILDER_VERSION,
@@ -77,6 +76,7 @@ from tripl.services.embedding_service import embedding_provenance, sanitize_embe
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_links import project_org_slugs, qualify_project_path
 from tripl.services.project_lookup import resolve_project_id
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -961,12 +961,10 @@ async def _queue_branch_reindex(project_id: uuid.UUID, branch_id: uuid.UUID) -> 
     raised at the caller.
     """
     try:
-        from tripl.worker.celery_app import celery_app
-
-        await dispatch(
-            celery_app.send_task,
+        await enqueue_now(
             "tripl.worker.tasks.search.reindex_search_branch",
-            args=[str(project_id), str(branch_id)],
+            str(project_id),
+            str(branch_id),
         )
     except Exception:
         logger.exception(
@@ -1209,12 +1207,10 @@ async def _queue_embedding_refresh(
     if not ai_config.search_embeddings_enabled:
         return False
     try:
-        from tripl.worker.celery_app import celery_app
-
-        await dispatch(
-            celery_app.send_task,
+        await enqueue_now(
             "tripl.worker.tasks.search.embed_search_documents",
-            args=[str(project_id), str(branch_id)],
+            str(project_id),
+            str(branch_id),
         )
     except Exception:
         logger.exception("Failed to queue search embedding refresh")

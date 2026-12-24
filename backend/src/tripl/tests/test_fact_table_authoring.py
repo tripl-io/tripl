@@ -48,7 +48,7 @@ import tripl.core.adapters.registry as adapter_registry
 # celery_app's bottom-of-file registration is what pulls the task modules in an
 # order they all survive. Entering any other way hits a partially initialised
 # module.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.metric_definition import MetricDefinition

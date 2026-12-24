@@ -42,7 +42,12 @@ from tripl.schemas.project import (
     ProjectUpdate,
     reject_reserved_slug,
 )
-from tripl.services import alerting_service, plan_branch_service, signal_triage_service
+from tripl.services import (
+    alerting_service,
+    plan_branch_service,
+    project_anomaly_settings_service,
+    signal_triage_service,
+)
 from tripl.services._monitor_state_intervals import load_monitor_state_intervals
 from tripl.services._open_signals import (
     SCAN_SCOPES,
@@ -844,6 +849,9 @@ async def create_project(
     # Every project owns one main branch (the live plan); create it up front so
     # branch_id resolution on plan entities is a plain read thereafter.
     main_branch_id = await plan_branch_service.ensure_main_branch_id(session, project.id)
+    # Volume detection is on for a new project; same transaction as the project.
+    # A demo does not come through here: its builder writes its own row.
+    project_anomaly_settings_service.enable_for_new_project(session, project.id)
     # The creator is an editor member from the first commit: without the row a
     # non-owner creator could not even see the project they just made.
     if created_by is not None:

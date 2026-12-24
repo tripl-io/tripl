@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActiveProjectContext } from '@/components/active-project-context'
 import { AuthContext } from '@/components/auth-context'
 import { authAs } from '@/test/auth'
-import type { DataSource, Project } from '@/types'
+import type { DataSource, FactTable, Project } from '@/types'
 import FactTableEditPage from './FactTableForm'
 
 vi.mock('@/api/dataSources', () => ({
@@ -26,6 +26,8 @@ vi.mock('@/hooks/useDataSourceSchema', () => ({
 }))
 
 import { dataSourcesApi } from '@/api/dataSources'
+import { factTablesApi } from '@/api/factTables'
+import { factTableKey } from '@/lib/queryKeys'
 
 // A brand-new project beside a demo one: the demo's synthetic warehouse is
 // owned by the demo project, and the server refuses a fact table bound to it.
@@ -33,7 +35,7 @@ const PROJECT = { id: 'p-blank', slug: 'blank', can_mutate: true } as Project
 
 let queryClient: QueryClient
 
-function renderNewFactTable(auth = authAs('member')) {
+function renderPage(auth = authAs('member'), page = 'new') {
   render(
     createElement(
       QueryClientProvider,
@@ -46,12 +48,16 @@ function renderNewFactTable(auth = authAs('member')) {
           { value: PROJECT },
           createElement(
             MemoryRouter,
-            { initialEntries: ['/p/blank/metrics/fact-tables/new'] },
+            { initialEntries: [`/p/blank/metrics/fact-tables/${page}`] },
             createElement(
               Routes,
               null,
               createElement(Route, {
                 path: '/p/:slug/metrics/fact-tables/new',
+                element: createElement(FactTableEditPage),
+              }),
+              createElement(Route, {
+                path: '/p/:slug/metrics/fact-tables/:factTableId/edit',
                 element: createElement(FactTableEditPage),
               }),
             ),
@@ -78,7 +84,7 @@ describe('FactTableEditPage data sources of this project', () => {
       { id: 'ds-shared', name: 'Shared warehouse', project_id: null },
       { id: 'ds-own', name: 'Own warehouse', project_id: 'p-blank' },
     ] as unknown as DataSource[])
-    renderNewFactTable()
+    renderPage()
 
     await screen.findByRole('heading', { name: 'New fact table' })
     const select = document.getElementById('fact-data-source')!
@@ -93,7 +99,7 @@ describe('FactTableEditPage data sources of this project', () => {
     vi.mocked(dataSourcesApi.list).mockResolvedValue([
       { id: 'ds-demo', name: 'Demo warehouse demo-0793b8', project_id: 'p-demo' },
     ] as unknown as DataSource[])
-    renderNewFactTable()
+    renderPage()
 
     await screen.findByRole('heading', { name: 'New fact table' })
     expect(screen.getByText(/No data source in this project yet/)).toBeInTheDocument()
@@ -113,11 +119,49 @@ describe('FactTableEditPage data sources of this project', () => {
 
   it('gives an owner the way to connect one', async () => {
     vi.mocked(dataSourcesApi.list).mockResolvedValue([])
-    renderNewFactTable(authAs('owner'))
+    renderPage(authAs('owner'))
 
     expect(await screen.findByRole('link', { name: 'Connect one' })).toHaveAttribute(
       'href',
       expect.stringContaining('/settings/data-sources'),
     )
+  })
+})
+
+describe('FactTableEditPage when a refresh fails', () => {
+  const ORDERS: FactTable = {
+    id: 'ft-1',
+    project_id: PROJECT.id,
+    name: 'orders',
+    display_name: 'Orders',
+    description: '',
+    color: '#6366f1',
+    order: 0,
+    data_source_id: 'ds-1',
+    timestamp_column: 'created_at',
+    columns: [{ name: 'created_at', type: 'timestamp' }],
+    identifier_columns: [],
+    row_filters: [],
+    sql: 'SELECT created_at FROM orders',
+    created_at: '2026-06-01T00:00:00Z',
+    updated_at: '2026-06-20T00:00:00Z',
+  }
+
+  it('keeps the draft on screen and says the data is older', async () => {
+    vi.mocked(dataSourcesApi.list).mockResolvedValue([])
+    let fail!: (error: Error) => void
+    vi.mocked(factTablesApi.get).mockReturnValue(new Promise((_resolve, reject) => { fail = reject }))
+    const key = factTableKey('blank', 'ft-1')
+    queryClient.setQueryData(key, ORDERS)
+    await queryClient.invalidateQueries({ queryKey: key })
+    renderPage(authAs('member'), 'ft-1/edit')
+
+    fireEvent.change(await screen.findByLabelText('Display name', { exact: false }), {
+      target: { value: 'Paid orders' },
+    })
+    await act(async () => fail(new Error('gateway timeout')))
+
+    expect(await screen.findByText(/Could not refresh this fact table/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Display name', { exact: false })).toHaveValue('Paid orders')
   })
 })

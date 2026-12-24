@@ -551,3 +551,121 @@ def object_schema_changes(
             else:
                 parent.setdefault("properties", {})[key] = observed
     return changes, merged
+
+
+# --- Evidence across scans ----------------------------------------------------
+#
+# A type change is judged per scan from a small sample, so one scan may see a
+# new key and the next a required key missing. The open finding keeps what
+# every disagreeing scan saw, so that accepting it covers them all rather than
+# only the latest.
+
+NESTED_CHANGES_MAX = 50
+
+
+_UNION_STRUCTURE = frozenset({"type", "properties", "required", "items"})
+
+
+def _union_node(stored: Mapping[str, Any], observed: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A node admitting every value either node admits, or ``None`` if none can.
+
+    ``None`` when the two are kinds no one type covers (a number and a string):
+    one type per property, so the caller decides which of the two to keep.
+    """
+    kinds = {_node_kind(stored), _node_kind(observed)}
+    if len(kinds) > 1:
+        # The widening inference applies to a key sampled as both.
+        if kinds == {"date", "datetime"}:
+            return dict(_NODE_BY_KIND["datetime"])
+        if kinds <= {"string", "date", "datetime"}:
+            return dict(_NODE_BY_KIND["string"])
+        return None
+    # Any other keyword narrows what the node admits (an enum, a bound, a
+    # pattern) or only describes it, so it is kept where both sides agree.
+    node: dict[str, Any] = {
+        key: copy.deepcopy(value)
+        for key, value in stored.items()
+        if key not in _UNION_STRUCTURE and observed.get(key) == value
+    }
+    # One kind but two types is integer and number; number admits both.
+    node["type"] = stored["type"] if stored.get("type") == observed.get("type") else "number"
+    # A side without ``properties`` admits any key, and so does the union.
+    stored_props, observed_props = stored.get("properties"), observed.get("properties")
+    if isinstance(stored_props, Mapping) and isinstance(observed_props, Mapping):
+        properties: dict[str, Any] = {}
+        for key in {**stored_props, **observed_props}:
+            old, new = stored_props.get(key), observed_props.get(key)
+            if isinstance(old, Mapping) and isinstance(new, Mapping):
+                sub = _union_node(old, new)
+                # No one node admits a number and a string. The key keeps the
+                # latest scan's node: leaving it out would report it as a new
+                # key, and opening the whole object would have Accept erase
+                # every sibling key to settle one.
+                properties[key] = sub if sub is not None else copy.deepcopy(dict(new))
+            elif isinstance(old, Mapping):
+                properties[key] = copy.deepcopy(dict(old))
+            elif isinstance(new, Mapping):
+                properties[key] = copy.deepcopy(dict(new))
+        node["properties"] = properties
+        # A key is required only if every scan's sample carried it.
+        observed_required = set(observed.get("required") or ())
+        required = [key for key in stored.get("required") or () if key in observed_required]
+        if required:
+            node["required"] = required
+    # Likewise an array without ``items`` admits any item.
+    stored_items, observed_items = stored.get("items"), observed.get("items")
+    if isinstance(stored_items, Mapping) and isinstance(observed_items, Mapping):
+        items = _union_node(stored_items, observed_items)
+        if items is not None:
+            node["items"] = items
+    return node
+
+
+def union_object_schemas(
+    stored: Mapping[str, Any] | None, observed: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """One schema that admits what both scans' schemas admit, where one can.
+
+    Properties are merged (a key either side lists is kept), ``required`` is
+    narrowed to the keys both require, and nested objects and array items are
+    merged the same way. A date beside a date-time widens to a date-time and
+    either beside a string to a string. A key seen as two kinds no one type
+    covers (a number and a string) keeps *observed*'s node, so such a key goes
+    on disagreeing with one scan or the other. An object or array one side
+    leaves open stays open, and a keyword stays only where both sides agree.
+    When the two are not both objects the whole schema is *observed*'s; when
+    the union outgrows ``SCHEMA_MAX_BYTES`` it is a bare object, as inference
+    falls back. ``None`` only when *observed* is. Pure.
+    """
+    if observed is None:
+        return None
+    if not isinstance(stored, Mapping) or not (
+        stored.get("type") == observed.get("type") == "object"
+    ):
+        return copy.deepcopy(dict(observed))
+    union = _union_node(stored, observed)
+    # Two objects always union (``None`` is only for two kinds); the size is
+    # what can fail, since every scan may add keys.
+    if union is None or len(json.dumps(union, ensure_ascii=False).encode()) > SCHEMA_MAX_BYTES:
+        return {"type": "object"}
+    return union
+
+
+def merge_nested_changes(
+    old: Sequence[Mapping[str, Any]],
+    new: Sequence[Mapping[str, Any]],
+    limit: int = NESTED_CHANGES_MAX,
+) -> list[dict[str, Any]]:
+    """The union of two scans' ``nested_changes``, one entry per (path, change).
+
+    A pair both scans saw takes *new*'s entry, so a type change names the
+    latest observed type. Entries already kept come first when the list is cut
+    at *limit*, so the evidence does not churn; the result is ordered the way
+    ``object_schema_changes`` orders it. Pure.
+    """
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in (*old, *new):
+        key = (str(entry.get("path")), str(entry.get("change")))
+        if key in merged or len(merged) < limit:
+            merged[key] = dict(entry)
+    return [merged[key] for key in sorted(merged)]

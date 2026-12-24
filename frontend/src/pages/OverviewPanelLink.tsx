@@ -1,5 +1,5 @@
-import type { MouseEventHandler, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { Link, type LinkProps } from 'react-router-dom'
 
 /** Class of a link in a panel header or a bucket header: one look for all of Home. */
 export const PANEL_LINK_CLASS =
@@ -11,15 +11,15 @@ export const PANEL_LINK_CLASS =
  */
 export function PanelLink({
   to,
-  onClick,
+  state,
   children,
 }: {
   to: string
-  onClick?: MouseEventHandler<HTMLAnchorElement>
+  state?: LinkProps['state']
   children: ReactNode
 }) {
   return (
-    <Link to={to} onClick={onClick} className={PANEL_LINK_CLASS}>
+    <Link to={to} state={state} className={PANEL_LINK_CLASS}>
       {children}
     </Link>
   )

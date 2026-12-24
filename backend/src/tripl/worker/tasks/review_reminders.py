@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks.notification_producers import produce_notifications
 
 
-@celery_app.task(name="tripl.worker.tasks.review_reminders.send_review_reminders")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.review_reminders.send_review_reminders", lane="fast")
 def send_review_reminders() -> dict[str, int]:
     """Write a reminder for every review due one; the number written."""
     session = _get_sync_session()

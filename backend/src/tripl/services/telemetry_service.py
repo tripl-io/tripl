@@ -78,6 +78,10 @@ def edition() -> str:
 
 
 TELEMETRY_DOCS_URL = "https://docs.tripl.io/run/telemetry"
+# Where a trial with telemetry off can say it tried tripl: one Discussions thread,
+# answered with a comment. README.md and website/docs/quick-start.md hold the same
+# literal (a test checks they match).
+TRIED_IT_URL = "https://github.com/tripl-io/tripl/discussions/666"
 
 
 def inactive_reason() -> str | None:
@@ -96,8 +100,22 @@ def inactive_reason() -> str | None:
 
 
 def log_startup_notice() -> None:
-    """Say plainly, once at startup, that the ping is on and how to turn it off."""
-    if inactive_reason() is not None:
+    """Say plainly, once at startup, that the ping is on and how to turn it off.
+
+    With it explicitly off, one INFO line points to the opt-in "I tried it" link
+    instead. Other off reasons (DO_NOT_TRACK, Enterprise default, public demo) stay
+    silent.
+    """
+    reason = inactive_reason()
+    if reason is not None:
+        if reason != "disabled":
+            return
+        logger.info(
+            "Telemetry is off: nothing is sent. Trying tripl? You can tell us in one "
+            "line, if you like: %s (or set TELEMETRY_ENABLED=true to send the "
+            "anonymous daily ping).",
+            TRIED_IT_URL,
+        )
         return
     logger.warning(
         "Anonymous usage telemetry is ON: one small ping a day to %s - no names, "

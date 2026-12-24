@@ -1,4 +1,4 @@
-import { useMemo, type ComponentProps, type ReactNode } from 'react'
+import { memo, useMemo, type ComponentProps, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -37,7 +37,7 @@ import { withActiveOrg } from '@/lib/navigation'
  * note in the same scope. Images are shown as links, never fetched: the
  * catalog is Markdown only, and a remote image in a note is a tracking pixel.
  */
-export function DocMarkdown({
+export const DocMarkdown = memo(function DocMarkdown({
   body,
   slug,
   scope,
@@ -88,6 +88,19 @@ export function DocMarkdown({
       </Markdown>
     </div>
   )
+})
+
+/**
+ * Asks the URL parser rather than the spelling: `//host` and `/\host` name
+ * another site without a scheme.
+ */
+function leavesApp(href: string): boolean {
+  if (/^(https?:|mailto:)/i.test(href)) return true
+  try {
+    return new URL(href, window.location.origin).origin !== window.location.origin
+  } catch {
+    return false
+  }
 }
 
 const LINK_CLASS = 'text-[var(--accent)] underline decoration-[var(--accent-soft)] underline-offset-2 hover:decoration-[var(--accent)]'
@@ -217,11 +230,11 @@ function DocAnchor({
     )
   }
 
-  if (href && /^(https?:|mailto:)/i.test(href)) {
+  if (href && leavesApp(href)) {
     return (
       <a {...rest} href={href} target="_blank" rel="noopener noreferrer nofollow" className={LINK_CLASS}>
         {children}
-        {/^https?:/i.test(href) && <ExternalLink className="ml-0.5 inline size-3 align-[-1px]" aria-hidden />}
+        {!/^mailto:/i.test(href) && <ExternalLink className="ml-0.5 inline size-3 align-[-1px]" aria-hidden />}
       </a>
     )
   }

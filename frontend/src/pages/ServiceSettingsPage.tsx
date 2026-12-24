@@ -37,6 +37,7 @@ import {
   type SectionKey,
   EMPTY_SECRET_DRAFTS,
   SOURCE_LEGEND,
+  adoptSavedSection,
   adoptSection,
   adoptSectionKeepingEdits,
   applyNote,
@@ -49,8 +50,10 @@ import {
   lockoutRisks,
   overrideCount,
   pickSection,
+  rebaseSettings,
   resetConfirm,
   resetPayload,
+  settleSectionSecrets,
   updateHasInvalidNumber,
 } from './settings-service/serviceSettingsHelpers'
 import { isPlatformAdmin } from '@/lib/permissions'
@@ -76,7 +79,13 @@ const UNSAVED_MESSAGE =
  * own section.
  */
 type SettingsWrite =
-  | { kind: 'save'; section: SectionKey; update: ServiceSettingsUpdate }
+  | {
+      kind: 'save'
+      section: SectionKey
+      update: ServiceSettingsUpdate
+      /** What was on screen when it was sent, to tell what was typed since. */
+      sent: { form: EditableSettings; secrets: SecretDrafts }
+    }
   | { kind: 'reset'; section: SectionKey }
   | { kind: 'clear-secret'; group: 'ai' | 'email'; field: SecretField }
 
@@ -95,6 +104,27 @@ function payloadFor(write: SettingsWrite): ServiceSettingsUpdate {
   return write.kind === 'save' ? write.update : resetPayload(write.section)
 }
 
+/** The form, and the stored settings its untouched fields come from. */
+type SettingsDraft = { stored: ServiceSettings; form: EditableSettings }
+
+/** The draft once `write` has succeeded and the server answered `stored`. */
+function settleDraft(draft: SettingsDraft, stored: ServiceSettings, write: SettingsWrite): SettingsDraft {
+  // The answer carries every section, so the ones not written follow it as
+  // they would a refetch: what the user edited there stays.
+  const form = rebaseSettings(draft.form, draft.stored, stored)
+  switch (write.kind) {
+    case 'save':
+      return {
+        stored,
+        form: { ...form, [write.section]: adoptSavedSection(draft.form, write.sent.form, stored, write.section)[write.section] },
+      }
+    case 'reset':
+      return { stored, form: adoptSection(form, stored, write.section) }
+    case 'clear-secret':
+      return { stored, form: adoptSectionKeepingEdits(form, stored, write.group) }
+  }
+}
+
 export default function ServiceSettingsSection({
   section,
 }: {
@@ -107,9 +137,8 @@ export default function ServiceSettingsSection({
   const qc = useQueryClient()
   const { confirm, dialog } = useConfirm()
   const { registerUnsaved } = useUnsavedChanges()
-  const [form, setForm] = useState<EditableSettings | null>(null)
+  const [draft, setDraft] = useState<SettingsDraft | null>(null)
   const [secretDrafts, setSecretDrafts] = useState<SecretDrafts>(EMPTY_SECRET_DRAFTS)
-  const [hydratedSettings, setHydratedSettings] = useState<ServiceSettings | null>(null)
 
   const settingsQuery = useQuery({
     queryKey: serviceSettingsKey(),
@@ -119,11 +148,17 @@ export default function ServiceSettingsSection({
     meta: SILENT_ERROR_META,
   })
 
-  if (settingsQuery.data && hydratedSettings !== settingsQuery.data) {
-    setHydratedSettings(settingsQuery.data)
-    setForm(editableFromSettings(settingsQuery.data))
-    setSecretDrafts(EMPTY_SECRET_DRAFTS)
+  // Only the first answer fills the form. A later one (a refetch on reconnect,
+  // say) reaches the fields nobody has touched; edits and typed secrets stay.
+  if (settingsQuery.data && draft?.stored !== settingsQuery.data) {
+    setDraft({
+      stored: settingsQuery.data,
+      form: draft
+        ? rebaseSettings(draft.form, draft.stored, settingsQuery.data)
+        : editableFromSettings(settingsQuery.data),
+    })
   }
+  const form = draft?.form ?? null
 
   const saveMut = useMutation({
     mutationFn: (write: SettingsWrite) =>
@@ -131,8 +166,10 @@ export default function ServiceSettingsSection({
     // Shown in the sticky save row.
     meta: SILENT_ERROR_META,
     onSuccess: (data, write) => {
-      qc.setQueryData(serviceSettingsKey(), data)
-      setHydratedSettings(data)
+      // The cache keeps its own copy of a changed answer. The draft has to name
+      // that copy, or the guard above takes it for one more refetch.
+      const stored = qc.setQueryData<ServiceSettings>(serviceSettingsKey(), data) ?? data
+      setDraft(current => (current ? settleDraft(current, stored, write) : current))
       // Whether a project shows its AI buttons is cached for five minutes
       // (useAiStatus); without this an owner who just turned AI on went back
       // to a project and still saw it off.
@@ -143,16 +180,14 @@ export default function ServiceSettingsSection({
       // Organizations inherit these values and are capped by them: their settings views and the
       // scan form's row-cap hints would otherwise check against the old ceiling for minutes.
       void qc.invalidateQueries({ predicate: query => inheritsPlatformSettings(query.queryKey) })
-      // A write settles only what it wrote. `form` spans all six sections, so
-      // replacing it here threw away an unsaved prompt or field in a section
-      // this action never touched.
-      if (write.kind === 'save' || write.kind === 'reset') {
-        setForm(current => (current ? adoptSection(current, data, write.section) : current))
-        setSecretDrafts(current => clearSectionSecrets(current, write.section))
-        return
-      }
-      setForm(current => (current ? adoptSectionKeepingEdits(current, data, write.group) : current))
-      setSecretDrafts(current => ({ ...current, [write.field]: '' }))
+      // A write settles only what it wrote. The drafts span all six sections,
+      // so replacing them here threw away an unsaved prompt or field in a
+      // section this action never touched.
+      setSecretDrafts(current => {
+        if (write.kind === 'save') return settleSectionSecrets(current, write.sent.secrets, write.section)
+        if (write.kind === 'reset') return clearSectionSecrets(current, write.section)
+        return { ...current, [write.field]: '' }
+      })
     },
   })
 
@@ -193,15 +228,18 @@ export default function ServiceSettingsSection({
   }, [dirty, dirtyPathKey, registerUnsaved])
 
   const setField = (section: SectionKey, field: string, value: string | number | boolean) => {
-    setForm(current => {
+    setDraft(current => {
       if (!current) return current
       return {
         ...current,
-        [section]: {
-          ...current[section],
-          [field]: value,
-        },
-      } as EditableSettings
+        form: {
+          ...current.form,
+          [section]: {
+            ...current.form[section],
+            [field]: value,
+          },
+        } as EditableSettings,
+      }
     })
   }
 
@@ -224,7 +262,7 @@ export default function ServiceSettingsSection({
   // Security changes that can lock people out or break this app are confirmed
   // the way Reset and Clear are; everything else saves directly.
   const save = async () => {
-    if (!activeSection) return
+    if (!activeSection || !form) return
     const risks = lockoutRisks(sectionUpdate)
     if (risks.length > 0) {
       const ok = await confirm({
@@ -235,14 +273,20 @@ export default function ServiceSettingsSection({
       })
       if (!ok) return
     }
-    saveMut.mutate({ kind: 'save', section: activeSection, update: sectionUpdate })
+    saveMut.mutate({
+      kind: 'save',
+      section: activeSection,
+      update: sectionUpdate,
+      sent: { form, secrets: secretDrafts },
+    })
   }
 
   // Discards this section only, like Save.
   const discard = () => {
-    const saved = settingsQuery.data
-    if (!saved || !activeSection) return
-    setForm(existing => (existing ? adoptSection(existing, saved, activeSection) : existing))
+    if (!activeSection) return
+    setDraft(existing =>
+      existing ? { ...existing, form: adoptSection(existing.form, existing.stored, activeSection) } : existing,
+    )
     setSecretDrafts(existing => clearSectionSecrets(existing, activeSection))
   }
 

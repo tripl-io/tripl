@@ -21,7 +21,7 @@ import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
 import { Panel } from "@/components/settings/kit"
 import { useDemoScenarioActions } from "@/demo/demoScenarioContext"
-import { SCENARIO_SEEDED } from "@/demo/scenarioModel"
+import { SCENARIO_SEEDED } from "@/demo/scenarioSeeded"
 import { bindingExample } from "./bindingExample"
 import { VariablesBulkBar } from "./VariablesBulkBar"
 import { VariablesCreateDialog } from "./VariablesCreateDialog"
@@ -36,7 +36,7 @@ import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
 import { ReadOnlyNotice } from '@/components/states'
 import { countOf, pluralize } from '@/lib/plural'
-import { projectKey, variablesKey, variablesUsagePageKey } from '@/lib/queryKeys'
+import { projectKey, projectsKey, variablesKey, variablesUsagePageKey } from '@/lib/queryKeys'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { PropertyDriftList } from '@/pages/events/PropertyDriftList'
 import { STICKY_ACTIONS_CLASS } from './stickyActions'
@@ -199,8 +199,9 @@ export function VariablesTab({
     mutationFn: () => variablesApi.bulkDelete(slug, [...selectedIds], branchId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: variablesKey(slug, branchId) })
-      // The sidebar count reads the project summary.
+      // The sidebar counts come from the project list, Home from the project.
       qc.invalidateQueries({ queryKey: projectKey(slug) })
+      qc.invalidateQueries({ queryKey: projectsKey() })
       selection.clear()
     },
   })
@@ -289,6 +290,7 @@ export function VariablesTab({
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: variablesKey(slug, branchId) })
       qc.invalidateQueries({ queryKey: projectKey(slug) })
+      qc.invalidateQueries({ queryKey: projectsKey() })
       deselect(id)
     },
   })

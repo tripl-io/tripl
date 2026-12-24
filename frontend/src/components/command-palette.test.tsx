@@ -15,6 +15,7 @@ import {
   useCommandPalette,
 } from './command-palette-context'
 import { at } from '@/test/at'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 // Lets one test make the palette dialog fail the way a missing chunk does,
 // while every other test gets the real dialog.
@@ -66,13 +67,13 @@ const authValue: AuthContextValue = {
  * counts, and a fixture that only ever carries zeros keeps the tests about
  * which DESTINATIONS are offered.
  */
-function demoProject(overrides: { id?: string; name?: string; slug?: string } = {}) {
+function demoProject(overrides: Partial<Project> = {}): Project {
   return {
     id: 'project-1',
     name: 'Demo',
     slug: 'demo',
-    ...overrides,
     description: '',
+    app_version_keep_releases: 5,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     summary: {
@@ -87,9 +88,13 @@ function demoProject(overrides: { id?: string; name?: string; slug?: string } = 
       alert_destination_count: 0,
       alert_rule_count: 0,
       monitoring_signal_count: 0,
+      firing_monitor_count: 0,
+      open_incident_count: 0,
+      failing_scan_config_count: 0,
       latest_scan_job: null,
       latest_signal: null,
     },
+    ...overrides,
   }
 }
 
@@ -193,7 +198,7 @@ afterEach(() => {
 
 describe('CommandPalette', () => {
   it('opens via setOpen, lists projects, and navigates on select', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) {
         return mockJsonResponse([
@@ -225,7 +230,9 @@ describe('CommandPalette', () => {
       if (url.endsWith('/api/v1/projects/demo/event-types')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -264,7 +271,7 @@ describe('CommandPalette', () => {
   })
 
   it('navigates to project monitoring from the command palette', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) {
         return mockJsonResponse([
@@ -294,7 +301,9 @@ describe('CommandPalette', () => {
         ])
       }
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -311,11 +320,13 @@ describe('CommandPalette', () => {
   })
 
   it('labels navigation with the same terms as the sidebar and settings nav', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     // A platform admin, so the Platform group's sections are offered too.
@@ -341,11 +352,13 @@ describe('CommandPalette', () => {
     // event types and fields back, never the page, and no signal that no such
     // page existed. Derived from `buildNavGroups`, so a nav item added tomorrow
     // is in the palette the same day.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -364,11 +377,13 @@ describe('CommandPalette', () => {
     // The sidebar drops `ownerOnly` items because the route behind them 403s;
     // a palette that mapped the nav model without the same filter would hand an
     // editor a row straight into that wall.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events', { ...authValue, user: { ...ownerUser, role: 'member' } })
@@ -392,11 +407,13 @@ describe('CommandPalette', () => {
   it('offers an organization owner its settings but not the Platform ones (F20 PR9)', async () => {
     // Platform sections carry only `platformOnly`: a palette filtering on
     // `ownerOnly` alone would hand every signed-in user the operator console.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -416,14 +433,16 @@ describe('CommandPalette', () => {
     // A public demo answers every change to the organization's own mail, AI,
     // search, photos, trackers and limits with 403; the settings rail does not
     // list them there, and the palette built from its model may not either.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/auth/status')) {
         return mockJsonResponse({ has_users: true, registration_enabled: false, public_demo: true })
       }
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -439,11 +458,13 @@ describe('CommandPalette', () => {
   })
 
   it('toggles via ⌘K keyboard shortcut', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -456,11 +477,13 @@ describe('CommandPalette', () => {
   })
 
   it('toggles via Ctrl+K on non-Mac platforms', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -475,11 +498,13 @@ describe('CommandPalette', () => {
   })
 
   it('swallows Ctrl+K in a textarea without opening the palette', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -502,11 +527,13 @@ describe('CommandPalette', () => {
   })
 
   it('toggles on the physical K key under a non-Latin layout and cancels the browser default', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -519,11 +546,13 @@ describe('CommandPalette', () => {
   })
 
   it('swallows Ctrl+K from a focused search field so the browser address bar stays put', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderHarness('/p/demo/events')
     const input = document.createElement('input')
@@ -536,7 +565,7 @@ describe('CommandPalette', () => {
   })
 
   it('shows typed knowledge search results and navigates to their route', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) {
         return mockJsonResponse([
@@ -587,7 +616,9 @@ describe('CommandPalette', () => {
           semantic_used: false,
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -605,7 +636,7 @@ describe('CommandPalette', () => {
   })
 
   it('marks only semantically matched results with a semantic chip', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) {
         return mockJsonResponse([
@@ -669,7 +700,9 @@ describe('CommandPalette', () => {
           semantic_used: true,
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -697,7 +730,7 @@ describe('CommandPalette', () => {
   })
 
   it('labels a nameless event result rather than rendering an empty row', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -739,7 +772,9 @@ describe('CommandPalette', () => {
           semantic_used: false,
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -806,7 +841,7 @@ describe('CommandPalette ranking and filtering', () => {
     project: { id: string; name: string; slug: string },
     search: (url: string) => Promise<Response>,
   ) {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) {
         return mockJsonResponse([demoProject(project)])
@@ -815,7 +850,9 @@ describe('CommandPalette ranking and filtering', () => {
         return mockJsonResponse([])
       }
       if (url.includes(`/api/v1/projects/${project.slug}/search?`)) return search(url)
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -1180,11 +1217,13 @@ describe('CommandPalette load failure', () => {
 
 describe('CommandPalette focus restore', () => {
   function mockEmptyProject() {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -1271,6 +1310,9 @@ describe('CommandPalette keyword-first results', () => {
       alert_destination_count: 0,
       alert_rule_count: 0,
       monitoring_signal_count: 0,
+      firing_monitor_count: 0,
+      open_incident_count: 0,
+      failing_scan_config_count: 0,
       latest_scan_job: null,
       latest_signal: null,
     },
@@ -1292,7 +1334,7 @@ describe('CommandPalette keyword-first results', () => {
   it('shows the lexical answer while the semantic one is still in flight, then upgrades', async () => {
     let releaseSemantic: (() => void) | null = null
     const asked: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([PROJECT])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -1314,7 +1356,9 @@ describe('CommandPalette keyword-first results', () => {
           semantic_used: true,
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderHarness('/p/demo/events')
@@ -1338,7 +1382,7 @@ describe('CommandPalette keyword-first results', () => {
 
 describe('CommandPalette AI mode and scope', () => {
   function mockAiFetch() {
-    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -1353,7 +1397,9 @@ describe('CommandPalette AI mode and scope', () => {
           semantic_used: false,
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -1392,6 +1438,71 @@ describe('CommandPalette AI mode and scope', () => {
     expect(await screen.findByPlaceholderText(/Search projects/i)).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
+
+  /** Holds every AI answer until the test releases it. */
+  function mockHeldAiFetch() {
+    const answers: ((answer: string) => void)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
+      if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
+      if (url.endsWith('/api/v1/projects/demo/ai/status')) return mockJsonResponse({ enabled: true })
+      if (url.includes('/api/v1/projects/demo/search?')) {
+        return mockJsonResponse({ items: [], total: 0, semantic_used: false })
+      }
+      if (url.endsWith('/api/v1/projects/demo/ai/ask')) {
+        return new Promise<Response>((resolve) => {
+          answers.push((answer) =>
+            resolve(mockJsonResponse({ answer, sources: [], semantic_used: false })),
+          )
+        })
+      }
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
+    })
+    return answers
+  }
+
+  async function ask(question: string) {
+    fireEvent.change(await screen.findByPlaceholderText(/Search projects/i), {
+      target: { value: question },
+    })
+    fireEvent.click(await screen.findByText(new RegExp(`Ask AI:.*${question}`)))
+  }
+
+  // The old answer may land before or after the new question's own.
+  it.each(['before', 'after'])(
+    'never shows an abandoned question’s answer, %s the new one',
+    async (order) => {
+      const answers = mockHeldAiFetch()
+      renderHarness('/p/demo/events')
+      fireEvent.click(screen.getByTestId('open-palette'))
+      await ask('what fires on checkout')
+      await waitFor(() => expect(answers).toHaveLength(1))
+      fireEvent.click(screen.getByRole('button', { name: /Back to search/ }))
+      await ask('what fires on signup')
+      await waitFor(() => expect(answers).toHaveLength(2))
+
+      const release = async (index: number, text: string) => {
+        await act(async () => {
+          at(answers, index)(text)
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      if (order === 'before') {
+        await release(0, 'About checkout.')
+        expect(screen.queryByText('About checkout.')).toBeNull()
+        await release(1, 'About signup.')
+      } else {
+        await release(1, 'About signup.')
+        await release(0, 'About checkout.')
+      }
+
+      expect(await screen.findByText('About signup.')).toBeInTheDocument()
+      expect(screen.queryByText('About checkout.')).toBeNull()
+    },
+  )
 
   it('does not search some other project from a workspace route', async () => {
     const fetchSpy = mockAiFetch()
@@ -1435,7 +1546,7 @@ describe('CommandPalette in the shell', () => {
   it('searches the project the shell resolved even when the list does not show it', async () => {
     // A deep link to a project the list has not caught up with: Layout
     // confirmed it through the project endpoint and hands it down.
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -1443,7 +1554,9 @@ describe('CommandPalette in the shell', () => {
       if (url.includes('/api/v1/projects/demo/search?')) {
         return mockJsonResponse({ items: [], total: 0, semantic_used: false })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -1480,11 +1593,13 @@ describe('CommandPalette in the shell', () => {
   })
 
   it('leaves focus on the new page’s content after navigating, not on the opener', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     // The shell's shape: one palette above the routes, the page in <main>.
@@ -1523,14 +1638,16 @@ describe('CommandPalette in the shell', () => {
 
 describe('CommandPalette reach and noise (#238)', () => {
   function mockDemo() {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([demoProject()])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/search?')) {
         return mockJsonResponse({ items: [], total: 0, semantic_used: false })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -1668,11 +1785,13 @@ describe('CommandPalette reach and noise (#238)', () => {
     // viewer member of this project lands on "Only editors can add events."
     const member = { ...authValue, user: { ...ownerUser, role: 'member' as const } }
     const viewerProject = { ...demoProject(), my_role: 'viewer' as const }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects')) return mockJsonResponse([viewerProject])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'ai-status'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     // No shell context: the palette resolves the project from the list alone.

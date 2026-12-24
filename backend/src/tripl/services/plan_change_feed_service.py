@@ -25,9 +25,9 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services._celery_dispatch import dispatch
 from tripl.services.plan_changelog import build_changelog
 from tripl.services.plan_revision_service import compute_plan_diff_entries
+from tripl.worker.queue import enqueue_in_tx
 
 logger = logging.getLogger(__name__)
 
@@ -107,18 +107,17 @@ async def enqueue_merge_changelog(
             .returning(PlanChangeDelivery.id)
         )
         new_ids = list((await session.scalars(statement)).all())
+        if not new_ids:
+            await session.commit()
+            return 0
+        from tripl.worker.tasks.plan_change_feed import send_plan_change_delivery
+
+        for delivery_id in new_ids:
+            await enqueue_in_tx(
+                session,
+                send_plan_change_delivery,
+                str(delivery_id),
+                dedup_key=f"plan_change:{delivery_id}",
+            )
         await session.commit()
-
-    if not new_ids:
-        return 0
-    # Imported here: the task module pulls in the whole outbound-channel stack.
-    from tripl.worker.tasks.plan_change_feed import send_plan_change_delivery
-
-    dispatched = 0
-    for delivery_id in new_ids:
-        try:
-            await dispatch(send_plan_change_delivery.delay, str(delivery_id))
-            dispatched += 1
-        except Exception:  # noqa: BLE001 — the row stays pending; the merge is committed
-            logger.exception("Failed to dispatch plan change delivery %s", delivery_id)
-    return dispatched
+        return len(new_ids)

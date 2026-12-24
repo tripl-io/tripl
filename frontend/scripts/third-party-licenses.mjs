@@ -7,9 +7,9 @@
 //     bun scripts/third-party-licenses.mjs /app/licenses
 //
 // "At run time" means the closure of package.json `dependencies` (and the
-// optional ones that are installed): that is what can end up in the bundle.
-// devDependencies — the build and test tools — are never shipped, so they are
-// left out. Resolution walks up node_modules from each package's real path,
+// optional ones that are installed), plus the packages src/index.css imports:
+// their CSS is compiled into the bundle although they are devDependencies. The
+// other devDependencies, the build and test tools, are never shipped. Resolution walks up node_modules from each package's real path,
 // which works for bun's isolated layout as well as a hoisted one.
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,7 +47,9 @@ function main() {
   mkdirSync(target, { recursive: true })
 
   const app = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
-  const queue = Object.keys(app.dependencies ?? {}).map((name) => [name, ROOT])
+  const css = readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8')
+  const cssImports = [...css.matchAll(/^@import\s+["']([^."'/][^"']*)["']/gm)].map((match) => match[1])
+  const queue = [...Object.keys(app.dependencies ?? {}), ...cssImports].map((name) => [name, ROOT])
   const seen = new Map()
   while (queue.length > 0) {
     const [name, fromDir] = queue.shift()

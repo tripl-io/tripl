@@ -7,6 +7,7 @@ import { AuthContext, type AuthContextValue } from './auth-context'
 import { CommandPaletteContext } from './command-palette-context'
 import { NewcomerCard, type NewcomerRole } from './newcomer-card'
 import { newcomerDismissalKey } from '@/lib/newcomerDismissal'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 vi.mock('sonner', () => ({ toast: vi.fn() }))
 
@@ -62,7 +63,7 @@ function mockFetch(opts: { docs?: unknown[]; docsFail?: boolean } = {}) {
         limits: { max_file_bytes: 1, max_files: 1 },
       })
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
 }
 

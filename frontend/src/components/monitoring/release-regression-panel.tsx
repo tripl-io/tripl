@@ -9,7 +9,7 @@ import { DashedNote } from '@/components/primitives/dashed-note'
 import { Chip } from '@/components/primitives/chip'
 import { CodeToken } from '@/components/primitives/code-token'
 import { CountBadge } from '@/components/primitives/count-badge'
-import { SectionSkeleton } from '@/components/states'
+import { RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ErrorState } from '@/components/error-state'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -192,7 +192,7 @@ export function ReleaseRegressionPanel({
       <CardContent>
         {query.isLoading ? (
           <SectionSkeleton variant="list" rows={2} label="Loading regressions…" />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           // A failed request used to fall through to "No release comparison has
           // run for this scan yet" — an outage reading as a quiet release, the
           // worst possible reading for a regression detector.
@@ -206,6 +206,7 @@ export function ReleaseRegressionPanel({
           />
         ) : (
           <>
+            <RefreshFailedNotice queries={[query]} what="release regressions" className="mb-3" />
             {withheld.length > 0 && (
               <DashedNote className="mb-4">
                 <p className="text-body font-medium">Cannot be judged yet</p>

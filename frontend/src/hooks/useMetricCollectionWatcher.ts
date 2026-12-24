@@ -1,7 +1,14 @@
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { ApiError, AUTH_SIGNED_OUT_EVENT, AUTH_UNAUTHORIZED_EVENT } from '@/api/client'
+import {
+  api,
+  ApiError,
+  AUTH_SIGNED_OUT_EVENT,
+  AUTH_UNAUTHORIZED_EVENT,
+  orgScopedPath,
+} from '@/api/client'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
+import { currentOrgSlug } from '@/lib/activeOrg'
 import type { MetricDefinitionDetailResponse } from '@/types'
 
 /** How often to re-check the watched metric's persisted collection status. */
@@ -59,6 +66,12 @@ function reportOutcome(
 
 export interface MetricWatchRequest {
   /**
+   * The organization the collect was fired in, for the same reason as `slug`:
+   * project slugs repeat across organizations. Pass the one read when the user
+   * pressed Collect; without it, the one active when the watch starts is used.
+   */
+  org?: string | null
+  /**
    * The project the collect was fired against. Captured with the watch rather
    * than read live from the route: otherwise navigating to another project
    * mid-watch repointed the poll at `project-B/metric-A`, a metric that does not
@@ -87,8 +100,24 @@ interface DetachedWatch {
 const detachedWatches = new Map<string, DetachedWatch>()
 const detachedListeners = new Set<() => void>()
 
-function detachedWatchKey(slug: string, metricId: string): string {
-  return `${slug}/${metricId}`
+function detachedWatchKey(org: string | null, slug: string, metricId: string): string {
+  return `${org ?? ''}/${slug}/${metricId}`
+}
+
+/**
+ * The metric's definition in the organization the watch belongs to. The API
+ * client addresses a request to the organization active when it is SENT, so once
+ * the user has switched, the path has to name the original one itself.
+ */
+function readDefinition(
+  org: string | null,
+  slug: string,
+  metricId: string,
+): Promise<MetricDefinitionDetailResponse> {
+  if (org === null || org === currentOrgSlug()) return metricsCatalogApi.get(slug, metricId)
+  return api.get<MetricDefinitionDetailResponse>(
+    orgScopedPath(`/projects/${slug}/metrics/${metricId}`, org),
+  )
 }
 
 function notifyDetachedListeners(): void {
@@ -106,7 +135,9 @@ export interface DetachedMetricWatchOptions {
   /**
    * Called once the run reaches a terminal status — success AND error, so the
    * caller can refresh whatever lists the run's status. Must not depend on a
-   * mounted component: capture a QueryClient, not component state.
+   * mounted component: capture a QueryClient, not component state. Query keys
+   * must be captured at the start too: built here, they would name whichever
+   * organization is active when the run ends.
    */
   onSettled?: (metricId: string, status: 'success' | 'error') => void
   /** Poll cadence override — tests only. */
@@ -128,13 +159,15 @@ export interface DetachedMetricWatchOptions {
  * silently once the session ends or access is lost (a 401 or 403 poll, a
  * sign-out).
  *
- * A second watch of the same metric in the same project replaces the first.
+ * A second watch of the same metric in the same organization and project
+ * replaces the first.
  */
 export function startMetricCollectionWatch(
   request: MetricWatchRequest,
   options: DetachedMetricWatchOptions = {},
 ): void {
-  const key = detachedWatchKey(request.slug, request.metricId)
+  const org = request.org === undefined ? currentOrgSlug() : request.org
+  const key = detachedWatchKey(org, request.slug, request.metricId)
   detachedWatches.get(key)?.stop()
 
   const startedAt = Date.now()
@@ -179,7 +212,7 @@ export function startMetricCollectionWatch(
     let definition: MetricDefinitionDetailResponse
     let status: string | null
     try {
-      definition = await metricsCatalogApi.get(request.slug, request.metricId)
+      definition = await readDefinition(org, request.slug, request.metricId)
       status = definition.last_collection_status
     } catch (error) {
       if (stopped) return
@@ -214,9 +247,9 @@ export function startMetricCollectionWatch(
   void poll()
 }
 
-/** True while a detached watch of this metric is running. */
+/** True while a detached watch of this metric, in the active organization, is running. */
 export function useIsMetricCollectionWatched(slug: string, metricId: string): boolean {
-  const key = detachedWatchKey(slug, metricId)
+  const key = detachedWatchKey(currentOrgSlug(), slug, metricId)
   return useSyncExternalStore(subscribeDetached, () => detachedWatches.has(key))
 }
 

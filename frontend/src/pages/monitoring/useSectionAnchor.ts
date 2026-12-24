@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { useCallback, useEffect, useRef } from 'react'
 
 /** After the last layout change, how long the anchor keeps holding the target. */
@@ -131,7 +132,7 @@ export function useSectionAnchor() {
       if (options.smooth) {
         // A click on the section nav: one smooth scroll, then the same hold as
         // a landing, but only if the page is still loading.
-        target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+        target.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
         if (isPending()) start = window.setTimeout(() => { alignTo(resolve(), scroller); hold() }, SMOOTH_MS)
         else arm()
         return

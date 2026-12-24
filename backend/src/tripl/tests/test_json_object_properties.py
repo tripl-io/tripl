@@ -28,10 +28,14 @@ from tripl.core.analyzers.event_plan import plan_events, render_default_event_na
 from tripl.core.event_properties import event_properties, object_schema
 from tripl.core.property_drift import type_findings
 from tripl.core.property_schema import (
+    NESTED_CHANGES_MAX,
+    SCHEMA_MAX_BYTES,
     check_schema_matches_type,
     infer_property_type,
     is_scan_inferred_schema,
+    merge_nested_changes,
     object_schema_changes,
+    union_object_schemas,
     validate_property_schema,
 )
 from tripl.json_paths import build_json_value, flatten_json_paths, object_property_paths
@@ -41,7 +45,7 @@ from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
-from tripl.models.property_drift import PropertyDriftKind
+from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
@@ -296,6 +300,239 @@ def test_objects_that_agree_report_nothing() -> None:
         )
         == []
     )
+
+
+def test_union_object_schemas() -> None:
+    stored = {
+        "type": "object",
+        "description": "Who did it",
+        "properties": {
+            "id": {"type": "string", "format": "date"},
+            "at": {"type": "string", "format": "date"},
+            "plan": {"type": "string", "enum": ["free", "pro"]},
+            "price": {"type": "integer", "minimum": 0},
+            "geo": {
+                "type": "object",
+                "properties": {"lat": {"type": "number"}},
+                "required": ["lat"],
+            },
+            "meta": {
+                "type": "object",
+                "properties": {"source": {"type": "number"}, "ok": {"type": "boolean"}},
+                "required": ["source", "ok"],
+            },
+            "codes": {"type": "array", "items": {"type": "number"}},
+            "extra": {"type": "object", "properties": {"x": {"type": "number"}}},
+            "tags": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"a": {"type": "string"}},
+                    "required": ["a"],
+                },
+            },
+        },
+        "required": ["id", "plan", "geo"],
+    }
+    observed = {
+        "type": "object",
+        "description": "Who did it",
+        "properties": {
+            "id": {"type": "string"},
+            "at": {"type": "string", "format": "date-time"},
+            "plan": {"type": "string", "enum": ["free", "pro", "team"]},
+            "price": {"type": "number", "minimum": 0},
+            "seats": {"type": "number"},
+            "geo": {
+                "type": "object",
+                "properties": {"lat": {"type": "number"}, "lon": {"type": "number"}},
+                "required": ["lat", "lon"],
+            },
+            "meta": {
+                "type": "object",
+                "properties": {"source": {"type": "string"}, "ok": {"type": "boolean"}},
+                "required": ["ok"],
+            },
+            "codes": {"type": "array"},
+            "extra": {"type": "object"},
+            "tags": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"b": {"type": "number"}},
+                    "required": ["b"],
+                },
+            },
+        },
+        "required": ["id", "geo"],
+    }
+    union = union_object_schemas(stored, observed)
+    assert union == {
+        "type": "object",
+        "description": "Who did it",
+        "properties": {
+            # A date beside free text widens to a string, a date beside a
+            # date-time to a date-time.
+            "id": {"type": "string"},
+            "at": {"type": "string", "format": "date-time"},
+            # A keyword the two disagree on is dropped: either list narrows.
+            "plan": {"type": "string"},
+            "price": {"type": "number", "minimum": 0},
+            "geo": {
+                "type": "object",
+                "properties": {"lat": {"type": "number"}, "lon": {"type": "number"}},
+                "required": ["lat"],
+            },
+            # ``source`` was a number and a string, which no one node admits:
+            # it keeps the latest scan's type, and its siblings stay listed.
+            "meta": {
+                "type": "object",
+                "properties": {"source": {"type": "string"}, "ok": {"type": "boolean"}},
+                "required": ["ok"],
+            },
+            # One side left the items or the keys open, so the union does.
+            "codes": {"type": "array"},
+            "extra": {"type": "object"},
+            "tags": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"a": {"type": "string"}, "b": {"type": "number"}},
+                },
+            },
+            "seats": {"type": "number"},
+        },
+        "required": ["id", "geo"],
+    }
+    validate_property_schema(union)
+    # Neither input is changed.
+    assert "seats" not in stored["properties"]
+    assert observed["properties"]["geo"]["required"] == ["lat", "lon"]
+    # Not both objects: the latest schema stands whole.
+    assert union_object_schemas(stored, {"type": "array"}) == {"type": "array"}
+    assert union_object_schemas(None, observed) == observed
+    assert union_object_schemas(stored, None) is None
+
+
+def test_union_object_schemas_falls_back_when_too_large() -> None:
+    def keys(prefix: str) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {f"{prefix}_{n:04}": {"type": "number"} for n in range(400)},
+        }
+
+    stored, observed = keys("a"), keys("b")
+    # Each fits on its own; the two together do not.
+    for schema in (stored, observed):
+        assert len(json.dumps(schema).encode()) <= SCHEMA_MAX_BYTES
+    assert union_object_schemas(stored, observed) == {"type": "object"}
+
+
+def test_merge_nested_changes() -> None:
+    old = [
+        {
+            "path": "plan",
+            "change": "type_change",
+            "expected_type": "string",
+            "observed_type": "number",
+        },
+        {"path": "seats", "change": "new_key"},
+    ]
+    new = [
+        {
+            "path": "plan",
+            "change": "type_change",
+            "expected_type": "string",
+            "observed_type": "boolean",
+        },
+        {"path": "price", "change": "missing_required"},
+    ]
+    assert merge_nested_changes(old, new) == [
+        # Seen by both scans: once, with the latest observed type.
+        {
+            "path": "plan",
+            "change": "type_change",
+            "expected_type": "string",
+            "observed_type": "boolean",
+        },
+        {"path": "price", "change": "missing_required"},
+        {"path": "seats", "change": "new_key"},
+    ]
+
+    kept = [{"path": f"k{n:03}", "change": "new_key"} for n in range(NESTED_CHANGES_MAX)]
+    more = [{"path": f"z{n:03}", "change": "new_key"} for n in range(10)]
+    merged = merge_nested_changes(kept, [*more, {**kept[0], "seen": "again"}])
+    assert len(merged) == NESTED_CHANGES_MAX
+    # What was kept stays (a repeat still refreshes it); the overflow is cut.
+    assert [entry["path"] for entry in merged] == [entry["path"] for entry in kept]
+    assert merged[0]["seen"] == "again"
+    assert len(merge_nested_changes([], [*kept, *more])) == NESTED_CHANGES_MAX
+
+
+def test_nested_flapping_unions_changes_and_schema(session: Session, catalog) -> None:
+    import asyncio
+
+    from tripl.models.property_drift import PropertyDrift
+    from tripl.services.property_drift_service import _accept
+    from tripl.worker.tasks.metrics.catalog_sync import _detect_type_drifts
+
+    project, _, _ = catalog
+    config = _scan_config(session, project)
+    user = Variable(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        name="user",
+        source_name="payload.user",
+        bindings=["payload.user"],
+        variable_type="json",
+        json_schema={
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "plan": {"type": "string"}},
+            "required": ["id", "plan"],
+        },
+        description="Who signed up",
+        excluded_from_scans=False,
+    )
+    session.add(user)
+    session.commit()
+    scans = [
+        [{"id": "u1", "plan": "pro", "seats": 3}],  # an optional key appears
+        [{"id": "u2", "plan": "free"}],  # agrees
+        [{"id": "u3"}],  # a required key is missing
+    ]
+
+    def run(samples: list[dict[str, Any]]) -> int:
+        detected = _detect_type_drifts(
+            session,
+            project_id=project.id,
+            branch_id=None,
+            scan_config_id=config.id,
+            types={"payload": {"user": infer_property_type(samples)}},  # type: ignore[dict-item]
+            objects={"payload": {"user": samples}},
+        )
+        session.commit()
+        return detected
+
+    assert [run(samples) for samples in scans] == [1, 0, 1]
+    [row] = session.execute(select(PropertyDrift)).scalars()
+    assert row.detail["nested_changes"] == [
+        {"path": "plan", "change": "missing_required"},
+        {"path": "seats", "change": "new_key"},
+    ]
+    assert (row.detail["scans_checked"], row.detail["scans_disagreed"]) == (3, 2)
+    observed_schema = row.detail["observed_schema"]
+    assert observed_schema["properties"]["seats"] == {"type": "number"}
+    assert observed_schema["required"] == ["id"]
+    check_schema_matches_type("json", observed_schema)
+
+    # _accept leaves the session alone for a type change.
+    asyncio.run(_accept(None, row, user))  # type: ignore[arg-type]
+    row.status = "accepted"
+    session.commit()
+    assert user.json_schema == observed_schema
+    assert [run(samples) for samples in scans] == [0, 0, 0]
+    [after] = session.execute(select(PropertyDrift)).scalars()
+    assert (after.id, after.status) == (row.id, "accepted")
 
 
 # --- Export reads the object property whole ----------------------------------------
@@ -914,6 +1151,62 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     session.commit()
     assert detected == 1
     assert user.json_schema == expected_schema
+
+
+@pytest.mark.parametrize(
+    ("others", "observed"),
+    [
+        (['"none"'], ["string"]),
+        (['["a","b"]'], ["string_array"]),
+        (['["a"]', '"none"'], ["string", "string_array"]),
+        (["1", '"a"'], ["number", "string"]),
+        (['[1,"a"]'], []),
+    ],
+)
+def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
+    session: Session, catalog, others: list[str], observed: list[str]
+) -> None:
+    from tripl.worker.tasks.metrics.catalog_sync import (
+        _collect_json_path_samples,
+        _detect_type_drifts,
+    )
+
+    project, event_type, fields = catalog
+    config = _scan_config(session, project)
+    generate_events(session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
+    session.commit()
+
+    class _Adapter:
+        json_path_samples_are_text = True
+
+        def get_json_path_samples(self, *args: object, **kwargs: object):
+            return {"payload": {"user": ['{"id":"u1"}', *others]}}
+
+    sampling = _collect_json_path_samples(
+        session,
+        adapter=_Adapter(),
+        config=config,
+        columns=[ColumnInfo("payload", "JSON")],
+        catalog_scan_window=None,
+        time_from_dt=datetime(2026, 9, 1, tzinfo=UTC),
+        time_to_dt=datetime(2026, 9, 1, 1, tzinfo=UTC),
+    )
+    detected = _detect_type_drifts(
+        session,
+        project_id=project.id,
+        branch_id=None,
+        scan_config_id=config.id,
+        types=sampling.types,
+        objects=sampling.objects,
+        # getattr: so the test fails on the finding, not on the field.
+        **({"mixed_objects": sampling.mixed_objects} if hasattr(sampling, "mixed_objects") else {}),
+    )
+    session.commit()
+    assert detected == 1
+    row = session.execute(select(PropertyDrift)).scalar_one()
+    assert row.detail["expected_type"] == "json"
+    assert row.detail["observed_type"] == (observed or ["json"])[0]
+    assert row.detail["observed_types"] == ["json", *observed]
 
 
 def test_a_person_typed_object_property_is_never_refined(session: Session, catalog) -> None:

@@ -16,7 +16,7 @@ import { EntityBranchBanner } from '@/components/EntityBranchBanner'
 import { editPageTitle, usePageTitle } from '@/components/shell-chrome-context'
 import { ErrorState } from '@/components/error-state'
 import { PageContainer } from '@/components/primitives/page-container'
-import { isNotFoundError, PageSkeleton, QueryErrorState } from '@/components/states'
+import { isNotFoundError, PageSkeleton, QueryErrorState, RefreshFailedNotice } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { useCanWriteProject } from '@/lib/permissions'
 import {
@@ -114,7 +114,7 @@ export default function EventEditPage() {
   // so the words are not lost with the request that failed.
   const handoff = location.state as { commentDraft?: string; commentError?: string } | null
 
-  const postDraftNote = async (created: EventMutationResponse): Promise<boolean> => {
+  const postDraftNote = async (created: EventMutationResponse, isOpen: () => boolean): Promise<boolean> => {
     const body = draftNote.trim()
     if (!body) return true
     try {
@@ -122,6 +122,11 @@ export default function EventEditPage() {
       setDraftNote('')
       return true
     } catch (error) {
+      // The author has already left the form: say it, but do not take them back.
+      if (!isOpen()) {
+        toast.error(`${created.name} was created, but the note was not posted: ${getErrorMessage(error)}`)
+        return true
+      }
       // The event EXISTS. Leaving its author on a create form for it is the
       // worse failure — pressing Create again makes a second one — so land them
       // on the event, carrying what they wrote into its own composer. `replace`
@@ -157,6 +162,9 @@ export default function EventEditPage() {
     queryKey: eventKey(slug, branchId, eventId),
     queryFn: () => eventsApi.get(slug!, eventId!, branchId),
     enabled: !!slug && !!eventId && canWrite,
+    // The cached copy can be minutes old. The form opens on it at once and
+    // takes the fresh one into every field not edited yet.
+    refetchOnMount: 'always',
   })
   // The top bar and the browser tab name the edited event, as the heading
   // does; they used to read "Events", the same as the list.
@@ -223,7 +231,8 @@ export default function EventEditPage() {
 
   // The event itself first: a missing one is not an error to retry but a
   // dead link, with the way back to the list (#237).
-  if (eventQuery.error) {
+  // A refresh that failed keeps the form, and the draft in it.
+  if (eventQuery.isLoadingError) {
     return (
       <PageContainer width="narrow">
         <QueryErrorState
@@ -245,7 +254,7 @@ export default function EventEditPage() {
       </Link>
     </Button>
   )
-  if (sourceQuery.error) {
+  if (sourceQuery.isLoadingError) {
     return (
       <PageContainer width="narrow">
         <ErrorState
@@ -259,7 +268,8 @@ export default function EventEditPage() {
     )
   }
 
-  const loadError = eventTypesQuery.error ?? metaFieldsQuery.error ?? variablesQuery.error
+  const definitionQueries = [eventTypesQuery, metaFieldsQuery, variablesQuery]
+  const loadError = definitionQueries.find(query => query.isLoadingError)?.error
 
   if (loadError) {
     return (
@@ -269,11 +279,7 @@ export default function EventEditPage() {
           title="Could not load the event types, meta fields or properties"
           error={loadError}
           onRetry={() => {
-            void Promise.all([
-              eventTypesQuery.refetch(),
-              metaFieldsQuery.refetch(),
-              variablesQuery.refetch(),
-            ])
+            void Promise.all(definitionQueries.map(query => query.refetch()))
           }}
         />
       </PageContainer>
@@ -311,9 +317,9 @@ export default function EventEditPage() {
   // Without the list (it failed), a row read on a branch is still known to be
   // elsewhere whenever its id is not that branch's; on main the main branch's
   // id is unknown, so nothing is claimed there.
-  const branchMismatch = branchesQuery.error
-    ? !!eventId && !!rowBranchId && !!branchId && rowBranchId !== branchId
-    : !!eventId && !!rowBranch && !!mainBranch && rowBranchId !== (branchId ?? mainBranch.id)
+  const branchMismatch = branches
+    ? !!eventId && !!rowBranch && !!mainBranch && rowBranchId !== (branchId ?? mainBranch.id)
+    : !!eventId && !!rowBranchId && !!branchId && rowBranchId !== branchId
   const rowIsMain = rowBranch?.kind === 'main'
   const switchLink = rowBranch
     ? branchLink(projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${eventId}/edit`), rowIsMain ? null : rowBranch.id)
@@ -336,12 +342,15 @@ export default function EventEditPage() {
     toast.success(`Created ${created.name}`, {
       action: {
         label: 'Open',
-        onClick: () => navigate(branchLink(projectPath(currentOrgSlug(), slug, `/monitoring/event/${created.id}`), branchId).to),
+        onClick: () => {
+          const link = branchLink(projectPath(currentOrgSlug(), slug, `/monitoring/event/${created.id}`), branchId)
+          void navigate(link.to, { state: link.state })
+        },
       },
     })
   }
-  const onCreated = async (created: EventMutationResponse): Promise<boolean> => {
-    const closes = await postDraftNote(created)
+  const onCreated = async (created: EventMutationResponse, isOpen: () => boolean): Promise<boolean> => {
+    const closes = await postDraftNote(created, isOpen)
     if (closes) {
       announceCreated(created)
       // The list scrolls to and marks the new row when it is next shown.
@@ -419,46 +428,54 @@ export default function EventEditPage() {
         lockedAction={
           branchMismatch && switchLink && rowBranch ? (
             <Button asChild>
-              <Link to={switchLink.to} onClick={switchLink.onClick}>
+              <Link {...switchLink}>
                 {rowIsMain ? 'Switch to main' : `Switch to ${rowBranch.name}`}
               </Link>
             </Button>
           ) : undefined
         }
         banner={
-          // Only once the branch list is in: the banner reads the same query,
-          // and mounting a second observer on a FAILED list refetches it, which
-          // puts it back to pending — and the pending gate above then swapped
-          // the page for its skeleton, unmounted the banner, failed again and
-          // looped. Without the list the banner renders nothing anyway.
-          eventId && branchesQuery.data ? (
-            // The form is where a branch edit is actually made, and it was the
-            // one authoring surface that never said which plan it was writing
-            // to. The read is lenient and the write is strict, so a mismatch
-            // rendered a perfectly normal form and failed as a bare 404 at
-            // Save. Under the title, as part of the page, not above its back
-            // link.
-            <EntityBranchBanner
-              slug={slug}
-              rowBranchId={eventQuery.data?.branch_id}
-              path={projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${eventId}/edit`)}
-              // Not this page's id on main: it is the branch row's, which main
-              // would render again under a mismatch warning. The main
-              // twin's page when the server names one, else the list on main.
-              mainPath={
-                eventQuery.data?.main_event_id
-                  ? projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${eventQuery.data.main_event_id}/edit`)
-                  : !tab || tab === 'all'
-                    ? projectPath(currentOrgSlug(), slug, '/events')
-                    : projectPath(currentOrgSlug(), slug, `/events/${tab}`)
-              }
+          <>
+            <RefreshFailedNotice className="mb-[18px]" queries={[eventQuery]} what="this event" />
+            <RefreshFailedNotice
+              className="mb-[18px]"
+              queries={definitionQueries}
+              what="the event types, meta fields or properties"
             />
-          ) : duplicate ? (
-            <DuplicateNotice
-              duplicate={duplicate}
-              sourceHref={`${projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${duplicate.source.id}/edit`)}${searchWithoutFrom}`}
-            />
-          ) : undefined
+            {/* Only once the branch list is in: the banner reads the same query,
+                and mounting a second observer on a FAILED list refetches it, which
+                puts it back to pending — and the pending gate above then swapped
+                the page for its skeleton, unmounted the banner, failed again and
+                looped. Without the list the banner renders nothing anyway. */}
+            {eventId && branchesQuery.data ? (
+              // The form is where a branch edit is actually made, and it was the
+              // one authoring surface that never said which plan it was writing
+              // to. The read is lenient and the write is strict, so a mismatch
+              // rendered a perfectly normal form and failed as a bare 404 at
+              // Save. Under the title, as part of the page, not above its back
+              // link.
+              <EntityBranchBanner
+                slug={slug}
+                rowBranchId={eventQuery.data?.branch_id}
+                path={projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${eventId}/edit`)}
+                // Not this page's id on main: it is the branch row's, which main
+                // would render again under a mismatch warning. The main
+                // twin's page when the server names one, else the list on main.
+                mainPath={
+                  eventQuery.data?.main_event_id
+                    ? projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${eventQuery.data.main_event_id}/edit`)
+                    : !tab || tab === 'all'
+                      ? projectPath(currentOrgSlug(), slug, '/events')
+                      : projectPath(currentOrgSlug(), slug, `/events/${tab}`)
+                }
+              />
+            ) : duplicate ? (
+              <DuplicateNotice
+                duplicate={duplicate}
+                sourceHref={`${projectPath(currentOrgSlug(), slug, `/events/${tab ?? 'all'}/${duplicate.source.id}/edit`)}${searchWithoutFrom}`}
+              />
+            ) : undefined}
+          </>
         }
         beforeActions={
           eventId ? undefined : <DraftDiscussionNote value={draftNote} onChange={setDraftNote} />

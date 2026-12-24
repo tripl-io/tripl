@@ -18,6 +18,7 @@
  * as "coverage", so each page's help names the other measure in the same words.
  */
 
+import type { DeadEventsResponse } from '@/api/reconciliation'
 import { formatNumber } from '@/lib/format'
 import { COVERAGE_GOOD_PCT } from '@/lib/statusLexicon'
 
@@ -37,6 +38,22 @@ import { COVERAGE_GOOD_PCT } from '@/lib/statusLexicon'
  * the Events page's "Silent > 30d" filter, so all four surfaces now agree.
  */
 export const DEAD_EVENT_DAYS = 30
+
+// An event named from an unfilled template (`${action}`, `{{name}}`) or with
+// an empty part (`tech:change:∅`) is an instrumentation bug to fix at the
+// source, not a gap to triage: it would head the list as noise.
+const PLACEHOLDER_NAME = /\$\{|\{\{|∅/
+
+/**
+ * The dead-events response as Home and Coverage count it: placeholder-named
+ * events left out, and how many were left out. Both take their headline from
+ * here so the two numbers cannot differ. Reconciliation lists every event.
+ */
+export function splitDeadEvents(dead: DeadEventsResponse) {
+  const items = dead.items.filter((item) => !PLACEHOLDER_NAME.test(item.name))
+  const hiddenPlaceholders = dead.items.length - items.length
+  return { items, shown: dead.total - hiddenPlaceholders, hiddenPlaceholders }
+}
 
 /** Coverage as a ratio in [0, 1]. Returns 0 when there are no active events. */
 export function planCoverageRatio(implemented: number, active: number): number {

@@ -36,7 +36,7 @@ import { projectEventTypesKey, scanActivityKey, scanJobsKey, scanJobsLimitedKey,
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
 import { useCanWriteProject, useIsOwner } from '@/lib/permissions'
-import { DisabledReason, ReadOnlyNotice, StatValueSkeleton, disabledReasonAria } from '@/components/states'
+import { DisabledReason, ReadOnlyNotice, RefreshFailedNotice, StatValueSkeleton, disabledReasonAria } from '@/components/states'
 import { currentOrgSlug, projectPath, settingsPath } from '@/lib/navigation'
 
 /**
@@ -50,7 +50,8 @@ const SCAN_LIST_JOBS_LIMIT = 10
 
 // Module-level, so `useQueries` keeps one `combine` and hands back a stable
 // result while the underlying data has not changed.
-const jobsData = (results: { data?: ScanJob[] }[]) => results.map(result => result.data)
+const jobsData = (results: { data?: ScanJob[]; isLoadingError: boolean }[]) =>
+  results.map(({ data, isLoadingError }) => ({ data, failed: isLoadingError }))
 
 interface RecentRun {
   jobId: string
@@ -101,16 +102,17 @@ export function ScansTab({ slug }: { slug: string }) {
   } = useProjectDataSources()
   const noDataSources = dataSourcesLoaded && dataSources.length === 0
 
-  const {
-    data: scanConfigs = [],
-    isLoading: scanConfigsLoading,
-    isError: scanConfigsError,
-    error: scanConfigsErrorObj,
-    refetch: refetchScanConfigs,
-  } = useQuery({
+  const scansQuery = useQuery({
     queryKey: scansKey(slug),
     queryFn: () => scansApi.list(slug),
   })
+  // `isLoadingError`, not `isError`: a failed refetch keeps the loaded list, and
+  // the rows stay on screen under a notice.
+  const {
+    data: scanConfigs = [],
+    isLoading: scanConfigsLoading,
+    isLoadingError: scanConfigsError,
+  } = scansQuery
 
   // Resolve a scan's single event type to its name so "Review events" can open
   // that type's pending-review queue; scans with no fixed type (or a per-row
@@ -163,7 +165,7 @@ export function ScansTab({ slug }: { slug: string }) {
         data?.items.flatMap(item => (item.latest_job ? [item.latest_job] : [])),
       ),
   })
-  const { data: activity } = useQuery({
+  const { data: activity, isLoadingError: activityFailed } = useQuery({
     queryKey: scanActivityKey(slug),
     queryFn: () => scansApi.activity(slug),
     refetchInterval: activityRefetchInterval,
@@ -188,7 +190,7 @@ export function ScansTab({ slug }: { slug: string }) {
   const runInfoById = useMemo(() => {
     const map = new Map<string, ScanRunInfo>()
     scanConfigs.forEach((sc: ScanConfig, index: number) => {
-      map.set(sc.id, deriveScanRunInfo(jobsByScan[index]))
+      map.set(sc.id, deriveScanRunInfo(jobsByScan[index]?.data))
     })
     return map
   }, [scanConfigs, jobsByScan])
@@ -202,7 +204,7 @@ export function ScansTab({ slug }: { slug: string }) {
       ? Math.ceil(RECENT_RUNS_SHOWN / Math.max(scanConfigs.length, 1))
       : 2
     scanConfigs.forEach((sc: ScanConfig, index: number) => {
-      const jobs = jobsByScan[index] ?? []
+      const jobs = jobsByScan[index]?.data ?? []
       if (jobs.length === 0) return
       // Jobs arrive newest-first. The failing streak is the detail page's own
       // count (`consecutiveFailedRuns`), which looks past a queued or running
@@ -345,7 +347,7 @@ export function ScansTab({ slug }: { slug: string }) {
           noScans ? undefined : (
             <MiniStatStrip boxed>
               {/* Not "0" before the list answers (#237). */}
-              <MiniStat label="Scans" value={scanConfigsLoading ? <StatValueSkeleton /> : scanConfigs.length} />
+              <MiniStat label="Scans" value={scanConfigsLoading ? <StatValueSkeleton /> : scanConfigsError ? '—' : scanConfigs.length} />
               {/* Dropped when every scan monitors: it repeated the Scans count. */}
               {(scanConfigsLoading || monitoringCount !== scanConfigs.length) && (
                 <MiniStat
@@ -355,7 +357,7 @@ export function ScansTab({ slug }: { slug: string }) {
               )}
               <MiniStat
                 label="Failing"
-                value={failingCount == null ? <StatValueSkeleton /> : failingCount}
+                value={failingCount ?? (activityFailed ? '—' : <StatValueSkeleton />)}
                 valueTone={failingCount ? 'danger' : undefined}
               />
               {/* Warehouse rows only: metrics runs, and catalog runs that report
@@ -383,6 +385,8 @@ export function ScansTab({ slug }: { slug: string }) {
             : undefined}
         </ReadOnlyNotice>
       )}
+
+      <RefreshFailedNotice queries={[scansQuery]} what="the scans" />
 
       {noScans ? (
         <FirstScanEmptyState
@@ -424,7 +428,7 @@ export function ScansTab({ slug }: { slug: string }) {
           {/* A project has exactly one scan the moment it finishes the onboarding
               checklist's "Run a scan" step, so "1 scans" was the first thing a new
               user read on the page this epic exists to make comprehensible. */}
-          <Panel title="All scans" subtitle={countOf(scanConfigs.length, 'scan', 'scans')}>
+          <Panel title="All scans" subtitle={scanConfigsError ? undefined : countOf(scanConfigs.length, 'scan', 'scans')}>
             {failedRunScanName && (
               <p role="alert" className="border-b px-4 py-2 text-body text-danger border-border-subtle">
                 Could not start {failedRunScanName}: {getErrorMessage(runScan.error)}
@@ -441,9 +445,9 @@ export function ScansTab({ slug }: { slug: string }) {
                 <ErrorState
                   compact
                   title="Couldn't load scans"
-                  error={scanConfigsErrorObj}
+                  error={scansQuery.error}
                   onRetry={() => {
-                    void refetchScanConfigs()
+                    void scansQuery.refetch()
                   }}
                 />
               </div>
@@ -479,6 +483,15 @@ export function ScansTab({ slug }: { slug: string }) {
                         sc={sc}
                         dataSource={dsMap.get(sc.data_source_id) ?? null}
                         runInfo={runInfoById.get(sc.id) ?? LOADING_SCAN_RUN_INFO}
+                        onRetryRunInfo={
+                          jobsByScan[index]?.failed
+                            ? () => {
+                              void queryClient.refetchQueries({
+                                queryKey: scanJobsLimitedKey(slug, sc.id, SCAN_LIST_JOBS_LIMIT),
+                              })
+                            }
+                            : undefined
+                        }
                         intervalLabel={INTERVAL_LABEL}
                         detailHref={detailHref}
                         onNavigate={() => navigate(detailHref)}

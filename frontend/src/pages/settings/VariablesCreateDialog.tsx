@@ -13,7 +13,7 @@ import { REQUIRED_MESSAGE, focusFirstInvalid, invalidAria } from '@/components/f
 import { NativeSelect } from '@/components/settings/kit'
 import { useDirtySinceOpen } from '@/hooks/useUnsavedChangesGuard'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import { projectKey, variablesKey } from '@/lib/queryKeys'
+import { projectKey, projectsKey, variablesKey } from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
 import type { BindingExample } from './bindingExample'
 import { BindingVersusTokenNote } from './VariablesBindingNote'
@@ -80,9 +80,10 @@ export function VariablesCreateDialog({
       ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: variablesKey(slug, branchId) })
-      // The sidebar's Variables count reads the project summary, which the
-      // variables list does not refresh: it kept the old number.
+      // The sidebar's counts come from the project list, Home's from the
+      // project; the variables list refreshes neither.
       qc.invalidateQueries({ queryKey: projectKey(slug) })
+      qc.invalidateQueries({ queryKey: projectsKey() })
       onClose()
     },
   })

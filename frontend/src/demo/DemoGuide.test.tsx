@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { MAIN_CONTENT_ID } from '@/components/landmarks'
 import { DemoGuide, type DemoGuideProps } from './DemoGuide'
@@ -284,5 +284,50 @@ describe('DemoGuide — telling the strip its card is open', () => {
     expect(
       screen.getByRole('button', { name: /^Show hints — step \d+ of \d+: Run a scan$/ }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('DemoGuide — throttling busyBoxes during scroll bursts', () => {
+  it('coalesces busyBoxes scans across rapid scrolls, then refreshes after settling', () => {
+    vi.useFakeTimers()
+    let now = 1000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frames.push(cb)
+      return frames.length
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const flushFrame = () => {
+      const cb = frames.pop()
+      frames.length = 0
+      cb?.(now)
+    }
+
+    const querySpy = vi.spyOn(Element.prototype, 'querySelectorAll')
+    render(
+      <>
+        <EventsPage />
+        {guide()}
+      </>,
+    )
+    const initialCalls = querySpy.mock.calls.length
+    expect(initialCalls).toBeGreaterThan(0)
+
+    // Burst of scroll events within 150ms must reuse the cached busyBoxes scan.
+    for (let i = 1; i <= 5; i++) {
+      now += 10
+      fireEvent.scroll(window)
+      act(() => flushFrame())
+    }
+    expect(querySpy.mock.calls.length).toBe(initialCalls)
+
+    // Once the trailing settle timer fires past 150ms, busyBoxes refreshes once.
+    now += 200
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(querySpy.mock.calls.length).toBeGreaterThan(initialCalls)
+    vi.useRealTimers()
   })
 })

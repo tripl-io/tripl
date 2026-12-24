@@ -8,6 +8,7 @@ from httpx import AsyncClient
 
 from tripl.core.property_drift import (
     DEFAULT_REQUIRED_PRESENCE,
+    _type_change_detail,
     event_findings,
     type_admits,
     type_findings,
@@ -223,6 +224,69 @@ async def test_accepting_a_type_change_retypes_the_variable(client: AsyncClient)
     assert items[0]["variable_type"] == "string"
 
 
+async def _type_drift(var_id: str, observed_types: list[str]) -> str:
+    latest = observed_types[-1]
+    schema: dict = {"type": "string"}
+    if latest == "date":
+        schema["format"] = "date"
+    elif latest == "number":
+        schema = {"type": "number"}
+    return await _drift(
+        var_id,
+        None,
+        "type_change",
+        {
+            "expected_type": "number",
+            "observed_type": latest,
+            "observed_types": observed_types,
+            "observed_schema": schema,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_type_history_cannot_be_accepted(client: AsyncClient) -> None:
+    slug = "pdrift-mixed"
+    var_id, _, _ = await _seed(client, slug)
+    drift_id = await _type_drift(var_id, ["string", "boolean"])
+
+    resp = await _act(client, slug, drift_id, {"action": "accept"})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == (
+        "The warehouse sends this property as more than one type (string, boolean), so no"
+        " single type can be accepted. Dismiss it as a false positive or exclude the"
+        " property from scans."
+    )
+    [variable] = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    assert variable["variable_type"] == "number"
+    [drift] = (await client.get(f"/api/v1/projects/{slug}/variables/property-drifts")).json()[
+        "items"
+    ]
+    assert drift["status"] == "open"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("observed_types", "written", "schema"),
+    [
+        (["string", "date"], "string", {"type": "string"}),
+        (["datetime", "date"], "datetime", {"type": "string", "format": "date-time"}),
+        (["string_array", "number_array"], "json", None),
+    ],
+)
+async def test_accepting_writes_the_type_that_admits_the_whole_history(
+    client: AsyncClient, observed_types: list[str], written: str, schema: dict | None
+) -> None:
+    slug = f"pdrift-admits-{written}"
+    var_id, _, _ = await _seed(client, slug)
+    drift_id = await _type_drift(var_id, observed_types)
+
+    resp = await _act(client, slug, drift_id, {"action": "accept"})
+    assert resp.status_code == 200, resp.text
+    [variable] = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    assert (variable["variable_type"], variable["json_schema"]) == (written, schema)
+
+
 @pytest.mark.asyncio
 async def test_snooze_needs_a_future_instant(client: AsyncClient) -> None:
     slug = "pdrift-snooze"
@@ -343,3 +407,495 @@ def test_an_accepted_finding_reopens_when_it_recurs() -> None:
     )
     assert accepted.status == "open"
     assert accepted.detail == {"presence_rate": 0.2}
+
+
+# --- A type change across scans ------------------------------------------------
+#
+# Each scan judges a small sample, so a type that disagrees in one sample may
+# agree in the next. The finding stays one row across such scans, counting
+# them, and clears only once no scan has disagreed for the grace period.
+
+T0 = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+@pytest.fixture
+def db():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from tripl.models import Base
+    from tripl.tests._sqlite import enable_sqlite_foreign_keys
+
+    engine = create_engine("sqlite:///:memory:")
+    enable_sqlite_foreign_keys(engine)
+    Base.metadata.create_all(engine)
+    session = sessionmaker(engine, expire_on_commit=False)()
+    try:
+        yield session
+    finally:
+        session.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+@pytest.fixture
+def seats(db) -> Variable:
+    from tripl.models.project import Project
+
+    project = Project(id=uuid.uuid4(), name="Drift", slug="drift", description="")
+    db.add(project)
+    db.flush()
+    variable = Variable(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        name="seats",
+        source_name="payload.seats",
+        variable_type="number",
+        description="Seats on the plan",
+        bindings=["payload.seats"],
+        excluded_from_scans=False,
+    )
+    db.add(variable)
+    db.commit()
+    return variable
+
+
+def _scan(db, variable: Variable, observed: str | None, at: datetime) -> None:
+    """One scan of ``payload.seats``; ``observed`` None is a scan that inferred nothing."""
+    from tripl.core.property_drift import settle_type_findings
+
+    types = {} if observed is None else {"payload.seats": (observed, None)}
+    settle_type_findings(
+        db,
+        project_id=variable.project_id,
+        scan_config_id=None,
+        findings=type_findings([variable], types),
+        checked={variable.id} if types else set(),
+        now=at,
+    )
+    db.commit()
+    # Read back what the database holds, naive timestamps and all.
+    db.expire_all()
+
+
+def _rows(db, variable: Variable) -> list[PropertyDrift]:
+    from sqlalchemy import select
+
+    return list(
+        db.execute(select(PropertyDrift).where(PropertyDrift.variable_id == variable.id)).scalars()
+    )
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def test_type_change_flapping_keeps_one_row(db, seats: Variable) -> None:
+    ids: set[uuid.UUID] = set()
+    last_disagreed = None
+    for hour, observed in enumerate(["string", "number", "string", "number", "number", "string"]):
+        at = T0 + timedelta(hours=hour)
+        _scan(db, seats, observed, at)
+        if observed == "string":
+            last_disagreed = at
+        [row] = _rows(db, seats)
+        ids.add(row.id)
+        assert _aware(row.detected_at) == last_disagreed
+    assert len(ids) == 1
+    assert row.detail["scans_checked"] == 6
+    assert row.detail["scans_disagreed"] == 3
+    assert row.detail["observed_types"] == ["string"]
+    assert row.detail["last_disagreed"] == last_disagreed.isoformat()
+
+
+def test_type_change_clears_after_quiet_grace(db, seats: Variable) -> None:
+    _scan(db, seats, "string", T0)
+    _scan(db, seats, "number", T0 + timedelta(days=1))
+    [row] = _rows(db, seats)
+    assert row.detail["scans_checked"] == 2
+    _scan(db, seats, "number", T0 + timedelta(days=8))
+    assert _rows(db, seats) == []
+
+
+def _plan(db, seats: Variable) -> Variable:
+    """A second number property of the same project, bound to ``payload.plan``."""
+    variable = Variable(
+        id=uuid.uuid4(),
+        project_id=seats.project_id,
+        name="plan",
+        source_name="payload.plan",
+        variable_type="number",
+        description="Plan tier",
+        bindings=["payload.plan"],
+        excluded_from_scans=False,
+    )
+    db.add(variable)
+    db.commit()
+    return variable
+
+
+def test_unchecked_scan_changes_nothing(db, seats: Variable) -> None:
+    from tripl.core.property_drift import settle_type_findings
+
+    plan = _plan(db, seats)
+    _scan(db, seats, "string", T0)
+    _scan(db, plan, "string", T0)
+    [before] = _rows(db, seats)
+    detail, detected_at = dict(before.detail), before.detected_at
+    # A scan that checked only ``plan``, and agreed, eight days on: past the
+    # grace, so it clears ``plan``'s row; ``seats`` it did not check.
+    settle_type_findings(
+        db,
+        project_id=seats.project_id,
+        scan_config_id=None,
+        findings=type_findings([seats, plan], {"payload.plan": ("number", None)}),
+        checked={plan.id},
+        now=T0 + timedelta(days=8),
+    )
+    db.commit()
+    db.expire_all()
+    assert _rows(db, plan) == []
+    [after] = _rows(db, seats)
+    assert (after.id, after.detail, after.detected_at) == (before.id, detail, detected_at)
+
+
+def test_type_change_grace_is_seven_days(db, seats: Variable) -> None:
+    _scan(db, seats, "string", T0)
+    _scan(db, seats, "number", T0 + timedelta(days=6))
+    [row] = _rows(db, seats)
+    assert (row.detail["scans_checked"], row.detail["scans_disagreed"]) == (2, 1)
+    _scan(db, seats, "number", T0 + timedelta(days=7, minutes=1))
+    assert _rows(db, seats) == []
+
+
+@pytest.mark.parametrize("unjudged", ["absent", "all_null", "excluded", "placeholder"])
+def test_scans_type_findings_does_not_judge_are_not_agreement(
+    db, seats: Variable, unjudged: str
+) -> None:
+    """End to end: a scan that cannot judge ``seats`` neither counts nor clears its row."""
+    from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
+    from tripl.core.property_schema import infer_property_type
+    from tripl.worker.tasks.metrics.catalog_sync import _detect_type_drifts
+
+    _plan(db, seats)  # checked and agreeing, so the scan does reach the rows
+    # Past the grace by the wall clock, which ``_detect_type_drifts`` reads.
+    _scan(db, seats, "string", datetime.now(UTC) - timedelta(days=8))
+    [before] = _rows(db, seats)
+    # A copy: the session hands back the same row object after the scan.
+    before_id, before_detail = before.id, dict(before.detail)
+    samples: dict[str, list[object]] = {"plan": [1, 2]}
+    if unjudged == "all_null":
+        samples["seats"] = [None, None]
+    elif unjudged in ("excluded", "placeholder"):
+        samples["seats"] = [3, 4]  # agrees with ``number``
+        if unjudged == "excluded":
+            seats.excluded_from_scans = True
+        else:
+            seats.variable_type, seats.description = "string", SCAN_PROVENANCE_DESCRIPTION
+        db.commit()
+    # The sampler keeps only the paths it could infer a type for.
+    inferred = {path: infer_property_type(values) for path, values in samples.items()}
+    _detect_type_drifts(
+        db,
+        project_id=seats.project_id,
+        branch_id=None,
+        scan_config_id=uuid.uuid4(),
+        types={"payload": {path: pair for path, pair in inferred.items() if pair is not None}},
+    )
+    db.commit()
+    db.expire_all()
+    [after] = _rows(db, seats)
+    assert (after.id, after.detail) == (before_id, before_detail)
+
+
+@pytest.mark.parametrize(
+    ("status", "note"),
+    [("snoozed", None), ("false_positive", None), ("accepted", None), ("open", "watching")],
+)
+def test_triaged_rows_survive_agreeing_scans(
+    db, seats: Variable, status: str, note: str | None
+) -> None:
+    _scan(db, seats, "string", T0)
+    [row] = _rows(db, seats)
+    row.status, row.resolution_note = status, note
+    db.commit()
+    _scan(db, seats, "number", T0 + timedelta(days=30))
+    [after] = _rows(db, seats)
+    assert (after.id, after.status, after.resolution_note) == (row.id, status, note)
+    assert _aware(after.detected_at) == T0
+    # An accepted row is frozen; the others still count the scan.
+    assert after.detail["scans_checked"] == (1 if status == "accepted" else 2)
+
+
+@pytest.mark.parametrize("status", ["snoozed", "false_positive"])
+def test_triaged_rows_take_disagreeing_scans(db, seats: Variable, status: str) -> None:
+    _scan(db, seats, "string", T0)
+    [row] = _rows(db, seats)
+    row_id = row.id
+    row.status = status
+    db.commit()
+    _scan(db, seats, "boolean", T0 + timedelta(days=2))
+    [after] = _rows(db, seats)
+    assert (after.id, after.status) == (row_id, status)
+    assert _aware(after.detected_at) == T0 + timedelta(days=2)
+    assert (after.detail["scans_checked"], after.detail["scans_disagreed"]) == (2, 2)
+    assert after.detail["observed_types"] == ["string", "boolean"]
+
+
+def test_a_nested_then_plain_finding_starts_the_evidence_again(db, seats: Variable) -> None:
+    from tripl.core.property_drift import Finding, settle_type_findings
+
+    def settle(detail: dict, at: datetime) -> None:
+        settle_type_findings(
+            db,
+            project_id=seats.project_id,
+            scan_config_id=None,
+            findings=[Finding(seats.id, None, PropertyDriftKind.type_change, detail)],
+            checked={seats.id},
+            now=at,
+        )
+        db.commit()
+        db.expire_all()
+
+    settle(
+        {
+            "expected_type": "json",
+            "observed_type": "json",
+            "observed_schema": {"type": "object", "properties": {"plan": {"type": "string"}}},
+            "nested_changes": [{"path": "plan", "change": "new_key"}],
+        },
+        T0,
+    )
+    settle({"expected_type": "json", "observed_type": "string", "observed_schema": None}, T0)
+    [row] = _rows(db, seats)
+    assert "nested_changes" not in row.detail
+    # The object schema the nested finding saw says nothing about a string.
+    assert row.detail["observed_schema"] is None
+    assert (row.detail["scans_checked"], row.detail["scans_disagreed"]) == (2, 2)
+    # ... and "json" is the declared type, not one that disagreed with it.
+    assert row.detail["observed_types"] == ["string"]
+
+
+def test_reopened_accepted_row_resets_evidence(db, seats: Variable) -> None:
+    _scan(db, seats, "string", T0)
+    _scan(db, seats, "number", T0 + timedelta(hours=1))
+    _scan(db, seats, "string", T0 + timedelta(hours=2))
+    [row] = _rows(db, seats)
+    assert (row.detail["scans_checked"], row.detail["scans_disagreed"]) == (3, 2)
+    row.status, row.resolved_at = "accepted", T0
+    db.commit()
+
+    _scan(db, seats, "boolean", T0 + timedelta(hours=3))
+    [after] = _rows(db, seats)
+    assert (after.id, after.status, after.resolved_at) == (row.id, "open", None)
+    assert (after.detail["scans_checked"], after.detail["scans_disagreed"]) == (1, 1)
+    assert after.detail["observed_types"] == ["boolean"]
+    assert after.detail["observed_type"] == "boolean"
+
+
+def test_an_old_row_reads_as_checked_by_no_scan(db, seats: Variable) -> None:
+    db.add(
+        PropertyDrift(
+            project_id=seats.project_id,
+            variable_id=seats.id,
+            event_id=None,
+            kind="type_change",
+            detail={"expected_type": "number", "observed_type": "boolean"},
+            detected_at=T0,
+        )
+    )
+    db.commit()
+    _scan(db, seats, "string", T0 + timedelta(hours=1))
+    [row] = _rows(db, seats)
+    assert (row.detail["scans_checked"], row.detail["scans_disagreed"]) == (1, 1)
+    assert row.detail["observed_types"] == ["boolean", "string"]
+
+
+def test_event_findings_still_clear_immediately(db, seats: Variable) -> None:
+    """Only ``type_change`` waits out a grace; ``missing_required`` and ``new_property`` do not."""
+    from tripl.core.property_drift import detect_event_property_drifts
+    from tripl.models.event import Event
+    from tripl.models.event_type import EventType
+    from tripl.models.variable_event_value_override import VariableEventValueOverride
+
+    event_type = EventType(
+        id=uuid.uuid4(),
+        project_id=seats.project_id,
+        name="track",
+        display_name="Track",
+        description="",
+    )
+    db.add(event_type)
+    db.flush()
+    event = Event(
+        id=uuid.uuid4(),
+        project_id=seats.project_id,
+        branch_id=seats.branch_id,
+        event_type_id=event_type.id,
+        name="signup",
+    )
+    db.add(event)
+    db.flush()
+    db.add(
+        VariableEventValueOverride(
+            project_id=seats.project_id,
+            branch_id=seats.branch_id,
+            variable_id=seats.id,
+            event_id=event.id,
+            required=True,
+        )
+    )
+    db.commit()
+    plan = _plan(db, seats)  # carried by the event, not on its list
+
+    def run(rate: float, *, plan_seen: bool) -> None:
+        contexts = {(seats.id, event.id, uuid.uuid4()): {"presence_rate": rate}}
+        if plan_seen:
+            contexts[(plan.id, event.id, uuid.uuid4())] = {"presence_rate": 0.4}
+        detect_event_property_drifts(
+            db,
+            project_id=seats.project_id,
+            branch_id=None,
+            scan_config_id=None,
+            contexts=contexts,
+            measured_events={event.id},
+            json_columns={"payload"},
+        )
+        db.commit()
+
+    run(0.5, plan_seen=True)
+    assert [row.kind for row in _rows(db, seats)] == ["missing_required"]
+    assert [row.kind for row in _rows(db, plan)] == ["new_property"]
+    run(1.0, plan_seen=False)
+    assert _rows(db, seats) == []
+    assert _rows(db, plan) == []
+
+
+def _object_property(variable: Variable) -> Variable:
+    variable.variable_type = "json"
+    variable.json_schema = {"type": "object", "properties": {"tier": {"type": "string"}}}
+    return variable
+
+
+@pytest.mark.parametrize("observed", ["string_array", "number_array"])
+def test_a_scalar_array_against_an_object_schema_is_a_type_change(observed: str) -> None:
+    variable = _object_property(
+        Variable(id=V1, name="a", bindings=["payload.a"], excluded_from_scans=False)
+    )
+    [finding] = type_findings([variable], {"payload.a": (observed, None)})
+    assert finding.detail == {
+        "expected_type": "json",
+        "observed_type": observed,
+        "observed_schema": None,
+    }
+
+
+def test_an_object_sample_matching_the_object_schema_is_no_finding() -> None:
+    variable = _object_property(
+        Variable(id=V1, name="a", bindings=["payload.a"], excluded_from_scans=False)
+    )
+    findings = type_findings(
+        [variable],
+        {"payload.a": ("json", variable.json_schema)},
+        object_samples={"payload.a": [{"tier": "pro"}]},
+    )
+    assert findings == []
+
+
+@pytest.mark.parametrize("observed", ["string_array", "number_array"])
+def test_a_scalar_array_keeps_an_open_object_finding(db, seats: Variable, observed: str) -> None:
+    _object_property(seats)
+    db.commit()
+    from tripl.core.property_drift import settle_type_findings
+
+    # Opened by a mixed array, then a scalar array past the grace period.
+    settle_type_findings(
+        db,
+        project_id=seats.project_id,
+        scan_config_id=None,
+        findings=type_findings([seats], {"payload.seats": ("json", {"type": "array"})}),
+        checked={seats.id},
+        now=T0,
+    )
+    db.commit()
+    [before] = _rows(db, seats)
+    before_id = before.id
+    _scan(db, seats, observed, T0 + timedelta(days=8))
+    [after] = _rows(db, seats)
+    assert after.id == before_id
+    assert after.detail["observed_type"] == observed
+    assert after.detail["observed_types"] == ["json", observed]
+    assert after.detail["scans_disagreed"] == 2
+
+
+def test_mixed_objects_leave_a_scalar_property_alone(seats: Variable) -> None:
+    assert type_findings([seats], {}, mixed_objects={"payload.seats": [("string", None)]}) == []
+
+
+def _array_of_objects_property(variable: Variable) -> Variable:
+    variable.variable_type = "json"
+    variable.json_schema = {"type": "array", "items": {"type": "object"}}
+    return variable
+
+
+@pytest.mark.parametrize("observed", ["string_array", "number_array"])
+def test_a_scalar_array_against_an_array_of_objects_is_a_type_change(observed: str) -> None:
+    variable = _array_of_objects_property(
+        Variable(id=V1, name="a", bindings=["payload.a"], excluded_from_scans=False)
+    )
+    [finding] = type_findings([variable], {"payload.a": (observed, None)})
+    assert finding.detail["observed_type"] == observed
+
+
+@pytest.mark.parametrize("kind", ["scalar", "object"])
+def test_an_empty_array_sample_is_neither_counted_nor_cleared(
+    db, seats: Variable, kind: str
+) -> None:
+    """The scalar rule: a sample that types nothing leaves the variable unchecked."""
+    if kind == "object":
+        _object_property(seats)
+        db.commit()
+    from tripl.core.property_schema import infer_property_type
+
+    assert infer_property_type([[], []]) is None
+    _scan(db, seats, "string", T0)
+    _scan(db, seats, None, T0 + timedelta(days=8))
+    [row] = _rows(db, seats)
+    assert row.detail["scans_checked"] == 1
+
+
+@pytest.mark.parametrize(
+    ("others", "status", "written"),
+    [
+        ([("string", None)], 422, None),
+        ([("string_array", None)], 200, ("json", None)),
+        ([("json", {"type": "array"})], 200, ("json", None)),
+    ],
+)
+def test_accepting_a_mixed_sample_writes_a_type_that_fits_or_is_refused(
+    seats: Variable, others: list, status: int, written: tuple | None
+) -> None:
+    from fastapi import HTTPException
+
+    from tripl.services.property_drift_service import _retype_target
+
+    _object_property(seats)
+    [finding] = type_findings([seats], {}, mixed_objects={"payload.seats": others})
+    detail = _type_change_detail(None, finding.detail, T0)
+    if status == 422:
+        with pytest.raises(HTTPException) as refused:
+            _retype_target(detail)
+        assert refused.value.status_code == status
+    else:
+        assert _retype_target(detail) == written
+
+
+def test_a_later_array_only_scan_keeps_the_mixed_sample(seats: Variable) -> None:
+    from tripl.services.property_drift_service import _retype_target
+
+    _object_property(seats)
+    array = ("json", {"type": "array"})
+    [mixed] = type_findings([seats], {}, mixed_objects={"payload.seats": [array]})
+    [plain] = type_findings([seats], {"payload.seats": array})
+    detail = _type_change_detail(_type_change_detail(None, mixed.detail, T0), plain.detail, T0)
+    assert _retype_target(detail) == ("json", None)

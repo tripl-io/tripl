@@ -67,8 +67,8 @@ from tripl.services.photo_storage_service import (
     org_key_prefix,
 )
 from tripl.storage import PhotoStorage, storage_for
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import is_transient_send_error
 
 logger = logging.getLogger(__name__)
@@ -93,8 +93,9 @@ MAX_DISPATCH_ATTEMPTS = 5
 AUTO_RETRY_FAILED_HORIZON = timedelta(hours=6)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.maintenance.cleanup_schema_drifts",
+    lane="fast",
 )
 def cleanup_schema_drifts() -> dict[str, object]:
     cutoff = retention_cutoff()
@@ -109,8 +110,9 @@ def cleanup_schema_drifts() -> dict[str, object]:
         session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.maintenance.cleanup_scan_jobs",
+    lane="fast",
 )
 def cleanup_scan_jobs() -> dict[str, object]:
     """Prune old terminal scan history while preserving every active job.
@@ -157,8 +159,9 @@ def cleanup_scan_jobs() -> dict[str, object]:
         session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.maintenance.cleanup_check_runs",
+    lane="fast",
 )
 def cleanup_check_runs() -> dict[str, object]:
     """Delete uploaded check runs past retention; a repository's current run stays."""
@@ -213,8 +216,9 @@ def _prune_scan_previews(session: Session) -> tuple[int, int]:
     return counts[0], counts[1]
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.maintenance.cleanup_distribution_drifts",
+    lane="fast",
 )
 def cleanup_distribution_drifts() -> dict[str, object]:
     """Keep significant drift longer than stable and minor observations."""
@@ -355,8 +359,9 @@ def _inbox_silenced_delivery_ids(
     return silenced
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.maintenance.requeue_stranded_alert_deliveries",
+    lane="fast",
 )
 def requeue_stranded_alert_deliveries() -> dict[str, object]:
     """Re-enqueue stranded `pending` deliveries and auto-retry transient `failed` ones.
@@ -626,8 +631,9 @@ def _store_has_rows(session: Session, store: _SweptStore) -> bool:
     return bool(session.scalar(stmt))
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs",
+    lane="fast",
 )
 def sweep_orphan_photo_blobs() -> dict[str, object]:
     """Delete photo blobs no ``event_photos`` row references, once they are old.

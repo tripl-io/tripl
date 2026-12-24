@@ -7,6 +7,8 @@
  * heard neither that a field was invalid nor why.
  */
 
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
+
 export type FieldErrors = Readonly<Record<string, string>>
 
 export function fieldErrorId(fieldId: string): string {
@@ -36,7 +38,7 @@ export function focusField(fieldId: string): void {
   const el = document.getElementById(fieldId)
   if (!el) return
   if (typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
   }
   const target = el.matches(FOCUSABLE) ? el : el.querySelector<HTMLElement>(FOCUSABLE)
   ;(target ?? el).focus()

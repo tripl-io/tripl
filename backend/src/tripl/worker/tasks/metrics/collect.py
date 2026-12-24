@@ -5,7 +5,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import and_, case, func, or_, select, update
-from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session
 
 from tripl.models.event import Event, EventStatus
@@ -284,28 +283,27 @@ def _queue_seen_in_data_comments(
     if not pending:
         return
 
-    queue = session.info.get(_SEEN_PENDING_KEY)
-    if queue is None:
-        queue = []
-        session.info[_SEEN_PENDING_KEY] = queue
-    queue.extend(pending)
-    if not session.info.get(_SEEN_LISTENING_KEY):
-        session.info[_SEEN_LISTENING_KEY] = True
-        sa_event.listen(session, "after_commit", _publish_seen_in_data_comments)
-        sa_event.listen(session, "after_rollback", _drop_seen_in_data_comments)
+    from tripl.worker.queue import enqueue_in_tx_sync
+
+    for tid_str, covered_keys, seen_iso in pending:
+        try:
+            with session.begin_nested():
+                enqueue_in_tx_sync(
+                    session, SEEN_IN_DATA_COMMENT_TASK, tid_str, covered_keys, seen_iso
+                )
+        except Exception:
+            logger.exception("Failed to queue seen-in-data comment for ticket %s", ticket_id)
 
 
 def _publish_seen_in_data_comments(session: Session) -> None:
     pending: list[tuple[str, list[str], str]] = session.info.pop(_SEEN_PENDING_KEY, None) or []
     if not pending:
         return
-    # Lazy: the Celery app imports settings and the task graph, which this
-    # module must not pull in at import time.
-    from tripl.worker.celery_app import celery_app
+    from tripl.worker.queue import enqueue_sync
 
     for ticket_id, event_ids, seen_at in pending:
         try:
-            celery_app.send_task(SEEN_IN_DATA_COMMENT_TASK, args=[ticket_id, event_ids, seen_at])
+            enqueue_sync(SEEN_IN_DATA_COMMENT_TASK, ticket_id, event_ids, seen_at)
         except Exception:
             # The transition is committed and recorded; a lost comment is a
             # missing courtesy on the tracker, never a reason to fail the scan.

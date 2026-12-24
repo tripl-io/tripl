@@ -11,6 +11,7 @@ import { formatDateTime } from '@/lib/datetime'
 import type { Variable, VariableValueContext } from '@/types'
 import { VariablesTab } from './VariablesTab'
 import { at } from '@/test/at'
+import { projectsKey } from '@/lib/queryKeys'
 import { personaAuth } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 
@@ -986,6 +987,7 @@ describe('VariablesTab', () => {
         'demo',
         { search: undefined, limit: 100, offset: 0 },
         null,
+        expect.any(AbortSignal),
       ),
     )
 
@@ -1001,6 +1003,7 @@ describe('VariablesTab', () => {
         'demo',
         { search: 'payment', limit: 100, offset: 0 },
         null,
+        expect.any(AbortSignal),
       ),
     )
   })
@@ -1180,6 +1183,29 @@ describe('VariablesTab', () => {
     )
   })
 
+  it.each(['one', 'selected'] as const)(
+    'refreshes the project list the sidebar counts from after deleting %s',
+    async (which) => {
+      selectAllOfThree()
+      vi.mocked(variablesApi.del).mockResolvedValue(undefined)
+      vi.mocked(variablesApi.bulkDelete).mockResolvedValue(undefined)
+
+      const { queryClient } = renderVariablesTab()
+      queryClient.setQueryData(projectsKey(), [])
+      if (which === 'one') {
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete property checkout_total' }))
+      } else {
+        fireEvent.click(await screen.findByLabelText(SELECT_ALL))
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+      }
+      fireEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+      )
+
+      await waitFor(() => expect(queryClient.getQueryState(projectsKey())?.isInvalidated).toBe(true))
+    },
+  )
+
   it('clears the selection when the sidebar switches branch', async () => {
     // The fixture returns the same rows on both branches ON PURPOSE, so the
     // assertion isolates the branch guard: a prune against the refetched list
@@ -1251,7 +1277,9 @@ describe('VariablesTab', () => {
     vi.mocked(variableOverridesApi.list).mockResolvedValue([])
     vi.mocked(variableDriftsApi.list).mockResolvedValue({ items: [], total: 0 })
     vi.mocked(eventsApi.list).mockResolvedValue({ items: [] as never, total: 0 })
-    vi.mocked(variablesApi.update).mockResolvedValue({} as never)
+    vi.mocked(variablesApi.update).mockResolvedValue(
+      makeVariable({ id: 'var-1', name: 'variant', allowed_values: ['a'], description: 'Variant' }),
+    )
 
     renderVariablesTab()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit property variant' }))
@@ -1276,7 +1304,9 @@ describe('VariablesTab', () => {
     expect(variablesApi.update).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Search events')).toHaveValue('checkout')
 
-    // Save still submits: the guard is on the keystroke, not on the form.
+    // Save still submits: the guard is on the keystroke, not on the form. An
+    // unchanged property sends no request, so there is an edit to send.
+    fireEvent.change(screen.getByRole('textbox', { name: /Description/ }), { target: { value: 'Variant' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(variablesApi.update).toHaveBeenCalled())
   })
@@ -1590,7 +1620,7 @@ describe('VariablesTab — a viewer reads without write controls', () => {
     expect(screen.getByRole('note')).toHaveTextContent(/viewer role/)
     expect(screen.queryByRole('button', { name: /New property/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: SELECT_ALL })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Exclude variable/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Exclude property/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete property user_id' })).not.toBeInTheDocument()
 
     // Opening the variable is how its drift and observed values are read.
@@ -1783,7 +1813,7 @@ describe('VariablesTab — review follow-ups', () => {
   it('refreshes the events caches after a rename', async () => {
     mockList([makeVariable({ id: 'var-1', name: 'variant' })])
     vi.mocked(variablesApi.values).mockResolvedValue([])
-    vi.mocked(variablesApi.update).mockResolvedValue({} as never)
+    vi.mocked(variablesApi.update).mockResolvedValue(makeVariable({ id: 'var-1', name: 'arm' }))
     const { queryClient } = renderVariablesTab()
     queryClient.setQueryData(['events', 'demo', null, 'list'], { items: [], total: 0 })
     fireEvent.click(await screen.findByRole('button', { name: 'Edit property variant' }))

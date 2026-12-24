@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from fastapi import HTTPException
@@ -32,6 +32,7 @@ from tripl.services.ai_defaults import (
     DEFAULT_ASK_SYSTEM_PROMPT,
     DEFAULT_DESCRIBE_SYSTEM_PROMPT,
 )
+from tripl.services.secret_origin import normalize_host, require_secret_for_new_origin, url_origin
 
 # Records keep the facade's logger name, so log filters and captures that
 # match ``tripl.services.app_settings_service`` still see them.
@@ -271,6 +272,44 @@ def _reject_startup_breaking_overrides(overrides: dict[str, Any]) -> None:
         )
 
 
+def _smtp_origin(values: Mapping[str, Any]) -> object:
+    port = values.get("smtp_port") or Settings.model_fields["smtp_port"].default
+    return normalize_host(str(values.get("smtp_host") or "")), int(port)
+
+
+def _base_url_origin(field: str) -> Callable[[Mapping[str, Any]], object]:
+    def origin(values: Mapping[str, Any]) -> object:
+        url = str(values.get(field) or Settings.model_fields[field].default)
+        return url_origin(url) or url
+
+    return origin
+
+
+# (stored secret, where it is sent, the 422 detail). An unset endpoint is the
+# built-in default: a group that still holds the organization's secret never
+# falls back to the operator's address.
+_ORG_SECRET_ORIGINS: tuple[tuple[str, Callable[[Mapping[str, Any]], object], str], ...] = (
+    (
+        "smtp_password",
+        _smtp_origin,
+        "SMTP password must be entered again: the stored password is only sent to the "
+        "SMTP host and port it was saved for.",
+    ),
+    (
+        "ai_api_key",
+        _base_url_origin("ai_base_url"),
+        "AI API key must be entered again: the stored key is only sent to the AI base URL "
+        "it was saved for.",
+    ),
+    (
+        "search_embedding_api_key",
+        _base_url_origin("search_embedding_base_url"),
+        "Embedding API key must be entered again: the stored key is only sent to the "
+        "embeddings base URL it was saved for.",
+    ),
+)
+
+
 def apply_org_override_changes(
     overrides: Mapping[str, Any], changes: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -278,6 +317,10 @@ def apply_org_override_changes(
 
     ``None`` clears a field, an empty secret clears it too, anything else is
     stored (secrets encrypted). Keys outside :data:`ORG_FIELDS` are ignored.
+
+    422 when the change would send a stored secret to another origin and the
+    request does not carry that secret again. An inherited secret needs no
+    check: the credential groups never give it to an organization's endpoint.
     """
     result = dict(overrides)
     for key, value in changes.items():
@@ -287,4 +330,32 @@ def apply_org_override_changes(
             result.pop(key, None)
             continue
         result[key] = crypto.encrypt_value(str(value)) if key in SECRET_FIELDS else value
+    for secret, origin, detail in _ORG_SECRET_ORIGINS:
+        require_secret_for_new_origin(
+            secret_stored=secret in overrides,
+            secret_given=secret in changes,
+            stored_origin=origin(overrides),
+            new_origin=origin(result),
+            detail=detail,
+        )
     return result
+
+
+def require_operator_secrets_for_new_origins(
+    stored: dict[str, Any], result: dict[str, Any], changes: Mapping[str, Any]
+) -> None:
+    """The operator's twin of the check in :func:`apply_org_override_changes`.
+
+    Operator overrides sit on top of the environment, so an unset endpoint is
+    the environment's, and both sides are compared as resolved values.
+    """
+    before = build_service_values(stored)
+    after = build_service_values(result)
+    for secret, origin, detail in _ORG_SECRET_ORIGINS:
+        require_secret_for_new_origin(
+            secret_stored=secret in stored,
+            secret_given=secret in changes,
+            stored_origin=origin(before),
+            new_origin=origin(after),
+            detail=detail,
+        )

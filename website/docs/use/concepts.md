@@ -43,6 +43,9 @@ Telegram message, can start with these six.
   or another destination. An [alert rule](#alert-rule) decides which problems
   send one, and where.
 
+To see how these meet, follow one drop
+[from an event to a notification](#from-an-event-to-a-notification).
+
 ---
 
 ## The big picture
@@ -122,6 +125,14 @@ a scalar column only when the config declares a lookback window, since a run
 reading one interval cannot tell a quiet scalar column from an enumerable one;
 one a person renamed, edited, documented, or excluded from scans is kept. See
 [Properties & templates](./variables-and-templates.md) for the full workflow.
+
+### Field, meta field and property
+
+| | What it is | Where you edit it | Does your app send it? | Example |
+| --- | --- | --- | --- | --- |
+| **Field** | A piece of data an event carries in its payload. | On the event type (**More › Plan › Event types**); each event's expected values are set on the event. | Yes. | `price` on `checkout_completed` |
+| **Meta field** | A note about the event that your team keeps in tripl. Every event can carry it. | Defined under **More › Plan › Meta fields**; filled in on each event. | No. | `owner_team`: `payments` |
+| **Property** | A described `${name}` placeholder that stands for a changing value inside a field value. | **More › Plan › Properties** | Not as such. Your app sends the value that takes the placeholder's place. | `${product_id}` as the value of the field `product` |
 
 ### Relation
 
@@ -264,10 +275,21 @@ A catalog-only scan has no schedule, so it contributes none of this history.
 tripl itself learns what "normal" looks like for every event — including the
 fact that traffic is higher at lunchtime than at 3am, and higher on weekdays
 than weekends — and raises a **signal** when the real numbers stray too far
-from that expectation. Signals come in flavors: a sudden **spike**, an
-unexpected **drop**, or a change in **shape**. This detection is automatic once
-a monitoring scan is collecting metrics; nothing else has to be set up, and
-Detection settings only tune its sensitivity.
+from that expectation. Detection is on for a new project. A project created
+before this change keeps its setting, off until an admin turns it on in
+**Project settings → Monitoring**. While it is on, it runs on every monitoring
+scan: no alert rule is needed for a signal to appear, and the other Detection
+settings only tune its sensitivity.
+
+"Signal" is used in two ways:
+
+- **On the Anomalies page** (and in the open-signal counts) a signal is an open
+  **volume** anomaly: a **spike** or a **drop** on the project total, an event
+  type, an event or a metric.
+- **In alert rules and [Alerting rules](./alerting.md#where-signals-come-from)**
+  the word is wider. It also covers schema, distribution, value and property
+  drift, release regressions, late sources and lifecycle findings. A rule can
+  route these, but the Anomalies page does not list them.
 
 Every [alert rule](#alert-rule) attached to a scope carries a live state —
 firing, warning, or healthy (it can also be muted, which is an independent
@@ -400,9 +422,53 @@ rule to be useful without first living through a week of noisy or missed alerts.
 
 ### Delivery
 
-A **delivery** is the record of one alert that was actually sent — what it said,
-where it went, and whether it succeeded. The delivery history is your paper trail
-for everything tripl has told the team.
+A **delivery** is the record of one attempt to send an alert — what it said,
+where it went, and whether it succeeded. **Alerts → Delivery log** lists them, so
+it is your paper trail for everything tripl has told the team.
+
+---
+
+## From an event to a notification
+
+One example, from start to finish: your app sends `checkout_completed`, and the
+count falls after a release. The numbers are made up.
+
+1. **Scan.** A [monitoring scan](#monitoring-scan-vs-catalog-only-scan) reads the
+   events table in your warehouse every hour.
+   *Where you see it:* **Scans**.
+2. **Metric points.** Each run records how many `checkout_completed` events
+   happened in each hour: about 400 at this time of day, then 100.
+   *Where you see it:* the chart in the event's monitoring detail.
+3. **Detection.** tripl compares the new hour with what it expects and finds it
+   far too low. A release marker on the chart, if you added one, shows what
+   changed at that time. This needs detection on, but no alert rule. It is on for
+   a new project. A project created before this change keeps its setting, off
+   until an admin turns it on in **Project settings → Monitoring**.
+   *Where you see it:* the same chart, where the hour is marked as an anomaly.
+4. **Signal.** The open anomaly is a signal: a drop, 100 against 400 expected.
+   *Where you see it:* **More › Quality › Anomalies**, and the open-signal count
+   on **Home**.
+5. **Alert rule.** A rule under a Slack destination takes drops only, of 30% or
+   more, with a 24-hour cooldown. This drop matches.
+   *Where you see it:* **Alerts → Rules**.
+6. **Incident.** Because the rule routed the signal, the drop is now an incident:
+   one rule, one scope, one direction. It stays one incident while the drop goes
+   on.
+   *Where you see it:* **Alerts → Inbox**. Acknowledge it, resolve it, mute it or
+   mark it a false positive there.
+7. **Delivered message.** Slack receives a message that names the event, the
+   direction, and the actual and expected counts. With the default **Immediately**
+   schedule it is sent after that collection. A digest schedule holds the message
+   until the next send; the incident appears in the Inbox at that send too.
+   *Where you see it:* your Slack channel, and **Alerts → Delivery log**.
+
+If no rule matches, the chain stops at step 4: the signal is on the Anomalies
+page, but there is no incident and no message.
+
+**"Alert" means two things in the app.** **Alerts** is the page that holds the
+Inbox, the rules, the destinations and the delivery log. **An alert** is one
+message sent to a destination, which the delivery log and the API call a
+*delivery*. An *alert rule* is the filter that decides what is sent.
 
 ---
 

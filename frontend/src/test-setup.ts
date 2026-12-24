@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, vi } from 'vitest'
 import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'
 import type { AxeMatchers } from 'vitest-axe/matchers'
 import { setCurrentOrgSlug } from '@/lib/activeOrg'
+import { consumeUnhandledFetches } from '@/test/fetchGuard'
 
 // This file runs for both projects in vite.config.ts: the `node` one (pure
 // `*.test.ts` logic) and the `jsdom` one (components). The DOM half is loaded
@@ -128,23 +129,31 @@ afterEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
   vi.useRealTimers()
+  // Unmount before reading the console, so a message an effect cleanup prints
+  // fails the test that mounted it rather than the next one, or nothing at all.
+  // Testing Library's own afterEach runs after this one.
+  if (hasDom) {
+    const { cleanup } = await import('@testing-library/react')
+    cleanup()
+  }
 
   const unexpected = consoleCalls.filter(
     (message) => !KNOWN_CONSOLE_NOISE.some((pattern) => pattern.test(message)),
   )
   consoleCalls.length = 0
+  const unhandledFetches = consumeUnhandledFetches()
   if (unexpected.length > 0) {
-    // Throwing here skips Testing Library's own afterEach cleanup, which left
-    // this test's DOM mounted for the next one and turned one noisy test into
-    // a cascade of "found multiple elements" failures. Unmount first.
-    if (hasDom) {
-      const { cleanup } = await import('@testing-library/react')
-      cleanup()
-    }
     throw new Error(
       `The test printed ${unexpected.length} unexpected console message(s). ` +
         'Fix the cause, or spy on console yourself if the message is the point of the test.\n\n' +
         unexpected.join('\n\n'),
+    )
+  }
+  if (unhandledFetches.length > 0) {
+    throw new Error(
+      `The test made ${unhandledFetches.length} unhandled fetch call(s). ` +
+        'Mock the endpoint, or call allowUnhandledFetch() if the test expects the error.\n\n' +
+        unhandledFetches.join('\n'),
     )
   }
 })

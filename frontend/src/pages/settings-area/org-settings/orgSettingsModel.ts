@@ -192,6 +192,34 @@ export function withEdit(
   return next
 }
 
+/**
+ * A section's draft once the save of `sent` has succeeded: what was typed while
+ * it was in flight stays an edit of the values just saved. `before` is what was
+ * stored when it was sent, `saved` the server's answer.
+ */
+export function draftAfterSave(
+  draft: OrgDraft,
+  sent: OrgDraft,
+  section: OrgSection,
+  before: OrgSettings,
+  saved: OrgSettings,
+): OrgDraft {
+  let next: OrgDraft = {}
+  for (const [field, value] of Object.entries(draft)) {
+    if (!(field in sent) || sent[field] !== value) next = withEdit(saved, next, section, field, value)
+  }
+  for (const field of Object.keys(sent)) {
+    // Sent, then put back while saving: `withEdit` drops an edit that matches
+    // the old stored value, so its absence is itself the newer edit. A secret
+    // cannot be put back: an emptied box only means "no change".
+    if (field in draft || SECRET_FIELDS.has(field)) continue
+    const own = sourceOf(before, section, field) === (before.scope === 'organization' ? 'org' : 'override')
+    const old = savedValue(before, section, field)
+    next = withEdit(saved, next, section, field, !own ? null : typeof old === 'number' ? String(old) : old)
+  }
+  return next
+}
+
 /** A number field's problem, or null. `ceiling` is the operator's maximum. */
 export function numberError(field: string, value: DraftValue, settings: OrgSettings): string | null {
   if (value === null || typeof value === 'boolean') return null

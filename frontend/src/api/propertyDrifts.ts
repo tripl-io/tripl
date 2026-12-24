@@ -28,6 +28,14 @@ export interface PropertyDrift {
     expected_type?: string
     observed_type?: string
     observed_schema?: Record<string, unknown> | null
+    /** Every distinct type that disagreed (plus json for a mixed sample's objects), first seen first. Old rows lack it. */
+    observed_types?: string[]
+    /** Scans that checked the property since the row was (re)opened. Old rows lack it. */
+    scans_checked?: number
+    /** Of those, the scans that disagreed. Old rows lack it. */
+    scans_disagreed?: number
+    /** ISO-8601 UTC instant of the latest disagreeing scan. */
+    last_disagreed?: string
     /** An object property's sampled objects against its sub-schema: where they disagree. */
     nested_changes?: PropertyDriftNestedChange[]
   }

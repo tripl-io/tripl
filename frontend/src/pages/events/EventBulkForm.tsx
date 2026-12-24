@@ -1,3 +1,4 @@
+import { useOwnerCandidates } from '@/hooks/useOwnerCandidates'
 import { PageHeader } from '@/components/primitives/page-header'
 import { PageContainer } from '@/components/primitives/page-container'
 import { Button } from '@/components/ui/button'
@@ -9,7 +10,6 @@ import { toast } from 'sonner'
 import type { DuplicateCandidate, DuplicateCheckResult, EventType } from '@/types'
 import { eventsApi } from '@/api/events'
 import { eventTypesApi } from '@/api/eventTypes'
-import { usersApi } from '@/api/users'
 import { ChipListInput } from '@/components/chip-list-input'
 import { PageSkeleton } from '@/components/states'
 import { useActiveBranchId } from '@/hooks/useBranch'
@@ -24,7 +24,6 @@ import {
   branchEventsKey,
   eventIdentityLookupKey,
   eventTypesKey,
-  usersKey,
 } from '@/lib/queryKeys'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { AlertTriangle, Check, Loader2, Plus, X, type LucideIcon } from 'lucide-react'
@@ -151,12 +150,7 @@ export default function EventBulkForm() {
     queryFn: () => eventTypesApi.list(slug!, branchId),
     enabled: !!slug && canWrite,
   })
-  const usersQuery = useQuery({
-    queryKey: usersKey(),
-    queryFn: () => usersApi.list(),
-    enabled: canWrite,
-  })
-  const users = usersQuery.data ?? []
+  const owners = useOwnerCandidates(slug, { enabled: canWrite })
   const eventTypes = eventTypesQuery.data ?? EMPTY_EVENT_TYPES
   const routedEt = tab && tab !== 'all' ? eventTypes.find(et => et.name === tab) : undefined
   const etId = chosenEtId ?? routedEt?.id ?? ''
@@ -446,10 +440,7 @@ export default function EventBulkForm() {
               id="bulk-owner"
               value={ownerId}
               onChange={setOwnerId}
-              options={[
-                { value: '', label: 'No owner' },
-                ...users.map(u => ({ value: u.id, label: u.name || u.email })),
-              ]}
+              options={owners.options()}
             />
           </EvField>
 

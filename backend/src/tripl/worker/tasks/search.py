@@ -5,8 +5,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from celery import Task
-from celery.exceptions import MaxRetriesExceededError, Retry
 from sqlalchemy import ColumnElement, and_, exists, or_, select, text
 from sqlalchemy.orm import Session
 
@@ -22,8 +20,9 @@ from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.app_settings_service import AiConfig
 from tripl.services.embedding_service import can_embed, embed_texts, embedding_provenance
 from tripl.services.search_service import sanitize_embedding
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.exceptions import RetryTask
+from tripl.worker.registry import TaskContext, worker_task
 from tripl.worker.search_reindex import reindex_branch_from_worker
 
 logger = logging.getLogger(__name__)
@@ -107,13 +106,14 @@ def _embed_documents(
     return embedded, failed
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.search.embed_search_documents",
     bind=True,
     max_retries=2,
+    lane="fast",
 )
 def embed_search_documents(
-    self: Task,
+    self: TaskContext,
     project_id: str,
     branch_id: str,
     limit: int = 100,
@@ -153,9 +153,7 @@ def embed_search_documents(
             # The whole request failed — a transient outage, rate limit or a
             # rejected payload. Do NOT mark the documents failed: leave them
             # 'pending' and retry the task so a transient failure self-heals.
-            try:
-                raise self.retry(countdown=_BATCH_RETRY_COUNTDOWN_SECONDS) from None
-            except MaxRetriesExceededError:
+            if self.request.retries >= embed_search_documents.max_retries:
                 # Retries exhausted: the docs stay 'pending' so a future
                 # reindex or manual embedding run picks them up.
                 logger.warning(
@@ -166,6 +164,7 @@ def embed_search_documents(
                     branch_id,
                 )
                 return {"embedded": 0, "failed": 0}
+            raise self.retry(countdown=_BATCH_RETRY_COUNTDOWN_SECONDS) from None
 
         session.commit()
         remaining = session.scalar(
@@ -180,7 +179,7 @@ def embed_search_documents(
         if remaining is not None:
             embed_search_documents.delay(project_id, branch_id, limit)
         return {"embedded": embedded, "failed": failed}
-    except Retry:
+    except RetryTask:
         raise
     except Exception:
         session.rollback()
@@ -268,8 +267,9 @@ def _config_of_group(session: Session, org_ids: list[uuid.UUID]) -> AiConfig:
     return app_settings_service.get_embedding_config_sync(session, org_id=org_ids[0])
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.search.reindex_stale_search_documents",
+    lane="fast",
 )
 def reindex_stale_search_documents() -> dict[str, int]:
     """Rebuild branches with stale builders or embedding provenance.
@@ -324,8 +324,9 @@ def reindex_stale_search_documents() -> dict[str, int]:
         session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.search.reindex_org_search_documents",
+    lane="fast",
 )
 def reindex_org_search_documents(org_id: str) -> dict[str, int]:
     """Rebuild one organization's stale branches after its embedding settings changed.
@@ -360,8 +361,9 @@ def reindex_org_search_documents(org_id: str) -> dict[str, int]:
         session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.search.reindex_search_branch",
+    lane="fast",
 )
 def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
     """Rebuild ONE named branch's index, off the request path.
@@ -390,8 +392,9 @@ def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
 STRANDED_EMBEDDING_MINUTES = 15
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.search.requeue_stranded_search_embeddings",
+    lane="fast",
 )
 def requeue_stranded_search_embeddings() -> dict[str, int]:
     """Periodic safety net for the event-driven embedding pipeline.

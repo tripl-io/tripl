@@ -13,6 +13,7 @@ import type {
   MetricDefinitionUpdate,
 } from '@/types'
 import type { FactTableColumn } from '@/types/factTables'
+import { changedFields } from '@/lib/draftRebase'
 import type { FactOperandPayload } from '@/lib/factOperandConfig'
 import { filtersToPayload } from './factFilters'
 import {
@@ -206,4 +207,22 @@ export function buildUpdatePayload(
     ...buildPresentationPayload(draft),
     definition: buildDefinitionPayload(draft, columns),
   }
+}
+
+/**
+ * The body of a save: what the author changed since `base`, the stored metric
+ * the draft follows. A field sent unchanged would put back a value someone else
+ * replaced meanwhile, the status an Archive just set included. The definition
+ * goes whole or not at all.
+ */
+export function buildUpdatePatch(
+  draft: MetricDraft,
+  base: MetricDraft,
+  columns: OperandColumns = {},
+): MetricDefinitionUpdate {
+  const payload = (from: MetricDraft): MetricDefinitionUpdate => ({
+    ...buildUpdatePayload(from, columns),
+    owner_id: from.ownerId || null,
+  })
+  return changedFields(payload(draft), payload(base))
 }

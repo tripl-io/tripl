@@ -684,3 +684,59 @@ describe('SettingsLayout content width', () => {
     expect(container.querySelector('[data-width]')).toHaveAttribute('data-width', 'narrow')
   })
 })
+
+describe('SettingsLayout focus on a section change', () => {
+  function renderAt(children: ReactNode = <div>content</div>) {
+    const router = dataRouter(
+      <SettingsLayout activePath="members" backHref="/">
+        {children}
+      </SettingsLayout>,
+      ['/settings/members'],
+    )
+    render(<RouterProvider router={router} />)
+    return router
+  }
+
+  it('moves focus from the followed rail link to the content', async () => {
+    const router = renderAt()
+    const link = screen.getByRole('link', { name: 'Profile', hidden: true })
+    link.focus()
+    fireEvent.click(link)
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/profile'))
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
+  })
+
+  it('moves it too when an unsaved draft had to be discarded first', async () => {
+    function Draft() {
+      const { registerUnsaved } = useUnsavedChanges()
+      useEffect(() => {
+        registerUnsaved({ keptBy: () => false, message: 'A draft.' })
+        return () => registerUnsaved(null)
+      }, [registerUnsaved])
+      return <div>draft</div>
+    }
+    const router = renderAt(<Draft />)
+    const link = screen.getByRole('link', { name: 'Profile', hidden: true })
+    link.focus()
+    fireEvent.click(link)
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/profile'))
+    // The closing dialog hands focus back in a timeout of its own.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
+  it('takes no focus on a page load, on a query change, or from inside the content', async () => {
+    const router = renderAt(<input aria-label="Field" />)
+    expect(document.body).toHaveFocus()
+
+    await act(() => router.navigate('/settings/members?project=demo'))
+    expect(document.body).toHaveFocus()
+
+    screen.getByLabelText('Field').focus()
+    await act(() => router.navigate('/settings/profile'))
+    expect(screen.getByLabelText('Field')).toHaveFocus()
+  })
+})
