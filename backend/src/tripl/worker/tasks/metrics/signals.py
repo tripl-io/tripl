@@ -63,6 +63,7 @@ from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
+from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import (
     DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES,
     ProjectAnomalySettings,
@@ -75,6 +76,7 @@ from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.services.alerting_rendering import format_distribution_drift_sample, trim_alert_text
 from tripl.services.monitoring_utils import (
+    RECENT_SIGNAL_WINDOW,
     classify_signal_state,
     recent_signal_window_from_hours,
     scan_interval_to_timedelta,
@@ -105,7 +107,8 @@ def _scan_config_freshness_inputs(
     would drop the floor that keeps a long-interval (daily/weekly) scan's signal
     open. ``None`` for either leaves ``classify_signal_state`` on its default.
     One query per scan, never per signal. Only the display path resolves this —
-    alert candidates stay on the fixed window (see ``_get_latest_active_anomalies``).
+    non-demo alert candidates stay on the fixed 24h window (see
+    ``_get_latest_active_anomalies``).
     """
     row = session.execute(
         select(ScanConfig.interval, ProjectAnomalySettings.recent_signal_window_hours)
@@ -122,6 +125,31 @@ def _scan_config_freshness_inputs(
         scan_interval_to_timedelta(interval),
         recent_signal_window_from_hours(hours),
     )
+
+
+def _alert_recent_window(session: Session, project_id: uuid.UUID) -> timedelta | None:
+    """Open-signal window for alert dispatch; widens past 24h for demo projects only.
+
+    Real projects stay on the fixed 24-hour ``RECENT_SIGNAL_WINDOW`` so a
+    presentation override cannot silently close or widen alert state. Demo
+    projects configure a wider window (48h) so a build or history fill that
+    crosses 14:00 UTC still delivers alerts for the previous day's incident.
+    Never narrows below ``RECENT_SIGNAL_WINDOW``.
+    """
+    row = session.execute(
+        select(Project.is_demo, ProjectAnomalySettings.recent_signal_window_hours)
+        .outerjoin(
+            ProjectAnomalySettings,
+            ProjectAnomalySettings.project_id == Project.id,
+        )
+        .where(Project.id == project_id)
+    ).first()
+    if row is None or not row[0]:
+        return None
+    configured = recent_signal_window_from_hours(row[1])
+    if configured is None or configured <= RECENT_SIGNAL_WINDOW:
+        return None
+    return configured
 
 
 def _ingestion_settling_delay(session: Session, project_id: uuid.UUID) -> timedelta:
@@ -321,6 +349,7 @@ def _latest_for_delivery(
     latest_metric_bucket: datetime | None,
     interval: timedelta | None,
     emission_lag: timedelta,
+    recent_window: timedelta | None = None,
     anomaly_actual_count: float | None = None,
     anomaly_expected_count: float | None = None,
     scan_latest_bucket: datetime | None = None,
@@ -333,6 +362,7 @@ def _latest_for_delivery(
                 anomaly_bucket=bucket,
                 latest_metric_bucket=latest_metric_bucket,
                 interval=interval,
+                recent_window=recent_window,
                 emission_lag=emission_lag,
                 anomaly_actual_count=anomaly_actual_count,
                 anomaly_expected_count=anomaly_expected_count,
@@ -371,15 +401,15 @@ def _get_latest_active_anomalies(
 
     interval = scan_interval_to_timedelta(config.interval)
     emission_lag = _emission_lag(interval, _ingestion_settling_delay(session, config.project_id))
+    recent_window = _alert_recent_window(session, config.project_id)
     # The scan's liveness probe, for the outage re-check below. The newest bucket
     # ANY scope of this config has stored — the same quantity
     # ``monitoring_utils.latest_bucket_by_scan`` computes for the display path,
     # taken from rows already in hand, so this costs no extra query.
     scan_latest_bucket = max(latest_metrics.values(), default=None)
-    # Deliberately NOT narrowed by the project's open-signal window: this feeds
-    # alert dispatch, which closes AlertRuleState rows for scopes that drop out.
-    # Honouring a shortened window here would let a presentation setting close
-    # alert state and re-trigger the same alert past its cooldown.
+    # Non-demo projects stay on the fixed 24h window so a presentation setting
+    # cannot close alert state and re-trigger alerts past cooldown; demos may
+    # widen past 24h (never narrow) via ``_alert_recent_window``.
     #
     # The outage re-check IS honoured, and used not to be. These scopes are
     # exactly the population it is defined for — count-shaped and scan-backed —
@@ -421,6 +451,7 @@ def _get_latest_active_anomalies(
             latest_metric_bucket=latest_metrics.get(key),
             interval=interval,
             emission_lag=emission_lag,
+            recent_window=recent_window,
             anomaly_actual_count=anomaly.actual_count,
             anomaly_expected_count=anomaly.expected_count,
             scan_latest_bucket=scan_latest_bucket,
@@ -498,12 +529,13 @@ def _get_active_metric_anomaly_candidates(
         latest_anomalies.setdefault(anomaly.scope_ref, anomaly)
 
     settling_delay = _ingestion_settling_delay(session, config.project_id)
+    recent_window = _alert_recent_window(session, config.project_id)
     intervals = {
         scope_ref: scan_interval_to_timedelta(grid.interval)
         for scope_ref, grid in metric_grids_by_ref.items()
     }
-    # See _get_latest_active_anomalies: alert candidates stay on the fixed
-    # window so the presentation setting cannot close alert state.
+    # See _get_latest_active_anomalies: non-demo alert candidates stay on the
+    # fixed 24h window; demos may widen past 24h via ``_alert_recent_window``.
     #
     # No outage re-check here, unlike _get_latest_active_anomalies: a catalog
     # metric has no scan to prove its collector is alive, and a fractional
@@ -518,6 +550,7 @@ def _get_active_metric_anomaly_candidates(
             latest_metric_bucket=latest_value_buckets.get(scope_ref),
             interval=intervals.get(scope_ref),
             emission_lag=_emission_lag(intervals.get(scope_ref), settling_delay),
+            recent_window=recent_window,
         )
     }
 

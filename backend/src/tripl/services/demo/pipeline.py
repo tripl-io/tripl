@@ -288,8 +288,8 @@ def scoring_window(now: datetime, start: datetime | None = None) -> tuple[dateti
 def _alert_split(end: datetime) -> datetime | None:
     # A bucket at or after ``end - 23h`` is within 24h of any instant inside
     # the seed hour, and ``bucket + 1h <= end`` keeps it complete. Freshness is
-    # judged on the wall clock when the alert is dispatched (the page keeps a
-    # demo's signal open longer, noise.DEMO_RECENT_SIGNAL_WINDOW_HOURS), which
+    # judged on the wall clock when the alert is dispatched (demos widen dispatch
+    # too, to noise.DEMO_RECENT_SIGNAL_WINDOW_HOURS), which
     # can be past the seed hour (a build that runs into the next hour), and a
     # 23-hour-old head closes as that hour ends. So the earliest
     # bucket at most 22 hours old, and a 23-hour-old one only when there is
