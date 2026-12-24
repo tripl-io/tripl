@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { alertingApi } from '@/api/alerting'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { formatDateTime } from '@/lib/datetime'
-import { alertInboxKey } from '@/lib/queryKeys'
+import { alertDeliveriesKey, alertInboxKey } from '@/lib/queryKeys'
 import type { AlertDelivery, AlertDestination, AlertInboxGroup, AlertRule, Role } from '@/types'
 
 import ProjectAlertingTab from './ProjectAlertingTab'
@@ -2003,7 +2003,7 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
 
   function renderLog(entry: string) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    return render(
+    render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={[entry]}>
           <LocationProbe />
@@ -2011,7 +2011,31 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
         </MemoryRouter>
       </QueryClientProvider>,
     )
+    return queryClient
   }
+
+  it('captions a revisited page by its own rows after its refresh failed', async () => {
+    mockDeliveryLog()
+    const served = vi.mocked(globalThis.fetch).getMockImplementation()!
+    let down = false
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) =>
+      down && String(input).includes('offset=50')
+        ? new Response(JSON.stringify({ detail: 'Bad gateway' }), { status: 502 })
+        : served(input, init))
+    const queryClient = renderLog('/p/demo/alerting?section=audit&delivery_offset=50')
+    await screen.findByText('Showing 51–51 of 120 deliveries.')
+
+    down = true
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: alertDeliveriesKey('demo') })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Newer' }))
+    await screen.findByText(/^Showing the most recent 1 of 120/)
+    fireEvent.click(screen.getByRole('button', { name: 'Older' }))
+
+    expect(await screen.findByText('Showing 51–51 of 120 deliveries.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Newer' })).toBeEnabled()
+  })
 
   it('reads the filters and the page back out of the URL', async () => {
     const deliveryUrls = mockDeliveryLog()
@@ -3259,6 +3283,59 @@ describe('ProjectAlertingTab — what is on screen survives a failed or changed 
       await vi.advanceTimersByTimeAsync(61_000)
     })
     await waitFor(() => expect(screen.queryByText('later_name')).toBeNull())
+  })
+
+  it('reports an incident that is already gone once, and stops asking for it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    toastError.mockClear()
+    let asked = 0
+    mockServer({
+      list: list([makeInboxGroup()]),
+      pinned: () => {
+        asked += 1
+        return new Response(JSON.stringify({ detail: 'Incident not found' }), { status: 404 })
+      },
+    })
+    renderAt('inbox', 'grp-old')
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(121_000)
+    })
+    expect(asked).toBe(1)
+
+    // An action invalidates the card's key, which asks again.
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge payment_failed' }))
+    await waitFor(() => expect(asked).toBe(2))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+    })
+    expect(toastError).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['one incident', async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge payment_failed' }))
+    }],
+    ['a selection', async () => {
+      fireEvent.click(await screen.findByRole('checkbox', { name: /^Select .* on payment_failed/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge 1 selected incident' }))
+    }],
+  ])('refetches the incident opened by link after an action on %s', async (_what, act_) => {
+    let asked = 0
+    mockServer({
+      list: list([makeInboxGroup()]),
+      pinned: () => {
+        asked += 1
+        return jsonResponse(makeInboxGroup({ correlation_group_id: 'grp-old', scope_names: ['first_name'] }))
+      },
+    })
+    renderAt('inbox', 'grp-old')
+    await screen.findByText('first_name')
+
+    await act_()
+
+    await waitFor(() => expect(asked).toBe(2))
   })
 
   it('marks the other filters\' cached lists stale after a note is saved', async () => {

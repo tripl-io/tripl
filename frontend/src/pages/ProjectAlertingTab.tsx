@@ -406,7 +406,6 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
     data: deliveries,
     isLoading: deliveriesLoading,
     isError: deliveriesFailed,
-    isSuccess: deliveriesLoaded,
     isPlaceholderData: deliveriesPlaceholder,
   } = deliveriesQuery
   // Has this project EVER delivered, asked WITHOUT the audit filters.
@@ -621,10 +620,21 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
     queryFn: () => alertingApi.getInboxGroup(slug, focusIncidentId!),
     enabled: !!focusIncidentId && section === 'inbox',
     // The list's cadence: a pinned card must not stay "Open" beside a list that
-    // already shows a colleague's action.
-    refetchInterval: inboxRefetchInterval,
+    // already shows a colleague's action. A 404 is final, so it ends the poll.
+    refetchInterval: query => (isNotFoundError(query.state.error) ? false : inboxRefetchInterval),
+    // Reported below, once: a query with no data would otherwise toast again on
+    // every poll and every invalidation.
+    meta: SILENT_ERROR_META,
   })
   const focusedIncident = focusedIncidentQuery.data
+  const focusedIncidentLoadError =
+    focusedIncident === undefined ? focusedIncidentQuery.error : null
+  const reportedIncidentId = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!focusedIncidentLoadError || reportedIncidentId.current === focusIncidentId) return
+    reportedIncidentId.current = focusIncidentId
+    surfaceError(focusedIncidentLoadError)
+  }, [focusedIncidentLoadError, focusIncidentId])
   // A 404 on a refetch keeps the old data, and every button on it would 404 too.
   const pinnedIncident = focusedIncident
     && !isNotFoundError(focusedIncidentQuery.error)
@@ -1481,7 +1491,9 @@ export default function ProjectAlertingTab({ slug, focusDeliveryId, focusItemKey
           isLoading={deliveriesLoading}
           isError={deliveriesFailed}
           refreshQuery={deliveriesQuery}
-          deliveriesQuery={{ isSuccess: deliveriesLoaded, isPlaceholderData: deliveriesPlaceholder }}
+          // "Has its own rows", not `isSuccess`: a page revisited after a failed
+          // refresh shows cached rows, and the paging has to describe those.
+          deliveriesQuery={{ isSuccess: deliveries !== undefined, isPlaceholderData: deliveriesPlaceholder }}
           pinnedDelivery={pinnedDelivery}
           focusDeliveryId={focusDeliveryId}
           focusItemKey={focusItemKey}
