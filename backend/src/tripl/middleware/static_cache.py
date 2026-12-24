@@ -14,8 +14,8 @@ The split below is the standard pairing for a hashed build:
 
 * ``/assets/*`` — the filename contains a content hash, so a given URL can never
   change meaning. Cache it as long as possible and never revalidate. Only when
-  the file is actually served: an error stored that way would outlive the deploy
-  that caused it.
+  the build holds the file and it is served: an error or the shell stored that way
+  would outlive the deploy that caused it.
 * everything else the SPA serves (``index.html`` and the deep-link fallback) —
   must be revalidated every time, or a client cannot discover the new chunk
   names. ``no-cache`` still allows caching, it just forbids reuse without
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import posixpath
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -82,25 +83,33 @@ def _accepted_encodings(header: str) -> set[str]:
     return accepted
 
 
-def _precompressed_variants(path: str) -> list[tuple[str, str]]:
-    """The ``(encoding, suffix)`` copies the build holds for an asset URL path."""
+def _built_asset(path: str) -> tuple[str, str] | None:
+    """The canonical URL path and the file of an asset the build holds, if any."""
     if not settings.frontend_dist_dir:
-        return []
+        return None
+    # Normalised as StaticFiles does it, so a trailing slash or a dot segment
+    # names the same file here as it does there.
+    url_path = posixpath.normpath(path)
+    if not url_path.startswith(_ASSET_PREFIX):
+        return None
     root = os.path.realpath(os.path.join(settings.frontend_dist_dir, "assets"))
     try:
-        original = os.path.realpath(os.path.join(root, path.removeprefix(_ASSET_PREFIX)))
+        file = os.path.realpath(os.path.join(root, url_path.removeprefix(_ASSET_PREFIX)))
         # The same containment StaticFiles applies, so a crafted path cannot
         # make this probe files outside the build.
-        if os.path.commonpath([root, original]) != root or not os.path.isfile(original):
-            return []
-        return [
-            (encoding, suffix)
-            for encoding, suffix in _PRECOMPRESSED
-            if os.path.isfile(original + suffix)
-        ]
+        if os.path.commonpath([root, file]) != root or not os.path.isfile(file):
+            return None
     except OSError, ValueError:
         # An unusable name (too long, NUL byte): StaticFiles answers it.
-        return []
+        return None
+    return url_path, file
+
+
+def _precompressed_variants(file: str) -> list[tuple[str, str]]:
+    """The ``(encoding, suffix)`` copies the build holds next to an asset file."""
+    return [
+        (encoding, suffix) for encoding, suffix in _PRECOMPRESSED if os.path.isfile(file + suffix)
+    ]
 
 
 class StaticCacheMiddleware:
@@ -123,17 +132,24 @@ class StaticCacheMiddleware:
 
         encoding: str | None = None
         vary = False
-        if is_asset and scope.get("method") in ("GET", "HEAD"):
-            variants = _precompressed_variants(path)
+        # Asked before the request, not read off the response: a 304 does not say
+        # whether it revalidated the asset or the shell standing in for it.
+        asset = _built_asset(path) if is_asset else None
+        if asset is not None and scope.get("method") in ("GET", "HEAD"):
+            url_path, file = asset
+            variants = _precompressed_variants(file)
             if variants:
-                accepted = _accepted_encodings(Headers(scope=scope).get("accept-encoding", ""))
+                request_headers = Headers(scope=scope)
+                accepted = _accepted_encodings(request_headers.get("accept-encoding", ""))
                 chosen = next((v for v in variants if v[0] in accepted), None)
-                if chosen is not None:
+                # A range counts in bytes of the asset, and a multipart answer
+                # to several of them must keep its own content-type.
+                if chosen is not None and "range" not in request_headers:
                     encoding, suffix = chosen
-                    scope = {**scope, "path": scope["path"] + suffix}
+                    scope = {**scope, "path": url_path + suffix}
                 # When neither is served but the client takes one of them, the
                 # compression middleware compresses and adds Vary itself.
-                vary = chosen is not None or not accepted & {"br", "gzip"}
+                vary = encoding is not None or not accepted & {"br", "gzip"}
 
         async def send_with_cache_control(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -151,10 +167,10 @@ class StaticCacheMiddleware:
                     is_shell = content_type.startswith(b"text/html")
                     if is_asset and message["status"] not in _ASSET_SERVED:
                         value = _NEVER_STORE
-                    elif is_shell:
-                        value = _REVALIDATE
-                    elif is_asset:
+                    elif asset is not None and not is_shell:
                         value = _IMMUTABLE
+                    elif is_asset or is_shell:
+                        value = _REVALIDATE
                     if value is not None:
                         headers.append((b"cache-control", value))
                         message["headers"] = headers
@@ -164,7 +180,7 @@ class StaticCacheMiddleware:
                     if encoding is not None and message["status"] != 304:
                         mutable["content-encoding"] = encoding
                         # The type of the asset, not of the compressed file.
-                        media_type = mimetypes.guess_type(path)[0]
+                        media_type = mimetypes.guess_type(file)[0]
                         if media_type is not None:
                             if media_type.startswith("text/"):
                                 media_type += "; charset=utf-8"

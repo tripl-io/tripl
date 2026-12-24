@@ -65,8 +65,12 @@ async def test_deep_link_fallback_is_also_revalidated() -> None:
 
 
 @pytest.mark.asyncio
-async def test_hashed_assets_are_immutable() -> None:
+async def test_hashed_assets_are_immutable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The filename carries a content hash, so the URL can never change meaning."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "EventsPage-B95qoXx.js").write_bytes(b"x")
+    monkeypatch.setattr(settings, "frontend_dist_dir", str(tmp_path))
+
     headers = await _get(_app_returning(b"text/javascript"), "/assets/EventsPage-B95qoXx.js")
 
     assert headers["cache-control"] == "public, max-age=31536000, immutable"
@@ -209,3 +213,49 @@ def test_the_shell_answering_a_missing_asset_is_not_cached_as_that_asset(
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-cache"
+
+
+def test_revalidating_the_shell_at_a_missing_asset_does_not_make_it_immutable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache updates the stored shell with the headers of the 304."""
+    client = _built_app(tmp_path, monkeypatch)
+    url = "/assets/EventsPage-gone.js"
+    etag = client.get(url, headers={"accept": "text/html"}).headers["etag"]
+
+    response = client.get(url, headers={"accept": "text/html", "if-none-match": etag})
+
+    assert response.status_code == 304
+    assert response.headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("accept", ["text/html", "*/*"])
+@pytest.mark.parametrize("url", ["/assets/app.js/", "/assets/app.js/.", "/assets//app.js"])
+def test_a_non_canonical_asset_url_is_answered_with_that_asset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, accept: str
+) -> None:
+    client = _built_app(tmp_path, monkeypatch)
+
+    response = client.get(url, headers={"accept": accept, "accept-encoding": "br"})
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "br"
+    assert response.headers["content-type"].startswith("text/javascript")
+    assert response.content == _SOURCE + b"//br"
+
+
+@pytest.mark.parametrize(
+    ("ranges", "content_type"),
+    [("bytes=0-9", "text/javascript"), ("bytes=0-9,100-109", "multipart/byteranges; boundary=")],
+)
+def test_a_range_of_an_asset_is_cut_from_the_uncompressed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ranges: str, content_type: str
+) -> None:
+    client = _built_app(tmp_path, monkeypatch)
+
+    response = client.get("/assets/app.js", headers={"accept-encoding": "br", "range": ranges})
+
+    # The outer middleware may compress the multipart body, which httpx undoes.
+    assert response.status_code == 206
+    assert response.headers["content-type"].startswith(content_type)
+    assert _SOURCE[:10] in response.content
