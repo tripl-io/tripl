@@ -4,7 +4,7 @@
  */
 import type { Event as TEvent, MetaFieldDefinition } from '@/types'
 import type { EventStatus } from '@/lib/eventStatus'
-import { mergeList, mergeRecord, type RebaseOptions } from '@/lib/draftRebase'
+import { changedFields, mergeList, mergeRecord, sameValue, type RebaseOptions } from '@/lib/draftRebase'
 import type { EventSeed } from './duplicateEvent'
 import {
   normalizeMetricBreakdownColumns,
@@ -13,16 +13,21 @@ import {
   sunsetIsoValue,
 } from './eventFormValues'
 
+/** One answer to "is this being retired, when, and what replaces it". */
+export interface EventLifecycle {
+  status: EventStatus
+  /** A `datetime-local` value, in the reader's zone. */
+  sunsetAt: string
+  supersededBy: string
+}
+
 export interface EventDraft {
   etId: string
   name: string
   title: string
   description: string
-  status: EventStatus
+  lifecycle: EventLifecycle
   ownerId: string
-  /** A `datetime-local` value, in the reader's zone. */
-  sunsetAt: string
-  supersededBy: string
   metricBreakdownColumns: string[]
   tags: string[]
   fieldValues: Record<string, string>
@@ -44,10 +49,12 @@ export function eventToDraft(event: TEvent): EventDraft {
     name: event.name,
     title: event.title ?? '',
     description: event.description ?? '',
-    status: event.status,
+    lifecycle: {
+      status: event.status,
+      sunsetAt: sunsetInputValue(event.sunset_at),
+      supersededBy: event.superseded_by_event_id ?? '',
+    },
     ownerId: event.owner_id ?? '',
-    sunsetAt: sunsetInputValue(event.sunset_at),
-    supersededBy: event.superseded_by_event_id ?? '',
     metricBreakdownColumns: normalizeMetricBreakdownColumns(event.metric_breakdown_columns ?? []),
     tags: event.tags?.map(tag => tag.name) ?? [],
     fieldValues: Object.fromEntries(event.field_values.map(fv => [fv.field_definition_id, fv.value])),
@@ -66,10 +73,8 @@ export function newEventDraft(seed: EventSeed | undefined, eventTypeId: string):
     name: seed?.name ?? '',
     title: seed?.title ?? '',
     description: seed?.description ?? '',
-    status: 'draft',
+    lifecycle: { status: 'draft', sunsetAt: '', supersededBy: '' },
     ownerId: seed?.ownerId ?? '',
-    sunsetAt: '',
-    supersededBy: '',
     metricBreakdownColumns: normalizeMetricBreakdownColumns(seed?.metricBreakdownColumns ?? []),
     tags: seed?.tags ?? [],
     // Copied as stored, `${token}` values included; they are authored on the
@@ -84,32 +89,58 @@ export function newEventDraft(seed: EventSeed | undefined, eventTypeId: string):
  * thing. Without this, a value typed and erased again would count as an edit
  * and hide one a colleague has saved since.
  */
-function filled<V extends string | string[]>(values: Record<string, V>): Record<string, V> {
-  return Object.fromEntries(Object.entries(values).filter(([, value]) => value.length > 0))
+function filled(values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''))
 }
 
-function mergeFilled<V extends string | string[]>(
-  draft: Record<string, V>,
-  base: Record<string, V>,
-  next: Record<string, V>,
-): Record<string, V> {
-  return mergeRecord(filled(draft), filled(base), filled(next))
+/** {@link filled} for lists: a box typed in and erased leaves `['']` behind. */
+function filledLists(values: Record<string, string[]>): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(values)
+      .map(([id, list]) => [id, list.filter(value => value !== '')] as const)
+      .filter(([, list]) => list.length > 0),
+  )
 }
 
-/** How a draft follows a newer copy of the event it edits. */
-export const EVENT_DRAFT_REBASE: RebaseOptions<EventDraft> = {
-  merge: {
-    tags: mergeList,
-    metricBreakdownColumns: mergeList,
-    fieldValues: mergeFilled,
-    metaValues: mergeFilled,
-  },
-  // One answer to "is this being retired, when, and what replaces it".
-  units: [['status', 'sunsetAt', 'supersededBy']],
+/** The lifecycle as the form shows it: without a date or successor only a deprecated event has. */
+function shownLifecycle(lifecycle: EventLifecycle): EventLifecycle {
+  return lifecycle.status === 'deprecated' ? lifecycle : { status: lifecycle.status, sunsetAt: '', supersededBy: '' }
 }
 
-/** The same unit in the request body. */
-export const EVENT_PAYLOAD_UNITS = [['status', 'sunset_at', 'superseded_by_event_id']] as const
+/**
+ * All or nothing, like the control it is. A date left behind a status that was
+ * picked and then taken back is not on screen, so it is not an edit.
+ */
+function mergeLifecycle(draft: EventLifecycle, base: EventLifecycle, next: EventLifecycle): EventLifecycle {
+  if (sameValue(base, next)) return draft
+  return sameValue(shownLifecycle(draft), shownLifecycle(base)) ? next : draft
+}
+
+/**
+ * How a draft follows a newer copy of the event it edits. The meta fields say
+ * which of them hold several values: those merge value by value, because the
+ * reader edits one chip, not the whole list.
+ */
+export function eventDraftRebase(metaFields: readonly MetaFieldDefinition[]): RebaseOptions<EventDraft> {
+  const multiple = metaFields.filter(field => field.allow_multiple).map(field => field.id)
+  return {
+    merge: {
+      lifecycle: mergeLifecycle,
+      tags: mergeList,
+      metricBreakdownColumns: mergeList,
+      fieldValues: (draft, base, next) => mergeRecord(filled(draft), filled(base), filled(next)),
+      metaValues: (draft, base, next) => {
+        const [mine, before, theirs] = [filledLists(draft), filledLists(base), filledLists(next)]
+        const merged = mergeRecord(mine, before, theirs)
+        for (const id of multiple) merged[id] = mergeList(mine[id] ?? [], before[id] ?? [], theirs[id] ?? [])
+        return filledLists(merged)
+      },
+    },
+  }
+}
+
+/** The lifecycle in the request body: sending one part sends all of it. */
+const EVENT_PAYLOAD_UNITS = [['status', 'sunset_at', 'superseded_by_event_id']] as const
 
 /**
  * The body a save sends for `draft`; `stored` is the draft of the saved event.
@@ -131,9 +162,9 @@ export function eventPayload(
     name: draft.name,
     title: draft.title.trim(),
     description: draft.description,
-    status: draft.status,
+    status: draft.lifecycle.status,
     owner_id: draft.ownerId || null,
-    sunset_at: draft.status === 'deprecated' ? sunsetIsoValue(draft.sunsetAt) : null,
+    sunset_at: draft.lifecycle.status === 'deprecated' ? sunsetIsoValue(draft.lifecycle.sunsetAt) : null,
     metric_breakdown_columns: draft.metricBreakdownColumns,
     tags: draft.tags,
     field_values: Object.entries(draft.fieldValues)
@@ -165,7 +196,7 @@ const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
  * are in id order, so two bodies compared with each other differ only where the
  * event does, not in the order the boxes were filled.
  */
-export function eventUpdatePayload(draft: EventDraft, options: Parameters<typeof eventPayload>[1]) {
+function eventUpdatePayload(draft: EventDraft, options: Parameters<typeof eventPayload>[1]) {
   const payload = eventPayload(draft, options)
   return {
     ...payload,
@@ -176,6 +207,27 @@ export function eventUpdatePayload(draft: EventDraft, options: Parameters<typeof
     // both answer "this is being retired, here is what to do about it", and a
     // successor left behind on a live event documents a retirement that was
     // called off.
-    superseded_by_event_id: draft.status === 'deprecated' ? draft.supersededBy || null : null,
+    superseded_by_event_id: draft.lifecycle.status === 'deprecated' ? draft.lifecycle.supersededBy || null : null,
   }
+}
+
+/** What saving `draft` changes on an event whose saved copy is `base`. */
+export function eventUpdatePatch(
+  draft: EventDraft,
+  base: EventDraft,
+  options: Omit<Parameters<typeof eventPayload>[1], 'stored'>,
+) {
+  const withStored = { ...options, stored: base }
+  return changedFields(
+    eventUpdatePayload(draft, withStored),
+    eventUpdatePayload(base, withStored),
+    EVENT_PAYLOAD_UNITS,
+  )
+}
+
+export type EventUpdatePatch = ReturnType<typeof eventUpdatePatch>
+
+/** Whether the server replaces a whole set with what `patch` carries. */
+export function replacesSets(patch: EventUpdatePatch): boolean {
+  return (['tags', 'metric_breakdown_columns', 'field_values', 'meta_values'] as const).some(key => key in patch)
 }

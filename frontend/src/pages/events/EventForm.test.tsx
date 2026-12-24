@@ -1346,22 +1346,22 @@ describe('EventForm field breakdown link', () => {
   })
 })
 
-describe('EventForm multi-value meta field', () => {
-  const KEYS_FIELD: MetaFieldDefinition = {
-    id: 'mf-keys',
-    project_id: 'project-1',
-    name: 'jira_keys',
-    display_name: 'Jira keys',
-    field_type: 'string',
-    is_required: false,
-    allow_multiple: true,
-    enum_options: null,
-    default_value: null,
-    link_template: 'https://jira.example/browse/${value}',
-    order: 0,
-    sensitivity: 'none',
-  }
+const KEYS_FIELD: MetaFieldDefinition = {
+  id: 'mf-keys',
+  project_id: 'project-1',
+  name: 'jira_keys',
+  display_name: 'Jira keys',
+  field_type: 'string',
+  is_required: false,
+  allow_multiple: true,
+  enum_options: null,
+  default_value: null,
+  link_template: 'https://jira.example/browse/${value}',
+  order: 0,
+  sensitivity: 'none',
+}
 
+describe('EventForm multi-value meta field', () => {
   it('sends every key entered, each as its own value', async () => {
     vi.mocked(eventsApi.create).mockResolvedValue({} as never)
     renderForm(null, { metaFields: [KEYS_FIELD] })
@@ -1416,13 +1416,15 @@ describe('EventForm multi-value meta field', () => {
     // The admin turned Allow multiple off; the two stored values stayed. The
     // form renders one input, so saving must not send a second value the
     // server would refuse — the event would otherwise be unsaveable.
-    renderForm({
+    const stored = {
       ...EXISTING_EVENT,
       meta_values: [
         { id: 'mv-1', meta_field_definition_id: 'mf-keys', value: 'PROJ-1' },
         { id: 'mv-2', meta_field_definition_id: 'mf-keys', value: 'PROJ-2' },
       ],
-    } as unknown as TEvent, { metaFields: [{ ...KEYS_FIELD, allow_multiple: false }] })
+    } as unknown as TEvent
+    vi.mocked(eventsApi.get).mockResolvedValue(stored)
+    renderForm(stored, { metaFields: [{ ...KEYS_FIELD, allow_multiple: false }] })
 
     expect(screen.getByLabelText('Jira keys')).toHaveValue('PROJ-1')
     fireEvent.change(screen.getByLabelText('Jira keys'), { target: { value: 'PROJ-9' } })
@@ -1888,18 +1890,26 @@ describe('EventForm following the saved event', () => {
     ],
   } as unknown as TEvent
 
-  function renderEditable(event: TEvent, onClose = vi.fn()) {
+  // What the server answers with when a save reads the event again.
+  const serverHolds = (event: TEvent) => vi.mocked(eventsApi.get).mockResolvedValue(event)
+
+  function renderEditable(event: TEvent, onClose = vi.fn(), metaFields: MetaFieldDefinition[] = []) {
+    serverHolds(event)
     const element = (next: TEvent) =>
       createElement(EventForm, {
         slug: 'demo',
         eventTypes: [JSON_TEMPLATE_EVENT_TYPE],
-        metaFields: [],
+        metaFields,
         projectVariables: [],
         event: next,
         onClose,
       })
     const view = render(element(event), { wrapper })
-    return { onClose, refetched: (next: TEvent) => view.rerender(element(next)), unmount: view.unmount }
+    const refetched = (next: TEvent) => {
+      serverHolds(next)
+      view.rerender(element(next))
+    }
+    return { onClose, refetched, unmount: view.unmount }
   }
 
   const save = () => fireEvent.click(screen.getByRole('button', { name: /Save event/i }))
@@ -1963,6 +1973,125 @@ describe('EventForm following the saved event', () => {
         { field_definition_id: 'field-variant', value: 'mine' },
       ],
     })
+  })
+
+  const TEAM_FIELD: MetaFieldDefinition = {
+    ...KEYS_FIELD, id: 'mf-team', name: 'team', display_name: 'Team', allow_multiple: false, link_template: null, order: 1,
+  }
+  const metaValues = (pairs: [string, string][]) =>
+    pairs.map(([meta_field_definition_id, value], i) => ({ id: `mv-${i}`, meta_field_definition_id, value }))
+  const metaBody = (pairs: [string, string][]) =>
+    pairs.map(([meta_field_definition_id, value]) => ({ meta_field_definition_id, value }))
+  const WITH_META = {
+    ...STORED,
+    meta_values: metaValues([['mf-keys', 'A'], ['mf-keys', 'B'], ['mf-team', 'core']]),
+  } as unknown as TEvent
+  const addChip = (label: string, value: string) => {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    fireEvent.keyDown(screen.getByLabelText(label), { key: 'Enter' })
+  }
+
+  // Every part of the event the server replaces as a whole set.
+  it.each<[string, () => void, Partial<TEvent>, object]>([
+    ['tags', () => addChip('Tags', 'mine'),
+      { tags: [{ name: 'kept' }, { name: 'theirs' }] } as unknown as Partial<TEvent>,
+      { tags: ['kept', 'theirs', 'mine'] }],
+    ['metric breakdowns', () => addChip('Metric breakdowns', 'country'),
+      { metric_breakdown_columns: ['platform', 'browser'] },
+      { metric_breakdown_columns: ['platform', 'browser', 'country'] }],
+    ['field values', () => fireEvent.change(screen.getByLabelText('Variant'), { target: { value: 'mine' } }),
+      { field_values: [
+        { field_definition_id: 'field-variant', value: 'a' },
+        { field_definition_id: 'field-payload', value: '{"n":2}' },
+      ] } as unknown as Partial<TEvent>,
+      { field_values: [
+        { field_definition_id: 'field-payload', value: '{"n":2}' },
+        { field_definition_id: 'field-variant', value: 'mine' },
+      ] }],
+    ['meta values', () => fireEvent.change(screen.getByLabelText('Team'), { target: { value: 'mine' } }),
+      { meta_values: metaValues([['mf-keys', 'A'], ['mf-keys', 'C'], ['mf-team', 'core']]) } as unknown as Partial<TEvent>,
+      { meta_values: metaBody([['mf-keys', 'A'], ['mf-keys', 'C'], ['mf-team', 'mine']]) }],
+  ])('keeps the %s a colleague saved while the form was open and never refreshed', async (_part, edit, theirs, body) => {
+    vi.mocked(eventsApi.update).mockResolvedValue({} as never)
+    const { onClose } = renderEditable(WITH_META, vi.fn(), [KEYS_FIELD, TEAM_FIELD])
+    edit()
+    serverHolds({ ...WITH_META, title: 'Their title', status: 'live', ...theirs } as TEvent)
+
+    save()
+    expect(await sentBody()).toEqual(body)
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('writes nothing and keeps the draft when the event cannot be read before the save', async () => {
+    const { onClose } = renderEditable(STORED)
+    fireEvent.change(screen.getByLabelText('Variant'), { target: { value: 'mine' } })
+    vi.mocked(eventsApi.get).mockRejectedValue(new Error('network is down'))
+
+    save()
+    expect(await screen.findByText('Could not save event')).toBeInTheDocument()
+    expect(screen.getByLabelText('Variant')).toHaveValue('mine')
+    expect(eventsApi.update).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, () => void, string[], string[]]>([
+    ['added', () => addChip('Add Jira keys', 'MINE'), ['A', 'B', 'THEIRS'], ['A', 'B', 'THEIRS', 'MINE']],
+    ['removed', () => fireEvent.click(screen.getByRole('button', { name: 'Remove A' })), ['A', 'B', 'THEIRS'], ['B', 'THEIRS']],
+    ['added, while a colleague removed another', () => addChip('Add Jira keys', 'MINE'), ['A'], ['A', 'MINE']],
+  ])('keeps both sides of a multi-value meta field when a value was %s here', async (_case, edit, theirs, sent) => {
+    vi.mocked(eventsApi.update).mockResolvedValue({} as never)
+    const { refetched } = renderEditable(WITH_META, vi.fn(), [KEYS_FIELD, TEAM_FIELD])
+    edit()
+    refetched({
+      ...WITH_META,
+      meta_values: metaValues([...theirs.map((v): [string, string] => ['mf-keys', v]), ['mf-team', 'core']]),
+    } as unknown as TEvent)
+
+    save()
+    expect(await sentBody()).toEqual({
+      meta_values: metaBody([...sent.map((v): [string, string] => ['mf-keys', v]), ['mf-team', 'core']]),
+    })
+  })
+
+  it('keeps the value typed into a single-value meta field both sides changed', async () => {
+    vi.mocked(eventsApi.update).mockResolvedValue({} as never)
+    const { refetched } = renderEditable(WITH_META, vi.fn(), [KEYS_FIELD, TEAM_FIELD])
+    fireEvent.change(screen.getByLabelText('Team'), { target: { value: 'mine' } })
+    refetched({ ...WITH_META, meta_values: metaValues([['mf-team', 'theirs']]) } as unknown as TEvent)
+
+    save()
+    expect(await sentBody()).toEqual({ meta_values: metaBody([['mf-team', 'mine']]) })
+  })
+
+  it.each<[string, () => Promise<void>]>([
+    ['sunset date', () => pickDate('Sunset date', '2026-12-31', '09:00')],
+    ['successor', async () => {
+      await screen.findByRole('option', { name: 'checkout:done' })
+      fireEvent.change(screen.getByLabelText('Replaced by'), { target: { value: 'ev-2' } })
+    }],
+  ])('follows a new status after Deprecated and a %s were picked and taken back', async (_part, pick) => {
+    vi.mocked(eventsApi.update).mockResolvedValue({} as never)
+    vi.mocked(eventsApi.list).mockResolvedValue({ items: [{ id: 'ev-2', name: 'checkout:done' }], total: 1 } as never)
+    const { refetched } = renderEditable(STORED)
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'deprecated' } })
+    await pick()
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'draft' } })
+
+    refetched({ ...STORED, status: 'live' } as TEvent)
+    expect(screen.getByLabelText('Status')).toHaveValue('live')
+    expect(reloadIsGuarded()).toBe(false)
+
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'My text' } })
+    save()
+    expect(await sentBody()).toEqual({ description: 'My text' })
+  })
+
+  it('keeps a sunset date picked here when a refetch brings another status', async () => {
+    const { refetched } = renderEditable({ ...STORED, status: 'deprecated' } as TEvent)
+    await pickDate('Sunset date', '2026-12-31', '09:00')
+    refetched({ ...STORED, status: 'live' } as TEvent)
+    expect(screen.getByLabelText('Status')).toHaveValue('deprecated')
+    expect(screen.getByLabelText('Sunset date')).toHaveAttribute('data-value', '2026-12-31T09:00')
   })
 
   it('takes a value saved meanwhile into a field that was typed in and cleared again', () => {
