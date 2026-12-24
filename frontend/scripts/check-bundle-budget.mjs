@@ -81,10 +81,13 @@ if (total > CRITICAL_PATH_BUDGET) {
   failures.push(`critical path is ${total} bytes, budget ${CRITICAL_PATH_BUDGET}`)
 }
 for (const name of LAZY_ONLY) {
-  const found = critical.find((file) => file.startsWith(`${name}-`))
+  // The name and the 8-character hash only: `sql-editor-lazy-<hash>.js` is
+  // another chunk, not the editor.
+  const chunk = new RegExp(`^${name}-[\\w-]{8}\\.js$`)
+  const found = critical.find((file) => chunk.test(file))
   if (found) failures.push(`${found} is on the critical path; it should load on demand`)
   // A renamed module renames its chunk, and the line above then matches nothing.
-  if (!built.some((file) => file.startsWith(`${name}-`) && file.endsWith('.js'))) {
+  if (!built.some((file) => chunk.test(file))) {
     failures.push(`no ${name} chunk in the build; update LAZY_ONLY to the chunk's new name`)
   }
 }

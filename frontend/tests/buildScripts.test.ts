@@ -20,10 +20,10 @@ function checkBudget(chunks: string[]) {
   mkdirSync(path.join(dir, 'assets'), { recursive: true })
   writeFileSync(
     path.join(dir, 'index.html'),
-    '<script type="module" src="/assets/index-a1.js"></script>',
+    '<script type="module" src="/assets/index-Ab1_-x9Z.js"></script>',
   )
   for (const name of ['index', ...chunks]) {
-    writeFileSync(path.join(dir, 'assets', `${name}-a1.js`), '')
+    writeFileSync(path.join(dir, 'assets', `${name}-Ab1_-x9Z.js`), '')
   }
   return spawnSync('node', ['scripts/check-bundle-budget.mjs', dir], { encoding: 'utf8' })
 }
@@ -38,6 +38,16 @@ describe('bundle budget', () => {
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(`no ${missing} chunk`)
+  })
+
+  it('does not take the lazy wrapper chunk for the editor itself', () => {
+    const result = checkBudget([
+      ...LAZY_CHUNKS.filter((name) => name !== 'sql-editor'),
+      'sql-editor-lazy',
+    ])
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('no sql-editor chunk')
   })
 })
 
