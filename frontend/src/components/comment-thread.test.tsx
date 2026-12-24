@@ -165,6 +165,43 @@ describe('CommentThread', () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith('raised for discussion', null))
   })
 
+  // Typed after posting: added to the posted text, or in place of it.
+  it.each([
+    ['added after it', 'first thoughtand a second', 'and a second'],
+    ['written over it', 'a second', 'a second'],
+  ])('keeps what was %s while the post was in flight', async (_how, typed, left) => {
+    let answer = () => {}
+    const create = vi.fn(() => new Promise<unknown>(resolve => { answer = () => resolve({ id: 'c9' }) }))
+    const onCreated = vi.fn()
+    renderThread([], { create, onCreated })
+    await screen.findByText('No comments yet. Start the thread.')
+    const box = screen.getByLabelText('Write a comment')
+    fireEvent.change(box, { target: { value: 'first thought' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(create).toHaveBeenCalledWith('first thought', null))
+    fireEvent.change(box, { target: { value: typed } })
+    answer()
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(box).toHaveValue(left)
+  })
+
+  it('keeps a reply target chosen while another post was in flight', async () => {
+    let answer = () => {}
+    const create = vi.fn(() => new Promise<unknown>(resolve => { answer = () => resolve({ id: 'c9' }) }))
+    const onCreated = vi.fn()
+    renderThread([comment({ id: 'c1' })], { create, onCreated })
+    const reply = await screen.findByRole('button', { name: 'reply' })
+    const box = screen.getByLabelText('Write a comment')
+    fireEvent.change(box, { target: { value: 'top level' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    fireEvent.click(reply)
+    answer()
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(screen.getByText('Replying to comment')).toBeInTheDocument()
+    expect(box).toHaveValue('')
+  })
+
   it('will not post an empty comment', async () => {
     const { create } = renderThread([])
     await screen.findByText('No comments yet. Start the thread.')

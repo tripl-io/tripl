@@ -171,10 +171,14 @@ export function CommentThread({
   }
 
   const createMut = useMutation({
-    mutationFn: () => create(body.trim(), replyTo),
-    onSuccess: () => {
-      setBody('')
-      setReplyTo(null)
+    mutationFn: (sent: { body: string; replyTo: string | null }) =>
+      create(sent.body.trim(), sent.replyTo),
+    onSuccess: (_created, sent) => {
+      // The composer stays open while posting: only what was posted leaves it.
+      setBody(current =>
+        current.startsWith(sent.body) ? current.slice(sent.body.length).trimStart() : current,
+      )
+      setReplyTo(current => (current === sent.replyTo ? null : current))
       void queryClient.invalidateQueries({ queryKey: queryKey })
       refreshCatalog()
       onCreated?.()
@@ -247,7 +251,7 @@ export function CommentThread({
 
   const submit = () => {
     if (!body.trim() || createMut.isPending) return
-    createMut.mutate()
+    createMut.mutate({ body, replyTo })
   }
 
   return (
