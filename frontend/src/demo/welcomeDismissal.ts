@@ -45,7 +45,7 @@ function subscribe(listener: () => void): () => void {
   // store has to hear that too, or the two tabs disagree until a reload.
   // `key === null` is a storage-wide clear.
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith(DISMISS_PREFIX)) listener()
+    if (event.key === null || event.key.startsWith(orgStorageKey(DISMISS_PREFIX))) listener()
   }
   window.addEventListener('storage', onStorage)
   return () => {
