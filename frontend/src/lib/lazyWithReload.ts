@@ -29,7 +29,15 @@ function explainDeclinedReload(): void {
       id: CHUNK_RELOAD_KEY,
       description: 'Part of this page cannot load until you reload. Save your work first.',
       duration: Infinity,
-      action: { label: 'Reload', onClick: () => window.location.reload() },
+      action: {
+        label: 'Reload',
+        // Sonner drops a toast after its action unless the click is prevented,
+        // and "Stay" can be picked again.
+        onClick: (event) => {
+          event.preventDefault()
+          window.location.reload()
+        },
+      },
     })
   }, RELOAD_DECLINED_AFTER_MS)
 }

@@ -64,9 +64,14 @@ describe('lazyWithReload', () => {
       )
       // Still the loading state: an error card would replace the draft.
       expect(screen.getByText('Loading')).toBeInTheDocument()
-      const options = warning.mock.calls[0]![1] as unknown as { action: { onClick: () => void } }
-      options.action.onClick()
+      const options = warning.mock.calls[0]![1] as unknown as {
+        action: { onClick: (event: { preventDefault: () => void }) => void }
+      }
+      const preventDefault = vi.fn()
+      options.action.onClick({ preventDefault })
       expect(reload).toHaveBeenCalledTimes(2)
+      // Keeps the toast, so declining this reload too still leaves the reason up.
+      expect(preventDefault).toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }
