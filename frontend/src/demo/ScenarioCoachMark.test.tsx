@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect, type Ref } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -9,6 +9,10 @@ import type { MetricDefinitionDetailResponse, Project, ScanJob } from '@/types'
 import { DemoScenarioProvider } from './DemoScenarioProvider'
 import { useDemoScenario, useDemoScenarioActions } from './demoScenarioContext'
 import { ScenarioCoachMark } from './ScenarioCoachMark'
+import {
+  loadScenarioCoachOverlay,
+  resetLoadedScenarioCoachOverlayForTest,
+} from './scenarioCoachOverlayLoader'
 import {
   CHAPTER_TITLES,
   buildChapterSteps,
@@ -21,6 +25,10 @@ import { at } from '@/test/at'
 
 const SLUG = 'acme'
 const POLL_MS = 10
+
+beforeAll(async () => {
+  await loadScenarioCoachOverlay()
+}, 30_000)
 
 const STEPS = buildChapterSteps(SLUG, 'live-loop', initialScenarioState())
 const RUN_SCAN = STEPS[0]
@@ -1417,5 +1425,20 @@ describe("ScenarioCoachMark — the step's second gesture", () => {
     expect(screen.getByRole('button', { name: 'Collect now' })).not.toHaveAttribute(
       'data-coach-target',
     )
+  })
+})
+
+describe('ScenarioCoachMark — lazy overlay loading', () => {
+  it('loads and renders the overlay through Suspense when not yet cached', async () => {
+    resetLoadedScenarioCoachOverlayForTest()
+    stubAnchorRect(IN_VIEWPORT_RECT)
+    renderMark(
+      <ScenarioCoachMark step="live-loop/run-scan">
+        <button type="button">Run scan</button>
+      </ScenarioCoachMark>,
+    )
+
+    expect(await screen.findByRole('note', { name: 'Demo hint' })).toBeInTheDocument()
+    expect(ring()).not.toBeNull()
   })
 })

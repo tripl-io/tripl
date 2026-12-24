@@ -249,6 +249,34 @@ describe('scenarioReducer — live-loop regressions', () => {
   })
 })
 
+describe('scenarioReducer — skipStep', () => {
+  it('advances past the active step, clears live-loop watch artifacts, and completes on the last step', () => {
+    const skipped = scenarioReducer(watching(), {
+      type: 'skipStep',
+      step: 'live-loop/watch-scan',
+    })
+    expect(liveLoop(skipped)?.step).toBe('live-loop/collect-metric')
+    expect(scenarioScanArtifact(skipped)).toBeUndefined()
+    expect(isScenarioWatching(skipped)).toBe(false)
+
+    // A stale skip for a non-current step is ignored.
+    expect(
+      scenarioReducer(skipped, { type: 'skipStep', step: 'live-loop/watch-scan' }),
+    ).toBe(skipped)
+
+    // Skipping the last step marks the chapter completed.
+    const atLast = scenarioReducer(skipped, {
+      type: 'skipStep',
+      step: 'live-loop/collect-metric',
+    })
+    const completed = scenarioReducer(atLast, {
+      type: 'skipStep',
+      step: 'live-loop/see-chart',
+    })
+    expect(liveLoop(completed)?.status).toBe('completed')
+  })
+})
+
 describe('scenarioReducer — stepCompleted', () => {
   it('advances the active chapter one step at a time and completes at the end', () => {
     let state = scenarioReducer(initialScenarioState(), {
