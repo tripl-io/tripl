@@ -251,12 +251,13 @@ export function summarizeAnomalies(
   format: (value: number) => string,
 ): string {
   const flagged = points.filter(point => point.is_anomaly)
-  const shown = flagged.slice(0, BUCKET_PREVIEW_LIMIT).map(point => {
+  // The newest ones: an old anomaly matters less than the one going on now.
+  const shown = flagged.slice(-BUCKET_PREVIEW_LIMIT).map(point => {
     const expected = point.expected_count == null ? '' : `, expected ${format(point.expected_count)}`
     return `${formatTooltipLabel(point.bucket, granularity)} (actual ${format(point.count)}${expected})`
   })
   const remaining = flagged.length - shown.length
-  return remaining > 0 ? `${shown.join(', ')}, and ${remaining} more` : shown.join(', ')
+  return remaining > 0 ? `${shown.join(', ')}, and ${remaining} earlier` : shown.join(', ')
 }
 
 /** The latest, lowest and highest value of a series, for sr-only text. */
