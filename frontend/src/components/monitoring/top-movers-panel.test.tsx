@@ -10,6 +10,7 @@ import { topMoversKey } from '@/lib/queryKeys'
 import { formatSeriesValue, type SeriesNoun } from '@/components/ui/chart-format'
 
 import { TopMoversPanel } from './top-movers-panel'
+import source from './top-movers-panel.tsx?raw'
 
 // Pass-through wrapper: the real chart renders, and the noun it was handed is
 // kept for the tooltip-grammar assertion (the tooltip never paints in jsdom).
@@ -291,5 +292,12 @@ describe('TopMoversPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /platform=ios/ }))
     expect(await screen.findByText('Timeline unavailable')).toBeInTheDocument()
     expect(screen.queryByText(/No timeline data/)).not.toBeInTheDocument()
+  })
+})
+
+describe('TopMoversPanel bundle', () => {
+  it('takes the chart through the lazy wrapper, so the page does not wait for recharts', () => {
+    expect(source).toContain("from '@/components/ui/chart-lazy'")
+    expect(source).not.toMatch(/^import (?!type )[^\n]*from '@\/components\/ui\/chart'/m)
   })
 })
