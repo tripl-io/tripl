@@ -501,11 +501,6 @@ export function useScanForm(
       if (key !== latestPreviewKeyRef.current) return
       setPreviewResult({ preview: data, requestKey: key, parsed: request.json_string_columns ?? [] })
       const has = (name: string) => data.columns.some(column => column.name === name)
-      // A breakdown or drift entry is a column or a property under one
-      // (`props.plan`). The preview lists columns only, so a property is judged
-      // by its column: a path the sample rows lack is still a valid choice.
-      const hasEntry = (entry: string) =>
-        has(entry) || (isPropertyField(entry) && has(splitFullJsonPath(entry)?.column ?? ''))
       setState(current => {
         // Columns of a query the user has since edited say nothing about the
         // one on screen, so they prune nothing.
@@ -521,6 +516,13 @@ export function useScanForm(
         // else guessed from the column names so the common layout needs no
         // picking at all.
         const jsonColumns = jsonColumnNames(data, jsonStringColumns)
+        // A breakdown or drift entry is a column or a property under a JSON one
+        // (`props.plan`). A property is judged by its column, since a path the
+        // sample rows lack is still a valid choice; once the column is read as
+        // text the pickers no longer list its properties, so none may stay.
+        const hasEntry = (entry: string) =>
+          has(entry) ||
+          (isPropertyField(entry) && jsonColumns.includes(splitFullJsonPath(entry)?.column ?? ''))
         const eventNameColumn = has(current.eventNameColumn) && !jsonColumns.includes(current.eventNameColumn)
           ? current.eventNameColumn
           : guessEventColumn(data, jsonStringColumns)

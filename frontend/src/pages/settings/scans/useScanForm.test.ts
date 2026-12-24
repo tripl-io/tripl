@@ -390,6 +390,50 @@ describe('useScanForm — a query edit keeps the saved selections', () => {
     expect(payload.metric_breakdown_columns).toEqual(['country', 'props.plan', 'props.user.tier'])
     expect(payload.distribution_drift_fields).toEqual(['country', 'props.plan', 'props.user.tier'])
   })
+
+  // The pickers list properties of JSON columns only, so one left behind on a
+  // text column would be saved with no control to remove it.
+  it.each([
+    { name: 'still ticked', untick: false, kept: ['payload.plan', 'props.plan'] },
+    { name: 'unticked', untick: true, kept: ['props.plan'] },
+  ])('after a reload with the parsed text column $name, keeps $kept', async ({ untick, kept }) => {
+    vi.spyOn(scansApi, 'dryRun').mockResolvedValue({ events: [] } as unknown as ScanDryRunResponse)
+    vi.spyOn(scansApi, 'preview').mockImplementation(async (_slug, request) => {
+      const parsed = (request.json_string_columns ?? []).includes('payload')
+      return {
+        columns: [
+          { name: 'event_name', type_name: 'String', is_nullable: false },
+          { name: 'event_ts', type_name: 'DateTime', is_nullable: false },
+          { name: 'payload', type_name: parsed ? 'JSON' : 'String', is_nullable: true },
+          { name: 'props', type_name: 'JSON', is_nullable: true },
+        ],
+        rows: [],
+        json_columns: [
+          ...(parsed ? [{ column: 'payload', paths: [] }] : []),
+          { column: 'props', paths: [] },
+        ],
+      }
+    })
+    const entries = ['payload.plan', 'props.plan']
+    const { result } = renderHook(
+      () =>
+        useScanForm('demo', {
+          ...saved,
+          json_string_columns: ['payload'],
+          metric_breakdown_columns: entries,
+          distribution_drift_fields: entries,
+        }),
+      { wrapper },
+    )
+
+    if (untick) act(() => result.current.toggleJsonStringColumn('payload'))
+    act(() => result.current.loadPreview())
+    await waitFor(() => expect(result.current.preview).not.toBeNull())
+
+    const payload = result.current.toBackendPayload()
+    expect(payload.metric_breakdown_columns).toEqual(kept)
+    expect(payload.distribution_drift_fields).toEqual(kept)
+  })
 })
 
 describe('useScanForm — answers belong to the draft that asked', () => {
