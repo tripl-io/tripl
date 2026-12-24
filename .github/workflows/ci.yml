@@ -973,9 +973,9 @@ jobs:
         working-directory: frontend
         run: bun ci
 
-      - name: Install Chromium
+      - name: Install Chromium and WebKit
         working-directory: frontend
-        run: bunx playwright install --with-deps chromium
+        run: bunx playwright install --with-deps chromium webkit
 
       - name: Run the e2e tests
         working-directory: frontend
@@ -1009,6 +1009,92 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-${{ github.run_attempt }}
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Smoke test against the single-container production `runtime` image served
+  # via compose.yaml (FastAPI serves both /api/v1 and built dist/).
+  e2e-runtime-smoke:
+    name: E2E (production runtime image smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the app runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runtime
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tripl:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Start compose.yaml runtime stack
+        run: |
+          cat > /tmp/tripl-runtime.env <<EOF
+          TRIPL_IMAGE=tripl
+          TRIPL_VERSION=ci
+          POSTGRES_PASSWORD=ci-runtime-smoke-pg-secret
+          RABBITMQ_PASSWORD=ci-runtime-smoke-rmq-secret
+          ENCRYPTION_KEY=$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')
+          SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+          APP_BASE_URL=http://localhost:8000
+          HSTS_ENABLED=false
+          RATE_LIMIT_REGISTER_PER_HOUR=0
+          RATE_LIMIT_LOGIN_PER_MINUTE=0
+          EOF
+          docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml up -d app
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://localhost:8000/health && exit 0
+            sleep 3
+          done
+          docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml ps
+          docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml logs --no-color --tail 200 migrate app
+          exit 1
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: frontend/package.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: bun ci
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run the runtime smoke spec
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://localhost:8000
+          E2E_RUNTIME_SMOKE: "1"
+        run: bun --bun playwright test --project=chromium e2e/runtime-smoke.spec.ts
+
+      - name: Runtime stack logs
+        if: ${{ failure() || cancelled() }}
+        run: docker compose --env-file /tmp/tripl-runtime.env -f compose.yaml logs --no-color --tail 300 migrate app
+
+      - name: Upload the Playwright report
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-runtime-smoke-report-${{ github.run_attempt }}
           path: |
             frontend/playwright-report
             frontend/test-results
