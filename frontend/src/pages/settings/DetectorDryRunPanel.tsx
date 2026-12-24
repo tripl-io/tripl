@@ -29,6 +29,7 @@ import { getErrorMessage } from '@/lib/utils'
 import type { AnomalySettingsDryRunJob, ProjectAnomalySettings } from '@/types'
 
 import { type DetectorDraft, previewChangesOf, previewKey, previewKeyOf } from './detectorDraft'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DryRunSignalList } from './DryRunSignalList'
 
 const DRY_RUN_PARAM = 'dryRun'
@@ -134,23 +135,21 @@ function DryRunResult({ slug, job }: { slug: string; job: AnomalySettingsDryRunJ
       )}
       {appeared && <p className="text-body-sm">{appearingVerdictText(appeared)}</p>}
 
-      <div role="tablist" aria-label="Signals that differ" className="flex gap-2">
+      <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)}>
+        <TabsList variant="segmented" size="sm" aria-label="Signals that differ">
+          <TabsTrigger value="disappeared">
+            {`Disappeared (${summary.disappeared + summary.planned.disappeared})`}
+          </TabsTrigger>
+          <TabsTrigger value="appeared">
+            {`Appeared (${summary.appeared + summary.planned.appeared})`}
+          </TabsTrigger>
+        </TabsList>
         {(['disappeared', 'appeared'] as const).map(change => (
-          <Button
-            key={change}
-            role="tab"
-            aria-selected={tab === change}
-            variant={tab === change ? 'secondary' : 'ghost'}
-            size="sm"
-            onClick={() => setTab(change)}
-          >
-            {change === 'disappeared'
-              ? `Disappeared (${summary.disappeared + summary.planned.disappeared})`
-              : `Appeared (${summary.appeared + summary.planned.appeared})`}
-          </Button>
+          <TabsContent key={change} value={change}>
+            <DryRunSignalList slug={slug} jobId={job.id} change={change} />
+          </TabsContent>
         ))}
-      </div>
-      <DryRunSignalList key={tab} slug={slug} jobId={job.id} change={tab} />
+      </Tabs>
       <p className="text-caption text-fg-tertiary">{DRY_RUN_SAVING_NOTE}</p>
     </div>
   )
