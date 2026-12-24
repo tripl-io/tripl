@@ -21,6 +21,7 @@ import { at } from '@/test/at'
 import { type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 import { APP_LOCALE } from '@/lib/format'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 /**
  * A session at one role.
@@ -1597,14 +1598,18 @@ describe('AlertingInbox — the reader who came from a message', () => {
   })
 
   it('names who can act to a viewer', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       const body = url.includes('/users')
         ? [{ id: 'u-o', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' }]
         : url.includes('/projects/demo/members')
           ? [{ user_id: 'u-e', name: 'Ed', email: 'ed@example.com', role: 'editor', added_at: '2026-01-01T00:00:00Z' }]
           : null
-      if (body === null) throw new Error(`Unhandled fetch: ${url}`)
+      if (body === null) {
+        const ambient = matchAmbientGet(input, ['ai-status'], init)
+        if (ambient) return ambient
+        throw recordUnhandledFetch(url)
+      }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
     renderInbox({}, 'viewer')
@@ -1615,14 +1620,18 @@ describe('AlertingInbox — the reader who came from a message', () => {
   })
 
   it('does not show a viewer the consequences line on the opened incident', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       const body = url.includes('/users')
         ? [{ id: 'u-o', email: 'olga@example.com', name: 'Olga', role: 'owner', created_at: '2026-01-01T00:00:00Z' }]
         : url.includes('/projects/demo/members')
           ? [{ user_id: 'u-e', name: 'Ed', email: 'ed@example.com', role: 'editor', added_at: '2026-01-01T00:00:00Z' }]
           : null
-      if (body === null) throw new Error(`Unhandled fetch: ${url}`)
+      if (body === null) {
+        const ambient = matchAmbientGet(input, ['ai-status'], init)
+        if (ambient) return ambient
+        throw recordUnhandledFetch(url)
+      }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
     renderInbox(

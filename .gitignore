@@ -33,6 +33,7 @@ htmlcov/
 node_modules/
 frontend/dist/
 frontend/dist-ssr/
+frontend/.bundle-meta.json
 
 # Logs
 *.log

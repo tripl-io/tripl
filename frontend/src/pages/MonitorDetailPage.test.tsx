@@ -11,6 +11,7 @@ import { at } from '@/test/at'
 import { alertDeliveriesAnyKey } from '@/lib/queryKeys'
 import { personaAuth } from '@/test/persona'
 import { SessionProject } from '@/test/PersonaProject'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -131,7 +132,7 @@ function mockApi(options: MockOptions = {}) {
       return jsonResponse({ ...monitor, muted: false, muted_until: null })
     }
     if (url.includes('/monitors/rule-1') && method === 'GET') return jsonResponse(monitor)
-    throw new Error(`Unhandled fetch: ${method} ${url}`)
+    throw recordUnhandledFetch(`${method} ${url}`)
   })
 }
 
@@ -673,7 +674,7 @@ describe('MonitorDetailPage', () => {
       }
       if (url.includes('/alert-deliveries')) return jsonResponse(HISTORY)
       if (url.includes('/monitors/rule-1') && method === 'GET') return jsonResponse(BASE_MONITOR)
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     renderDetail()
 

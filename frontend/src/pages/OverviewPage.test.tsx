@@ -11,6 +11,7 @@ import { setOnboardingDismissed } from '@/lib/onboardingDismissal'
 import OverviewPage from './OverviewPage'
 import { formatNumber } from '@/lib/format'
 import type { Project } from '@/types'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 type LatestScanJob = NonNullable<Project['summary']>['latest_scan_job']
 
@@ -93,7 +94,7 @@ interface MockOpts {
 }
 
 function mockFetch(opts?: MockOpts) {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.includes('/metrics/total')) {
       if (opts?.holdVolume) return new Promise<Response>(() => {})
@@ -201,7 +202,9 @@ function mockFetch(opts?: MockOpts) {
     if (url.endsWith('/projects/demo/scans')) {
       return jsonResponse([{ id: 'scan-1', name: 'Warehouse scan', time_column: 'event_time', interval: '1h' }])
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    const ambient = matchAmbientGet(input, ['auth-status', 'branch-reviews'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -608,7 +611,7 @@ describe('OverviewPage', () => {
   it('short-circuits to the full-page not-found on a project 404', async () => {
     // A nonexistent slug 404s the project query; the whole widget grid is
     // replaced by NotFoundPage and the project-scoped widgets never fire.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/data-sources')) return jsonResponse([])
       if (url.includes('/projects/does-not-exist')) {
@@ -617,7 +620,9 @@ describe('OverviewPage', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'branch-reviews'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderOverview('/p/does-not-exist/overview')

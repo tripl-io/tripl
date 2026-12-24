@@ -11,6 +11,7 @@ import { EventTypeDetail } from './EventTypeDetailView'
 import { at } from '@/test/at'
 import { personaAuth } from '@/test/persona'
 import { SessionProject } from '@/test/PersonaProject'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 /**
  * Radix tabs select on mouse-down (and keyboard), not on click, so a bare
@@ -122,10 +123,13 @@ afterEach(() => {
 
 describe('EventTypesTab list', () => {
   it('renders types in a table with fields/sensitive columns', async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     expect(await screen.findByText('Checkout')).toBeInTheDocument()
@@ -139,12 +143,15 @@ describe('EventTypesTab list', () => {
   })
 
   it("names a type's scan naming rule only when it has one", async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) {
         return mockJsonResponse([{ ...CHECKOUT, event_name_format: 'checkout:{step}' }])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const row = (await screen.findByText('Checkout')).closest('tr') as HTMLElement
@@ -160,10 +167,13 @@ describe('EventTypesTab list', () => {
     // "All types / 1 types" greeted every new project. The suite already
     // rendered this one-item list above without asserting the subtitle, which is
     // how it survived. `countOf` from @/lib/plural, same as the Scans list.
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     expect(await screen.findByText('1 type')).toBeInTheDocument()
@@ -171,10 +181,13 @@ describe('EventTypesTab list', () => {
   })
 
   it('opens a page-style create view instead of a dialog', async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     fireEvent.click(await screen.findByRole('button', { name: /New type/i }))
@@ -187,12 +200,14 @@ describe('EventTypesTab list', () => {
 
   it('offers a viewer no New type, and says why once', async () => {
     renderWithRoutes(
-      '/p/demo/event-types',
-      async (input) => {
+      '/p/demo/event-types', async (input, init) => {
         const url = String(input)
         if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
         if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([])
-        throw new Error(`Unhandled fetch: ${url}`)
+        if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+        const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+        if (ambient) return ambient
+        throw recordUnhandledFetch(url)
       },
       VIEWER,
     )
@@ -203,12 +218,15 @@ describe('EventTypesTab list', () => {
   })
 
   it('shows an understandable merge approval ("Open") instead of "open merge"', async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/api/v1/projects/demo/event-type-owners'))
         return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const row = (await screen.findByText('Checkout')).closest('tr') as HTMLElement
@@ -231,12 +249,15 @@ describe('EventTypesTab list', () => {
       granted_by: null,
       created_at: '2026-01-01T00:00:00Z',
     }
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/api/v1/projects/demo/event-type-owners'))
         return mockJsonResponse([owner])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const row = (await screen.findByText('Checkout')).closest('tr') as HTMLElement
@@ -244,12 +265,15 @@ describe('EventTypesTab list', () => {
   })
 
   it('renders the list as an accessible table with a full-word Required header', async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/api/v1/projects/demo/event-type-owners'))
         return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     await screen.findByText('Checkout')
@@ -259,11 +283,14 @@ describe('EventTypesTab list', () => {
   })
 
   async function requiredCellFor(types: unknown[], name: string): Promise<string | null> {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse(types)
       if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const row = (await screen.findByText(name)).closest('tr') as HTMLElement
     const table = screen.getByRole('table', { name: 'Event types' })
@@ -430,17 +457,20 @@ describe('FieldsEditor field edit subpage', () => {
 })
 
 describe('EventTypeDetail tabbed page', () => {
-  function detailFetch(input: RequestInfo | URL) {
+  function detailFetch(input: RequestInfo | URL, init?: RequestInit) {
     const url = String(input)
     if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
     if (url.endsWith('/api/v1/projects/demo/event-types/type-1/owners')) return mockJsonResponse([])
     if (url.includes('/api/v1/users?')) return mockJsonResponse([])
     if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+    const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   }
 
   it('shows tabs and the summary tab by default', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init))
 
     expect(await screen.findAllByText('Checkout')).not.toHaveLength(0)
     expect(screen.getByRole('tab', { name: 'Events' })).toBeInTheDocument()
@@ -473,7 +503,7 @@ describe('EventTypeDetail tabbed page', () => {
   })
 
   it('renders settings tab with page-style cards and no dialogs', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     expect(await screen.findByText('General')).toBeInTheDocument()
@@ -485,7 +515,7 @@ describe('EventTypeDetail tabbed page', () => {
   })
 
   it('edits a field via an in-place subpage (no popup)', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     // open the field edit subpage for order_id
@@ -504,7 +534,7 @@ describe('EventTypeDetail tabbed page', () => {
   })
 
   it('shows a viewer the settings with no way to change them', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input), VIEWER)
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init), VIEWER)
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     expect(await screen.findByText('General')).toBeInTheDocument()
@@ -525,7 +555,7 @@ describe('EventTypeDetail tabbed page', () => {
   })
 
   it('asks before a tab switch throws away a field draft', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
@@ -546,7 +576,7 @@ describe('EventTypeDetail tabbed page', () => {
   })
 
   it('switches tabs at once with no draft', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
@@ -557,7 +587,7 @@ describe('EventTypeDetail tabbed page', () => {
   })
 
   it('opens a page-style add-field subpage', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1', async (input) => detailFetch(input))
+    renderWithRoutes('/p/demo/event-types/type-1', async (input, init) => detailFetch(input, init))
 
     selectTab(await screen.findByRole('tab', { name: 'Settings' }))
     fireEvent.click(await screen.findByRole('button', { name: /New field/i }))
@@ -568,11 +598,14 @@ describe('EventTypeDetail tabbed page', () => {
 
 describe('EventTypesTab in branch context', () => {
   it('does not ask for owners, which live on main under main ids', async () => {
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/api/v1/projects/demo/event-types?branch=branch-1'))
         return mockJsonResponse([CHECKOUT])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderInBranch('/p/demo/event-types', fetchImpl as unknown as typeof fetch)
 
@@ -588,7 +621,7 @@ describe('EventTypesTab in branch context', () => {
   })
 
   it('leaves the merge-gate chip off the branch detail instead of claiming "no owners"', async () => {
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/api/v1/projects/demo/event-types?branch=branch-1'))
         return mockJsonResponse([CHECKOUT])
@@ -596,7 +629,10 @@ describe('EventTypesTab in branch context', () => {
         return mockJsonResponse(CHECKOUT)
       if (url.includes('/api/v1/projects/demo/event-types/type-1/'))
         return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderInBranch('/p/demo/event-types/type-1', fetchImpl as unknown as typeof fetch)
 
@@ -629,11 +665,14 @@ describe('EventTypesTab list states and rows', () => {
   })
 
   it('opens a type through a real link, keeping the row a table row', async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const link = await screen.findByRole('link', { name: 'Checkout' })
@@ -793,14 +832,17 @@ describe('EventTypeDetail settings', () => {
   }
 
   it('opens the tab named in ?tab=', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input) => {
+    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/owners')) return mockJsonResponse([])
       if (url.includes('/api/v1/users?')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     expect(await screen.findByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
@@ -808,14 +850,17 @@ describe('EventTypeDetail settings', () => {
   })
 
   it('keeps Delete shut until the affected events are counted', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input) => {
+    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/owners')) return mockJsonResponse([])
       if (url.includes('/api/v1/users?')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/events?')) return new Promise<Response>(() => {})
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     expect(await screen.findByText('Danger zone')).toBeInTheDocument()
@@ -824,7 +869,7 @@ describe('EventTypeDetail settings', () => {
   })
 
   it('states the worst case when the count failed, instead of "nothing else is affected"', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input) => {
+    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/owners')) return mockJsonResponse([])
@@ -835,7 +880,10 @@ describe('EventTypeDetail settings', () => {
           status: 500,
           headers: { 'Content-Type': 'application/json' },
         })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     expect(await screen.findByText(/Could not count the events that use this type/)).toBeInTheDocument()
@@ -859,7 +907,10 @@ describe('EventTypeDetail settings', () => {
       if (url.includes('/api/v1/users?')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove owner Ada' }))
@@ -873,7 +924,7 @@ describe('EventTypeDetail settings', () => {
   })
 
   it('offers only project members and instance owners as new owners', async () => {
-    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input) => {
+    renderWithRoutes('/p/demo/event-types/type-1?tab=settings', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/owners')) return mockJsonResponse([OWNER])
@@ -895,7 +946,10 @@ describe('EventTypeDetail settings', () => {
         ])
       }
       if (url.includes('/api/v1/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const picker = await screen.findByLabelText('New owner')
@@ -920,7 +974,10 @@ describe('EventTypeDetail settings', () => {
       if (url.includes('/api/v1/users?')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const save = await screen.findByRole('button', { name: 'Save' })
@@ -949,13 +1006,16 @@ describe('EventTypeDetail across a branch switch', () => {
   }
 
   it('follows the type by name to its id on the new branch', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/api/v1/projects/demo/event-types?branch=branch-1'))
         return mockJsonResponse([BRANCH_COPY])
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/owners')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const tree = (branchId: string | null) => (
@@ -1003,7 +1063,10 @@ describe('FieldsEditor reordering', () => {
       if (url.includes('/api/v1/users?')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -1035,7 +1098,7 @@ describe('FieldsEditor reordering', () => {
 describe('follow-ups', () => {
   it('keeps a field draft on screen when a refetch of the list fails', async () => {
     let failing = false
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) {
         return failing
@@ -1049,7 +1112,10 @@ describe('follow-ups', () => {
       if (url.includes('/api/v1/users?')) return mockJsonResponse([])
       if (url.endsWith('/api/v1/projects/demo/members')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -1075,11 +1141,14 @@ describe('follow-ups', () => {
   })
 
   it('renders both tables through the shared table component', async () => {
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT])
       if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const table = await screen.findByRole('table', { name: 'Event types' })
@@ -1100,12 +1169,15 @@ describe('EventTypesTab owners in one request', () => {
       created_at: '2026-01-01T00:00:00Z',
     }
     const asked: string[] = []
-    renderWithRoutes('/p/demo/event-types', async (input) => {
+    renderWithRoutes('/p/demo/event-types', async (input, init) => {
       const url = String(input)
       asked.push(url)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([CHECKOUT, SIGNUP])
       if (url.endsWith('/api/v1/projects/demo/event-type-owners')) return mockJsonResponse([owner])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/projects/demo/events?')) return mockJsonResponse({ items: [], total: 0 })
+      const ambient = matchAmbientGet(input, ['dependencies', 'docs-backlinks', 'event-type-owners', 'health-event-types', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const checkout = (await screen.findByText('Checkout')).closest('tr') as HTMLElement
