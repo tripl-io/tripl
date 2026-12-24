@@ -182,11 +182,30 @@ type FeedEntry =
 // Collapse consecutive same-type items that arrived in one burst (same scan /
 // tight time window) into a single expandable group; everything else stays a
 // standalone row. The feed is already newest-first, so a burst is contiguous.
-function buildFeed(items: readonly ActivityItem[]): FeedEntry[] {
+// A group's id is its row's React key, which holds whether it is open. `previous`
+// is the feed as last shown: a group keeps the id any of its members had there,
+// so new items arriving (and old ones dropping off a capped feed) do not
+// remount it.
+function buildFeed(items: readonly ActivityItem[], previous: readonly FeedEntry[]): FeedEntry[] {
+  const known = new Map<string, string>()
+  for (const entry of previous) {
+    if (entry.kind === 'group') {
+      for (const item of entry.items) known.set(item.id, entry.id)
+    }
+  }
+  const taken = new Set<string>()
+  const groupId = (run: Burst): string => {
+    let id =
+      run.map((item) => known.get(item.id)).find((old) => old !== undefined && !taken.has(old))
+      ?? `group:${run[run.length - 1]?.id}`
+    while (taken.has(id)) id += '+'
+    taken.add(id)
+    return id
+  }
   const entries: FeedEntry[] = []
   const flush = (run: Burst) => {
     if (run.length >= MIN_BURST) {
-      entries.push({ kind: 'group', id: `group:${run[0].id}`, items: run })
+      entries.push({ kind: 'group', id: groupId(run), items: run })
     } else {
       for (const item of run) entries.push({ kind: 'single', item })
     }
@@ -278,9 +297,11 @@ export function ActivityFeed({
 }) {
   const now = useNow(60_000)
   const context: RowContext = { now, projectName, variant }
+  const [feed, setFeed] = useState(() => ({ items, entries: buildFeed(items, []) }))
+  if (feed.items !== items) setFeed({ items, entries: buildFeed(items, feed.entries) })
   return (
     <>
-      {buildFeed(items).map((entry) =>
+      {feed.entries.map((entry) =>
         entry.kind === 'group' ? (
           <ActivityGroupRow key={entry.id} items={entry.items} {...context} />
         ) : (

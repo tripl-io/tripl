@@ -113,6 +113,35 @@ describe.each(VARIANTS)('ActivityFeed (%s)', (variant) => {
   })
 })
 
+describe.each(VARIANTS)('ActivityFeed open groups (%s)', (variant) => {
+  const run = (index: number) =>
+    item({
+      id: `scan-job:${index}`,
+      type: 'scan',
+      action: 'completed',
+      subject: 'Nightly',
+      title: 'Scan completed: Nightly',
+      occurred_at: `2026-06-25T10:00:0${index}Z`,
+    })
+
+  it.each([
+    ['a new run arrives', [3, 2, 1, 0], /4 runs completed/],
+    ['a new run pushes the oldest off a capped feed', [3, 2, 1], /3 runs completed/],
+  ])('stays open when %s', (_when, next, summary) => {
+    const feed = (indexes: number[]) => (
+      <MemoryRouter>
+        <ActivityFeed items={indexes.map(run)} variant={variant} />
+      </MemoryRouter>
+    )
+    const view = render(feed([2, 1, 0]))
+    fireEvent.click(screen.getByRole('button', { name: /3 runs completed/ }))
+
+    view.rerender(feed(next))
+
+    expect(screen.getByRole('button', { name: summary })).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
 describe.each(VARIANTS)('ActivityFeed structured fields (%s)', (variant) => {
   it('tells event kinds apart by action, not by the title text', () => {
     // Same title stem on purpose: only the action differs.
