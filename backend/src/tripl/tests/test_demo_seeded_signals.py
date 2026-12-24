@@ -30,20 +30,18 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.config import settings
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
-from tripl.services.demo import noise
 from tripl.services.demo.builders.alerts import DEMO_SINK_NAME, FLAKY_SINK_NAME
-from tripl.services.demo_service import create_demo_project
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.tests._full_demo_snapshot import (
+    ensure_full_demo_snapshot,
+    open_full_demo_sync_factory,
+)
 from tripl.worker.tasks import alerts as alerts_task
 
 # The first line of the default plain template: "[tripl · ${project_name}] ${matched_count} alerts".
@@ -52,34 +50,21 @@ _HEADER_COUNT = re.compile(r"^\[tripl · [^\]]+\] (\d+) alerts", re.MULTILINE)
 
 @pytest.fixture
 async def demo_file_db(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    demo_enqueued_deliveries: list[str],
 ) -> AsyncIterator[tuple[sessionmaker[Session], str]]:
-    """A real demo provisioned into a sqlite file, and a sync factory over it.
+    """A real full-history demo in a sqlite file copy, and a sync factory over it.
 
     The full history: the volume incident the flaky sink's rule alerts on is
     detected at the head of the scoring pass only with the trailing baseline the
     full story gives it (on the suite's two-day default, the sole delivery is
     the field-contract one, which only the main sink's rule takes).
     """
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
-    db_path = tmp_path / "demo_deliveries.db"
-    async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    enable_sqlite_foreign_keys(async_engine.sync_engine)
-    async with async_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    try:
-        async with async_sessionmaker(async_engine, expire_on_commit=False)() as session:
-            created = await create_demo_project(session)
-            slug = created.slug
-    finally:
-        # Fully released before the sync engine opens the same file.
-        await async_engine.dispose()
-
-    engine = create_engine(f"sqlite:///{db_path}")
-    enable_sqlite_foreign_keys(engine)
-    yield sessionmaker(engine, expire_on_commit=False), slug
-    Base.metadata.drop_all(engine)
-    engine.dispose()
+    snapshot = await ensure_full_demo_snapshot(tmp_path_factory)
+    demo_enqueued_deliveries.extend(snapshot.enqueued_deliveries)
+    with open_full_demo_sync_factory(snapshot, tmp_path) as factory:
+        yield factory, snapshot.slug
 
 
 def _deliveries(session: Session, slug: str) -> list[tuple[AlertDelivery, str]]:
