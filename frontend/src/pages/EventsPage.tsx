@@ -373,18 +373,22 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
 
   // A "Select all matching" answer is only wanted for the view it was asked in,
   // column filters included: they decide which rows it keeps.
-  const { begin: beginSelectAll, cancel: cancelSelectAll } = useRequestScope(
-    JSON.stringify([
-      slug,
-      selectionScopeKey,
-      fieldFilters,
-      metaFilters,
-      debouncedFieldFilters,
-      debouncedMetaFilters,
-    ]),
-  )
+  const sweepKey = JSON.stringify([
+    slug,
+    selectionScopeKey,
+    fieldFilters,
+    metaFilters,
+    debouncedFieldFilters,
+    debouncedMetaFilters,
+  ])
+  const { begin: beginSelectAll, cancel: cancelSelectAll } = useRequestScope(sweepKey)
+  // The view whose sweep locks the bulk bar. An abandoned sweep lets go at
+  // once: its answer will be dropped, so there is nothing to wait for.
+  const [lockingSweep, setLockingSweep] = useState<string | null>(null)
+  if (lockingSweep !== null && lockingSweep !== sweepKey) setLockingSweep(null)
   const handleClearSelection = useCallback(() => {
     cancelSelectAll()
+    setLockingSweep(null)
     clearSelection()
   }, [cancelSelectAll, clearSelection])
 
@@ -618,10 +622,9 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   // accept or archive an entire prefix/queue in one bulk action. The column
   // filters apply here too: selecting the server's 5,000 under a column filter
   // showing 12 rows, then deleting, deleted 5,000 events.
-  const [isSelectingAll, setIsSelectingAll] = useState(false)
   const handleSelectAllMatching = useCallback(async () => {
     const ticket = beginSelectAll()
-    setIsSelectingAll(true)
+    setLockingSweep(sweepKey)
     try {
       const ids = applyColumnFilters(await fetchAllMatching()).map(event => event.id)
       if (ticket.isCurrent() && ids.length) selectAll(ids)
@@ -632,9 +635,10 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
       if (!ticket.isCurrent()) return
       toast.error(`Could not select all matching events — ${getErrorMessage(error)}`)
     } finally {
-      setIsSelectingAll(false)
+      // An abandoned sweep must not unlock a newer one.
+      if (ticket.isCurrent()) setLockingSweep(null)
     }
-  }, [applyColumnFilters, beginSelectAll, fetchAllMatching, selectAll])
+  }, [applyColumnFilters, beginSelectAll, fetchAllMatching, selectAll, sweepKey])
 
   // CSV of the WHOLE filtered view, not just the pages scrolled so far: the
   // catalog runs to thousands of events and the only previous way out of it was
@@ -934,7 +938,7 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
             // so the button offers "all matching" without a number.
             matchingTotal={isClientFiltered ? null : total}
             onSelectAllMatching={() => { void handleSelectAllMatching() }}
-            isSelectingAll={isSelectingAll}
+            isSelectingAll={lockingSweep !== null}
             isDeleting={bulkDeleteMut.isPending}
             isUpdating={bulkUpdateMut.isPending || bulkUndoMut.isPending}
             onSetStatus={handleBulkSetStatus}

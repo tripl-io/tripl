@@ -1555,6 +1555,51 @@ describe('EventsPage late and failed answers', () => {
     expect(screen.getByLabelText('Select home_view')).not.toBeChecked()
   })
 
+  it('unlocks the bulk bar as soon as a sweep is abandoned', async () => {
+    const sweep = await startSelectAll()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+
+    fireEvent.click(screen.getByLabelText('Select home_view'))
+
+    expect(screen.getByRole('button', { name: 'Select all 3' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Delete selected' })).toBeEnabled()
+    await sweep.release()
+  })
+
+  it('keeps the bar locked for a newer sweep when an abandoned one finishes', async () => {
+    const events = catalog()
+    const releases: (() => void)[] = []
+    const gates = [0, 1].map(() => new Promise<void>((resolve) => { releases.push(resolve) }))
+    let sweeps = 0
+    mockCatalogFetch({
+      events,
+      listFor: (url) => ({ events, gate: url.includes('limit=10000') ? gates[sweeps++] : undefined }),
+    })
+    renderEventsPage()
+    expect(await screen.findByText('checkout_view')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select checkout_view'))
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 3' }))
+    await waitFor(() => expect(sweeps).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+    fireEvent.click(screen.getByLabelText('Select home_view'))
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 3' }))
+    await waitFor(() => expect(sweeps).toBe(2))
+
+    await act(async () => {
+      releases[0]!()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(screen.getByRole('button', { name: 'Selecting…' })).toBeDisabled()
+    await act(async () => {
+      releases[1]!()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Selecting…' })).not.toBeInTheDocument(),
+    )
+  })
+
   it('says nothing about a sweep that failed after it was abandoned', async () => {
     const sweep = await startSelectAll()
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
