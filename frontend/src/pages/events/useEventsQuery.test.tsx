@@ -116,6 +116,30 @@ describe('useEventsQuery.fetchAllMatchingIds', () => {
     )
   })
 
+  it('sends sorted field_filter and meta_filter params to the server', async () => {
+    const { result } = renderEventsQuery()
+    await waitFor(() => expect(result.current.eventsQuery.isSuccess).toBe(true))
+
+    act(() => result.current.updateFieldFilter('screen', 'cart'))
+    await waitFor(() => expect(result.current.fieldFilters).toEqual({ screen: 'cart' }))
+    act(() => result.current.updateFieldFilter('platform', 'ios'))
+    await waitFor(() =>
+      expect(result.current.fieldFilters).toEqual({ screen: 'cart', platform: 'ios' }),
+    )
+    act(() => result.current.updateMetaFilter('team', 'growth'))
+    await waitFor(() => expect(result.current.metaFilters).toEqual({ team: 'growth' }))
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(eventsApi.list).mock.calls.some(
+          ([, params]) =>
+            JSON.stringify(params?.field_filter) === JSON.stringify(['platform=ios', 'screen=cart']) &&
+            JSON.stringify(params?.meta_filter) === JSON.stringify(['team=growth']),
+        ),
+      ).toBe(true),
+    )
+  })
+
   it('asks the server for "my" events as owner=me, and keeps it out of the default request', async () => {
     const { result } = renderEventsQuery()
     await waitFor(() => expect(result.current.eventsQuery.isSuccess).toBe(true))

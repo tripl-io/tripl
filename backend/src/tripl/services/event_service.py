@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, func, not_, or_, select
+from sqlalchemy import and_, delete, false, func, not_, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,7 @@ from tripl.core.name_template import (
 )
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
+from tripl.models.domain_enums import enum_text
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_change import (
     EVENT_CHANGE_SOURCE_SCAN,
@@ -743,6 +744,8 @@ async def list_events(
     silent_since_days: int | None = None,
     field_value: str | None = None,
     meta_value: str | None = None,
+    field_filters: Sequence[tuple[str, str]] | None = None,
+    meta_filters: Sequence[tuple[str, str]] | None = None,
     reviewed: bool | None = None,
     has_open_questions: bool | None = None,
     branch_id: uuid.UUID | None = None,
@@ -861,6 +864,91 @@ async def list_events(
         )
         query = query.where(Event.id.in_(mv_filter))
         count_query = count_query.where(Event.id.in_(mv_filter))
+    if field_filters:
+        for field_name, wanted in field_filters:
+            defs_stmt = (
+                select(FieldDefinition.id, FieldDefinition.field_type)
+                .join(EventType, EventType.id == FieldDefinition.event_type_id)
+                .where(
+                    EventType.project_id == project_id,
+                    EventType.branch_id == branch_id,
+                    FieldDefinition.name == field_name,
+                )
+            )
+            if event_type_id:
+                defs_stmt = defs_stmt.where(EventType.id == event_type_id)
+            def_rows = (await session.execute(defs_stmt)).all()
+            if not def_rows:
+                query = query.where(false())
+                count_query = count_query.where(false())
+                continue
+            exact_ids = [
+                row.id for row in def_rows if enum_text(row.field_type) in {"enum", "boolean"}
+            ]
+            substring_ids = [
+                row.id for row in def_rows if enum_text(row.field_type) not in {"enum", "boolean"}
+            ]
+            field_branches: list[ColumnElement[bool]] = []
+            if exact_ids:
+                field_branches.append(
+                    and_(
+                        EventFieldValue.field_definition_id.in_(exact_ids),
+                        EventFieldValue.value == wanted,
+                    )
+                )
+            if substring_ids:
+                field_branches.append(
+                    and_(
+                        EventFieldValue.field_definition_id.in_(substring_ids),
+                        EventFieldValue.value.icontains(wanted, autoescape=True),
+                    )
+                )
+            fv_col_filter = (
+                select(EventFieldValue.event_id).where(or_(*field_branches)).correlate(None)
+            )
+            query = query.where(Event.id.in_(fv_col_filter))
+            count_query = count_query.where(Event.id.in_(fv_col_filter))
+    if meta_filters:
+        for meta_name, wanted in meta_filters:
+            meta_rows = (
+                await session.execute(
+                    select(MetaFieldDefinition.id, MetaFieldDefinition.field_type).where(
+                        MetaFieldDefinition.project_id == project_id,
+                        MetaFieldDefinition.branch_id == branch_id,
+                        MetaFieldDefinition.name == meta_name,
+                    )
+                )
+            ).all()
+            if not meta_rows:
+                query = query.where(false())
+                count_query = count_query.where(false())
+                continue
+            exact_meta_ids = [
+                row.id for row in meta_rows if enum_text(row.field_type) in {"enum", "boolean"}
+            ]
+            substring_meta_ids = [
+                row.id for row in meta_rows if enum_text(row.field_type) not in {"enum", "boolean"}
+            ]
+            meta_branches: list[ColumnElement[bool]] = []
+            if exact_meta_ids:
+                meta_branches.append(
+                    and_(
+                        EventMetaValue.meta_field_definition_id.in_(exact_meta_ids),
+                        EventMetaValue.value == wanted,
+                    )
+                )
+            if substring_meta_ids:
+                meta_branches.append(
+                    and_(
+                        EventMetaValue.meta_field_definition_id.in_(substring_meta_ids),
+                        EventMetaValue.value.icontains(wanted, autoescape=True),
+                    )
+                )
+            mv_col_filter = (
+                select(EventMetaValue.event_id).where(or_(*meta_branches)).correlate(None)
+            )
+            query = query.where(Event.id.in_(mv_col_filter))
+            count_query = count_query.where(Event.id.in_(mv_col_filter))
     if property_ref:
         # Events whose property list carries the property (F23.8): the list is
         # the plan's answer, not whether a field template mentions ${name}.

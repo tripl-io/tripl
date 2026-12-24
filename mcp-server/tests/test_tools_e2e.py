@@ -288,6 +288,33 @@ async def test_list_events_sends_field_value_and_order_by_only_when_asked(
 
 
 @respx.mock
+async def test_list_events_sends_field_filter_and_meta_filter_only_when_asked(
+    stdio_runtime: Runtime,
+) -> None:
+    route = respx.get(f"{API_BASE}/projects/demo/events").mock(
+        return_value=httpx.Response(200, json={"items": [], "total": 0})
+    )
+
+    is_error, _ = await call_tool("list_events", {"slug": "demo"})
+    assert not is_error
+    assert "field_filter" not in route.calls.last.request.url.params
+    assert "meta_filter" not in route.calls.last.request.url.params
+
+    is_error, _ = await call_tool(
+        "list_events",
+        {
+            "slug": "demo",
+            "field_filter": ["f1:checkout", "f2:ios"],
+            "meta_filter": ["m1:PROJ-42"],
+        },
+    )
+    assert not is_error
+    params = route.calls.last.request.url.params
+    assert params.get_list("field_filter") == ["f1:checkout", "f2:ios"]
+    assert params.get_list("meta_filter") == ["m1:PROJ-42"]
+
+
+@respx.mock
 async def test_write_tool_update_event_end_to_end(stdio_runtime: Runtime) -> None:
     # Arrange
     respx.get(f"{API_BASE}/projects/demo/branches/b-42").mock(

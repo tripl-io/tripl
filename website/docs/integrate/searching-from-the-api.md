@@ -35,6 +35,8 @@ Available query parameters:
 | `search` | substring over event name and description |
 | `field_value` | substring over any field value |
 | `meta_value` | substring over any meta value |
+| `field_filter` | per-column field filter formatted as `name=value` — repeatable; AND-combined; exact match for `enum`/`boolean` fields, case-insensitive substring otherwise |
+| `meta_filter` | per-column meta-field filter formatted as `name=value` — repeatable; AND-combined; exact match for `enum`/`boolean` meta fields, case-insensitive substring otherwise |
 | `tag` | events carrying the given tag |
 | `event_type_id` | events of a specific event type (a UUID) |
 | `status` | events in a given lifecycle status — repeatable |
