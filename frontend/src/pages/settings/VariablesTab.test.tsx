@@ -11,6 +11,7 @@ import { formatDateTime } from '@/lib/datetime'
 import type { Variable, VariableValueContext } from '@/types'
 import { VariablesTab } from './VariablesTab'
 import { at } from '@/test/at'
+import { projectsKey } from '@/lib/queryKeys'
 import { personaAuth } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 
@@ -1179,6 +1180,29 @@ describe('VariablesTab', () => {
       expect(variablesApi.bulkDelete).toHaveBeenCalledWith('demo', ['var-1', 'var-3'], null),
     )
   })
+
+  it.each(['one', 'selected'] as const)(
+    'refreshes the project list the sidebar counts from after deleting %s',
+    async (which) => {
+      selectAllOfThree()
+      vi.mocked(variablesApi.del).mockResolvedValue(undefined)
+      vi.mocked(variablesApi.bulkDelete).mockResolvedValue(undefined)
+
+      const { queryClient } = renderVariablesTab()
+      queryClient.setQueryData(projectsKey(), [])
+      if (which === 'one') {
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete property checkout_total' }))
+      } else {
+        fireEvent.click(await screen.findByLabelText(SELECT_ALL))
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+      }
+      fireEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+      )
+
+      await waitFor(() => expect(queryClient.getQueryState(projectsKey())?.isInvalidated).toBe(true))
+    },
+  )
 
   it('clears the selection when the sidebar switches branch', async () => {
     // The fixture returns the same rows on both branches ON PURPOSE, so the
