@@ -1554,6 +1554,7 @@ describe('MetricForm event picker', () => {
         'demo',
         expect.objectContaining({ search: 'event_24', limit: 100 }),
         null,
+        expect.any(AbortSignal),
       ),
     )
     await pickEvent('metric-numerator', 'event_245')

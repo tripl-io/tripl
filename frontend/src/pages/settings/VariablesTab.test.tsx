@@ -987,6 +987,7 @@ describe('VariablesTab', () => {
         'demo',
         { search: undefined, limit: 100, offset: 0 },
         null,
+        expect.any(AbortSignal),
       ),
     )
 
@@ -1002,6 +1003,7 @@ describe('VariablesTab', () => {
         'demo',
         { search: 'payment', limit: 100, offset: 0 },
         null,
+        expect.any(AbortSignal),
       ),
     )
   })
@@ -1275,7 +1277,9 @@ describe('VariablesTab', () => {
     vi.mocked(variableOverridesApi.list).mockResolvedValue([])
     vi.mocked(variableDriftsApi.list).mockResolvedValue({ items: [], total: 0 })
     vi.mocked(eventsApi.list).mockResolvedValue({ items: [] as never, total: 0 })
-    vi.mocked(variablesApi.update).mockResolvedValue({} as never)
+    vi.mocked(variablesApi.update).mockResolvedValue(
+      makeVariable({ id: 'var-1', name: 'variant', allowed_values: ['a'], description: 'Variant' }),
+    )
 
     renderVariablesTab()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit property variant' }))
@@ -1809,7 +1813,7 @@ describe('VariablesTab — review follow-ups', () => {
   it('refreshes the events caches after a rename', async () => {
     mockList([makeVariable({ id: 'var-1', name: 'variant' })])
     vi.mocked(variablesApi.values).mockResolvedValue([])
-    vi.mocked(variablesApi.update).mockResolvedValue({} as never)
+    vi.mocked(variablesApi.update).mockResolvedValue(makeVariable({ id: 'var-1', name: 'arm' }))
     const { queryClient } = renderVariablesTab()
     queryClient.setQueryData(['events', 'demo', null, 'list'], { items: [], total: 0 })
     fireEvent.click(await screen.findByRole('button', { name: 'Edit property variant' }))

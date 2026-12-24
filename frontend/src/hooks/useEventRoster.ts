@@ -26,11 +26,12 @@ export const EVENT_PICKER_PAGE_SIZE = 100
 export function eventRosterQuery(slug: string, branchId: string | null, search: string) {
   return queryOptions({
     queryKey: eventsPickerKey(slug, branchId, search),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       eventsApi.list(
         slug,
         { search: search || undefined, limit: EVENT_PICKER_PAGE_SIZE, offset: 0 },
         branchId,
+        signal,
       ),
     // Each debounced search is a new key; without this the list would drop to
     // empty until the next page lands, on every keystroke.
