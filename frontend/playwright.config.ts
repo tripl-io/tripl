@@ -31,7 +31,9 @@ export default defineConfig({
   updateSnapshots: process.env.E2E_UPDATE_SNAPSHOTS === 'true' ? 'changed' : process.env.CI ? 'none' : 'missing',
   // 'line' prints each failure the moment it happens, so a job cancelled at its
   // time limit still shows what failed ('list' saves them for the end).
-  reporter: process.env.CI ? [['line'], ['html', { open: 'never' }]] : 'list',
+  // 'github' annotates the run with failures and with flaky tests, which pass
+  // on their retry and would otherwise show only in the job log.
+  reporter: process.env.CI ? [['line'], ['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL,
     trace: 'retain-on-failure',

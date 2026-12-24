@@ -996,15 +996,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # A job that hits timeout-minutes is cancelled, not failed, and that is
+      # when the logs and the report are needed most.
       - name: Stack logs
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}
         run: docker compose -f compose.dev.yaml logs --no-color --tail 300 api celery-worker frontend
 
+      # Uploaded from green runs too: a test that passed on its retry leaves the
+      # job green, and the first attempt's trace and video are only here. The
+      # attempt number keeps a re-run from colliding with the earlier upload.
       - name: Upload the Playwright report
-        if: ${{ failure() }}
+        if: ${{ always() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ github.run_attempt }}
           path: |
             frontend/playwright-report
             frontend/test-results
