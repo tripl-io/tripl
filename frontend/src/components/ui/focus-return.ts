@@ -50,9 +50,27 @@ function contentLandmark(): HTMLElement | undefined {
     .find(element => element !== null) ?? undefined
 }
 
-// The content region is tall; landing on it must not scroll the page.
+/** The dialog still open on top of the page, once the one inside it has closed. */
+function openModal(): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')]
+    // A popover has the same role.
+    .filter(element => !element.closest("[data-radix-popper-content-wrapper]"))
+    .at(-1)
+}
+
+/**
+ * An open modal hides everything outside it from assistive technology, but
+ * `focus()` still reaches there, behind the overlay. A popover opened from
+ * inside the modal is not hidden, so containment would be the wrong test.
+ */
+function isBehind(modal: HTMLElement | undefined, element: HTMLElement): boolean {
+  return modal !== undefined && element.closest('[aria-hidden="true"]') !== null
+}
+
+// Both regions are tall; landing on one must not scroll it.
 function focusContent() {
-  contentLandmark()?.focus({ preventScroll: true })
+  const target = openModal() ?? contentLandmark()
+  target?.focus({ preventScroll: true })
 }
 
 /**
@@ -92,8 +110,9 @@ export function useFocusReturn(onCloseAutoFocus?: (event: Event) => void) {
       event.preventDefault()
       return
     }
+    const modal = openModal()
     for (const element of [...fromRoot, ...atMount]) {
-      if (!element.isConnected) continue
+      if (!element.isConnected || isBehind(modal, element)) continue
       element.focus()
       if (document.activeElement === element) {
         event.preventDefault()

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { MAIN_CONTENT_ID } from '@/components/landmarks'
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from './alert-dialog'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from './alert-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from './sheet'
@@ -139,6 +139,89 @@ describe('focus after closing a modal opened from state', () => {
       await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
     },
   )
+
+  describe('of a confirm inside a dialog that stays open', () => {
+    type Fate = 'kept' | 'disabled' | 'removed'
+    type When = 'as the confirm closes' | 'after focus came back'
+
+    /** A page button opens the parent; its Clear button opens the confirm. */
+    function Nested({ parent, fate, when, beside }: { parent: 'dialog' | 'sheet'; fate: Fate; when: When; beside: boolean }) {
+      const [open, setOpen] = useState(false)
+      const [asking, setAsking] = useState(false)
+      const [now, setNow] = useState<Fate>('kept')
+      const confirm = (
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent>
+            <AlertDialogTitle>Clear?</AlertDialogTitle>
+            <AlertDialogDescription>Body</AlertDialogDescription>
+            <AlertDialogAction onClick={() => { if (when === 'as the confirm closes') setNow(fate) }}>Confirm</AlertDialogAction>
+          </AlertDialogContent>
+        </AlertDialog>
+      )
+      const body = (
+        <>
+          {!beside && confirm}
+          {now !== 'removed' && (
+            <button type="button" disabled={now === 'disabled'} onClick={() => setAsking(true)}>Clear</button>
+          )}
+          <button type="button" onClick={() => setNow(fate)}>Finish</button>
+        </>
+      )
+      return (
+        <main id={MAIN_CONTENT_ID} tabIndex={-1}>
+          <button type="button" onClick={() => setOpen(true)}>Edit row</button>
+          {beside && confirm}
+          {parent === 'dialog' ? (
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogContent aria-describedby={undefined}><DialogTitle>Parent</DialogTitle>{body}</DialogContent>
+            </Dialog>
+          ) : (
+            <Sheet open={open} onOpenChange={setOpen}>
+              <SheetContent aria-describedby={undefined}><SheetTitle>Parent</SheetTitle>{body}</SheetContent>
+            </Sheet>
+          )}
+        </main>
+      )
+    }
+
+    async function confirmInside(props: Parameters<typeof Nested>[0]) {
+      render(<Nested {...props} />)
+      press(screen.getByRole('button', { name: 'Edit row' }))
+      const parent = screen.getByRole('dialog', { name: 'Parent' })
+      const clear = screen.getByRole('button', { name: 'Clear' })
+      press(clear)
+      press(await screen.findByRole('button', { name: 'Confirm' }))
+      return { parent, clear }
+    }
+
+    const PARENTS = ['dialog', 'sheet'] as const
+    const PLACES = [['inside', false], ['beside', true]] as const
+    const CASES = PARENTS.flatMap(parent =>
+      PLACES.flatMap(([place, beside]) =>
+        (['disabled', 'removed'] as const).flatMap(fate =>
+          (['as the confirm closes', 'after focus came back'] as const).map(when => ({ parent, place, beside, fate, when })),
+        ),
+      ),
+    )
+
+    it.each(CASES)('stays in the $parent when its opener is $fate $when (confirm rendered $place it)', async ({ parent, beside, fate, when }) => {
+      const view = await confirmInside({ parent, beside, fate, when })
+      if (when === 'after focus came back') {
+        await waitFor(() => expect(view.clear).toHaveFocus())
+        fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
+      }
+      await waitFor(() => expect(view.parent).toHaveFocus())
+
+      // The page button is still where the parent itself returns to.
+      escape()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Edit row' })).toHaveFocus())
+    })
+
+    it.each(PARENTS)('returns to its opener in the %s when that is still usable', async parent => {
+      const { clear } = await confirmInside({ parent, beside: false, fate: 'kept', when: 'as the confirm closes' })
+      await waitFor(() => expect(clear).toHaveFocus())
+    })
+  })
 
   it('returns to the opener after Discard closes a conditionally mounted dirty dialog', async () => {
     function Edit() {
