@@ -36,7 +36,8 @@ export type SearchEntityType =
   | 'alert_rule'
   | 'doc'
 
-export interface SearchEventVariableValue extends EventFieldVariableValue {
+export interface SearchEventVariableValue
+  extends Omit<EventFieldVariableValue, 'excluded_from_scans' | 'updated_at'> {
   field_definition_id: string
   field_name: string
   field_display_name: string

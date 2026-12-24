@@ -44,6 +44,10 @@ import type {
   DocTranslationWrite,
   DocTreeResponse,
   DocWriteRequest,
+  DocFileResponse,
+  DocRevisionDetail,
+  DocSharing,
+  DocWriteResponse,
 } from './docs'
 import type {
   DuplicateCheckResponse,
@@ -52,6 +56,8 @@ import type {
   DuplicateClusterEvent,
   NameLintIssue,
   NamingConvention,
+  DuplicateClusterDismissResponse,
+  DuplicateDismissResponse,
 } from './duplicates'
 import type {
   Event,
@@ -70,6 +76,9 @@ import type {
   PhotoLimits,
   SchemaDrift,
   SchemaDriftList,
+  EventMutationResponse,
+  Variable,
+  VariableValueContext,
 } from './events'
 import type {
   EventType,
@@ -117,6 +126,7 @@ import type {
   SearchResult,
   SearchVariant,
   SearchVariantGroup,
+  SearchEventVariableValue,
 } from './search'
 import type {
   ImplementationTicket,
@@ -177,11 +187,13 @@ import type {
  * Compile-time drift checks for API types that are still written by hand
  * instead of aliased from the generated schema (`api.gen.ts`). Each entry
  * fails `tsc` the moment the backend adds or drops a field the hand-written
- * type does not (or the other way round), so a regenerated `api.gen.ts` cannot
- * drift away from them silently. Optionality and value types are not compared
- * here, only the field names, except where a check says otherwise: turning one
- * of these into `type X = components['schemas']['X']` is the full fix, and
- * its entry goes when it is.
+ * type does not (or the other way round), or starts sending null where the
+ * hand-written type does not allow it, so a regenerated `api.gen.ts` cannot
+ * drift away from them silently. Optionality and other value types are not
+ * compared, except where a check says otherwise: turning one of these into
+ * `type X = components['schemas']['X']` is the full fix, and its entry goes
+ * when it is. `tests/apiDrift.test.ts` fails on a hand-written interface that
+ * shares a schema's name and is not listed.
  *
  * Nothing imports this module at runtime; it exists for `tsc -b`, which checks
  * every file under `src/`.
@@ -191,7 +203,19 @@ type Schemas = components['schemas']
 /** True when A and B are the same type (not merely mutually assignable). */
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
-type SameKeys<Hand, Generated> = Equal<keyof Hand, keyof Generated>
+type SameRequestKeys<Hand, Generated> = Equal<keyof Hand, keyof Generated>
+/** Fields the server may send as null while the hand-written type says never. */
+type MissingNull<Hand, Generated> = {
+  [K in keyof Hand & keyof Generated]-?: null extends Generated[K]
+    ? null extends Hand[K]
+      ? never
+      : K
+    : never
+}[keyof Hand & keyof Generated]
+/** For responses. A failure names the fields that lack `| null`. */
+type SameKeys<Hand, Generated> = [MissingNull<Hand, Generated>] extends [never]
+  ? Equal<keyof Hand, keyof Generated>
+  : MissingNull<Hand, Generated>
 /** Same fields with the same value types, whichever side marks one optional. */
 type SameShapeIgnoringOptional<Hand, Generated> = [Required<Hand>] extends [Required<Generated>]
   ? [Required<Generated>] extends [Required<Hand>]
@@ -223,6 +247,10 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<ImpactResponse, Schemas['ImpactResponse']>,
     // types/docs.ts
     SameKeys<DocSummary, Schemas['DocSummary']>,
+    SameKeys<DocFileResponse, Schemas['DocFileResponse']>,
+    SameKeys<DocWriteResponse, Schemas['DocWriteResponse']>,
+    SameKeys<DocRevisionDetail, Schemas['DocRevisionDetail']>,
+    SameKeys<DocSharing, Schemas['DocSharingResponse']>,
     SameKeys<DocTreeResponse, Schemas['DocTreeResponse']>,
     SameKeys<DocLinkResolution, Schemas['DocLinkResolution']>,
     SameKeys<DocLinkSuggestion, Schemas['DocLinkSuggestion']>,
@@ -254,6 +282,8 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<DuplicateCheckResponse, Schemas['DuplicateCheckResponse']>,
     SameKeys<DuplicateClusterEvent, Schemas['DuplicateClusterEvent']>,
     SameKeys<DuplicateCluster, Schemas['DuplicateCluster']>,
+    SameKeys<DuplicateDismissResponse, Schemas['DuplicateDismissResponse']>,
+    SameKeys<DuplicateClusterDismissResponse, Schemas['DuplicateClusterDismissResponse']>,
     // types/events.ts
     SameKeys<EventFieldVariableValue, Schemas['EventFieldVariableValueResponse']>,
     SameKeys<EventFieldValue, Schemas['EventFieldValueResponse']>,
@@ -262,6 +292,9 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<EventMetaValue, Schemas['EventMetaValueResponse']>,
     SameKeys<EventTag, Schemas['EventTagResponse']>,
     SameKeys<Event, Schemas['EventResponse']>,
+    SameKeys<EventMutationResponse, Schemas['EventMutationResponse']>,
+    SameKeys<Variable, Schemas['VariableResponse']>,
+    SameKeys<VariableValueContext, Schemas['VariableValueContextResponse']>,
     SameKeys<EventChange, Schemas['EventChangeResponse']>,
     SameKeys<SchemaDrift, Schemas['SchemaDriftResponse']>,
     SameKeys<SchemaDriftList, Schemas['SchemaDriftListResponse']>,
@@ -313,7 +346,7 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<SearchResponse, Schemas['SearchResponse']>,
     // types/tracker.ts
     SameKeys<ProjectTrackerConfig, Schemas['ProjectTrackerConfigResponse']>,
-    SameKeys<ProjectTrackerConfigUpdate, Schemas['ProjectTrackerConfigUpdate']>,
+    SameRequestKeys<ProjectTrackerConfigUpdate, Schemas['ProjectTrackerConfigUpdate']>,
     SameKeys<ImplementationTicket, Schemas['ImplementationTicketResponse']>,
     // types/users.ts
     SameKeys<OrgMembership, Schemas['OrgMembershipOut']>,
@@ -331,13 +364,13 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<PasswordResetRequestResponse, Schemas['PasswordResetRequestResponse']>,
     SameKeys<PasswordResetConfirmResponse, Schemas['PasswordResetConfirmResponse']>,
     SameKeys<AuthStatusResponse, Schemas['AuthStatusResponse']>,
-    SameKeys<RegisterRequest, Schemas['RegisterRequest']>,
+    SameRequestKeys<RegisterRequest, Schemas['RegisterRequest']>,
     // api/invitations.ts
     SameKeys<Invitation, Schemas['InvitationResponse']>,
     SameKeys<InvitationCreated, Schemas['InvitationCreatedResponse']>,
     SameKeys<InvitationPreview, Schemas['InvitationPreview']>,
     // api/orgs.ts
-    SameKeys<OrgUpdate, Schemas['OrgUpdate']>,
+    SameRequestKeys<OrgUpdate, Schemas['OrgUpdate']>,
     // api/projects.ts
     SameKeys<DetectionResetPeriod, Schemas['DetectionResetPeriod']>,
     SameKeys<AnomalyResetCounts, Schemas['AnomalyResetCounts']>,
@@ -347,7 +380,7 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<PropertyDrift, Schemas['PropertyDriftResponse']>,
     SameKeys<PropertyDriftList, Schemas['PropertyDriftListResponse']>,
     // api/reconciliation.ts
-    SameKeys<ShadowEventBatchItem, Schemas['ShadowEventBatchItem']>,
+    SameRequestKeys<ShadowEventBatchItem, Schemas['ShadowEventBatchItem']>,
     SameKeys<ShadowEventBatchItemResult, Schemas['ShadowEventBatchItemResult']>,
     SameKeys<ShadowEventBatchResponse, Schemas['ShadowEventBatchResponse']>,
     SameKeys<CoverageBucket, Schemas['CoverageBucket']>,
@@ -355,5 +388,7 @@ export type ApiTypeDriftChecks = Expect<
     SameKeys<CoverageResponse, Schemas['CoverageResponse']>,
     // api/variableOverrides.ts
     SameKeys<VariableEventOverride, Schemas['VariableEventOverrideResponse']>,
+    // types/search.ts
+    SameKeys<SearchEventVariableValue, Schemas['SearchEventVariableValue']>,
   ]
 >
