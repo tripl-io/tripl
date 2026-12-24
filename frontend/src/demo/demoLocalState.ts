@@ -38,6 +38,29 @@ export function forgetDemoLocalState(slug: string): void {
 }
 
 /**
+ * Drop the branch selection stored for `slug` (BranchProvider's key), for a
+ * re-seed that finished while another project was on screen.
+ */
+export function forgetStoredDemoBranch(slug: string, org: string | null): void {
+  try {
+    window.localStorage.removeItem(orgStorageKey(`tripl-branch:${slug}`, org))
+  } catch {
+    /* storage unavailable: nothing was stored */
+  }
+}
+
+/** Likewise the chapter progress, welcome dismissal and muted hints. */
+export function forgetDemoGuidance(slug: string, org: string | null): void {
+  try {
+    window.localStorage.removeItem(orgStorageKey(`${SCENARIO_STORAGE_PREFIX}${slug}`, org))
+    window.localStorage.removeItem(orgStorageKey(`${WELCOME_DISMISS_PREFIX}${slug}`, org))
+  } catch {
+    /* as above */
+  }
+  writeHintsMuted(slug, false)
+}
+
+/**
  * Drop what the demo remembered about every project that is no longer in
  * `liveSlugs`. The delete paths forget their own project, but a demo
  * deleted from another browser, reset (a re-seed keeps the slug, so that one is

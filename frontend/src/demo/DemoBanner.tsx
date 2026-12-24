@@ -23,8 +23,8 @@
  * names stay). Below `lg` the whole bar folds into a pill that opens it.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { Compass, FlaskConical, Info, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -61,7 +61,7 @@ import { setTourOpen, useTourOpen } from './tourOpen'
 import { ProvisioningPhaseList } from './ProvisioningPhaseList'
 import { DemoDataBadge } from './capabilityBadges'
 import { useDemoScenarioActions } from './demoScenarioContext'
-import { forgetDemoLocalState } from './demoLocalState'
+import { forgetDemoLocalState, forgetDemoGuidance, forgetStoredDemoBranch } from './demoLocalState'
 import { CURRENT_DEMO_RECIPE_VERSION, isOutdatedDemoRecipe } from './demoRecipe'
 import {
   DEMO_PROVISION_ESTIMATE,
@@ -164,7 +164,48 @@ function demoDataVersion(recipeVersion: string | null | undefined): string | nul
   return version ? version : null
 }
 
-export function DemoBanner({
+/** What a settled reset does on a banner that is showing the demo it rebuilt. */
+interface ResetOutcome {
+  succeeded: () => void
+  timedOut: (fromId: string) => void
+}
+
+/**
+ * The banners on screen, by demo slug. A reset outlives the banner that started
+ * it, and what it may touch depends on whether its demo is still being looked at.
+ */
+const bannersOnScreen = new Map<string, RefObject<ResetOutcome | null>>()
+
+/**
+ * The reset settled after the reader left its demo: drop what describes the
+ * replaced rows of that demo only. The page, the branch selection and the rest
+ * of the cache belong to whatever they are looking at now.
+ */
+function dropLeftDemo(queryClient: QueryClient, slug: string) {
+  const isShell = (key: readonly unknown[]) =>
+    keySegment(key, 0) === 'projects' || keySegment(key, 0) === 'project'
+  // Demo slugs are random, so a key that names one belongs to it.
+  void queryClient.resetQueries({
+    predicate: ({ queryKey }) => queryKey.includes(slug) && !isShell(queryKey),
+  })
+  void queryClient.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      keySegment(queryKey, 0) === 'projects' ||
+      (keySegment(queryKey, 0) === 'project' && queryKey.includes(slug)),
+  })
+}
+
+type DemoBannerProps = Parameters<typeof DemoBannerFor>[0]
+
+/**
+ * Keyed by the demo: one layout serves every project, and a running or timed-out
+ * reset of one demo must not follow the reader onto another.
+ */
+export function DemoBanner(props: DemoBannerProps) {
+  return <DemoBannerFor key={props.project.slug} {...props} />
+}
+
+function DemoBannerFor({
   project,
   resetTimeoutMs = DEMO_PROVISION_TIMEOUT_MS,
   reseedPollMs = RESEED_POLL_MS,
@@ -261,7 +302,7 @@ export function DemoBanner({
     // The id the reset started from, for the watch above.
     onMutate: () => {
       setResetProgress(null)
-      return { fromId: project.id }
+      return { fromId: project.id, slug: project.slug, org: currentOrgSlug() }
     },
     // Bounded like a create: past the timeout the abort surfaces as
     // ApiError(408), and the stalled dialog takes over from the progress one.
@@ -277,19 +318,51 @@ export function DemoBanner({
       }
     },
     onError: (error, _variables, context) => {
-      if (!isTimeout(error)) return
+      if (!isTimeout(error) || !context) return
+      const banner = bannersOnScreen.get(context.slug)?.current
+      if (banner) {
+        banner.timedOut(context.fromId)
+        return
+      }
+      // Whether it landed is unknown, so the chapter progress stays.
+      forgetStoredDemoBranch(context.slug, context.org)
+      dropLeftDemo(queryClient, context.slug)
+    },
+    onSuccess: (_data, _variables, context) => {
+      const banner = bannersOnScreen.get(context.slug)?.current
+      if (banner) {
+        banner.succeeded()
+        return
+      }
+      forgetStoredDemoBranch(context.slug, context.org)
+      forgetDemoGuidance(context.slug, context.org)
+      dropLeftDemo(queryClient, context.slug)
+    },
+  })
+
+  const outcomeRef = useRef<ResetOutcome | null>(null)
+  useEffect(() => {
+    outcomeRef.current = {
+      succeeded: () => {
+        dropReseededIds()
+        resetGuidance()
+      },
       // The server may still finish the re-seed — the likely case. Everything
       // that does not depend on knowing goes now, so neither "Close" nor
       // "Refresh now" leaves the page on cached rows or a stored branch id
       // for deleted entities; the rest waits for the watch below.
-      dropReseededIds()
-      setWatchedFromId(context?.fromId ?? project.id)
-    },
-    onSuccess: () => {
-      dropReseededIds()
-      resetGuidance()
-    },
+      timedOut: (fromId) => {
+        dropReseededIds()
+        setWatchedFromId(fromId)
+      },
+    }
   })
+  useEffect(() => {
+    bannersOnScreen.set(project.slug, outcomeRef)
+    return () => {
+      if (bannersOnScreen.get(project.slug) === outcomeRef) bannersOnScreen.delete(project.slug)
+    }
+  }, [project.slug])
 
   // What the watch does once it sees the re-seed land: the same as a reset
   // that answered in time, and the stalled dialog has nothing left to say.
