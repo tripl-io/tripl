@@ -7,6 +7,7 @@ import { PageSkeleton } from '@/components/states/skeletons'
 import { orgHomePath, resolveLegacyProjectOrg } from '@/lib/activeOrg'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { orgProjectsKey } from '@/lib/queryKeys'
+import { shouldRetryQuery } from '@/lib/queryRetry'
 import type { OrgMembership } from '@/types'
 
 /**
@@ -31,7 +32,11 @@ export function MultiOrgLegacyRedirect({ orgs }: { orgs: readonly OrgMembership[
   const holders = orgs.filter((_, index) => holdings[index]?.data?.some((project) => project.slug === slug))
   // An organization that did not answer may be the one holding the slug. With
   // no holder found, guessing would replace the link with the wrong address.
-  const failed = holdings.filter((query) => query.isLoadingError)
+  // A refusal (a suspended organization's 403) is an answer: a retry would only
+  // repeat it, and this page has no navigation to leave by.
+  const failed = holdings.filter(
+    (query) => query.isLoadingError && shouldRetryQuery(0, query.error),
+  )
   if (holders.length === 0 && failed.length > 0) {
     return (
       <div className="p-6">

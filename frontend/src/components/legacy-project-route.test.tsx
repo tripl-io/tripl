@@ -111,6 +111,30 @@ describe('LegacyProjectRoute', () => {
     expect(await screen.findByTestId('where')).toHaveTextContent('/o/acme/p/web/overview')
   })
 
+  function mockAcmeAnswering(status: number) {
+    const answered = mockProjects({ default: [] }).getMockImplementation()!
+    vi.mocked(globalThis.fetch).mockImplementation((input, init) =>
+      String(input).includes('/orgs/acme/')
+        ? Promise.resolve(new Response(JSON.stringify({ detail: 'No' }), { status }))
+        : answered(input, init),
+    )
+  }
+
+  it.each([403, 404])('does not wait on an organization that refuses with %i', async (status) => {
+    mockAcmeAnswering(status)
+    renderAt('/p/web/overview', [DEFAULT, ACME])
+
+    expect(await screen.findByTestId('where')).toHaveTextContent('/o/default/p/web/overview')
+  })
+
+  it.each([408, 429, 500, 502, 503])('offers a retry when an organization fails with %i', async (status) => {
+    mockAcmeAnswering(status)
+    renderAt('/p/web/overview', [DEFAULT, ACME])
+
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByTestId('where')).toBeNull()
+  })
+
   it('goes to a known holder although another organization did not answer', async () => {
     mockProjects({ acme: ['web'] })
     renderAt('/p/web/overview', [DEFAULT, ACME])
