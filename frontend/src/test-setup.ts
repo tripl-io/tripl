@@ -128,19 +128,19 @@ afterEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
   vi.useRealTimers()
+  // Unmount before reading the console, so a message an effect cleanup prints
+  // fails the test that mounted it rather than the next one, or nothing at all.
+  // Testing Library's own afterEach runs after this one.
+  if (hasDom) {
+    const { cleanup } = await import('@testing-library/react')
+    cleanup()
+  }
 
   const unexpected = consoleCalls.filter(
     (message) => !KNOWN_CONSOLE_NOISE.some((pattern) => pattern.test(message)),
   )
   consoleCalls.length = 0
   if (unexpected.length > 0) {
-    // Throwing here skips Testing Library's own afterEach cleanup, which left
-    // this test's DOM mounted for the next one and turned one noisy test into
-    // a cascade of "found multiple elements" failures. Unmount first.
-    if (hasDom) {
-      const { cleanup } = await import('@testing-library/react')
-      cleanup()
-    }
     throw new Error(
       `The test printed ${unexpected.length} unexpected console message(s). ` +
         'Fix the cause, or spy on console yourself if the message is the point of the test.\n\n' +
