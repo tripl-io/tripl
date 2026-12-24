@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { QueryClient, type InfiniteData, type QueryKey } from '@tanstack/react-query'
+import { QueryClient, QueryObserver, type InfiniteData, type QueryKey } from '@tanstack/react-query'
 import {
-  PROJECTS_LIST_COALESCE_MS,
+  INVALIDATION_COALESCE_MS,
   PROJECT_EVENT_TYPES,
   invalidateForEvent,
   invalidationKeysFor,
@@ -145,19 +145,62 @@ describe('invalidateForEvent', () => {
   })
 })
 
-describe('projects list invalidation is coalesced', () => {
-  it('folds a burst of signals.updated into one invalidation of the projects list', () => {
+describe('bursts of events are coalesced', () => {
+  const callsFor = (spy: { mock: { calls: unknown[][] } }, key: QueryKey) =>
+    spy.mock.calls.filter(
+      ([filters]) =>
+        JSON.stringify((filters as { queryKey?: QueryKey }).queryKey) === JSON.stringify(key),
+    ).length
+
+  it.each(PROJECT_EVENT_TYPES)('refreshes each %s key once now and once after the burst', (type) => {
     vi.useFakeTimers()
     try {
       const client = new QueryClient()
       const spy = vi.spyOn(client, 'invalidateQueries')
-      for (let i = 0; i < 5; i++) invalidateForEvent(client, 'signals.updated', 'demo')
-      const countProjects = () =>
-        spy.mock.calls.filter(([filters]) => filters?.queryKey?.join('/') === projectsKey().join('/')).length
-      expect(countProjects()).toBe(0)
-      vi.advanceTimersByTime(PROJECTS_LIST_COALESCE_MS + 1)
-      expect(countProjects()).toBe(1)
+      for (let i = 0; i < 20; i++) invalidateForEvent(client, type, SLUG)
+      // The events lists go through their own helper, not one invalidation each.
+      const keys = invalidationKeysFor(type, SLUG).filter((key) => key[0] !== 'events')
+      for (const key of keys) expect(callsFor(spy, key)).toBe(1)
+      vi.advanceTimersByTime(10 * INVALIDATION_COALESCE_MS)
+      for (const key of keys) expect(callsFor(spy, key)).toBe(2)
+      // The window has closed: the next event refreshes at once again.
+      invalidateForEvent(client, type, SLUG)
+      for (const key of keys) expect(callsFor(spy, key)).toBe(3)
     } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a slow refetch finish instead of cancelling it for each new event', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const answers: (() => void)[] = []
+      const queryFn = vi.fn(
+        () => new Promise<number>((resolve) => answers.push(() => resolve(answers.length))),
+      )
+      const observer = new QueryObserver(client, { queryKey: projectsKey(), queryFn })
+      const unsubscribe = observer.subscribe(() => {})
+      answers[0]!()
+      await vi.advanceTimersByTimeAsync(0)
+
+      invalidateForEvent(client, 'project_summary.updated', SLUG)
+      expect(queryFn).toHaveBeenCalledTimes(2)
+      // Events keep arriving while that request is still out.
+      for (let i = 0; i < 5; i++) {
+        await vi.advanceTimersByTimeAsync(INVALIDATION_COALESCE_MS)
+        invalidateForEvent(client, 'project_summary.updated', SLUG)
+      }
+      expect(queryFn).toHaveBeenCalledTimes(2)
+      answers[1]!()
+      await vi.advanceTimersByTimeAsync(INVALIDATION_COALESCE_MS)
+      // And what arrived meanwhile is still fetched.
+      expect(queryFn).toHaveBeenCalledTimes(3)
+      unsubscribe()
+      client.clear()
+    } finally {
+      vi.clearAllTimers()
       vi.useRealTimers()
     }
   })

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reconnectDelay, replayCoversGap, useProjectEventStream } from './useProjectEventStream'
 import { at } from '@/test/at'
+import { INVALIDATION_COALESCE_MS } from './invalidationMap'
 
 // Minimal EventSource stand-in: records instances + listeners so tests can drive
 // events and inspect reconnect behaviour (jsdom ships no EventSource).
@@ -288,8 +289,11 @@ describe('useProjectEventStream', () => {
     const afterResync = invalidateCallsFor(invalidateSpy, ['activeSignals', 'demo'])
     expect(afterResync).toBeGreaterThan(0)
 
+    // Past the window the resync opened, so the next refresh is immediate.
+    act(() => vi.advanceTimersByTime(2 * INVALIDATION_COALESCE_MS))
+    const settled = invalidateCallsFor(invalidateSpy, ['activeSignals', 'demo'])
     act(() => second.emit('signals.updated', '{}', '4'))
-    expect(invalidateCallsFor(invalidateSpy, ['activeSignals', 'demo'])).toBe(afterResync + 1)
+    expect(invalidateCallsFor(invalidateSpy, ['activeSignals', 'demo'])).toBe(settled + 1)
   })
 
   it('treats an id far below the last one as a sequence reset, not a duplicate', () => {
@@ -297,7 +301,9 @@ describe('useProjectEventStream', () => {
     renderHook(() => useProjectEventStream('demo'), { wrapper })
     const source = at(MockEventSource.instances, 0)
 
+    vi.useFakeTimers()
     act(() => source.emit('signals.updated', '{}', '5000'))
+    act(() => vi.advanceTimersByTime(2 * INVALIDATION_COALESCE_MS))
     // Redis restarted without persistence: the sequence starts again at 1.
     act(() => source.emit('signals.updated', '{}', '1'))
 

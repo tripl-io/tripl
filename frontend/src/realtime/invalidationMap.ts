@@ -186,31 +186,50 @@ export function invalidateForEvent(
   type: ProjectEventType,
   slug: string,
 ): void {
-  const projectsList = projectsKey().join('/')
   for (const queryKey of invalidationKeysFor(type, slug)) {
-    if (keySegment(queryKey, 0) === 'events') void refreshEventsLists(queryClient, queryKey)
-    else if (queryKey.join('/') === projectsList) invalidateProjectsListSoon(queryClient)
-    else void queryClient.invalidateQueries({ queryKey })
+    invalidateCoalesced(queryClient, queryKey)
   }
 }
 
 /**
- * How long a burst of signal / summary events is folded into one refetch of the
- * projects list. Every `signals.updated` re-marks it stale, and a scan emits
- * dozens in a second; the list is the sidebar counts and the Home cards, so a
- * short trailing wait is invisible but saves a request per event.
+ * How long after a refresh further events for the same key are folded into one
+ * more. A scan or a batch of alert deliveries emits dozens in a second.
  */
-export const PROJECTS_LIST_COALESCE_MS = 750
+export const INVALIDATION_COALESCE_MS = 750
 
-const pendingProjectsInvalidation = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>()
+/** Keys inside their window; the value says whether a refresh is still owed. */
+const openWindows = new WeakMap<QueryClient, Map<string, boolean>>()
 
-function invalidateProjectsListSoon(queryClient: QueryClient): void {
-  if (pendingProjectsInvalidation.has(queryClient)) return
-  pendingProjectsInvalidation.set(
-    queryClient,
-    setTimeout(() => {
-      pendingProjectsInvalidation.delete(queryClient)
-      void queryClient.invalidateQueries({ queryKey: projectsKey() })
-    }, PROJECTS_LIST_COALESCE_MS),
-  )
+function refresh(queryClient: QueryClient, queryKey: QueryKey): void {
+  if (keySegment(queryKey, 0) === 'events') void refreshEventsLists(queryClient, queryKey)
+  else void queryClient.invalidateQueries({ queryKey })
+}
+
+/**
+ * Refresh a key at once, then at most once per window, and never over a fetch
+ * still in flight: invalidating cancels it and starts over, so a steady stream
+ * of events would keep any answer from ever landing.
+ */
+function invalidateCoalesced(queryClient: QueryClient, queryKey: QueryKey): void {
+  let windows = openWindows.get(queryClient)
+  if (!windows) openWindows.set(queryClient, (windows = new Map()))
+  const id = JSON.stringify(queryKey)
+  const open = windows
+  if (open.has(id)) {
+    open.set(id, true)
+    return
+  }
+  const tick = () => {
+    if (!open.get(id)) {
+      open.delete(id)
+      return
+    }
+    if (queryClient.isFetching({ queryKey }) === 0) {
+      open.set(id, false)
+      refresh(queryClient, queryKey)
+    }
+    setTimeout(tick, INVALIDATION_COALESCE_MS)
+  }
+  open.set(id, true)
+  tick()
 }
