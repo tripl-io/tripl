@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { createMemoryRouter, Link, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthContext } from '@/components/auth-context'
@@ -628,5 +628,58 @@ describe('MonitoringTab — holiday calendar (F18)', () => {
     await waitFor(() => expect(select).toHaveValue('US'))
     fireEvent.change(select, { target: { value: '' } })
     await waitFor(() => expect(patches).toEqual([{ holiday_country: null }]))
+  })
+})
+
+describe('MonitoringTab — unsaved settings', () => {
+  function renderRouted() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/settings',
+          element: (
+            <>
+              <Link to="/elsewhere">Leave</Link>
+              <Link to="/settings?dryRun=job-1">Same page</Link>
+              <MonitoringTab slug="demo" />
+            </>
+          ),
+        },
+        { path: '/elsewhere', element: <p>Another page</p> },
+      ],
+      { initialEntries: ['/settings'] },
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    return router
+  }
+
+  it('asks before leaving with a changed field, but not for a query-only change', async () => {
+    mockSettingsFetch()
+    const router = renderRouted()
+    fireEvent.click(await screen.findByLabelText('Metrics'))
+
+    fireEvent.click(screen.getByRole('link', { name: 'Same page' }))
+    await waitFor(() => expect(router.state.location.search).toBe('?dryRun=job-1'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Metrics')).not.toBeChecked()
+    expect(screen.queryByText('Another page')).not.toBeInTheDocument()
+  })
+
+  it('leaves at once when nothing was changed', async () => {
+    mockSettingsFetch()
+    renderRouted()
+    await screen.findByLabelText('Metrics')
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    expect(await screen.findByText('Another page')).toBeInTheDocument()
   })
 })
