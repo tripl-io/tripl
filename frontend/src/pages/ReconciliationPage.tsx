@@ -38,7 +38,7 @@ import { Switch } from '@/components/ui/switch'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { planBranchesApi } from '@/api/planBranches'
 import { useActiveBranchId } from '@/hooks/useBranch'
-import { useConfirm } from '@/hooks/useConfirm'
+import { useConfirm, type ConfirmOptions } from '@/hooks/useConfirm'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { DEAD_EVENT_DAYS, dataMatchHelp, splitDeadEvents } from '@/lib/coverage'
 import { formatRelativeTime } from '@/lib/datetime'
@@ -190,9 +190,14 @@ export default function ReconciliationPage() {
   // Every row whose accept is under way: duplicate check (F12, #265), its
   // question, then the request. Several rows can be at it at once.
   const [checkingAcceptIds, setCheckingAcceptIds] = useState<ReadonlySet<string>>(() => new Set())
-  // One duplicate question at a time: a second `confirm` would answer the
-  // first one "no".
-  const duplicateQuestions = useRef<Promise<unknown>>(Promise.resolve())
+  // One question at a time: a second `confirm` would answer the first "no" and
+  // swap the dialog under the cursor, and a duplicate check can answer late.
+  const openQuestions = useRef<Promise<unknown>>(Promise.resolve())
+  const askInTurn = (options: ConfirmOptions) => {
+    const question = openQuestions.current.then(() => confirm(options))
+    openQuestions.current = question
+    return question
+  }
   const [selectedEventType, setSelectedEventType] = useState<Record<string, string>>({})
   const [rowError, setRowError] = useState<Record<string, string>>({})
   // A Set, not an array: select-all used `includes` over arrays, O(n²) on a
@@ -363,7 +368,7 @@ export default function ReconciliationPage() {
     }
     if (!result || visibleDuplicates(result).length === 0) return true
     const duplicates = result.duplicates
-    const question = duplicateQuestions.current.then(() => confirm({
+    return askInTurn({
       title: 'Accept a possible duplicate?',
       message: (
         <>
@@ -379,9 +384,7 @@ export default function ReconciliationPage() {
       ),
       confirmLabel: 'Accept anyway',
       variant: 'primary',
-    }))
-    duplicateQuestions.current = question
-    return question
+    })
   }
 
   const acceptWithCheck = async (item: ShadowEvent, eventTypeId: string | undefined) => {
@@ -578,7 +581,7 @@ export default function ReconciliationPage() {
   const handleArchive = async () => {
     const ids = selectedDeadIds
     if (ids.length === 0) return
-    const ok = await confirm({
+    const ok = await askInTurn({
       title: 'Archive missing events',
       message: `Archive ${countOf(ids.length, 'planned event', 'planned events')}? Archived events leave the active plan and stop counting towards Coverage.`,
       confirmLabel: 'Archive',

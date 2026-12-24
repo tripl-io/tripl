@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ShadowEventsResponse } from '@/api/reconciliation'
+import type { DeadEventsResponse, ShadowEventsResponse } from '@/api/reconciliation'
 import type { DuplicateCheckResponse } from '@/types'
 import { BranchContext } from '@/components/branch-context-internal'
 import ReconciliationPage from './ReconciliationPage'
@@ -65,9 +65,11 @@ function mockFetch(
   {
     rows = typedShadow.items,
     holdCheck,
+    missing = [],
   }: {
     rows?: ShadowEventsResponse['items']
     holdCheck?: (release: () => void) => void
+    missing?: DeadEventsResponse['items']
   } = {},
 ) {
   const accepted: string[] = []
@@ -86,7 +88,7 @@ function mockFetch(
     if (url.includes('/reconciliation/coverage')) {
       return jsonResponse({ days: 14, summary: { total_count: 0, matched_count: 0, coverage_pct: null }, items: [] })
     }
-    if (url.includes('/reconciliation/dead-events')) return jsonResponse({ days: 30, total: 0, items: [] })
+    if (url.includes('/reconciliation/dead-events')) return jsonResponse({ days: 30, total: missing.length, items: missing })
     if (url.includes('/reconciliation/shadow-events')) return jsonResponse({ ...typedShadow, total: rows.length, items: rows })
     if (url.includes('/event-types')) return jsonResponse([])
     if (url.endsWith('/projects/demo')) return jsonResponse({ slug: 'demo', latest_scan_job: null })
@@ -182,6 +184,40 @@ describe('ReconciliationPage shadow accept duplicate check (F12, #265)', () => {
       })
       await waitFor(() => expect(accepted).toContain(id))
     }
+  })
+
+  it('holds a late duplicate question until the open Archive confirmation is answered', async () => {
+    const held: (() => void)[] = []
+    mockFetch(LOOKALIKE, {
+      holdCheck: (release) => held.push(release),
+      missing: [
+        {
+          event_id: 'd1',
+          name: 'checkout_abandoned',
+          event_type_id: 'et-screen',
+          event_type_name: 'Screen',
+          last_seen_at: null,
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    })
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(held).toHaveLength(1))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /checkout_abandoned/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }))
+    await screen.findByRole('alertdialog')
+    await act(async () => {
+      held.forEach((release) => release())
+    })
+
+    const archive = screen.getByRole('alertdialog')
+    expect(archive).toHaveTextContent('Archive missing events')
+    await act(async () => {
+      fireEvent.click(within(archive).getByRole('button', { name: 'Cancel' }))
+    })
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Accept a possible duplicate?')
   })
 
   it('accepts as before when the check fails', async () => {
