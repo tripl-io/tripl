@@ -395,7 +395,7 @@ export function AlertingInbox({
   const windowTruncatedAt = inbox?.window_truncated_at ?? null
   const subtitle = isLoading
     ? 'Loading…'
-    : isError
+    : loadFailed
       ? 'Could not load'
       : `Showing ${items.length} of ${total}${pinnedGroup ? ' + 1 opened by link' : ''} · ${coverageLabel(windowTruncatedAt)}`
 

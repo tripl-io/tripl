@@ -1103,7 +1103,8 @@ describe('AlertingInbox — incidents can be picked for one decision', () => {
       refreshQuery: { isRefetchError: true, isFetching: false, error, refetch },
     })
 
-    expect(screen.queryByText(/Could not load the inbox/)).toBeNull()
+    expect(screen.queryByText(/Could not load/)).toBeNull()
+    expect(screen.getByText(/Showing 2 of 2/)).toBeInTheDocument()
     expect(screen.getByText('Select all 2 shown')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(refetch).toHaveBeenCalled()
