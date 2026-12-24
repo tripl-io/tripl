@@ -616,6 +616,8 @@ def claim_next_job(
             row.heartbeat_at = now
             row.lease_until = lease_until
             session.commit()
+            session.refresh(row)
+            session.expunge(row)
             return row
 
         # SQLite lacks FOR UPDATE SKIP LOCKED: guard with conditional UPDATE.
@@ -642,6 +644,7 @@ def claim_next_job(
             continue
         session.commit()
         session.refresh(row)
+        session.expunge(row)
         return row
 
     session.rollback()
