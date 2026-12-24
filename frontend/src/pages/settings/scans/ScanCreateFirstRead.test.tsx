@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScanCreatePage } from './ScanConfigForm'
 import { pickedTable, tableBaseQuery } from './scanTableQuery'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 vi.mock('@uiw/react-codemirror', () => ({
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
@@ -36,14 +37,16 @@ const dataSource = {
 }
 
 function setupFetch() {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.includes('/data-sources/') && url.includes('/schema')) {
       return json({ tables: [{ name: 'events', columns: [] }, { name: 'sandbox.clicks', columns: [] }] })
     }
     if (url.endsWith('/api/v1/data-sources')) return json([dataSource])
     if (url.includes('/event-types')) return json([])
-    throw new Error(`Unhandled fetch: ${url}`)
+    const ambient = matchAmbientGet(input, ['row-limits'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 

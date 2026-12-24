@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { Event as TEvent, EventChange } from '@/types'
 import { EventSideColumn } from './EventSideColumn'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -64,7 +65,7 @@ function installFetch(opts: { typeOwners?: unknown[]; users?: unknown[]; success
     if (url.includes('/api/v1/users?')) return json(opts.users ?? [])
     if (url.includes('/api/v1/projects/demo/events/event-1/implementation-tickets')) return json([])
     if (url.endsWith('/api/v1/projects/demo/events/event-2')) return json(opts.successor ?? {})
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
 }
 

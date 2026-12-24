@@ -33,6 +33,7 @@ import { toast } from 'sonner'
 import { at } from '@/test/at'
 import { personaAuth } from '@/test/persona'
 import { SessionProject } from '@/test/PersonaProject'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 /**
  * Assert an accessible control is absent — searching the whole DOM, not just the
@@ -331,7 +332,10 @@ describe('EventsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+      const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const { container } = renderEventsPage()
@@ -516,7 +520,10 @@ describe('EventsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+      const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const { container } = renderEventsPage(['/p/demo/events/page'])
@@ -661,7 +668,10 @@ describe('EventsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+      const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderEventsPage()
@@ -744,7 +754,10 @@ describe('EventsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+      const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderEventsPage()
@@ -839,7 +852,10 @@ describe('EventsPage', () => {
         return mockJsonResponse({ items: [], total: 0 })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+      const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderEventsPage()
@@ -925,7 +941,10 @@ describe('EventsPage', () => {
         return mockJsonResponse({ items: [], total: 0 })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+      const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderEventsPage()
@@ -1023,7 +1042,10 @@ function mockExportFetch({
       return mockJsonResponse({ items: [makeEvent()], total: 1 })
     }
 
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.endsWith('/api/v1/projects/demo/impact')) return mockJsonResponse({ items: [] })
+    const ambient = matchAmbientGet(input, ['ai-status', 'event-type-owners', 'health-events', 'users'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -1551,8 +1573,11 @@ describe('EventsPage late and failed answers', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
     expect(await screen.findByText('home_view')).toBeInTheDocument()
-    expect(screen.getByLabelText('Select checkout_view')).toBeChecked()
-    expect(screen.getByLabelText('Select home_view')).not.toBeChecked()
+    // Column filters are server filters now, so changing one resets the
+    // selection scope and the abandoned sweep selects none of the old view.
+    for (const name of ['checkout_view', 'home_view', 'cart_view']) {
+      expect(screen.getByLabelText(`Select ${name}`)).not.toBeChecked()
+    }
   })
 
   it('unlocks the bulk bar as soon as a sweep is abandoned', async () => {

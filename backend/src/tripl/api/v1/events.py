@@ -168,6 +168,14 @@ async def list_events(
     has_open_questions: bool | None = None,
     field_value: FreeTextFilter | None = None,
     meta_value: FreeTextFilter | None = None,
+    field_filter: Annotated[
+        list[FreeTextFilter] | None,
+        Query(description="Per-column field filter formatted as `name=value` (repeatable)."),
+    ] = None,
+    meta_filter: Annotated[
+        list[FreeTextFilter] | None,
+        Query(description="Per-column meta-field filter formatted as `name=value` (repeatable)."),
+    ] = None,
     # Events whose property list carries this property (F23.8): its id or name
     # on the branch read. A ref that names no property matches nothing.
     property: Annotated[
@@ -207,6 +215,8 @@ async def list_events(
 ) -> EventListResponse:
     unowned = owner is not None and owner.strip().lower() == "none"
     owner_id = None if unowned else _owner_filter(owner, user)
+    parsed_field_filters = _parse_column_filters(field_filter, param="field_filter")
+    parsed_meta_filters = _parse_column_filters(meta_filter, param="meta_filter")
     items, total = await event_service.list_events(
         session,
         slug,
@@ -219,6 +229,8 @@ async def list_events(
         silent_since_days=silent_since_days,
         field_value=field_value,
         meta_value=meta_value,
+        field_filters=parsed_field_filters,
+        meta_filters=parsed_meta_filters,
         reviewed=reviewed,
         has_open_questions=has_open_questions,
         branch_id=branch_id,
@@ -231,6 +243,29 @@ async def list_events(
         watched=watched,
     )
     return EventListResponse(items=items, total=total)
+
+
+def _parse_column_filters(
+    raw_filters: list[str] | None,
+    *,
+    param: str,
+) -> list[tuple[str, str]] | None:
+    """Parse repeatable `name=value` column filters, skipping empty values."""
+    if not raw_filters:
+        return None
+    parsed: list[tuple[str, str]] = []
+    for raw in raw_filters:
+        name, sep, value = raw.partition("=")
+        clean_name = name.strip()
+        if sep == "" or not clean_name:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{param} entries must be formatted as name=value",
+            )
+        if value == "":
+            continue
+        parsed.append((clean_name, value))
+    return parsed or None
 
 
 def _owner_filter(owner: str | None, user: User) -> uuid.UUID | None:

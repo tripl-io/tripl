@@ -7,6 +7,7 @@ import { invalidateForEvent } from '@/realtime/invalidationMap'
 import { TabMetricsCard } from './TabMetricsCard'
 import { unappliedChartFilters } from './utils'
 import { at } from '@/test/at'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 vi.mock('@/components/ui/chart-lazy', () => ({
   MetricsChart: ({ sigmaThreshold }: { sigmaThreshold?: number }) => (
@@ -43,7 +44,7 @@ function installFetch(extra: Record<string, unknown> = {}) {
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
 }
 

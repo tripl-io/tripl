@@ -46,7 +46,8 @@ campaign, or a client that stopped sending the event?
 Further down the page, tabs show the same series in more ways: **Volume** with
 its forecast, a **Heatmap** by hour and weekday, **Breakdowns** by any column the
 event carries, and **By version** when the scan knows the app version, which
-shows the release the change arrived with.
+shows the release the change arrived with. Use **Show as table** under a chart
+to read every bucket by keyboard or screen reader.
 
 ## 3. Record what it was
 

@@ -32,7 +32,7 @@ import { VariableValueContextTrigger } from '@/components/variable-value-context
 import { EventName } from '@/components/event-name'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { useDemoScenario } from '@/demo/demoScenarioContext'
-import { SCENARIO_SEEDED } from '@/demo/scenarioModel'
+import { SCENARIO_SEEDED } from '@/demo/scenarioSeeded'
 import { EventWindowMetricsCell } from './EventWindowMetricsCell'
 import { HealthPopover } from '@/components/health/health-breakdown'
 import type { EventHealth } from '@/types/health'

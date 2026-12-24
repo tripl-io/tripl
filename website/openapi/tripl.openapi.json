@@ -10470,6 +10470,48 @@
             }
           },
           {
+            "name": "field_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-column field filter formatted as `name=value` (repeatable).",
+              "title": "Field Filter"
+            },
+            "description": "Per-column field filter formatted as `name=value` (repeatable)."
+          },
+          {
+            "name": "meta_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-column meta-field filter formatted as `name=value` (repeatable).",
+              "title": "Meta Filter"
+            },
+            "description": "Per-column meta-field filter formatted as `name=value` (repeatable)."
+          },
+          {
             "name": "property",
             "in": "query",
             "required": false,
@@ -47247,18 +47289,6 @@
           "connection_settings": {
             "$ref": "#/components/schemas/ConnectionSettingsResponse"
           },
-          "last_successful_scan_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Successful Scan At"
-          },
           "last_test_at": {
             "anyOf": [
               {
@@ -47311,6 +47341,18 @@
             "type": "integer",
             "title": "Scan Run Count",
             "default": 0
+          },
+          "last_successful_scan_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Successful Scan At"
           },
           "scans": {
             "items": {

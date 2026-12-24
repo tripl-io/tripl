@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { expectNoAxeViolations } from '@/test/axe'
 
 // Props every ComposedChart was rendered with, so tests can assert on values
 // that never reach the DOM under jsdom (recharts skips its <svg> without a
@@ -1555,5 +1556,201 @@ describe('single-series default colour', () => {
     const colors = colorsIn(at(composedChartProps, -1).children)
     expect(colors).toContain(SINGLE_SERIES_COLOR)
     expect([...colors].some((color) => /var\(--(accent|primary)\)/.test(color))).toBe(false)
+  })
+})
+
+describe('Show as table view', () => {
+  it('switches MetricsChart to an accessible table with every ordinary, anomalous, forecast, partial, planned, and annotated bucket', async () => {
+    const { container } = render(
+      <MetricsChart
+        granularity="day"
+        seriesLabel={{ singular: 'event', plural: 'events' }}
+        sigmaThreshold={3}
+        data={[
+          {
+            bucket: '2026-01-01T00:00:00Z',
+            count: 100,
+            expected_count: 100,
+            stddev: 5,
+            is_anomaly: false,
+            anomaly_direction: null,
+            z_score: null,
+          },
+          {
+            bucket: '2026-01-02T00:00:00Z',
+            count: 180,
+            expected_count: 100,
+            stddev: 5,
+            is_anomaly: true,
+            anomaly_direction: 'spike',
+            z_score: 16,
+          },
+          {
+            bucket: '2026-01-03T00:00:00Z',
+            count: 40,
+            expected_count: 90,
+            stddev: 10,
+            is_anomaly: true,
+            anomaly_direction: 'drop',
+            z_score: -5,
+            planned_event_id: 'pw-1',
+          },
+        ]}
+        forecast={[
+          {
+            bucket: '2026-01-04T00:00:00Z',
+            expected_count: 110,
+            stddev: 5,
+          },
+        ]}
+        partial={{ first: '2026-01-01T06:00:00Z' }}
+        plannedEvents={[
+          {
+            id: 'pw-1',
+            project_id: 'proj',
+            label: 'Campaign',
+            description: null,
+            starts_at: '2026-01-03T00:00:00Z',
+            ends_at: '2026-01-03T23:59:59Z',
+            direction: 'drop',
+            scope_type: null,
+            scope_ref: null,
+            source: 'manual',
+            created_by_user_id: null,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ]}
+        annotations={[
+          {
+            id: 'a-1',
+            project_id: 'proj',
+            scope_type: null,
+            scope_ref: null,
+            bucket: '2026-01-02T12:00:00Z',
+            label: 'Deploy v2',
+            description: null,
+            color: '#ef4444',
+            source: 'manual',
+            url: null,
+            created_by_user_id: null,
+            created_at: '2026-01-02T12:00:00Z',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole('img', { name: 'events over time' })).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'Show as table' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(toggle)
+
+    expect(screen.queryByRole('img', { name: 'events over time' })).not.toBeInTheDocument()
+    const region = screen.getByRole('region', { name: 'events over time data table' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    const table = within(region).getByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'Time' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Actual' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Expected' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Normal range' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Status' })).toBeInTheDocument()
+
+    const rows = within(table).getAllByRole('row')
+    // Header + 3 measured points + 1 forecast bucket
+    expect(rows).toHaveLength(5)
+    expect(within(rows[1]!).getByText('Partial bucket')).toBeInTheDocument()
+    expect(within(rows[2]!).getByText('180')).toBeInTheDocument()
+    expect(within(rows[2]!).getByText('Anomaly (spike, +16.0σ)')).toBeInTheDocument()
+    expect(within(rows[2]!).getByText('Deploy v2')).toBeInTheDocument()
+    expect(within(rows[3]!).getByText('Anomaly (drop, -5.0σ)')).toBeInTheDocument()
+    expect(within(rows[3]!).getByText(/Expected window: Campaign/)).toBeInTheDocument()
+    expect(within(rows[4]!).getByText('Forecast')).toBeInTheDocument()
+    expect(within(rows[4]!).getByText('95–125')).toBeInTheDocument()
+
+    await expectNoAxeViolations(container)
+
+    const backToggle = screen.getByRole('button', { name: 'Show as chart' })
+    expect(backToggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(backToggle)
+    expect(screen.getByRole('img', { name: 'events over time' })).toBeInTheDocument()
+  })
+
+  it('hides the toggle when allowTableView is false and never shows it on MiniMetricsChart', () => {
+    const point: EventMetricPoint = {
+      bucket: '2026-01-01T00:00:00Z',
+      count: 10,
+      expected_count: null,
+      stddev: null,
+      is_anomaly: false,
+      anomaly_direction: null,
+      z_score: null,
+    }
+    const { rerender } = render(<MetricsChart granularity="day" data={[point]} allowTableView={false} />)
+    expect(screen.queryByRole('button', { name: 'Show as table' })).not.toBeInTheDocument()
+
+    rerender(<MiniMetricsChart data={[point]} label="Mini trend" />)
+    expect(screen.queryByRole('button', { name: 'Show as table' })).not.toBeInTheDocument()
+  })
+
+  it('switches MetricsMultiSeriesChart to an accessible table with series columns and anomaly tags', async () => {
+    const { container } = render(
+      <MetricsMultiSeriesChart
+        granularity="day"
+        seriesLabel="events"
+        series={[
+          {
+            label: 'iOS',
+            data: [
+              {
+                bucket: '2026-01-01T00:00:00Z',
+                count: 50,
+                expected_count: null,
+                stddev: null,
+                is_anomaly: false,
+                anomaly_direction: null,
+                z_score: null,
+              },
+              {
+                bucket: '2026-01-02T00:00:00Z',
+                count: 120,
+                expected_count: 50,
+                stddev: 5,
+                is_anomaly: true,
+                anomaly_direction: 'spike',
+                z_score: 14,
+              },
+            ],
+          },
+          {
+            label: 'Android',
+            data: [
+              {
+                bucket: '2026-01-01T00:00:00Z',
+                count: 30,
+                expected_count: null,
+                stddev: null,
+                is_anomaly: true,
+                anomaly_direction: null,
+                z_score: null,
+              },
+            ],
+          },
+        ]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show as table' }))
+    expect(screen.queryByRole('img', { name: 'events breakdown over time' })).not.toBeInTheDocument()
+    const table = screen.getByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'iOS' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Android' })).toBeInTheDocument()
+    const rows = within(table).getAllByRole('row')
+    expect(rows).toHaveLength(3)
+    expect(within(rows[1]!).getByText('anomaly')).toBeInTheDocument()
+    expect(within(rows[2]!).getByText('spike')).toBeInTheDocument()
+    expect(within(rows[2]!).getByText('—')).toBeInTheDocument()
+
+    await expectNoAxeViolations(container)
   })
 })

@@ -15,6 +15,7 @@ import {
   textColumnNames,
 } from './scanSetupPreset'
 import { type ScanFormState, toBackendPayload, toDryRunRequest, useScanForm } from './useScanForm'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 vi.mock('@uiw/react-codemirror', () => ({
   default: ({
@@ -298,7 +299,9 @@ describe('the New scan page with a text properties column', () => {
         })
       }
       if (url.includes('/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

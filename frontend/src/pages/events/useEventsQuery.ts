@@ -399,6 +399,24 @@ export function useEventsQuery({
     [activeTab, filterStatuses],
   )
 
+  // Convert per-column filter maps to sorted `name=value` arrays for the server.
+  const fieldFilterParams = useMemo(
+    () =>
+      Object.entries(debouncedFieldFilters)
+        .filter(([, value]) => value !== '')
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([name, value]) => `${name}=${value}`),
+    [debouncedFieldFilters],
+  )
+  const metaFilterParams = useMemo(
+    () =>
+      Object.entries(debouncedMetaFilters)
+        .filter(([, value]) => value !== '')
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([name, value]) => `${name}=${value}`),
+    [debouncedMetaFilters],
+  )
+
   // The server-side filter set, shared by the paginated list query, the
   // "select all matching" sweep and the CSV export so all three agree on what
   // "the current view" means.
@@ -415,6 +433,8 @@ export function useEventsQuery({
       owner: filterNeedsOwner ? 'none' : filterOwnedByMe ? 'me' : undefined,
       active_since_days: filterNeedsOwner ? NEEDS_OWNER_ACTIVE_DAYS : undefined,
       property: filterProperty || undefined,
+      field_filter: fieldFilterParams.length ? fieldFilterParams : undefined,
+      meta_filter: metaFilterParams.length ? metaFilterParams : undefined,
       order_by: sort === 'catalog' ? undefined : sort,
     }),
     [
@@ -428,6 +448,8 @@ export function useEventsQuery({
       filterOwnedByMe,
       filterNeedsOwner,
       filterProperty,
+      fieldFilterParams,
+      metaFilterParams,
       sort,
     ],
   )
@@ -458,6 +480,8 @@ export function useEventsQuery({
       filterProperty,
       filterOwnedByMe,
       filterNeedsOwner,
+      fieldFilter: fieldFilterParams,
+      metaFilter: metaFilterParams,
     }),
     // The signal cancels a page whose filters the reader has already left.
     queryFn: ({ pageParam, signal }) =>

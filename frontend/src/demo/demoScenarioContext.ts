@@ -72,6 +72,8 @@ export interface DemoScenarioActions {
    * guarantee notifyScanRunStarted carries).
    */
   notifyStepCompleted: (step: ScenarioStepId) => void
+  /** Skip the active chapter's current step when its control cannot be used. */
+  skipStep: (step: ScenarioStepId) => void
   /** Start (or resume) a chapter — the picker's click. */
   startChapter: (chapter: ChapterId) => void
   /** Restart a chapter from its first step. */
@@ -118,6 +120,7 @@ export const INERT_ACTIONS: DemoScenarioActions = {
   notifyScanRunStarted: () => {},
   notifyMetricCollectStarted: () => {},
   notifyStepCompleted: () => {},
+  skipStep: () => {},
   startChapter: () => {},
   restartChapter: () => {},
   dismissChapter: () => {},
