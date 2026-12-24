@@ -37,13 +37,15 @@ demoTest('an incident captures a reproducible assertion on its note draft', asyn
   const draft = page.getByPlaceholder('Replace the note…')
   await expect(draft).toHaveValue(/Initial investigation[\s\S]*Reproduction: reproduced/)
   await expect(draft).toHaveValue(/tripl reproduce/)
+  // The whole draft, so a note the server cuts short anywhere cannot pass.
+  const typed = await draft.inputValue()
   const saving = page.waitForResponse(response => response.url().endsWith(`${inboxUrl}/${groupId}/actions`))
   await page.getByRole('button', { name: 'Save note' }).click()
   const saved = await saving
   expect(saved.status(), await saved.text()).toBe(200)
   noteSaved = true
   const stored = await (await page.request.get(`${inboxUrl}/${groupId}`)).json()
-  expect(stored.note).toContain('suspect.json: https://ci.example/artifacts/suspect')
+  expect(stored.note).toBe(typed.trim())
   await page.reload()
   await expect(page.locator('p').filter({ hasText: /Initial investigation.*Reproduction: reproduced/s })).toBeVisible()
 
