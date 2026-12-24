@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { alertingApi } from '@/api/alerting'
 import { alertInboxStatusLabel, alertInboxStatusTone } from '@/lib/alertStatus'
 import { formatTimestamp } from '@/lib/datetime'
+import { rebaseDraft, sameValue } from '@/lib/draftRebase'
 import { formatSignalEffect } from '@/lib/monitoring'
 import { getAlertingPath } from '@/lib/navigation'
 import {
@@ -59,18 +60,58 @@ const INCIDENT_EFFECT: Record<SignalVerdictKind, string> = {
  * A tracking bug on an event offers the event's discussion, prefilled with the
  * signal. A viewer reads the verdict and the incident, nothing else.
  *
- * Its choice and note are local, seeded from the signal's verdict: the parent
- * keys it on the bucket and the verdict so a new verdict re-seeds it.
+ * Its choice and note are local, seeded from the signal's verdict and re-seeded
+ * from a newer bucket or verdict. An unsaved edit is kept: the card stays on the
+ * bucket it was written for and offers the newer one instead, or says the signal
+ * has closed. With no signal and nothing unsaved it renders nothing. The parent
+ * keys it on the scope.
  */
+interface VerdictDraft {
+  choice: SignalVerdictKind | null
+  reason: ReasonChoice
+  note: string
+}
+
+/** The note the field starts from: an incident's note is not copied onto the signal. */
+function ownNote(verdict: MonitoringSignal['verdict']): string {
+  return verdict?.source === 'signal' ? (verdict.note ?? '') : ''
+}
+
+function draftOf(signal: MonitoringSignal): VerdictDraft {
+  const verdict = signal.verdict ?? null
+  return {
+    choice: verdict?.verdict ?? null,
+    reason: verdict?.expected_reason ?? '',
+    note: ownNote(verdict),
+  }
+}
+
+/** What re-seeds the fields: another bucket, or a verdict or incident change on it. */
+function seedKeyOf(signal: MonitoringSignal): string {
+  return [
+    signal.bucket,
+    signal.verdict?.verdict ?? '',
+    signal.verdict?.created_at ?? '',
+    signal.incident?.status ?? signal.incident_status ?? '',
+  ].join('|')
+}
+
+/** The fields as first seeded from a signal. */
+function seededFrom(signal: MonitoringSignal) {
+  const seed = draftOf(signal)
+  return { key: seedKeyOf(signal), signal, seed, draft: seed }
+}
+
 export function SignalVerdictCard({
   slug,
-  signal,
+  signal: latest,
   canWrite,
   onOpenComment,
   showFact = true,
 }: {
   slug: string
-  signal: MonitoringSignal
+  /** Null once the scope has no open signal. */
+  signal: MonitoringSignal | null
   canWrite: boolean
   /** Opens the event's comment composer with this text; event scope only. */
   onOpenComment?: (draft: string) => void
@@ -87,10 +128,39 @@ export function SignalVerdictCard({
   const triage = useSignalTriage(slug)
   const { notifyStepCompleted } = useDemoScenarioActions()
   const { confirm, dialog } = useConfirm()
+  const [stored, setStored] = useState(() => (latest ? seededFrom(latest) : null))
+  let state = stored
+  const dirty = stored !== null && !sameValue(stored.draft, stored.seed)
+  // Adjusted during render, so no frame shows the old bucket's fields.
+  if (!latest) {
+    if (stored && !dirty) {
+      state = null
+      setStored(state)
+    }
+  } else if (!stored) {
+    state = seededFrom(latest)
+    setStored(state)
+  } else if (latest !== stored.signal && (latest.bucket === stored.signal.bucket || !dirty)) {
+    const key = seedKeyOf(latest)
+    const seed = key === stored.key ? stored.seed : draftOf(latest)
+    const draft = key === stored.key
+      ? stored.draft
+      : dirty
+        ? rebaseDraft(stored.draft, stored.seed, seed, { units: [['choice', 'reason']] })
+        : seed
+    state = { key, signal: latest, seed, draft }
+    setStored(state)
+  }
+  if (!state) return null
+  const signal = state.signal
+  const { choice, reason, note } = state.draft
+  const edit = (next: Partial<VerdictDraft>) =>
+    setStored((prev) => prev && { ...prev, draft: { ...prev.draft, ...next } })
+  // Once saved or cleared the fields are no longer an unsaved edit, so the
+  // refetched verdict, or a newer bucket, may replace them.
+  const settle = (sent: VerdictDraft) => setStored((prev) => prev && { ...prev, seed: sent })
+  const newer = latest && latest.bucket !== signal.bucket ? latest : null
   const verdict = signal.verdict ?? null
-  const [choice, setChoice] = useState<SignalVerdictKind | null>(verdict?.verdict ?? null)
-  const [reason, setReason] = useState<ReasonChoice>(verdict?.expected_reason ?? '')
-  const [note, setNote] = useState(verdict?.source === 'signal' ? (verdict.note ?? '') : '')
 
   const incidentId = signalIncidentId(signal)
   const incidentStatus: AlertInboxStatus | null =
@@ -102,7 +172,7 @@ export function SignalVerdictCard({
     verdict !== null
     && choice === verdict.verdict
     && (reason || null) === (verdict.expected_reason ?? null)
-    && (note.trim() || null) === (verdict.note ?? null)
+    && (note.trim() || null) === (ownNote(verdict).trim() || null)
   const fieldsReady = choice !== null && verdictFieldsReady(choice, reason)
   const ready = fieldsReady && !unchanged
   // Why Save is disabled, said next to it: the reason hint (in the fields) or
@@ -122,13 +192,16 @@ export function SignalVerdictCard({
         expectedReason: choice === 'expected' && reason !== '' ? reason : null,
         note: note.trim() || null,
       },
-      () => notifyStepCompleted('find-what-broke/give-verdict'),
+      () => {
+        settle(state.draft)
+        notifyStepCompleted('find-what-broke/give-verdict')
+      },
     )
   }
 
   const clearVerdict = async () => {
     if (clearVerdictReopensIncident(signal) && !(await confirm(CLEAR_AND_REOPEN_CONFIRM))) return
-    triage.run(signal, { kind: 'clearVerdict' })
+    triage.run(signal, { kind: 'clearVerdict' }, () => settle(state.draft))
   }
 
   return (
@@ -168,6 +241,34 @@ export function SignalVerdictCard({
         )}
       </div>
 
+      {newer && (
+        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-body-sm text-fg-secondary">
+          <span>
+            A newer signal arrived at {formatTimestamp(newer.bucket)}. Your unsaved verdict is for{' '}
+            {formatTimestamp(signal.bucket)}.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => settle(state.draft)}
+          >
+            Discard and show the newer signal
+          </Button>
+        </div>
+      )}
+
+      {!latest && (
+        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-body-sm text-fg-secondary">
+          <span>
+            This signal has closed. Your unsaved verdict is for {formatTimestamp(signal.bucket)}.
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={() => settle(state.draft)}>
+            Discard
+          </Button>
+        </div>
+      )}
+
       <div className="mt-2 flex flex-wrap items-center gap-2 text-body-sm">
         {verdict ? (
           <>
@@ -186,6 +287,7 @@ export function SignalVerdictCard({
           one on its own, so an editor can email its owners from here; a routed
           one is notified from its incident card, where the button lives. */}
       <OwnersNotify
+        key={signal.bucket}
         className="mt-2"
         owners={signal.owners}
         scopeType={signal.scope_type}
@@ -205,7 +307,7 @@ export function SignalVerdictCard({
                   size="sm"
                   variant={choice === option.verdict ? 'secondary' : 'outline'}
                   aria-pressed={choice === option.verdict}
-                  onClick={() => setChoice(option.verdict)}
+                  onClick={() => edit({ choice: option.verdict })}
                 >
                   {option.label}
                 </Button>
@@ -218,9 +320,9 @@ export function SignalVerdictCard({
               <VerdictFields
                 verdict={choice}
                 reason={reason}
-                onReasonChange={setReason}
+                onReasonChange={(next) => edit({ reason: next })}
                 note={note}
-                onNoteChange={setNote}
+                onNoteChange={(next) => edit({ note: next })}
                 reasonHintId={reasonHintId}
               />
               {incidentId && (

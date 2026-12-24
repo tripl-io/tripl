@@ -365,14 +365,20 @@ export function parseOptionalPositiveInt(value: string): number | null {
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : null
 }
 
-/** Why a numeric limit cannot be saved, or null when it can. */
-export function positiveIntError(value: string, { required = false } = {}): string | null {
+/**
+ * Why a numeric limit cannot be saved, or null when it can. `emptyMeans` is what
+ * a blank field does: most limits fall back to a default, a few to no limit.
+ */
+export function positiveIntError(
+  value: string,
+  { required = false, emptyMeans = 'the default' }: { required?: boolean; emptyMeans?: 'the default' | 'no limit' } = {},
+): string | null {
   const trimmed = value.trim()
   if (!trimmed) return required ? 'Enter a whole number of 1 or more.' : null
   if (parseOptionalPositiveInt(trimmed) !== null) return null
   return required
     ? 'Enter a whole number of 1 or more.'
-    : 'Enter a whole number of 1 or more, or leave it empty for the default.'
+    : `Enter a whole number of 1 or more, or leave it empty for ${emptyMeans}.`
 }
 
 // Activation traffic share is a fraction in (0, 1). Blank maps to null so the

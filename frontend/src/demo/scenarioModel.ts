@@ -28,6 +28,9 @@ import { getMetricMonitoringPath } from '@/lib/monitoring'
 import { SCENARIO_STORAGE_PREFIX } from './demoLocalState'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
 import { orgStorageKey } from '@/lib/activeOrg'
+import { SCENARIO_SEEDED } from './scenarioSeeded'
+
+export { SCENARIO_SEEDED }
 
 export type ChapterId =
   | 'find-what-broke'
@@ -217,6 +220,10 @@ export type ScenarioEvent =
    *  `path` is the pathname that completed a visit-driven step, when one did —
    *  edit-event remembers it so later steps can deep-link back into the editor. */
   | { type: 'stepCompleted'; step: ScenarioStepId; path?: string }
+  /** Skip the active chapter's current step when its control cannot be used
+   *  (already handled, filtered out, or read-only viewer). Ignored unless it
+   *  matches the active chapter's CURRENT step. */
+  | { type: 'skipStep'; step: ScenarioStepId }
   | { type: 'scanRunStarted'; scanConfigId: string; scanJobId: string; at: number }
   | { type: 'scanSettled'; outcome: 'completed' | 'failed' | 'cancelled' | 'stale' }
   | { type: 'collectStarted'; metricId: string; at: number }
@@ -407,6 +414,26 @@ export function scenarioReducer(state: ScenarioState, event: ScenarioEvent): Sce
     return withChapter(state, chapterId, updated)
   }
 
+  if (event.type === 'skipStep') {
+    if (stepChapter(event.step) !== chapterId || chapter.step !== event.step) return state
+    const steps = CHAPTER_STEP_IDS[chapterId]
+    const next = steps[steps.indexOf(event.step) + 1]
+    let artifacts = chapter.artifacts
+    if (chapterId === 'live-loop' && artifacts) {
+      const cleaned = { ...artifacts }
+      delete cleaned.scanConfigId
+      delete cleaned.scanJobId
+      delete cleaned.scanStartedAt
+      delete cleaned.metricId
+      delete cleaned.metricStartedAt
+      artifacts = Object.keys(cleaned).length > 0 ? cleaned : undefined
+    }
+    const updated: ChapterState = next
+      ? { ...chapter, step: next, artifacts, hint: undefined }
+      : { ...chapter, status: 'completed', artifacts, hint: undefined }
+    return withChapter(state, chapterId, updated)
+  }
+
   // Everything below is live-loop's artifact machinery.
   if (chapterId !== 'live-loop') return state
 
@@ -575,34 +602,6 @@ export const CHAPTER_BLURBS: Record<ChapterId, string> = {
   alerting: 'Create a rule on the local demo sink and simulate a firing.',
   explore: 'Coverage, the anomaly drilldown, and search — the rest of the map.',
 }
-
-/** The names the demo seeder guarantees. Coach marks key on these to highlight
- *  exactly one deterministic example row per anchor (single-example rule).
- *  Incidents are not among them: the demo warehouse injects one a day on its
- *  own calendar, so the anomaly step points at whichever opened last
- *  (`coachedIncident.ts`). */
-export const SCENARIO_SEEDED = {
-  editedEventName: 'Trial Started',
-  editedFieldName: 'product_id',
-  editedFieldValue: 'prod_monthly',
-  editedFieldToken: '${product_id}',
-  driftVariableName: 'product_id',
-  branchName: 'feature/checkout-funnel',
-  changedEventName: 'Buy Button Click',
-  shadowCandidateName: 'app_heartbeat_v1',
-  schemaDriftEventName: 'Purchase Completed',
-  /** Its open enum violation (the warehouse sends GBP, which the plan's
-   *  currency list lacks): the drift the step accepts. Filed by the first
-   *  build's field-contract check over its newest hours (a replay skips that
-   *  check, and the live collection waits for the history fill), so it is
-   *  there when the demo opens. */
-  schemaDriftFieldName: 'currency',
-  schemaDriftType: 'enum_violation',
-  firingRuleName: 'Spike & drift watch (demo)',
-  /** An event the demo user does not watch yet (the seeder watches only a
-   *  few purchase-side ones for them), so Watch is there to press. */
-  foundEventName: 'Recipe Saved',
-} as const
 
 /**
  * A chapter's steps, links resolved against the state collected so far (the
@@ -1018,7 +1017,7 @@ const STORAGE_PREFIX = SCENARIO_STORAGE_PREFIX
 
 /** The localStorage key a slug's progress lives under — for cross-tab sync. */
 export function scenarioStorageKey(slug: string): string {
-  return `${STORAGE_PREFIX}${slug}`
+  return orgStorageKey(`${STORAGE_PREFIX}${slug}`)
 }
 
 function isScanArtifact(value: unknown): value is ScenarioScanArtifact {
@@ -1186,7 +1185,7 @@ function parseV3(candidate: Record<string, unknown>): ScenarioState | null {
 export function readScenarioState(slug: string): ScenarioState {
   if (typeof window === 'undefined') return initialScenarioState()
   try {
-    const raw = window.localStorage.getItem(orgStorageKey(`${STORAGE_PREFIX}${slug}`))
+    const raw = window.localStorage.getItem(scenarioStorageKey(slug))
     if (raw === null) return initialScenarioState()
     return parseScenarioState(raw) ?? initialScenarioState()
   } catch {
@@ -1197,7 +1196,7 @@ export function readScenarioState(slug: string): ScenarioState {
 export function writeScenarioState(slug: string, state: ScenarioState): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(orgStorageKey(`${STORAGE_PREFIX}${slug}`), JSON.stringify(state))
+    window.localStorage.setItem(scenarioStorageKey(slug), JSON.stringify(state))
   } catch {
     /* ignore — a scenario that cannot remember its place still coaches this session */
   }

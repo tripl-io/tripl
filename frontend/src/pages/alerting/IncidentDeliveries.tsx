@@ -4,7 +4,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { alertingApi } from '@/api/alerting'
 import { InlineAlert } from '@/components/primitives/inline-alert'
 import { InlineEmpty } from '@/components/primitives/dashed-note'
-import { SectionSkeleton } from '@/components/states'
+import { RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { countOf } from '@/lib/plural'
 import { getErrorMessage } from '@/lib/utils'
@@ -75,7 +75,7 @@ export function IncidentDeliveries({
   // A failed request must not read as "nothing was sent". They are opposite
   // facts about an incident someone is deciding whether to acknowledge, and the
   // empty state would state the reassuring one on no evidence.
-  if (isError) {
+  if (isError && data === undefined) {
     return (
       <InlineAlert tone="error" className="mt-2">
         Could not load deliveries: {getErrorMessage(error)}
@@ -85,14 +85,18 @@ export function IncidentDeliveries({
 
   if (items.length === 0) {
     return (
-      <InlineEmpty className="mt-2 px-0 py-2 text-left">
-        No delivery recorded for this incident.
-      </InlineEmpty>
+      <>
+        <RefreshFailedNotice className="mt-2" queries={[query]} what="these deliveries" />
+        <InlineEmpty className="mt-2 px-0 py-2 text-left">
+          No delivery recorded for this incident.
+        </InlineEmpty>
+      </>
     )
   }
 
   return (
     <div className="mt-2 space-y-2">
+    <RefreshFailedNotice queries={[query]} what="these deliveries" />
     <div className="overflow-x-auto rounded-sm border">
       <DeliveryTable>
         {items.map(delivery => (
@@ -122,6 +126,16 @@ export function IncidentDeliveries({
           >
             {query.isFetchingNextPage ? 'Loading…' : 'Show more'}
           </Button>
+        )}
+        {query.isFetchNextPageError && !query.isFetchingNextPage && (
+          <>
+            <span role="alert" className="text-micro text-destructive">
+              Could not load more deliveries: {getErrorMessage(error)}
+            </span>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void query.fetchNextPage()}>
+              Retry
+            </Button>
+          </>
         )}
       </div>
     )}

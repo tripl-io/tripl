@@ -57,7 +57,15 @@ export default function MainPage() {
   // `?new=1` opens the create dialog on arrival: the sidebar project
   // switcher's "New project" item lands here (#238).
   const [searchParams, setSearchParams] = useSearchParams()
-  const [showForm, setShowFormState] = useState(() => searchParams.get('new') === '1')
+  // Followed on change too, for a switcher click made while this page is
+  // already open.
+  const wantsNew = searchParams.get('new') === '1'
+  const [showForm, setShowFormState] = useState(wantsNew)
+  const [seenNew, setSeenNew] = useState(wantsNew)
+  if (seenNew !== wantsNew) {
+    setSeenNew(wantsNew)
+    if (wantsNew) setShowFormState(true)
+  }
   const setShowForm = (open: boolean) => {
     setShowFormState(open)
     if (!open && searchParams.has('new')) {
@@ -280,6 +288,7 @@ export default function MainPage() {
       {showForm && canCreateBlank && (
         <CreateProjectDialog
           onClose={() => setShowForm(false)}
+          onCreated={() => setShowFormState(false)}
           existingSlugs={projects.map((project) => project.slug)}
         />
       )}

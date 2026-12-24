@@ -8,7 +8,7 @@ a custom image are logged and leave the app running without traces.
 Spans are emitted from:
  - FastAPI requests   (HTTP routing, errors, latency)
  - SQLAlchemy queries (DB statement timing)
- - Celery tasks       (worker task spans + ID propagation)
+ - Worker tasks       (manual task spans + W3C traceparent propagation)
 """
 
 from __future__ import annotations
@@ -104,22 +104,19 @@ def setup_api_tracing(app: FastAPI) -> bool:
 
 
 def setup_worker_tracing() -> bool:
-    """Wire Celery instrumentation. Returns True if attached."""
+    """Initialise the OTLP tracer provider for worker task spans."""
     if not _tracing_enabled():
         return False
     try:
         _build_tracer_provider()
-        from opentelemetry.instrumentation.celery import CeleryInstrumentor
-
-        CeleryInstrumentor().instrument()
     except ImportError as exc:
         logger.warning(
-            "OTEL endpoint set but instrumentation packages missing: %s — tracing disabled",
+            "OTEL endpoint set but tracing packages missing: %s — tracing disabled",
             exc,
         )
         return False
     except Exception:
-        logger.exception("Failed to attach Celery OpenTelemetry instrumentation")
+        logger.exception("Failed to initialise worker OpenTelemetry tracing")
         return False
-    logger.info("OpenTelemetry tracing attached to Celery")
+    logger.info("OpenTelemetry tracing initialised for background worker")
     return True

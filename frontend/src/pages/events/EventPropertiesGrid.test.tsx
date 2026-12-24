@@ -105,7 +105,7 @@ describe('EventPropertiesGrid (F23)', () => {
     expect(screen.getByText('50%')).toBeInTheDocument()
     expect(screen.getByText('below threshold')).toBeInTheDocument()
     expect(screen.getByText('looks required')).toBeInTheDocument()
-    expect(screen.getByText('3 on this event · 1 required')).toBeInTheDocument()
+    expect(screen.getByText('3 on this event · 1 required property')).toBeInTheDocument()
   })
 
   it('toggles required in place, on the branch being edited', async () => {
@@ -132,6 +132,26 @@ describe('EventPropertiesGrid (F23)', () => {
     await waitFor(() =>
       expect(propertyEntriesApi.set).toHaveBeenLastCalledWith('demo', 'var-currency', 'ev-1', { values: null }, 'branch-1'),
     )
+  })
+
+  it.each([
+    ['no documented values', 'price', []],
+    ["the property's documented values", 'plan', ['free', 'pro']],
+    ["this event's own list", 'currency', ['USD']],
+  ])('saves nothing when the list was not changed: %s', async (_case, name, effective) => {
+    vi.mocked(propertyEntriesApi.forEvent).mockResolvedValue([
+      ...ENTRIES,
+      entry({ variable_id: 'var-plan', name: 'plan', effective_values: ['free', 'pro'] }),
+    ])
+    renderGrid()
+    fireEvent.click(await screen.findByRole('button', { name: `Edit allowed values of ${name} for this event` }))
+    for (const value of effective) {
+      expect(screen.getByRole('button', { name: `Remove ${value}` })).toBeInTheDocument()
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save values' }))
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save values' })).toBeNull())
+    expect(propertyEntriesApi.set).not.toHaveBeenCalled()
   })
 
   it('adds a property from the project, offering only those not on the list', async () => {
@@ -263,7 +283,7 @@ describe('EventPropertiesGrid: properties the field values use', () => {
       entry({ variable_id: 'var-spot', name: 'spot_id', required: true }),
     ])
     renderWithTokens()
-    expect(await screen.findByText('1 on this event · 1 required · 2 more used in field values')).toBeInTheDocument()
+    expect(await screen.findByText('1 on this event · 1 required property · 2 more used in field values')).toBeInTheDocument()
     const list = screen.getByRole('list', { name: 'Properties the field values use' })
     expect(within(list).getAllByRole('link').map(l => l.textContent)).toEqual(['type', 'details_rank'])
     expect(screen.getByRole('button', { name: 'Add all (2)' })).toBeInTheDocument()

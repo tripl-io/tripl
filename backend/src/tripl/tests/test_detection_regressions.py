@@ -23,7 +23,7 @@ from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.synthetic import SyntheticAdapter

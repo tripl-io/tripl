@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TopBar } from './top-bar'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function mockJsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -235,7 +236,7 @@ function mockNotificationsFetch(
     // No branch for the event / event-type / metrics-catalog lookups on purpose:
     // names ride on the signals now, so any such request lands on the throw
     // below rather than being quietly served.
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return calls
 }
@@ -263,6 +264,21 @@ describe('TopBar notifications', () => {
     void queryClient.invalidateQueries()
     await waitFor(() => expect(refreshDot()).not.toBeNull())
     expect(spinner()).toBeNull()
+  })
+
+  it('says signals are loading, not that there are none, until they answer', async () => {
+    mockNotificationsFetch([], [])
+    const answered = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+      String(input).endsWith(SIGNALS_URL) ? new Promise<Response>(() => {}) : answered(input, init))
+
+    renderTopBar()
+    fireEvent.click(screen.getByRole('button', { name: /^Alerts/ }))
+
+    const signals = await screen.findByRole('region', { name: 'Active signals' })
+    expect(signals).toHaveTextContent('Loading signals…')
+    expect(signals).not.toHaveTextContent('No active monitoring signals.')
+    expect(signals).not.toHaveTextContent('0')
   })
 
   it('opens real project notifications from signals and alert deliveries', async () => {
@@ -558,7 +574,7 @@ describe('TopBar notifications — all projects', () => {
       // asks for them on a workspace route too.
       if (url.endsWith('/api/v1/me/notifications/unread-count')) return mockJsonResponse({ unread: 0 })
       if (url.includes('/api/v1/me/notifications?')) return mockJsonResponse({ items: [], next_cursor: null })
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(

@@ -1,5 +1,9 @@
 import { HealthBadge } from '@/components/health/health-badge'
-import { HealthComponentAverages, HealthGradeCounts } from '@/components/health/health-averages'
+import {
+  HealthComponentAverages,
+  HealthGradeCounts,
+  HealthScoreHelp,
+} from '@/components/health/health-averages'
 import { HealthWorstList } from '@/components/health/health-worst-list'
 import { Panel } from '@/components/settings/kit'
 import { HEALTH_GRADE_LABEL, gradeForScore } from '@/lib/health'
@@ -31,7 +35,12 @@ export function EventTypeHealthSummary({
     <Panel
       className={className}
       title="Health"
-      subtitle={`Mean of ${countOf(health.scored_events, 'scored event', 'scored events')} on the main plan`}
+      subtitle={
+        <>
+          Mean of {countOf(health.scored_events, 'scored event', 'scored events')} on the main plan{' '}
+          <HealthScoreHelp withAverages />
+        </>
+      }
       right={
         <span className="flex items-center gap-2 text-caption text-fg-secondary">
           <HealthBadge score={health.score} grade={grade} size="sm" />

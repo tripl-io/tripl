@@ -9,6 +9,7 @@ import { QUICK_START_URL } from '@/lib/docsSite'
 import { currentOrgSlug, projectHomePath, projectPath, workspacePath } from '@/lib/navigation'
 import { OnboardingReturnBar } from '@/components/onboarding-return-bar'
 import { useAuth } from '@/components/auth-context'
+import { RouteErrorBoundary } from '@/components/error-boundary'
 import { ErrorState } from '@/components/error-state'
 import { SCard, SHeader } from '@/components/settings/kit'
 import { SettingsLayout } from '@/components/settings/SettingsLayout'
@@ -211,24 +212,27 @@ export default function SettingsArea({ section }: { section: string }) {
           }}
         />
       )}
-      <Suspense fallback={<SectionFallback section={railPathFor(section)} />}>
-        {renderSection({
-          section,
-          slug,
-          isOwner,
-          isOrgOwner,
-          platformAdmin,
-          publicDemo,
-          projects,
-          projectsStatus: projectsQuery.status,
-          onPickProject: pickProject,
-          onSlugChanged: followRename,
-          projectsError: projectsQuery.error,
-          onRetryProjects: () => {
-            void projectsQuery.refetch()
-          },
-        })}
-      </Suspense>
+      {/* A section that throws keeps the rail and the back link around it. */}
+      <RouteErrorBoundary>
+        <Suspense fallback={<SectionFallback section={railPathFor(section)} />}>
+          {renderSection({
+            section,
+            slug,
+            isOwner,
+            isOrgOwner,
+            platformAdmin,
+            publicDemo,
+            projects,
+            projectsStatus: projectsQuery.status,
+            onPickProject: pickProject,
+            onSlugChanged: followRename,
+            projectsError: projectsQuery.error,
+            onRetryProjects: () => {
+              void projectsQuery.refetch()
+            },
+          })}
+        </Suspense>
+      </RouteErrorBoundary>
     </SettingsLayout>
   )
 }
@@ -378,8 +382,10 @@ function renderSection({
     return <Navigate to={`${projectPath(currentOrgSlug(), encodeURIComponent(slug), '/branches')}?policy=1`} replace />
   }
   if (section === 'project/check-runs') return <CheckRunsSection slug={slug} />
-  if (section === 'project/members') return <ProjectMembersSection slug={slug} />
-  return <ProjectGeneralSection slug={slug} onSlugChanged={onSlugChanged} />
+  // Keyed by project: the switcher changes only `?project=`, and a person picked
+  // to add, a retire preview or a reset's result belongs to one project alone.
+  if (section === 'project/members') return <ProjectMembersSection key={slug} slug={slug} />
+  return <ProjectGeneralSection key={slug} slug={slug} onSlugChanged={onSlugChanged} />
 }
 
 /**

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { SettingsLayout } from '@/components/settings/SettingsLayout'
 import DataSourcesPage from './DataSourcesPage'
+import { at } from '@/test/at'
 import type { DataSource, Role } from '@/types'
 
 const DATA_SOURCE: DataSource = {
@@ -442,8 +443,25 @@ describe('DataSourcesPage', () => {
     expect(await screen.findByText('Warehouse')).toBeInTheDocument()
     expect(healthLabels('Stale')).toHaveLength(1)
     expect(healthLabels('Healthy')).toHaveLength(0)
-    expect(screen.getByText(/Last checked/)).toBeInTheDocument()
+    expect(screen.getByText(/Last tested or scanned/)).toBeInTheDocument()
     expect(screen.getByText('re-test to confirm')).toBeInTheDocument()
+  })
+
+  it('reads a source whose scans succeed as healthy even when its last test is old', async () => {
+    const scanned: DataSource = {
+      ...DATA_SOURCE,
+      last_test_status: 'success',
+      last_test_message: 'Connection successful',
+      last_test_at: new Date(Date.now() - 60 * DAY_MS).toISOString(),
+      last_successful_scan_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(listFetchMock([scanned]))
+
+    renderDataSourcesPage('/settings/data-sources', 'owner')
+
+    expect(await screen.findByText('Warehouse')).toBeInTheDocument()
+    expect(healthLabels('Healthy')).toHaveLength(1)
+    expect(healthLabels('Stale')).toHaveLength(0)
   })
 
   it('hides the connection line entirely when the server redacted it', async () => {
@@ -1669,5 +1687,141 @@ describe('DataSourcesPage — source freshness on the card (F16, #269)', () => {
     const chip = await screen.findByText('Data late · 7h')
     expect(chip).toHaveAttribute('data-tone', 'warning')
     expect(chip.getAttribute('title')).toMatch(/^Web events: /)
+  })
+})
+
+describe('DataSourcesPage late saves', () => {
+  const OTHER: DataSource = { ...DATA_SOURCE, id: 'ds-2', name: 'Replica' }
+
+  /** Lists two sources and holds every write until `answer` is called. */
+  function heldWrites() {
+    let answer = () => {}
+    let listed = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/data-sources') && !init?.method) {
+        listed += 1
+        return Promise.resolve(jsonResponse([DATA_SOURCE, OTHER]))
+      }
+      if (url.endsWith('/test')) {
+        return Promise.resolve(
+          jsonResponse({ success: true, message: 'ok', data_source: DATA_SOURCE }),
+        )
+      }
+      if (init?.method === 'PATCH' || (init?.method === 'POST' && url.endsWith('/api/v1/data-sources'))) {
+        return new Promise<Response>((resolve) => {
+          answer = () => resolve(jsonResponse({ ...DATA_SOURCE, name: 'Saved' }))
+        })
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+    return {
+      lists: () => listed,
+      answer: async () => {
+        const before = listed
+        await act(async () => answer())
+        // The refetch the save asks for shows its success handler has run.
+        await waitFor(() => expect(listed).toBeGreaterThan(before))
+      },
+    }
+  }
+
+  async function discard() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  }
+
+  it('leaves the next edit dialog and its draft open when an earlier save answers', async () => {
+    const server = heldWrites()
+    renderDataSourcesPage()
+    await screen.findByRole('dialog', { name: 'Edit data source' })
+    fireEvent.change(screen.getByPlaceholderText('Default'), { target: { value: '120' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await discard()
+
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Edit' }), 1))
+    await screen.findByRole('dialog', { name: 'Edit data source' })
+    fireEvent.change(screen.getByPlaceholderText('Default'), { target: { value: '45' } })
+    await server.answer()
+
+    expect(screen.getByRole('dialog', { name: 'Edit data source' })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Default')).toHaveValue(45)
+  })
+
+  it('does not revert a save that lands after the same source was reopened', async () => {
+    let answer = () => {}
+    let stored: DataSource = DATA_SOURCE
+    const patches: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/data-sources') && !init?.method) {
+        return Promise.resolve(jsonResponse([stored, OTHER]))
+      }
+      if (url.endsWith('/test')) {
+        return Promise.resolve(jsonResponse({ success: true, message: 'ok', data_source: stored }))
+      }
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        patches.push(body)
+        return new Promise<Response>((resolve) => {
+          answer = () => {
+            stored = { ...stored, ...(body as Partial<DataSource>) }
+            resolve(jsonResponse(stored))
+          }
+        })
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+    renderDataSourcesPage()
+    await screen.findByRole('dialog', { name: 'Edit data source' })
+    const host = () => within(screen.getByRole('dialog')).getByLabelText(/^Host/)
+    fireEvent.change(host(), { target: { value: 'new.example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await discard()
+
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Edit' }), 0))
+    await screen.findByRole('dialog', { name: 'Edit data source' })
+    await act(async () => answer())
+    await waitFor(() => expect(host()).toHaveValue('new.example.com'))
+
+    // An untouched form that moved with the save has nothing to discard.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Edit' }), 0))
+    fireEvent.change(screen.getByPlaceholderText('Default'), { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(patches[1]).toMatchObject({ host: 'new.example.com' })
+  })
+
+  it('leaves a new create draft alone when an earlier create answers', async () => {
+    const server = heldWrites()
+    renderDataSourcesPage('/settings/data-sources')
+    await screen.findByText('Replica')
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'New data source' }))
+    const nameField = () =>
+      within(screen.getByRole('dialog')).getByPlaceholderText(/Production/)
+
+    open()
+    fireEvent.change(nameField(), { target: { value: 'First' } })
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/^Host/), {
+      target: { value: 'db.example.com' },
+    })
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/^Database/), {
+      target: { value: 'analytics' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create data source' }))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await discard()
+
+    open()
+    fireEvent.change(nameField(), { target: { value: 'Second' } })
+    await server.answer()
+
+    expect(screen.getByRole('dialog', { name: 'New data source' })).toBeInTheDocument()
+    expect(nameField()).toHaveValue('Second')
   })
 })

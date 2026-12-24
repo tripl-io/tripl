@@ -18,7 +18,7 @@ import type { EventHealth } from '@/types/health'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { BranchContext } from '@/components/branch-context-internal'
 import { formatDateTime } from '@/lib/datetime'
-import { EventRow } from './EventRow'
+import { EventRow, type RowUsersById } from './EventRow'
 import { resolveFieldValue, resolveFieldValueRow } from './useEventsFiltering'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -130,7 +130,9 @@ function renderRow(
     reorderable,
     justCreated,
     health,
+    usersById = new Map(),
   }: {
+    usersById?: RowUsersById
     reorderable?: boolean
     justCreated?: boolean
     health?: EventHealth
@@ -166,7 +168,7 @@ function renderRow(
                   hideMonitor={false}
                   hideOwner={false}
                   hideDelta={false}
-                  usersById={new Map()}
+                  usersById={usersById}
                   hideTags={false}
                   hideLastSeen={false}
                   fieldColumns={fieldColumns}
@@ -355,9 +357,9 @@ describe('EventRow name and type cells', () => {
 
   // a row link copied out of a branch catalog carried no
   // `?branch=`, so it opened a 404 in a fresh session — the event only exists
-  // on that branch. The href must carry the branch AND the click must set it,
-  // because the provider reads the param only when it mounts.
-  it('carries the active branch on the detail link and sets it on click', () => {
+  // on that branch. The href carries the branch; the provider follows it once
+  // the navigation commits, so the click itself must not switch anything.
+  it('carries the active branch on the detail link, and leaves the switch to the navigation', () => {
     const setBranchId = vi.fn()
     renderRow(makeEvent(), windowSeries(10, 20), undefined, { branchId: 'br-1', setBranchId })
 
@@ -365,7 +367,8 @@ describe('EventRow name and type cells', () => {
     expect(link).toHaveAttribute('href', '/p/proj-1/monitoring/event/evt-1?branch=br-1')
 
     fireEvent.click(link)
-    expect(setBranchId).toHaveBeenCalledWith('br-1', { updateUrl: false })
+    expect(screen.getByTestId('row-location')).toHaveTextContent('/p/proj-1/monitoring/event/evt-1')
+    expect(setBranchId).not.toHaveBeenCalled()
   })
 
   it('links to the plain path on main, with no branch param to copy', () => {
@@ -816,5 +819,25 @@ describe('EventRow phone card labels', () => {
     expect(badge.querySelector('.md\\:hidden')).toHaveTextContent('Health')
     const phoneLabels = Array.from(container.querySelectorAll('.md\\:hidden'), node => node.textContent?.trim())
     expect(phoneLabels).toContain('48h')
+  })
+})
+
+describe('EventRow Owner cell', () => {
+  const roster = (status: 'pending' | 'error' | 'success'): RowUsersById =>
+    Object.assign(new Map<string, { name: string | null; email: string }>(), { status })
+
+  it.each([
+    ['pending', '…'],
+    ['error', 'name unavailable'],
+    ['success', 'Unknown user'],
+  ] as const)('does not call an owned event ownerless while the roster is %s', (status, label) => {
+    renderRow(makeEvent({ owner_id: 'user-9' }), [], undefined, { usersById: roster(status) })
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.queryByTitle('No owner')).not.toBeInTheDocument()
+  })
+
+  it('says "No owner" only for an event nobody owns', () => {
+    renderRow(makeEvent({ owner_id: null }), [], undefined, { usersById: roster('success') })
+    expect(screen.getByTitle('No owner')).toBeInTheDocument()
   })
 })

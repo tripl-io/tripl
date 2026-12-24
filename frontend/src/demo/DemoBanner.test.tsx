@@ -9,6 +9,7 @@ import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { BranchProvider } from '@/components/branch-context'
 import { projectsApi } from '@/api/projects'
 import { ApiError } from '@/api/client'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
 import { eventTypesKey, projectKey, projectsKey } from '@/lib/queryKeys'
 import type { Project, Role } from '@/types'
 import { DemoBanner } from './DemoBanner'
@@ -708,5 +709,91 @@ describe('DemoBanner — what a reset drops from the cache', () => {
     expect(queryClient.getQueryData(['auth', 'me'])).toEqual(user)
     expect(queryClient.getQueryCache().find({ queryKey: projectsKey() })).toBeDefined()
     expect(queryClient.getQueryCache().find({ queryKey: projectKey('demo-1') })).toBeDefined()
+  })
+
+  it('keeps the project list and the project inside an organization too', async () => {
+    setCurrentOrgSlug('acme')
+    vi.spyOn(projectsApi, 'resetDemo').mockResolvedValue(makeProject({ id: 'p-2' }))
+    vi.spyOn(projectsApi, 'list').mockResolvedValue([makeProject({ id: 'p-2' })])
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(makeProject({ id: 'p-2' }))
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    queryClient.setQueryData(projectsKey(), [makeProject()])
+    queryClient.setQueryData(projectKey('demo-1'), makeProject())
+    queryClient.setQueryData(eventTypesKey('demo-1', null), [{ id: 'old-seeded-row' }])
+
+    renderBanner({ queryClient })
+    await chooseAction(/^reset demo project…$/i)
+    fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
+
+    await waitFor(() =>
+      expect(queryClient.getQueryCache().find({ queryKey: eventTypesKey('demo-1', null) })).toBeUndefined(),
+    )
+    expect(queryClient.getQueryCache().find({ queryKey: projectsKey() })).toBeDefined()
+    expect(queryClient.getQueryCache().find({ queryKey: projectKey('demo-1') })).toBeDefined()
+  })
+})
+
+describe('DemoBanner — a reset that settles after the reader moved on', () => {
+  const other = makeProject({ id: 'p-9', slug: 'demo-2' })
+
+  function tree(queryClient: QueryClient, project: Project | null) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue({ id: 'creator-1', role: 'member' })}>
+          <MemoryRouter initialEntries={['/p/demo-2/events']}>
+            <BranchProvider slug="demo-2">
+              {project && <DemoBanner project={project} resetTimeoutMs={60_000} />}
+              <LocationProbe />
+            </BranchProvider>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    )
+  }
+
+  it.each([
+    ['another demo, after success', other, 'success'],
+    ['a page without the banner, after success', null, 'success'],
+    ['another demo, after the timeout', other, 'timeout'],
+    ['a page without the banner, after the timeout', null, 'timeout'],
+  ] as const)('leaves the reader on %s', async (_label, next, outcome) => {
+    setCurrentOrgSlug('acme')
+    let settle = () => {}
+    vi.spyOn(projectsApi, 'resetDemo').mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          settle = () =>
+            outcome === 'success'
+              ? resolve(makeProject({ id: 'p-2' }))
+              : reject(new ApiError('Request to the backend timed out.', 408))
+        }),
+    )
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(eventTypesKey('demo-1'), ['old'])
+    queryClient.setQueryData(eventTypesKey('demo-2'), ['kept'])
+    const stored = {
+      branch: 'o:acme:tripl-branch:demo-1',
+      welcome: `o:acme:${WELCOME_DISMISS_KEY}`,
+    }
+    window.localStorage.setItem(stored.branch, 'b-1')
+    window.localStorage.setItem(stored.welcome, '1')
+
+    const { rerender } = render(tree(queryClient, makeProject()))
+    await chooseAction(/^reset demo project…$/i)
+    fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
+    await screen.findByRole('dialog', { name: /resetting demo project/i })
+
+    rerender(tree(queryClient, next))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await act(async () => settle())
+
+    await waitFor(() => expect(window.localStorage.getItem(stored.branch)).toBeNull())
+    expect(window.localStorage.getItem(stored.welcome)).toBe(outcome === 'success' ? null : '1')
+    expect(queryClient.getQueryData(eventTypesKey('demo-1'))).toBeUndefined()
+    expect(queryClient.getQueryData(eventTypesKey('demo-2'))).toEqual(['kept'])
+    expect(screen.getByTestId('path')).toHaveTextContent('/p/demo-2/events')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

@@ -35,8 +35,8 @@ from tripl.schemas.anomaly_settings_dry_run import (
 from tripl.services import project_anomaly_settings_service as settings_service
 from tripl.services import signal_verdict_report_service
 from tripl.services._alerting_cursors import decode_dry_run_cursor, encode_dry_run_cursor
-from tripl.services._celery_dispatch import dispatch
 from tripl.services.project_lookup import resolve_project_id
+from tripl.worker.queue import enqueue_in_tx
 
 NOT_FOUND_DETAIL = "Dry run not found"
 _ACTIVE = (AnomalyDryRunStatus.pending.value, AnomalyDryRunStatus.running.value)
@@ -126,6 +126,10 @@ async def start_dry_run(
             },
         )
 
+    from tripl.models.project import Project
+    from tripl.worker.tasks.metrics.dry_run import run_anomaly_settings_dry_run
+
+    org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
     now = datetime.now(UTC)
     job = AnomalySettingsDryRunJob(
         project_id=project_id,
@@ -140,19 +144,23 @@ async def start_dry_run(
         status=AnomalyDryRunStatus.pending.value,
     )
     session.add(job)
-    await session.commit()
-    await session.refresh(job)
-
-    from tripl.worker.tasks.metrics.dry_run import run_anomaly_settings_dry_run
-
+    await session.flush()
     try:
-        await dispatch(run_anomaly_settings_dry_run.delay, str(job.id))
+        await enqueue_in_tx(
+            session,
+            run_anomaly_settings_dry_run,
+            str(job.id),
+            organization_id=org_id,
+        )
     except Exception:
         job.status = AnomalyDryRunStatus.failed.value
         job.completed_at = datetime.now(UTC)
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
         await session.refresh(job)
+        return job
+    await session.commit()
+    await session.refresh(job)
     return job
 
 

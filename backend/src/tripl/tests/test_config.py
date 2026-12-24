@@ -82,7 +82,6 @@ def _valid_production_settings(**overrides: object) -> Settings:
         "cors_allow_origins": "https://app.example",
         "database_url": "postgresql+asyncpg://produser:prodpw@db:5432/tripl",
         "sync_database_url": "postgresql+psycopg://produser:prodpw@db:5432/tripl",
-        "rabbitmq_url": "amqp://produser:prodpw@mq:5672//",
     }
     base.update(overrides)
     return Settings(**base)  # type: ignore[arg-type]
@@ -115,13 +114,6 @@ def test_assert_production_ready_rejects_default_sync_database_credentials() -> 
     with pytest.raises(RuntimeError) as exc:
         s.assert_production_ready()
     assert "SYNC_DATABASE_URL" in str(exc.value)
-
-
-def test_assert_production_ready_rejects_default_rabbitmq_credentials() -> None:
-    s = _valid_production_settings(rabbitmq_url="amqp://guest:guest@localhost:5672//")
-    with pytest.raises(RuntimeError) as exc:
-        s.assert_production_ready()
-    assert "RABBITMQ_URL" in str(exc.value)
 
 
 def test_assert_production_ready_rejects_wildcard_cors() -> None:

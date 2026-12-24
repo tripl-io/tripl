@@ -331,7 +331,8 @@ export interface VariableListPage {
   total: number
 }
 
-export interface VariableValueContext extends EventFieldVariableValue {
+export interface VariableValueContext
+  extends Omit<EventFieldVariableValue, 'excluded_from_scans'> {
   event_id: string
   event_name: string
   field_definition_id: string

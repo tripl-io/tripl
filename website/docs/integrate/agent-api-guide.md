@@ -2030,11 +2030,11 @@ GET /api/v1/projects/{slug}/events/{event_id}/health
       "label": "Signals",
       "weight": 15,
       "applies": false,
-      "excluded_reason": "Anomaly detection is off for its scans",
+      "excluded_reason": "Anomaly detection is off for events. Turn it on in Detection settings",
       "value": null,
       "effective_weight": null,
       "points": null,
-      "detail": "Anomaly detection is off for its scans",
+      "detail": "Anomaly detection is off for events. Turn it on in Detection settings",
       "counts": {}
     }
   ]

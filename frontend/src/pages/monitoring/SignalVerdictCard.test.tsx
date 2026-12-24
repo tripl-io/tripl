@@ -272,3 +272,84 @@ describe('SignalVerdictCard in the demo scenario', () => {
     expect(notifyStepCompleted).not.toHaveBeenCalled()
   })
 })
+
+describe('SignalVerdictCard under a newer signal', () => {
+  function renderLive(first: MonitoringSignal) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const card = (signal: MonitoringSignal | null) => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <SignalVerdictCard slug="demo" signal={signal} canWrite />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const view = render(card(first))
+    return (next: MonitoringSignal | null) => view.rerender(card(next))
+  }
+  const next = () => makeSignal({ bucket: '2026-09-25T19:00:00Z' })
+  const save = () => screen.getByRole('button', { name: 'Save verdict' })
+
+  it('keeps an unsaved verdict on its bucket until it is discarded', async () => {
+    const update = renderLive(makeSignal())
+    fireEvent.click(screen.getByRole('button', { name: 'Real issue' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'checking' } })
+
+    update(next())
+
+    expect(screen.getByRole('textbox')).toHaveValue('checking')
+    expect(screen.getByText(/A newer signal arrived/)).toBeInTheDocument()
+    fireEvent.click(save())
+    await waitFor(() => expect(eventMetricsApi.setSignalVerdict).toHaveBeenCalledWith(
+      'demo', expect.objectContaining({ bucket: '2026-09-25T18:00:00Z', note: 'checking' }),
+    ))
+  })
+
+  it('moves to the newer bucket on discard', () => {
+    const update = renderLive(makeSignal())
+    fireEvent.click(screen.getByRole('button', { name: 'Real issue' }))
+    update(next())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard and show the newer signal' }))
+
+    expect(screen.queryByText(/A newer signal arrived/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Real issue' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps an unsaved verdict when the signal closes, until it is discarded', async () => {
+    const update = renderLive(makeSignal())
+    fireEvent.click(screen.getByRole('button', { name: 'Real issue' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'checking' } })
+
+    update(null)
+
+    expect(screen.getByRole('textbox')).toHaveValue('checking')
+    expect(screen.getByText(/This signal has closed/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByTestId('signal-verdict-card')).not.toBeInTheDocument()
+  })
+
+  it('leaves with its signal when nothing was edited', () => {
+    const update = renderLive(makeSignal())
+    update(null)
+
+    expect(screen.queryByTestId('signal-verdict-card')).not.toBeInTheDocument()
+  })
+
+  it('follows a newer bucket at once when nothing was edited', () => {
+    const update = renderLive(makeSignal({ verdict: VERDICT }))
+    update(next())
+
+    expect(screen.queryByText(/A newer signal arrived/)).not.toBeInTheDocument()
+    expect(screen.getByText('Needs a verdict.')).toBeInTheDocument()
+  })
+
+  it('has nothing to save on an untouched incident verdict with a note', () => {
+    for (const verdict of ['tracking_bug', 'false_positive', 'real_issue'] as const) {
+      const view = renderCard({
+        signal: makeSignal({ verdict: { ...VERDICT, verdict, source: 'incident' } }),
+      })
+      expect(save()).toBeDisabled()
+      view.unmount()
+    }
+  })
+})

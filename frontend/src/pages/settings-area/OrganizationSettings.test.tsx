@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ActiveOrgContext } from '@/components/active-org-context'
 import { ActiveOrgProvider } from '@/components/active-org-provider'
 import { AuthContext } from '@/components/auth-context'
+import { SettingsLayout } from '@/components/settings/SettingsLayout'
 import { authAs } from '@/test/auth'
 import type { DefaultProjectRole, OrgMembership, Role } from '@/types'
 import UsersPage from '@/pages/UsersPage'
@@ -233,6 +235,91 @@ describe('Organization › Details', () => {
       )
     })
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/))
+  })
+
+  it('deletes with an unsaved edit on the page without asking about that edit', async () => {
+    mockApi()
+    const auth = authAs('owner', 'me')
+    const value = auth.user
+      ? { ...auth, user: { ...auth.user, orgs: [{ slug: 'acme', name: 'Acme', role: 'owner' as Role }] } }
+      : auth
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/o/:org/settings/organization/general',
+          element: (
+            <ActiveOrgProvider>
+              <SettingsLayout activePath="organization/general" backHref="/">
+                <OrganizationGeneralSection />
+              </SettingsLayout>
+            </ActiveOrgProvider>
+          ),
+        },
+        { path: '*', element: <Where /> },
+      ],
+      { initialEntries: ['/o/acme/settings/organization/general'] },
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AuthContext.Provider value={value}>
+          <RouterProvider router={router} />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    fireEvent.change(await screen.findByLabelText('Default access'), { target: { value: 'editor' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete organization' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'acme' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete organization' }))
+
+    expect(await screen.findByTestId('where')).toHaveTextContent(/^\/$/)
+    expect(screen.queryByText('Leave without saving?')).toBeNull()
+  })
+
+  it("does not carry one organization's edit to the next active one", async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const slug = String(input).split('/').at(-1)!
+      return jsonResponse(orgResponse(slug, 'owner', `Name of ${slug}`))
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const tree = (slug: string) => (
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authAs('owner', 'me')}>
+          <ActiveOrgContext.Provider value={{ slug, membership: null, orgs: [] }}>
+            <MemoryRouter>
+              <OrganizationGeneralSection />
+            </MemoryRouter>
+          </ActiveOrgContext.Provider>
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    )
+    const view = render(tree('acme'))
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Edited' } })
+
+    view.rerender(tree('beta'))
+
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Name of beta'))
+  })
+
+  it('keeps what was typed while a save was in flight', async () => {
+    mockApi()
+    renderSection(<OrganizationGeneralSection />)
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Acme Labs' } })
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!
+    let release = () => {}
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'PATCH') await new Promise<void>((resolve) => { release = resolve })
+      return answer(input, init)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('button', { name: /Saving/ })
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Acme Labs Ltd' } })
+    fireEvent.change(screen.getByLabelText('Default access'), { target: { value: 'viewer' } })
+    await act(async () => release())
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText('Name')).toHaveValue('Acme Labs Ltd')
+    expect(screen.getByLabelText('Default access')).toHaveValue('viewer')
   })
 
   it('offers no danger zone to an admin, or for the default organization', async () => {

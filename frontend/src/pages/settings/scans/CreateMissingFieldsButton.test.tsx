@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { BranchContext } from '@/components/branch-context-internal'
 import type { EventType, ScanConfigPreview } from '@/types'
 
 import { CreateMissingFieldsButton } from './CreateMissingFieldsButton'
@@ -37,18 +38,19 @@ const eventType = {
   field_definitions: [{ id: 'field-1', name: 'country' }],
 } as unknown as EventType
 
-function renderButton(unmappedColumns: string[], onCreated?: () => void) {
+function renderButton(unmappedColumns: string[], onCreated?: () => void, branchId: string | null = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <CreateMissingFieldsButton
-        slug="demo"
-        eventType={eventType}
-        preview={preview}
-        unmappedColumns={unmappedColumns}
-        branchId={null}
-        onCreated={onCreated}
-      />
+      <BranchContext.Provider value={{ branchId, setBranchId: () => {}, slug: 'demo' }}>
+        <CreateMissingFieldsButton
+          slug="demo"
+          eventType={eventType}
+          preview={preview}
+          unmappedColumns={unmappedColumns}
+          onCreated={onCreated}
+        />
+      </BranchContext.Provider>
     </QueryClientProvider>,
   )
 }
@@ -79,6 +81,18 @@ describe('CreateMissingFieldsButton — one source of truth for "which column ha
       [{ name: 'props', display_name: 'props', field_type: 'json' }],
       null,
     )
+  })
+
+  // The event type a scan is bound to is main's, and `get_event_type` answers
+  // 404 for it under a branch id, so an active branch must not reach the call.
+  it('writes the fields to main while a feature branch is selected, and says so', async () => {
+    renderButton(['props'], undefined, 'branch-1')
+    expect(screen.getByText(/Add it to/)).toHaveTextContent('"Purchase" in the main plan')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create 1 field' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Created 1 field on "Purchase" in the main plan.')
+    expect(bulkCreate).toHaveBeenCalledWith('demo', 'type-1', expect.any(Array), null)
   })
 
   // With nothing unmapped the panel above already says "No new fields — every
@@ -114,7 +128,6 @@ describe('CreateMissingFieldsButton — one source of truth for "which column ha
           eventType={eventType}
           preview={preview}
           unmappedColumns={unmapped}
-          branchId={null}
         />
       </QueryClientProvider>
     )

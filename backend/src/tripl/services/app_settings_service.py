@@ -97,6 +97,9 @@ from tripl.services._app_settings_core import (
     get_service_overrides_sync as get_service_overrides_sync,
 )
 from tripl.services._app_settings_core import (
+    require_operator_secrets_for_new_origins as require_operator_secrets_for_new_origins,
+)
+from tripl.services._app_settings_core import (
     settings_scope_for as settings_scope_for,
 )
 from tripl.services._app_settings_email import (
@@ -564,6 +567,7 @@ async def update_service_overrides(
     overrides: dict[str, Any] = (
         dict(row.value) if row is not None and isinstance(row.value, dict) else {}
     )
+    stored = await get_service_overrides(session)
 
     for key, value in changes.items():
         if key not in EDITABLE_FIELDS:
@@ -575,20 +579,28 @@ async def update_service_overrides(
 
     _reject_startup_breaking_overrides(overrides)
 
+    # If a partial local DB has the first-cut key="ai" row, make resets behave
+    # predictably by removing touched AI fields from that legacy document.
+    legacy_row = await session.scalar(_operator_setting(AI_SETTINGS_KEY))
+    legacy: dict[str, Any] = (
+        dict(legacy_row.value)
+        if legacy_row is not None and isinstance(legacy_row.value, dict)
+        else {}
+    )
+    for key in changes:
+        if key in AI_CONFIG_FIELDS:
+            legacy.pop(key, None)
+
+    # Refuses a stored secret moving to a new origin, before anything is written.
+    require_operator_secrets_for_new_origins(stored, {**legacy, **overrides}, changes)
+
     if row is None:
         row = AppSetting(key=SERVICE_SETTINGS_KEY, value=overrides, organization_id=None)
         session.add(row)
     else:
         row.value = overrides
 
-    # If a partial local DB has the first-cut key="ai" row, make resets behave
-    # predictably by removing touched AI fields from that legacy document.
-    legacy_row = await session.scalar(_operator_setting(AI_SETTINGS_KEY))
     if legacy_row is not None and isinstance(legacy_row.value, dict):
-        legacy = dict(legacy_row.value)
-        for key in changes:
-            if key in AI_CONFIG_FIELDS:
-                legacy.pop(key, None)
         legacy_row.value = legacy
 
     await session.commit()

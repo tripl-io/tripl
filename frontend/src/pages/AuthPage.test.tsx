@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AuthPage from './AuthPage'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -194,7 +195,7 @@ describe('AuthPage', () => {
           jsonResponse({ has_users: true, registration_enabled: true, email_configured: false }),
         )
       }
-      return Promise.reject(new Error(`Unhandled fetch: ${String(input)}`))
+      return Promise.reject(recordUnhandledFetch(String(input)))
     })
     await renderAuth('/auth?mode=forgot')
 
@@ -474,7 +475,7 @@ describe('AuthPage', () => {
     await renderAuth()
 
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Keep your product analytics honest.' }),
+      screen.getByRole('heading', { level: 1, name: 'Your tracking plan, checked against your warehouse.' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Tracking plan operations')).toBeInTheDocument()
     for (const title of ['Design what should be tracked', 'Watch the real data', 'Stay in control']) {

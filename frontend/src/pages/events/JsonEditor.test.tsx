@@ -185,6 +185,45 @@ describe('JsonEditor template authoring', () => {
   })
 })
 
+describe('JsonEditor caret and the property list', () => {
+  const open = (value: string) => {
+    render(<JsonEditor defaultMode="json" value="" onChange={vi.fn()} variables={VARIABLES} />)
+    const editor = screen.getByRole<HTMLTextAreaElement>('combobox')
+    editor.focus()
+    fireEvent.change(editor, { target: { value } })
+    return editor
+  }
+
+  it.each([['back', 1], ['into the middle', 4]])(
+    'closes the list when the caret moves %s, and Enter leaves the text alone',
+    (_where, position) => {
+      const editor = open('{"v": "${va')
+      expect(screen.getByRole('listbox')).toBeInTheDocument()
+
+      editor.setSelectionRange(position, position)
+      fireEvent.keyUp(editor, { key: 'ArrowLeft' })
+      expect(screen.queryByRole('listbox')).toBeNull()
+
+      expect(fireEvent.keyDown(editor, { key: 'Enter' })).toBe(true)
+      expect(editor).toHaveValue('{"v": "${va')
+    },
+  )
+
+  it('replaces only what was typed after ${ even if the caret has moved unnoticed', () => {
+    const editor = open('{"v": "${va')
+    editor.setSelectionRange(2, 2)
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    expect(editor).toHaveValue('{"v": "${variant}')
+  })
+
+  it.each(['ArrowUp', 'ArrowDown', 'Enter', 'Tab'])('leaves %s to the text when no property matches', key => {
+    const editor = open('{"price": "$5"')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    // fireEvent answers false once a handler has called preventDefault.
+    expect(fireEvent.keyDown(editor, { key })).toBe(true)
+  })
+})
+
 describe('JsonEditor outside changes', () => {
   it('shows a value the parent resets, as "Hand back to scans" does', () => {
     const { rerender } = render(<JsonEditor defaultMode="json" value='{"source":"cta"}' onChange={vi.fn()} />)
@@ -215,6 +254,15 @@ describe('JsonEditor outside changes', () => {
 })
 
 describe('JsonEditor property grid (F23)', () => {
+  it('writes back a number too large for JavaScript when another row is edited', () => {
+    const onChange = vi.fn()
+    render(<JsonEditor value='{"user_id":9007199254740993,"screen":"a"}' onChange={onChange} />)
+    expect(screen.getByLabelText('Value of user_id')).toHaveValue('9007199254740993')
+
+    fireEvent.change(screen.getByLabelText('Value of screen'), { target: { value: 'b' } })
+    expect(onChange).toHaveBeenLastCalledWith('{\n  "user_id": 9007199254740993,\n  "screen": "b"\n}')
+  })
+
   it('opens an object value as rows, and writes each edit back as the template', () => {
     const onChange = vi.fn()
     render(<JsonEditor value='{"variant":"${variant}","count":2}' onChange={onChange} variables={VARIABLES} />)

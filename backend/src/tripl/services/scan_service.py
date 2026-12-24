@@ -33,10 +33,10 @@ from tripl.schemas.scan_config import (
     check_replay_chunk_against_interval,
     check_scalar_columns_unreserved,
 )
-from tripl.services._celery_dispatch import dispatch
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_main_branch
+from tripl.worker.queue import cancel_queued_job, enqueue_in_tx
 
 logger = logging.getLogger(__name__)
 
@@ -342,23 +342,31 @@ async def trigger_event_groups_apply(
         raise HTTPException(status_code=400, detail="Scan config has no event group rules")
     await _reject_if_already_running(session, config.id)
 
+    from tripl.worker.tasks.scan import apply_event_groups
+
     job = ScanJob(
         scan_config_id=config.id,
         status=ScanJobStatus.pending.value,
     )
     session.add(job)
-    await session.commit()
-    await session.refresh(job)
-
-    from tripl.worker.tasks.scan import apply_event_groups
-
+    await session.flush()
     try:
-        await dispatch(apply_event_groups.delay, str(config.id), str(job.id))
+        enqueued = await enqueue_in_tx(
+            session,
+            apply_event_groups,
+            str(config.id),
+            str(job.id),
+            organization_id=await _project_org_id(session, config.project_id),
+        )
+        job.celery_task_id = enqueued.id
     except Exception:
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
         await session.refresh(job)
+        return job
+    await session.commit()
+    await session.refresh(job)
     return job
 
 
@@ -376,6 +384,8 @@ async def trigger_preview(
     ds = await _verify_data_source(session, data.data_source_id, project_id)
     _verify_json_string_db_type(ds, data.json_string_columns)
 
+    from tripl.worker.tasks.scan import preview_scan_config_async
+
     job = ScanPreviewJob(
         project_id=project_id,
         data_source_id=data.data_source_id,
@@ -391,18 +401,22 @@ async def trigger_preview(
         status=ScanJobStatus.pending.value,
     )
     session.add(job)
-    await session.commit()
-    await session.refresh(job)
-
-    from tripl.worker.tasks.scan import preview_scan_config_async
-
+    await session.flush()
     try:
-        await dispatch(preview_scan_config_async.delay, str(job.id))
+        await enqueue_in_tx(
+            session,
+            preview_scan_config_async,
+            str(job.id),
+            organization_id=await _project_org_id(session, project_id),
+        )
     except Exception:
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
         await session.refresh(job)
+        return job
+    await session.commit()
+    await session.refresh(job)
     return job
 
 
@@ -484,19 +498,25 @@ async def trigger_dry_run(
             status=ScanJobStatus.pending.value,
         )
 
-    session.add(job)
-    await session.commit()
-    await session.refresh(job)
-
     from tripl.worker.tasks.scan_dry_run import dry_run_scan_config_async
 
+    session.add(job)
+    await session.flush()
     try:
-        await dispatch(dry_run_scan_config_async.delay, str(job.id))
+        await enqueue_in_tx(
+            session,
+            dry_run_scan_config_async,
+            str(job.id),
+            organization_id=await _project_org_id(session, project_id),
+        )
     except Exception:
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
         await session.refresh(job)
+        return job
+    await session.commit()
+    await session.refresh(job)
     return job
 
 
@@ -579,29 +599,42 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
             )
 
 
+async def _project_org_id(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
+    from tripl.models.project import Project
+
+    return await session.scalar(select(Project.organization_id).where(Project.id == project_id))
+
+
 async def trigger_scan(session: AsyncSession, slug: str, scan_id: uuid.UUID) -> ScanJob:
-    """Create a ScanJob and dispatch the Celery task."""
+    """Create a ScanJob and enqueue its worker task atomically."""
     config = await get_scan_config(session, slug, scan_id)
     await _reject_if_already_running(session, config.id)
+
+    from tripl.worker.tasks.scan import run_scan
 
     job = ScanJob(
         scan_config_id=config.id,
         status=ScanJobStatus.pending.value,
     )
     session.add(job)
-    await session.commit()
-    await session.refresh(job)
-
-    # Import here to avoid circular imports at module level
-    from tripl.worker.tasks.scan import run_scan
-
+    await session.flush()
     try:
-        await dispatch(run_scan.delay, str(config.id), str(job.id))
+        enqueued = await enqueue_in_tx(
+            session,
+            run_scan,
+            str(config.id),
+            str(job.id),
+            organization_id=await _project_org_id(session, config.project_id),
+        )
+        job.celery_task_id = enqueued.id
     except Exception:
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
         await session.refresh(job)
+        return job
+    await session.commit()
+    await session.refresh(job)
     return job
 
 
@@ -638,29 +671,33 @@ async def trigger_metrics_replay(
             ),
         )
 
+    from tripl.worker.tasks.metrics import collect_metrics
+
     job = ScanJob(
         scan_config_id=config.id,
         status=ScanJobStatus.pending.value,
     )
     session.add(job)
-    await session.commit()
-    await session.refresh(job)
-
-    from tripl.worker.tasks.metrics import collect_metrics
-
+    await session.flush()
     try:
-        await dispatch(
-            collect_metrics.delay,
+        enqueued = await enqueue_in_tx(
+            session,
+            collect_metrics,
             str(config.id),
             str(job.id),
             data.time_from.isoformat(),
             data.time_to.isoformat(),
+            organization_id=await _project_org_id(session, config.project_id),
         )
+        job.celery_task_id = enqueued.id
     except Exception:
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
         await session.refresh(job)
+        return job
+    await session.commit()
+    await session.refresh(job)
     return job
 
 
@@ -730,23 +767,7 @@ async def cancel_scan_job(
         )
 
     if job.celery_task_id:
-        try:
-            from tripl.worker.celery_app import celery_app
-
-            # Off the event loop, like every other broker call in this module: a
-            # revoke is a synchronous kombu broadcast, and against a hung broker
-            # an inline call holds the uvicorn thread for seconds. Harmless while
-            # ``celery_task_id`` was almost always NULL — which is exactly what
-            # stopped being true, since the scan tasks now record
-            # it and every Stop run reaches this branch.
-            await dispatch(celery_app.control.revoke, job.celery_task_id)
-        except Exception:  # noqa: BLE001 — revoke is best-effort; cooperative stop is the backstop
-            logger.warning(
-                "Failed to revoke celery task %s for scan job %s",
-                job.celery_task_id,
-                job.id,
-                exc_info=True,
-            )
+        await cancel_queued_job(session, job.celery_task_id)
 
     job.status = ScanJobStatus.cancelled.value
     job.completed_at = datetime.now(UTC)

@@ -168,6 +168,15 @@ async def saved_settings(
     return ProjectAnomalySettingsResponse.model_validate(row)
 
 
+def enable_for_new_project(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Add a new project's settings row with detection on, without committing.
+
+    The row a first save of the switch would store: every other value is the
+    column default, and no holiday country means nothing to sync.
+    """
+    session.add(ProjectAnomalySettings(project_id=project_id, anomaly_detection_enabled=True))
+
+
 async def update_project_anomaly_settings(
     session: AsyncSession,
     slug: str,

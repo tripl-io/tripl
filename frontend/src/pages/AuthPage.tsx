@@ -364,7 +364,7 @@ export default function AuthPage() {
           </div>
           <div className="max-w-2xl space-y-4">
             <h1 className="text-4xl font-semibold tracking-tight text-fg sm:text-5xl">
-              {PRODUCT_STORY.headline}.
+              {PRODUCT_STORY.headline}
             </h1>
             {/* The same in either mode: it used to open "Sign in to…" above
                 the sign-up form as well. */}

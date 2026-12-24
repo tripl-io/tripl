@@ -371,6 +371,9 @@ export interface DocShare {
  * named by `inherited_from` (a folder prefix; null when the default applies).
  */
 export interface DocSharing {
+  /** The note or folder answered about. Optional: the page asked, so it knows. */
+  path?: string
+  scope?: 'project' | 'organization'
   visibility: DocVisibility
   inherited: boolean
   inherited_from: string | null

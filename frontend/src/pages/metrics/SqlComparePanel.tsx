@@ -1,5 +1,6 @@
 import { formatTooltipLabel, isSubDayGranularity } from '@/components/ui/chart-format'
 import { formatUtcOffset, viewerTimeZone } from '@/lib/datetime'
+import { formatNumber } from '@/lib/format'
 import { granularityForInterval } from '@/lib/metricAdapters'
 import { formatMetricValue } from '@/lib/metricFormat'
 import type { MetricPreviewPoint } from '@/types'
@@ -21,10 +22,8 @@ interface SqlComparePanelProps {
   maxRows?: number
 }
 
-const PERCENT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
-
 function formatPct(value: number | null): string {
-  return value === null ? '—' : `${value > 0 ? '+' : ''}${PERCENT.format(value)}%`
+  return value === null ? '—' : `${value > 0 ? '+' : ''}${formatNumber(value, { maximumFractionDigits: 1 })}%`
 }
 
 /**

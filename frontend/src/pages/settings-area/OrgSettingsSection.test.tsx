@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -92,6 +92,26 @@ describe('Organization › Limits', () => {
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('acme', { limits: { scan_row_limit_default: null } }),
     )
+  })
+})
+
+describe('Organization settings edited while a save is in flight', () => {
+  it('keeps the newer text and leaves it to save', async () => {
+    const { update } = renderSection('ai')
+    let answer: (settings: OrgSettings) => void = () => {}
+    update.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    fireEvent.change(await screen.findByDisplayValue('gpt-operator'), { target: { value: 'gpt-acme' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('button', { name: /Saving/ })
+    fireEvent.change(screen.getByDisplayValue('gpt-acme'), { target: { value: 'gpt-acme-2' } })
+
+    const base = orgSettingsFixture()
+    await act(async () =>
+      answer({ ...base, ai: { ...base.ai, ai_model: 'gpt-acme' }, sources: { ...base.sources, 'ai.ai_model': 'org' } }),
+    )
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByDisplayValue('gpt-acme-2')).toBeInTheDocument()
   })
 })
 

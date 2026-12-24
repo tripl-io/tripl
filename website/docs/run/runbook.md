@@ -22,27 +22,24 @@ several roles — only the command differs:
 
 | Service | Image / command | Persistence | Docker healthcheck |
 | --- | --- | --- | --- |
-| `postgres` | `pgvector/pgvector:0.8.7-pg18-trixie` | **Durable** — named volume `pgdata18` | `pg_isready -U tripl` |
-| `rabbitmq` | `rabbitmq:4.3-management` | **Ephemeral** — no data volume | `rabbitmq-diagnostics -q ping` |
+| `postgres` | `pgvector/pgvector:0.8.7-pg18-trixie` | **Durable** — named volume `pgdata18` (also holds the `worker_jobs`, `worker_schedules`, and `worker_heartbeats` queue tables) | `pg_isready -U tripl` |
 | `redis` | `redis:8.8.3-alpine` (`--maxmemory 256mb --maxmemory-policy allkeys-lru --save ""`) | **Ephemeral** — no volume, no RDB/AOF | `redis-cli ping` |
-| `migrate` | `alembic upgrade head` (one-shot) | — | — |
+| `migrate` | `python -m tripl.migrate` (one-shot) | — | — |
 | `app` | API + built SPA on `:8000` | **Durable** — named volume `photos` at `/app/var/photos` (uploaded event photos, local photo backend) | **None** (probe externally — see [Health checks](#health-checks)) |
-| `celery-worker` | `celery -A tripl.worker.celery_app worker --loglevel=info` | Same `photos` volume as `app` (for the daily orphan photo sweep) | **Disabled** (`healthcheck.disable: true`) |
-| `celery-beat` | `celery -A tripl.worker.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule` | — | **Disabled** (`healthcheck.disable: true`) |
+| `worker` | `python -m tripl.worker` | Same `photos` volume as `app` (for the daily orphan photo sweep) | **None** (see [Health checks](#health-checks)) |
 
-`migrate` runs once before `app`, `celery-worker`, and `celery-beat` start: they
-all declare `depends_on: migrate: condition: service_completed_successfully`, so
-a multi-worker deploy never races the schema upgrade.
+`migrate` runs once before `app` and `worker` start: both declare
+`depends_on: migrate: condition: service_completed_successfully`, so a
+multi-worker deploy never races the schema upgrade.
 
 :::note
 The durable state lives in two named volumes: `pgdata18` on `postgres`
 (mounted at `/var/lib/postgresql`, with `PGDATA=/var/lib/postgresql/18/docker`)
-and `photos` on `app` (mounted at `/app/var/photos`, the local photo backend's
-default root). Redis is a cache and RabbitMQ has no data volume in
-`compose.yaml` — both are intentionally ephemeral. Your backup strategy needs to
-cover PostgreSQL and, while photos use the local backend, the `photos` volume
-([Photo volume backup](#photo-volume-backup)). A photo row whose file is missing
-still lists, but its image fails to load.
+and `photos` on `app` and `worker` (mounted at `/app/var/photos`, the local
+photo backend's default root). Redis is an optional ephemeral cache. Your backup
+strategy needs to cover PostgreSQL and, while photos use the local backend, the
+`photos` volume ([Photo volume backup](#photo-volume-backup)). A photo row whose
+file is missing still lists, but its image fails to load.
 :::
 
 ## PostgreSQL backup & restore
@@ -99,10 +96,14 @@ Restoring into a live database can conflict with the app and workers. For a
 clean restore, stop the application tier first and bring it back afterwards:
 
 ```bash
-docker compose stop app celery-worker celery-beat
+docker compose stop app worker
 # ... run pg_restore / psql ...
-docker compose start app celery-worker celery-beat
+docker compose start app worker
 ```
+
+If you need the worker container running idle during a maintenance window, set
+`WORKER_PAUSED=true` so it keeps heartbeating without claiming or scheduling
+jobs.
 :::
 
 ### Cold volume backup (alternative)
@@ -152,25 +153,25 @@ docker run --rm \
   tar czf /backup/photos-$(date +%F).tar.gz -C /data .
 ```
 
-To restore, stop `app` and `celery-worker`, unpack into the volume, and hand it
+To restore, stop `app` and `worker`, unpack into the volume, and hand it
 back to the image's `app` user (uid 1000), which must be able to write there:
 
 ```bash
-docker compose stop app celery-worker
+docker compose stop app worker
 docker run --rm \
   -v tripl_photos:/data \
   -v "$PWD":/backup alpine \
   sh -c 'tar xzf /backup/photos-2026-06-27.tar.gz -C /data && chown -R 1000:1000 /data'
-docker compose start app celery-worker
+docker compose start app worker
 ```
 
 :::warning Restore the database first
-`celery-worker` runs a daily sweep that deletes photo files no row in the
+`worker` runs a daily sweep that deletes photo files no row in the
 database references, once they are older than `PHOTO_ORPHAN_SWEEP_GRACE_HOURS`
 (default 24; see [Event photo storage](configuration.md#event-photo-storage)).
 Do not let the worker run with the `photos` volume mounted against an empty or
 half-restored database. The sweep would read every file as an orphan. Restore
-PostgreSQL before starting `celery-worker`, as the recovery procedure below
+PostgreSQL before starting `worker`, as the recovery procedure below
 does. Files that the restored dump does not reference (uploads made after the
 dump) are orphans by design, and the next sweep deletes them.
 :::
@@ -193,26 +194,22 @@ Recovery hinges on the durable/ephemeral split:
   through to PostgreSQL and the cache repopulates. (In `compose.yaml`,
   `REDIS_URL` points at the `redis` service; an empty `REDIS_URL` disables
   caching entirely, with every read going to the DB.)
-- **RabbitMQ — ephemeral broker.** With no data volume, queued messages do not
-  survive a broker restart. Celery is configured with `task_acks_late=True` and
-  `task_reject_on_worker_lost=True` (see
-  [`celery_app.py`](https://github.com/tripl-io/tripl/blob/main/backend/src/tripl/worker/celery_app.py)),
-  which re-queues a task when a **worker** crashes mid-execution — but that does
-  not protect messages already sitting in the broker if **RabbitMQ itself** is
-  lost. `celery-beat` resumes recurring work at the next scheduled time:
-  metric checks and stranded-delivery requeue run every 5 minutes, while
-  maintenance runs at 03:00, 04:00, and 05:00 UTC, and the weekly plan digest
-  runs Monday at 08:00 UTC.
-  A missed tick is **not** replayed. If the broker was down during a scheduled
-  run, check the affected work after it recovers.
-- **`celery-beat` schedule file** lives at `/tmp/celerybeat-schedule` inside the
-  beat container and is regenerated on start — nothing to back up.
+- **PostgreSQL-backed job queue (`worker_jobs`, `worker_schedules`,
+  `worker_heartbeats`) — durable with the database.** There is no external
+  message broker. Jobs are enqueued in the same PostgreSQL transaction as the
+  domain write, claimed with `FOR UPDATE SKIP LOCKED`, woken via
+  `LISTEN/NOTIFY`, and protected by fenced leases (`lease_generation`). If a
+  worker dies mid-job, the supervisor's lease reaper requeues the job once its
+  lease expires. The DB-leased periodic scheduler tracks ticks in
+  `worker_schedules` (metric checks and stranded-delivery requeue every 5
+  minutes, maintenance at 03:00, 04:00, and 05:00 UTC, weekly plan digest Monday
+  at 08:00 UTC).
 
 ### Recovery procedure (fresh host)
 
 ```bash
-# 1. Restore .env (secrets: POSTGRES_PASSWORD, RABBITMQ_PASSWORD,
-#    ENCRYPTION_KEY, SECRET_KEY, APP_BASE_URL) and compose.yaml.
+# 1. Restore .env (secrets: POSTGRES_PASSWORD, ENCRYPTION_KEY, SECRET_KEY,
+#    APP_BASE_URL) and compose.yaml.
 # 2. Pull the same image tag that produced the backup.
 docker compose pull
 # 3. Bring up only PostgreSQL and restore the dump.
@@ -234,21 +231,29 @@ care as the database backups themselves.
 
 ## Horizontal scaling
 
-### Scaling Celery workers
+### Scaling background workers
 
-Each worker process opens one shared sync SQLAlchemy engine + connection pool on
-first use (see
-[`worker/db.py`](https://github.com/tripl-io/tripl/blob/main/backend/src/tripl/worker/db.py)),
-and runs with `worker_prefetch_multiplier=1` so one slow task can't hoard the
-queue while peers idle. Scale out by adding replicas:
+Each `worker` container runs a supervisor (`python -m tripl.worker`, see
+[`worker/supervisor.py`](https://github.com/tripl-io/tripl/blob/main/backend/src/tripl/worker/supervisor.py))
+that forks `WORKER_CONCURRENCY` child processes (default 4, with
+`WORKER_FAST_RESERVED` reserved for the `fast` lane and
+`WORKER_MAX_WAREHOUSE_PER_ORG` capping concurrent warehouse tasks per
+organization via advisory locks). Each child opens one shared sync SQLAlchemy
+engine + connection pool on first use (see
+[`worker/db.py`](https://github.com/tripl-io/tripl/blob/main/backend/src/tripl/worker/db.py)).
+The periodic scheduler is coordinated with a database lease in
+`worker_schedules`, so scaling `worker` replicas never duplicates scheduled
+ticks:
 
 ```bash
-docker compose up -d --scale celery-worker=3
+docker compose up -d --scale worker=3
 ```
 
-Account for the extra database connections (each worker process holds a pool)
-when sizing PostgreSQL `max_connections`. Long tasks are bounded by a 55-minute
-soft limit (`SoftTimeLimitExceeded`, allows cleanup) and a 60-minute hard limit.
+Account for the extra database connections (each worker child holds a small pool
+tuned by `worker_db_pool_size` / `worker_db_max_overflow`) when sizing
+PostgreSQL `max_connections`. Long tasks are bounded by per-task soft
+(`SIGUSR1` → `SoftTimeLimitExceeded`, allows cleanup) and hard (`SIGKILL`)
+timeouts.
 
 ### Scaling the app tier — rate-limit caveat
 
@@ -305,28 +310,28 @@ identifiers, credentials, SQL or messages. See
 [CLI → Support report](./cli.md#support-report).
 
 :::note
-The `app` service has **no Docker healthcheck** in `compose.yaml`, and the
-`celery-worker` / `celery-beat` healthchecks are explicitly disabled. Wire
-`GET /health` into your external monitor or orchestrator probe rather than
-relying on `docker compose ps` health status for the app. `/health`,
-`/api/v1/*`, `/metrics`, and `/docs` take precedence over the SPA fallback, so
-the probe path is always served by the API.
+The `app` and `worker` services have **no Docker healthcheck** in
+`compose.yaml`. Wire `GET /health` into your external monitor or orchestrator
+probe rather than relying on `docker compose ps` health status for the app.
+`/health`, `/api/v1/*`, `/metrics`, and `/docs` take precedence over the SPA
+fallback, so the probe path is always served by the API.
 :::
 
-Worker and beat liveness are best checked from logs and broker state:
+Worker liveness is reported in **Settings → Platform → System** (`Active
+workers`, backed by `worker_heartbeats`) and in logs:
 
 ```bash
-docker compose logs --tail=50 celery-worker
-docker compose logs --tail=50 celery-beat
+docker compose logs --tail=50 worker
 ```
 
 The Prometheus `/metrics` endpoint is only mounted when
 `PROMETHEUS_METRICS_ENABLED=true` (off by default); expose it behind an
 internal-only path, and set `PROMETHEUS_METRICS_TOKEN` to require
 `Authorization: Bearer <token>` from the scraper. The Compose stack shares a Prometheus multiprocess
-directory between the API and Celery worker and clears its old metric files
+directory between the API and worker and clears its old metric files
 before startup, so the endpoint includes worker-side scan, anomaly, drift,
-alert, and Celery task measurements. If you deploy the processes separately,
+alert, and task measurements (`tripl_worker_*`, plus legacy `tripl_celery_*`
+aliases). If you deploy the processes separately,
 provide the same writable `PROMETHEUS_MULTIPROC_DIR` to both and clear stale
 files at deployment startup.
 
@@ -400,8 +405,8 @@ After any `docker compose up -d` (deploy, rollback, or recovery):
 
    ```bash
    docker compose ps
-   # postgres / rabbitmq / redis: Up (healthy)
-   # app / celery-worker / celery-beat: Up
+   # postgres / redis: Up (healthy)
+   # app / worker: Up
    ```
 
 3. **API health probe passes.**
@@ -410,12 +415,11 @@ After any `docker compose up -d` (deploy, rollback, or recovery):
    curl -fsS http://localhost:8000/health   # {"status":"ok",...}
    ```
 
-4. **Workers are processing.** Confirm the worker connected to the broker and
-   beat is emitting ticks:
+4. **Workers are processing.** Confirm the worker supervisor started and
+   heartbeats are updating:
 
    ```bash
-   docker compose logs --tail=30 celery-worker   # "celery@... ready"
-   docker compose logs --tail=30 celery-beat     # "Scheduler: Sending due task ..."
+   docker compose logs --tail=30 worker
    ```
 
 5. **App logs are clean.** No repeated tracebacks or production-startup-check
@@ -485,17 +489,17 @@ at once.
 Most branches repair themselves: **any** write to an event, event type, field,
 meta field, property, relation, metric or fact table rebuilds that branch's
 whole index, as do a plan-branch merge, a demo reset, and the scan/catalog
-refresh the Celery worker runs. An actively used project needs nothing from you.
+refresh the background worker runs. An actively used project needs nothing from you.
 
 A branch that has never been indexed **at all** — a plan branch just created, or
 a project nobody has searched yet — is picked up by the read path rather than by
 a write: the first search of it enqueues
-`tripl.worker.tasks.search.reindex_search_branch` and answers with what is
+`tripl.worker.tasks.search.reindex_search_branch` and answers with whatever is
 stored, which for that branch is nothing. An empty first search followed by a
 populated second one is expected, not a fault; the search does not block while
 the rebuild runs. Reach for the manual rebuild below only if it stays empty,
-which means the enqueue never reached a worker — check the broker and the
-`celery-worker` logs — because the read path remembers that it asked and will
+which means the job never ran — check the `worker` logs — because the read path
+remembers that it asked and will
 not ask again for the life of that API process.
 
 Branches nobody writes to — archived plan branches, projects kept for reference

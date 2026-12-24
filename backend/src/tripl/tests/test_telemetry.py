@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,7 +25,7 @@ from tripl.services import safe_http, telemetry_service
 from tripl.tests._platform_world import build_world
 from tripl.tests._tenancy import use_public_demo
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.celery_app import celery_app
+from tripl.worker.app import COMMUNITY_SCHEDULES
 
 pytestmark = pytest.mark.asyncio
 
@@ -129,7 +130,20 @@ def test_startup_says_it_is_on_and_how_to_turn_it_off(
     caplog.clear()
     monkeypatch.setattr(settings, "telemetry_enabled", False)
     telemetry_service.log_startup_notice()
-    assert caplog.records == []
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_startup_with_telemetry_off_logs_one_info_line_with_the_tried_it_link(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings, "telemetry_enabled", False)
+    with caplog.at_level(logging.INFO, logger=telemetry_service.__name__):
+        telemetry_service.log_startup_notice()
+    (record,) = caplog.records
+    assert record.levelno == logging.INFO
+    message = record.getMessage()
+    assert telemetry_service.TRIED_IT_URL in message
+    assert "TELEMETRY_ENABLED=true" in message
 
 
 async def test_a_ping_names_nobody_and_is_kept_for_the_operator(
@@ -215,6 +229,24 @@ async def test_only_a_platform_admin_reads_it(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_it_runs_daily() -> None:
-    entry = celery_app.conf.beat_schedule["send-telemetry"]
-    assert entry["task"] == "tripl.worker.tasks.telemetry.send_telemetry"
-    assert entry["schedule"].hour == {7}
+    entry = {e.name: e for e in COMMUNITY_SCHEDULES}["send-telemetry"]
+    assert entry.task == "tripl.worker.tasks.telemetry.send_telemetry"
+    assert entry.schedule.hour == frozenset({7})  # type: ignore[union-attr]
+
+
+def test_startup_off_by_do_not_track_stays_silent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings, "do_not_track", True)
+    with caplog.at_level(logging.INFO, logger=telemetry_service.__name__):
+        telemetry_service.log_startup_notice()
+    assert caplog.records == []
+
+
+def test_the_tried_it_link_is_the_same_in_the_readme_and_quick_start() -> None:
+    root = Path(__file__).resolve().parents[4]
+    for doc in ("README.md", "website/docs/quick-start.md"):
+        path = root / doc
+        if not path.exists():
+            pytest.skip(f"{doc} is not in this checkout")
+        assert telemetry_service.TRIED_IT_URL in path.read_text()

@@ -13,7 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-import tripl.worker.celery_app  # noqa: F401  (registers the tasks first)
+import tripl.worker.app  # noqa: F401  (registers the tasks first)
 from tripl.crypto import encrypt_value
 from tripl.main import app
 from tripl.models import Base

@@ -63,7 +63,6 @@ def test_a_failed_pull_removes_the_env_this_run_created(
     # The two public files stay: they hold nothing that pins a choice, and a
     # re-run reports them unchanged.
     assert (install_dir / "compose.yaml").exists()
-    assert (install_dir / files.RABBITMQ_RELATIVE).exists()
     assert ("docker", "compose", "up", "-d") not in fake_runner.argvs
     err = capsys.readouterr().err
     assert "Nothing was started" in err

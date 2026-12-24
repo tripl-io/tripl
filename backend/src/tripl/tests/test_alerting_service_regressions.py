@@ -39,7 +39,6 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project_anomaly_settings import (
     DEFAULT_SIGMA_THRESHOLD,
-    ProjectAnomalySettings,
 )
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
@@ -66,6 +65,7 @@ from tripl.schemas.schema_drift import SchemaDriftActionRequest
 from tripl.schemas.variable_value_drift import VariableValueDriftActionRequest
 from tripl.services import alerting_service
 from tripl.services.alerting_rendering import render_firing_item
+from tripl.tests._anomaly_settings import drop_anomaly_settings, set_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 
 # ---------------------------------------------------------------------------
@@ -1966,13 +1966,16 @@ async def _seed_sigma_project(
             )
             scan_ids.append(scan_id)
         if project_sigma is not None:
-            session.add(
-                ProjectAnomalySettings(
-                    project_id=project_id,
-                    anomaly_detection_enabled=True,
-                    sigma_threshold=project_sigma,
-                )
+            await set_anomaly_settings(
+                session,
+                project_id,
+                anomaly_detection_enabled=True,
+                sigma_threshold=project_sigma,
             )
+    if project_sigma is None:
+        # A project from before the row was written at creation.
+        async with TestSessionLocal() as session:
+            await drop_anomaly_settings(session, project_id)
     return scan_ids
 
 
@@ -2090,8 +2093,8 @@ async def test_a_project_with_no_detection_settings_row_quotes_the_default(
 ) -> None:
     """The fallback is the value the settings row would be born with.
 
-    ``ProjectAnomalySettings`` is created lazily, only by the Detection settings
-    endpoint, so a project nobody has opened that screen for has no row at all —
+    A project created before the row was written at creation, and never saved
+    since, has none —
     and ``detect`` reads that as "detection disabled" and writes no anomalies, so
     a replay there has nothing to measure anyway. What matters is WHICH constant
     fills the gap: ``DEFAULT_SIGMA_THRESHOLD``, the same fallback the

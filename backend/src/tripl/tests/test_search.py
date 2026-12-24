@@ -1855,33 +1855,33 @@ async def test_the_read_path_enqueues_the_task_name_the_worker_registers(
     while every log line looks healthy. Asserting against the task's own ``name``
     ties the two ends of the wire together.
     """
-    from tripl.worker import celery_app as celery_module
+    from tripl.worker import queue as queue_module
     from tripl.worker.tasks import search as search_tasks
 
-    sent: list[tuple[str, list[str]]] = []
-    monkeypatch.setattr(
-        celery_module.celery_app,
-        "send_task",
-        lambda name, args: sent.append((name, args)),
-    )
+    sent: list[tuple[str, tuple[object, ...]]] = []
+
+    async def _enqueue(task: object, *args: object, **_kwargs: object) -> object:
+        sent.append((str(task), args))
+        return None
+
+    monkeypatch.setattr(search_service, "enqueue_now", _enqueue)
     project_id, branch_id = uuid.uuid4(), uuid.uuid4()
 
     assert await search_service._queue_branch_reindex(project_id, branch_id) is True
-    assert sent == [(search_tasks.reindex_search_branch.name, [str(project_id), str(branch_id)])]
+    assert sent == [(search_tasks.reindex_search_branch.name, (str(project_id), str(branch_id)))]
+    assert queue_module is not None
 
 
 @pytest.mark.asyncio
 async def test_a_broker_failure_is_reported_not_raised(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A search GET must answer even when the broker is gone."""
+    """A search GET must answer even when enqueue fails."""
 
-    def boom(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("celery broker gone")
+    async def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("queue unavailable")
 
-    from tripl.worker import celery_app as celery_module
-
-    monkeypatch.setattr(celery_module.celery_app, "send_task", boom)
+    monkeypatch.setattr(search_service, "enqueue_now", boom)
 
     assert await search_service._queue_branch_reindex(uuid.uuid4(), uuid.uuid4()) is False
 

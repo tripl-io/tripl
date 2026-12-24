@@ -43,8 +43,8 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.observability.metrics import scan_runs_total
 from tripl.services import app_settings_service
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _build_adapter, _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.search_reindex import reindex_main_branch_from_worker
 from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
 from tripl.worker.utils.event_types import ensure_event_type_with_fields
@@ -177,10 +177,11 @@ def _serialize_generation_snapshot(
     return snapshot
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.scan.run_scan",
     bind=True,
     max_retries=0,
+    lane="warehouse",
 )
 def run_scan(self: object, scan_config_id: str, job_id: str) -> dict[str, object]:
     """Execute a data source scan: connect, analyze columns, detect variables, generate events."""
@@ -608,10 +609,11 @@ def _warehouse_rows(analyses: Iterable[BreakdownAnalysis]) -> int | None:
     return total
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.scan.apply_event_groups",
     bind=True,
     max_retries=0,
+    lane="warehouse",
 )
 def apply_event_groups(self: object, scan_config_id: str, job_id: str) -> dict[str, object]:
     """Apply saved scan group rules to existing catalog events."""
@@ -776,10 +778,11 @@ def apply_event_groups(self: object, scan_config_id: str, job_id: str) -> dict[s
         session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.scan.preview_scan_config_async",
     bind=True,
     max_retries=0,
+    lane="warehouse",
 )
 def preview_scan_config_async(self: object, job_id: str) -> dict[str, object]:
     """Compute a scan-config preview for an unsaved draft, off the request path."""

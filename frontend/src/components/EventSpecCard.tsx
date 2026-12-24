@@ -13,6 +13,7 @@ import {
   buildSpecMarkdown,
   rowRequirement,
   parseJsonValue,
+  REQUIRED_BY_NAME_HELP,
   specIdentity,
   type SpecRow,
 } from '@/lib/eventSpec'
@@ -221,7 +222,7 @@ export function EventSpecCard({
                         <Chip
                           size="xs"
                           tone="danger"
-                          title="Optional in the event type, but the event name is built from it"
+                          title={REQUIRED_BY_NAME_HELP}
                         >
                           required by name
                         </Chip>
@@ -256,7 +257,7 @@ export function EventSpecCard({
                           const link = branchLink(projectPath(currentOrgSlug(), slug, `/variables/${context.variable_id}`), branchId)
                           return (
                             <li key={context.id}>
-                              <Link to={link.to} onClick={link.onClick} className="mono underline underline-offset-2">
+                              <Link {...link} className="mono underline underline-offset-2">
                                 ${'{'}{context.variable_name}{'}'}
                               </Link>
                               {context.values.length > 0 ? (

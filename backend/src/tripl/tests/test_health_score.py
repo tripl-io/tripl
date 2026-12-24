@@ -27,6 +27,7 @@ def _perfect(**overrides: object) -> EventHealthFacts:
         contract_violated=0,
         covered=True,
         detection_enabled=True,
+        scheduled=True,
         open_signals=0,
         freshness=(("checkout events", "fresh", 600),),
     )
@@ -205,11 +206,12 @@ def test_uncovered_and_detection_off_exclusions() -> None:
     uncovered = score_event(_perfect(covered=False, detection_enabled=False, freshness=()), _NOW)
     assert _component(uncovered, "drifts")["excluded_reason"] == "Not covered by any scan"
     assert _component(uncovered, "contract")["excluded_reason"] == "Not covered by any scan"
-    assert _component(uncovered, "signals")["excluded_reason"] == (
-        "Anomaly detection is off for its scans"
-    )
+    assert _component(uncovered, "signals")["excluded_reason"] == "Not covered by any scan"
     off = score_event(_perfect(detection_enabled=False), _NOW)
     assert off.excluded == ["signals"]
+    assert _component(off, "signals")["excluded_reason"] == (
+        "Anomaly detection is off for events. Turn it on in Detection settings"
+    )
     assert _component(off, "drifts")["applies"] is True
 
 

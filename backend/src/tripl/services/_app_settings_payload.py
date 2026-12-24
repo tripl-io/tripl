@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import __version__
 from tripl.config import settings
+from tripl.models.worker_queue import WorkerHeartbeat
 from tripl.services import migration_status_service
 from tripl.services._app_settings_fields import (
     FIELD_SECTIONS,
@@ -42,6 +46,19 @@ async def service_settings_payload(
     return await resolved_settings_payload(session, resolve_settings(overrides, None))
 
 
+async def _active_worker_count(session: AsyncSession) -> int:
+    cutoff = datetime.now(UTC) - timedelta(seconds=max(60, settings.worker_heartbeat_seconds * 3))
+    try:
+        count = await session.scalar(
+            select(func.count())
+            .select_from(WorkerHeartbeat)
+            .where(WorkerHeartbeat.heartbeat_at >= cutoff, WorkerHeartbeat.paused.is_(False))
+        )
+    except OperationalError, ProgrammingError:
+        return 0
+    return int(count or 0)
+
+
 async def resolved_settings_payload(
     session: AsyncSession, resolved: ResolvedSettings
 ) -> dict[str, Any]:
@@ -50,6 +67,7 @@ async def resolved_settings_payload(
         resolved,
         await migration_status_service.get_migration_status(session),
         demo_warehouse=await asyncio.to_thread(_demo_warehouse_status),
+        active_workers=await _active_worker_count(session),
     )
 
 
@@ -72,6 +90,7 @@ def public_service_settings(
     migration: migration_status_service.MigrationStatus,
     *,
     demo_warehouse: dict[str, Any] | None = None,
+    active_workers: int = 0,
 ) -> dict[str, Any]:
     # Here, not at the top: telemetry_service reaches llm_service, which imports
     # the app_settings_service facade this module is part of.
@@ -163,7 +182,7 @@ def public_service_settings(
             "debug": settings.debug,
             "database_url_configured": bool(settings.database_url),
             "sync_database_url_configured": bool(settings.sync_database_url),
-            "rabbitmq_url_configured": bool(settings.rabbitmq_url),
+            "active_workers": active_workers,
             "redis_url_configured": bool(settings.redis_url),
             "encryption_key_configured": bool(settings.encryption_key),
             "openai_api_key_configured": bool(settings.openai_api_key),

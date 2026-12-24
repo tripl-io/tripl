@@ -83,7 +83,7 @@ test('the properties panel adds what the field values use, on the branch', async
   // Add all: optional, since its Required checkbox is left unchecked.
   await page.getByRole('button', { name: 'Add all (3)', exact: true }).click()
   await expect(used).toHaveCount(0)
-  await expect(page.getByText('3 on this event · 0 required', { exact: true })).toBeVisible()
+  await expect(page.getByText('3 on this event · 0 required properties', { exact: true })).toBeVisible()
   for (const name of ['spot_id', 'type', 'details_rank']) {
     await expect(page.getByRole('switch', { name: `${name} is required`, exact: true })).not.toBeChecked()
   }
@@ -96,7 +96,7 @@ test('the properties panel adds what the field values use, on the branch', async
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Add type to this event', exact: true })).toBeVisible()
   await expect(
-    page.getByText('2 on this event · 0 required · 1 more used in field values', { exact: true }),
+    page.getByText('2 on this event · 0 required properties · 1 more used in field values', { exact: true }),
   ).toBeVisible()
   expect(await propertyCount(page, slug, eventId, branchId)).toBe(2)
 })

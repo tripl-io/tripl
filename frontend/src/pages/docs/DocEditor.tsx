@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { markdown } from '@codemirror/lang-markdown'
 import type { BlockerFunction } from 'react-router-dom'
@@ -93,8 +93,12 @@ export function DocEditor({
 
   const { resolvedTheme } = useTheme()
   const viewRef = useRef<EditorView | null>(null)
+  // A save sends the text as it was and then closes the editor, so nothing may
+  // be added meanwhile. A ref for the picker, whose insert bypasses readOnly.
+  const savingRef = useRef(false)
   const [pickerPosition, setPickerPosition] = useState<PickerPosition | null>(null)
   const onPick = useCallback((trigger: LinkTrigger, item: DocLinkSuggestion) => {
+    if (savingRef.current) return
     const view = viewRef.current
     if (view) insertPick(view, trigger, item.insert)
     else setDraft(prev => applyPick(prev, trigger, item.insert).text)
@@ -137,13 +141,16 @@ export function DocEditor({
   )
   const size = useMemo(() => encoder.encode(draft).length, [draft])
   const tooBig = size > maxBytes
-  const previewBody = useMemo(() => splitFrontmatter(draft).body, [draft])
+  // Parsing a large note takes long enough to stall typing, so the preview
+  // renders behind the keystroke.
+  const previewBody = useDeferredValue(useMemo(() => splitFrontmatter(draft).body, [draft]))
   const links = useDraftLinkResolutions(slug, draft)
   const unresolved = (links.data ?? []).filter(link => link.status !== 'resolved')
 
   const save = useCallback(
     async (base: number) => {
       if (busy || tooBig) return
+      savingRef.current = true
       setBusy(true)
       setError(null)
       try {
@@ -179,6 +186,7 @@ export function DocEditor({
         if (err instanceof ApiError && err.status === 409) setConflict(true)
         else setError(getErrorMessage(err))
       } finally {
+        savingRef.current = false
         setBusy(false)
       }
     },
@@ -260,6 +268,8 @@ export function DocEditor({
             onChange={e => setMessage(e.target.value.slice(0, 500))}
             placeholder="What changed? (optional)"
             aria-label="Revision message"
+            // Not `disabled`: that drops focus to the page when Ctrl+S is pressed here.
+            readOnly={busy}
             className="h-7 w-64 max-w-full"
           />
         )}
@@ -284,6 +294,7 @@ export function DocEditor({
             <CodeMirror
               value={draft}
               onChange={setDraft}
+              readOnly={busy}
               onCreateEditor={view => {
                 viewRef.current = view
               }}
@@ -304,7 +315,7 @@ export function DocEditor({
         </div>
         <section className="flex min-w-0 flex-col gap-3" aria-label="Preview">
           <div className="micro-label text-fg-tertiary">Preview</div>
-          {unresolved.length > 0 && <BrokenLinksBanner links={unresolved} onRelink={relink} />}
+          {unresolved.length > 0 && <BrokenLinksBanner links={unresolved} onRelink={busy ? undefined : relink} />}
           <div className="max-h-[70vh] overflow-y-auto rounded-control border border-border p-4">
             <DocMarkdown body={previewBody} slug={slug} scope={doc.scope} path={doc.path} resolutions={links.data} />
           </div>

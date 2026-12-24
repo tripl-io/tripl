@@ -28,9 +28,17 @@ vi.mock('@/api/duplicates', () => ({
     dismiss: vi.fn(),
   },
 }))
+vi.mock('@/api/projectMembers', () => ({
+  projectMembersApi: {
+    list: vi.fn().mockResolvedValue([{ user_id: 'u-1', name: 'Ann Analyst', email: 'ann@example.com', role: 'editor', added_at: '' }]),
+  },
+}))
 vi.mock('@/api/users', () => ({
   usersApi: {
-    list: vi.fn().mockResolvedValue([{ id: 'u-1', name: 'Ann Analyst', email: 'ann@example.com' }]),
+    list: vi.fn().mockResolvedValue([
+      { id: 'u-1', name: 'Ann Analyst', email: 'ann@example.com' },
+      { id: 'u-out', name: 'Outsider', email: 'out@example.com' },
+    ]),
   },
 }))
 
@@ -316,6 +324,7 @@ describe('EventBulkForm', () => {
     render(createElement(EventBulkForm), { wrapper })
     await chooseType()
     await screen.findByRole('option', { name: 'Ann Analyst' })
+    expect(screen.queryByRole('option', { name: 'Outsider' })).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'u-1' } })
     fireEvent.change(await screen.findByLabelText('Events to create'), {
       target: { value: 'settings\tunit_change\twind_speed' },

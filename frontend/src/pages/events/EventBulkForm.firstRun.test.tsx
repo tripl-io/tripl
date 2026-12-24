@@ -23,6 +23,7 @@ vi.mock('@/api/duplicates', () => ({
     dismiss: vi.fn(),
   },
 }))
+vi.mock('@/api/projectMembers', () => ({ projectMembersApi: { list: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/users', () => ({ usersApi: { list: vi.fn().mockResolvedValue([]) } }))
 
 const PLAIN_TYPE = {

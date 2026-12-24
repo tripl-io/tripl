@@ -3,6 +3,7 @@ import {
   alertDeliveriesAnyKey,
   alertDeliveriesKey,
   alertDestinationsKey,
+  alertInboxGroupKey,
   alertInboxKey,
   monitorsSummaryKey,
 } from '@/lib/queryKeys'
@@ -10,10 +11,11 @@ import {
 /**
  * Refetch every alerting view a destination/rule/delivery write can change.
  *
- * Covers five query families:
+ * Covers six query families:
  *
  *  - `['alertDestinations', slug]` — the destination cards and their rules.
  *  - `['alertInbox', slug]` — the incident queue.
+ *  - `['alertInboxGroup', slug]` — the incident pinned by a `?incident=` link.
  *  - `['alertDeliveries', slug]` — the delivery log, and the per-incident
  *    delivery lists inside it.
  *  - `['alertDeliveriesAny', slug]` — the unfiltered "has this project EVER
@@ -37,6 +39,7 @@ import {
 export function invalidateAlertingConfig(qc: QueryClient, slug: string): void {
   qc.invalidateQueries({ queryKey: alertDestinationsKey(slug) })
   qc.invalidateQueries({ queryKey: alertInboxKey(slug) })
+  qc.invalidateQueries({ queryKey: alertInboxGroupKey(slug) })
   qc.invalidateQueries({ queryKey: alertDeliveriesKey(slug) })
   qc.invalidateQueries({ queryKey: alertDeliveriesAnyKey(slug) })
   qc.invalidateQueries({ queryKey: monitorsSummaryKey(slug) })

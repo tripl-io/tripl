@@ -17,7 +17,7 @@ import { PageContainer } from '@/components/primitives/page-container'
 import { PageBackLink, PageHeader } from '@/components/primitives/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ErrorState } from '@/components/error-state'
-import { EntityNotFound } from '@/components/states'
+import { EntityNotFound, RefreshFailedNotice } from '@/components/states'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getErrorMessage } from '@/lib/utils'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
@@ -74,16 +74,11 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
     unsaved.requestLeave(() => showTab(next))
   }
 
-  const {
-    data: scanConfigs = [],
-    isSuccess: scansLoaded,
-    isError: scansError,
-    error: scansErrorObj,
-    refetch: refetchScans,
-  } = useQuery({
+  const scansQuery = useQuery({
     queryKey: scansKey(slug),
     queryFn: () => scansApi.list(slug),
   })
+  const scanConfigs = scansQuery.data ?? []
   const { data: project } = useQuery({
     queryKey: projectKey(slug),
     queryFn: () => projectsApi.get(slug),
@@ -136,17 +131,18 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
   const backLink = <PageBackLink label="Scans" to={scansListPath} />
 
   // Loading the config list errored — surface it with a retry instead of a
-  // blank screen.
-  if (scansError) {
+  // blank screen. Only without a scan to show: a failed refetch keeps the loaded
+  // list, and replacing the page then would unmount a half-edited configuration.
+  if (scansQuery.isError && !sc) {
     return (
       <div className="space-y-4">
         <div className="flex">{backLink}</div>
         <ErrorState
           compact
           title="Couldn't load this scan"
-          error={scansErrorObj}
+          error={scansQuery.error}
           onRetry={() => {
-            void refetchScans()
+            void scansQuery.refetch()
           }}
         />
       </div>
@@ -154,7 +150,7 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
   }
   // A deleted or unknown scan: the not-found state with the way back, not a
   // grey sentence (#237).
-  if (scansLoaded && !sc) {
+  if (scansQuery.isSuccess && !sc) {
     return (
       <EntityNotFound
         title="Scan not found"
@@ -284,6 +280,8 @@ export function ScanConfigDetail({ slug, scanConfigId }: { slug: string; scanCon
           )
         }
       />
+
+      <RefreshFailedNotice queries={[scansQuery]} what="this scan" />
 
       {replayOpen && (
         <ReplayDialog

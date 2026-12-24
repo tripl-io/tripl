@@ -21,8 +21,9 @@ This guide takes you from nothing to a working tripl setup:
 Steps 1–3 need nothing but Docker and take about fifteen minutes. Steps 4–8 need
 read access to a warehouse (**ClickHouse**, **BigQuery**, **Databricks**, **Snowflake**, **Amazon Redshift**, **Greenplum**, **Trino**, **Amazon Athena**, or **PostgreSQL**)
 where analytics events already land; budget half an hour the first time.
-Snowflake, Amazon Redshift, Amazon Athena and Trino are in **preview**: their
-connectors have not yet passed the value suite against a live warehouse (see
+Snowflake, Amazon Redshift, Amazon Athena, Trino and Databricks are in **preview**:
+the first four have not yet passed the value suite against a live warehouse, and
+current releases are not verified against a live Databricks one (see
 [proven versus believed](./develop/warehouse-parity.md#read-this-first-proven-versus-believed)).
 
 If a term is unfamiliar along the way, [Concepts](./use/concepts.md) defines
@@ -190,8 +191,8 @@ See **[Project templates](./use/project-templates.md)**.
 
 :::info Warehouses are not interchangeable
 They support the same features with different guarantees and dialect details,
-and the preview ones (Snowflake, Amazon Redshift, Amazon Athena, Trino) have not
-yet passed their value suite against a live warehouse.
+and the preview ones (Snowflake, Amazon Redshift, Amazon Athena, Trino, Databricks)
+are not verified against a live warehouse on current releases.
 Before committing to one, skim the
 **[warehouse capability matrix](./develop/warehouse-parity.md#the-matrix)** — it states
 per capability what is proven, what is believed, and what is bounded, plus
@@ -342,10 +343,22 @@ changes on **plan branches** with review, like pull requests.
 
 ## Step 6 — Watch detection come to life {#step-6--watch-the-monitors}
 
-With a scan collecting on a schedule, detection comes to life on its own — tripl
-learns every event's normal rhythm (including time-of-day and day-of-week
-patterns) and raises a **signal** on an unexpected spike, drop, or change of
-shape. There is nothing to set up.
+Detection is on for a new project. A project created before this change keeps
+its setting, off until an admin turns it on in **Project settings →
+Monitoring**. With a scan collecting on a schedule, tripl learns every event's
+normal rhythm (including time-of-day and day-of-week patterns) and raises a
+**signal** on an unexpected spike or drop. It needs no alert rule.
+
+After the first scan, do not expect signals for everything at once. A series is
+scored only once it has 7 intervals of history (the first collection reaches
+back 30) and, by default, an expected count of at least 50 per interval, and the
+newest two hours, rounded up to whole intervals (a full day on a daily scan),
+wait for your warehouse to finish delivering them.
+
+No alert goes to a channel until you add an alert destination and a rule. People
+who watch an event, event type or metric are notified in tripl about its
+signals, and by email if the instance can send email (a daily digest by
+default); see [Notifications](./use/notifications.md).
 
 - **Home** — the whole project at a glance.
 - **Alerts → Rules** — each **alert rule** here is attached to a
@@ -452,3 +465,5 @@ numbers move. From here:
   stack to a real deployment.
 - **[Troubleshooting & FAQ](./use/troubleshooting.md)** — when something looks
   wrong.
+
+Tried it? [Tell us in one line](https://github.com/tripl-io/tripl/discussions/666).

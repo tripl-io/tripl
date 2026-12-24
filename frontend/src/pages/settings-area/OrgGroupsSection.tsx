@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -14,9 +14,12 @@ import { useActiveOrg } from '@/components/active-org-context'
 import { ErrorState } from '@/components/error-state'
 import { Chip } from '@/components/primitives/chip'
 import { Field, NativeSelect, SCard, SHeader, TextArea, TextInput } from '@/components/settings/kit'
+import { UNSAVED_CONFIRM_COPY, useUnsavedChanges } from '@/components/settings/unsaved-changes'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/hooks/useConfirm'
+import { useServerDraft } from '@/hooks/useServerDraft'
+import { changedFields } from '@/lib/draftRebase'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useIsOwner } from '@/lib/permissions'
 import { getErrorMessage } from '@/lib/utils'
@@ -24,6 +27,9 @@ import { countOf } from '@/lib/plural'
 
 const CREATE_FORM_ID = 'create-group-form'
 const EDIT_FORM_ID = 'edit-group-form'
+
+const UNSAVED_MESSAGE =
+  'The name or description you edited for this group has not been saved. Leaving it drops the edit.'
 
 /**
  * Organization › Groups (F20): named sets of the organization's members. In
@@ -55,10 +61,22 @@ function OrgGroups({ org }: { org: string }) {
   const { confirm, dialog } = useConfirm()
   const [selected, setSelected] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [editDirty, setEditDirty] = useState(false)
+  const { registerUnsaved } = useUnsavedChanges()
   const groupsQuery = useQuery({ queryKey: orgGroupsKey(org), queryFn: () => orgGroupsApi.list(org) })
 
+  useEffect(() => {
+    registerUnsaved(
+      editDirty
+        ? { keptBy: () => false, message: UNSAVED_MESSAGE, dirtyPaths: ['organization/groups'] }
+        : null,
+    )
+    return () => registerUnsaved(null)
+  }, [editDirty, registerUnsaved])
+
   if (groupsQuery.isPending) return <SectionSkeleton variant="list" rows={3} label="Loading groups…" />
-  if (groupsQuery.isError) {
+  // Only without a list to show: a failed refresh must not unmount an edit.
+  if (groupsQuery.isLoadingError) {
     return (
       <ErrorState
         title="Couldn't load the organization's groups"
@@ -72,13 +90,23 @@ function OrgGroups({ org }: { org: string }) {
   const groups = groupsQuery.data
   const current = groups.find(g => g.id === selected) ?? null
 
+  // Another group, or none: the open group's form goes away with its edit.
+  const select = async (id: string | null) => {
+    if (editDirty) {
+      const leave = await confirm({ ...UNSAVED_CONFIRM_COPY, message: UNSAVED_MESSAGE, variant: 'danger' })
+      if (!leave) return
+    }
+    setSelected(id)
+  }
+
   const handleDelete = async (group: OrgGroup) => {
     await confirm({
       title: `Delete ${group.name}?`,
-      message:
+      message: `${
         group.member_count > 0
           ? `The group and its ${countOf(group.member_count, 'membership', 'memberships')} are deleted. Its members stay in the organization.`
-          : 'The group is deleted.',
+          : 'The group is deleted.'
+      } Docs notes and folders shared with this group stop being shared with it, and creating the group again does not bring that back.`,
       confirmLabel: 'Delete group',
       variant: 'danger',
       errorPrefix: 'Could not delete the group',
@@ -111,7 +139,8 @@ function OrgGroups({ org }: { org: string }) {
         <CreateGroupCard
           org={org}
           onCreated={id => {
-            setSelected(id)
+            // The new group opens, unless that would drop an edit of another one.
+            if (!editDirty) setSelected(id)
             setCreating(false)
           }}
           onCancel={() => setCreating(false)}
@@ -151,7 +180,7 @@ function OrgGroups({ org }: { org: string }) {
               variant="outline"
               aria-pressed={selected === group.id}
               aria-label={`${canManage ? 'Manage' : 'View'} ${group.name}`}
-              onClick={() => setSelected(selected === group.id ? null : group.id)}
+              onClick={() => void select(selected === group.id ? null : group.id)}
             >
               {canManage ? 'Manage' : 'View'}
             </Button>
@@ -170,7 +199,15 @@ function OrgGroups({ org }: { org: string }) {
           </div>
         ))}
       </SCard>
-      {current && <GroupDetailCard key={current.id} org={org} groupId={current.id} canManage={canManage} />}
+      {current && (
+        <GroupDetailCard
+          key={current.id}
+          org={org}
+          groupId={current.id}
+          canManage={canManage}
+          onDirtyChange={setEditDirty}
+        />
+      )}
     </>
   )
 }
@@ -238,13 +275,23 @@ function CreateGroupCard({
   )
 }
 
-function GroupDetailCard({ org, groupId, canManage }: { org: string; groupId: string; canManage: boolean }) {
+function GroupDetailCard({
+  org,
+  groupId,
+  canManage,
+  onDirtyChange,
+}: {
+  org: string
+  groupId: string
+  canManage: boolean
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const detailQuery = useQuery({
     queryKey: orgGroupKey(org, groupId),
     queryFn: () => orgGroupsApi.get(org, groupId),
   })
   if (detailQuery.isPending) return <SectionSkeleton variant="form" label="Loading group…" />
-  if (detailQuery.isError) {
+  if (detailQuery.isLoadingError) {
     return (
       <ErrorState
         title="Couldn't load the group"
@@ -268,7 +315,7 @@ function GroupDetailCard({ org, groupId, canManage }: { org: string; groupId: st
           provider. Its description stays editable here.
         </ReadOnlyNotice>
       )}
-      {canManage && <EditGroupCard org={org} group={group} nameLocked={managed} />}
+      {canManage && <EditGroupCard org={org} group={group} nameLocked={managed} onDirtyChange={onDirtyChange} />}
       <GroupMembersCard org={org} group={group} canManage={canManage && !managed} />
     </>
   )
@@ -283,34 +330,46 @@ function ScimBadge() {
   )
 }
 
+type GroupDraft = { name: string; description: string }
+
+function groupDraft(group: OrgGroupDetail): GroupDraft {
+  return { name: group.name, description: group.description }
+}
+
+function trimmedDraft(draft: GroupDraft): GroupDraft {
+  return { name: draft.name.trim(), description: draft.description.trim() }
+}
+
 function EditGroupCard({
   org,
   group,
   nameLocked,
+  onDirtyChange,
 }: {
   org: string
   group: OrgGroupDetail
   /** A SCIM-managed group: its name is the identity provider's, only the description is editable. */
   nameLocked: boolean
+  /** Tells the page there is an edit to ask about; false again once this card is gone. */
+  onDirtyChange: (dirty: boolean) => void
 }) {
   const qc = useQueryClient()
-  const [name, setName] = useState(group.name)
-  const [description, setDescription] = useState(group.description)
-  const trimmed = name.trim()
-  const dirty = trimmed !== group.name || description.trim() !== group.description
+  const { draft, base, patch, settle } = useServerDraft(group, groupDraft)
+  const changes = changedFields(trimmedDraft(draft), base)
+  const dirty = Object.keys(changes).length > 0
+  const named = draft.name.trim() !== ''
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
   const saveMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: () => {
-      const data: { name?: string; description?: string } = {}
-      if (trimmed !== group.name) data.name = trimmed
-      if (description.trim() !== group.description) data.description = description.trim()
-      return orgGroupsApi.update(org, group.id, data)
-    },
-    onSuccess: updated => {
+    mutationFn: ({ data }: { data: Partial<GroupDraft>; sent: GroupDraft }) =>
+      orgGroupsApi.update(org, group.id, data),
+    onSuccess: (updated, { sent }) => {
+      settle(sent, groupDraft(updated))
       qc.setQueryData(orgGroupKey(org, group.id), updated)
       void qc.invalidateQueries({ queryKey: orgGroupsKey(org), exact: true })
-      setName(updated.name)
-      setDescription(updated.description)
     },
   })
 
@@ -327,7 +386,7 @@ function EditGroupCard({
           {saveMut.isSuccess && !dirty && (
             <p role="status" className="m-0 mr-auto text-body-sm text-success">Saved</p>
           )}
-          <Button type="submit" form={EDIT_FORM_ID} size="sm" disabled={!dirty || !trimmed || saveMut.isPending}>
+          <Button type="submit" form={EDIT_FORM_ID} size="sm" disabled={!dirty || !named || saveMut.isPending}>
             {saveMut.isPending ? 'Saving…' : 'Save'}
           </Button>
         </div>
@@ -338,21 +397,26 @@ function EditGroupCard({
         noValidate
         onSubmit={event => {
           event.preventDefault()
-          if (dirty && trimmed && !saveMut.isPending) saveMut.mutate()
+          if (dirty && named && !saveMut.isPending) saveMut.mutate({ data: changes, sent: draft })
         }}
       >
         <Field label="Name" htmlFor="edit-group-name">
           <TextInput
             id="edit-group-name"
-            value={name}
-            onChange={setName}
+            value={draft.name}
+            onChange={name => patch({ name })}
             aria-required
             disabled={nameLocked}
             readOnly={nameLocked}
           />
         </Field>
         <Field label="Description" htmlFor="edit-group-description" last>
-          <TextArea id="edit-group-description" value={description} onChange={setDescription} rows={2} />
+          <TextArea
+            id="edit-group-description"
+            value={draft.description}
+            onChange={description => patch({ description })}
+            rows={2}
+          />
         </Field>
       </form>
     </SCard>

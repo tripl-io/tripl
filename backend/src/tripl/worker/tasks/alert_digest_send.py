@@ -45,8 +45,8 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +78,10 @@ def _join_sections(texts: list[str], footer: str) -> str:
     return _SECTION_SEPARATOR.join(texts)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.alert_digest_send.send_alert_digest",
     bind=True,
+    lane="fast",
 )
 def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object]:
     """Send one message per (destination, message format) for a flushed digest."""

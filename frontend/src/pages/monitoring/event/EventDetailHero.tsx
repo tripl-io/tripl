@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   CheckCheck, Copy, Link2, MessageSquare, MoreHorizontal,
-  FileText, Pencil, TrendingUp,
+  Pencil,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip } from '@/components/primitives/chip'
@@ -23,7 +23,7 @@ import { formatRelativeTime } from '@/lib/datetime'
 import { eventNameLabel } from '@/lib/eventName'
 import { EVENT_STATUS_LABELS, EVENT_STATUS_TONE, type EventStatus } from '@/lib/eventStatus'
 import { granularityForInterval } from '@/lib/metricAdapters'
-import { NO_BASELINE_LABEL } from '@/lib/percentDelta'
+import { NO_BASELINE_LABEL, hasBaseline } from '@/lib/percentDelta'
 import { signalDirectionTone } from '@/lib/statusLexicon'
 import type { Event as TEvent, EventMetricPoint, EventMetricsResponse, EventType, MonitoringSignal } from '@/types'
 import { formatSignalHeadline } from '../signalHeadline'
@@ -37,9 +37,9 @@ export function EventDetailHero({
   event,
   eventType,
   metrics,
+  metricsFailed = false,
   onEdit,
   onOpenCharts,
-  onOpenSpec,
   section,
   onSelectSection,
   discussionCount,
@@ -51,12 +51,12 @@ export function EventDetailHero({
   eventType: EventType | undefined
   /** Undefined while the series loads: the KPI strip then waits, not "—". */
   metrics: EventMetricsResponse | undefined
+  /** The series failed with nothing to show: the strip says so instead of waiting. */
+  metricsFailed?: boolean
   /** Omitted for a viewer, who gets no Edit action. */
   onEdit?: () => void
   /** Brings the page's chart tabs into view, on the Volume chart. */
   onOpenCharts: () => void
-  /** Jumps to the specification card, which sits below the fold. */
-  onOpenSpec?: () => void
   /** The section the URL names; the switch marks it. */
   section?: EventSection
   onSelectSection?: (section: EventSection) => void
@@ -81,13 +81,18 @@ export function EventDetailHero({
         eventType={eventType}
         signal={signal}
         onEdit={onEdit}
-        onOpenCharts={onOpenCharts}
-        onOpenSpec={onOpenSpec}
         discussionCount={discussionCount}
         onDiscuss={onDiscuss}
         onMarkVerified={onMarkVerified}
         slug={slug}
-        stats={<EventStatStrip event={event} stats={stats} pending={metrics === undefined} />}
+        stats={(
+          <EventStatStrip
+            event={event}
+            stats={stats}
+            pending={metrics === undefined && !metricsFailed}
+            failed={metricsFailed}
+          />
+        )}
       />
       </div>
       {onSelectSection && (
@@ -119,8 +124,6 @@ function EventDetailHeader({
   eventType,
   signal,
   onEdit,
-  onOpenCharts,
-  onOpenSpec,
   discussionCount,
   onDiscuss,
   onMarkVerified,
@@ -131,8 +134,6 @@ function EventDetailHeader({
   eventType: EventType | undefined
   signal: MonitoringSignal | null
   onEdit?: () => void
-  onOpenCharts: () => void
-  onOpenSpec?: () => void
   discussionCount?: number
   onDiscuss?: () => void
   onMarkVerified?: () => void
@@ -204,19 +205,6 @@ function EventDetailHeader({
           {/* One watch per event (#259): a branch copy watches its twin on
               main when the payload names it, as the discussion is shared. */}
           {slug && <WatchButton slug={slug} entityType="event" entityId={event.main_event_id ?? event.id} />}
-          {/* Named for what it opens, the chart tabs below: "Metrics" is the
-              catalog under More › Quality, which this page lists under "Used by". */}
-          <Button variant="outline" onClick={onOpenCharts} title="Charts">
-            <TrendingUp aria-hidden="true" />
-            <span className="max-sm:sr-only">Charts</span>
-          </Button>
-          {/* The spec sat past the charts and the fields: one screen of scrolling. */}
-          {onOpenSpec && (
-            <Button variant="outline" onClick={onOpenSpec} title="Spec">
-              <FileText aria-hidden="true" />
-              <span className="max-sm:sr-only">Spec</span>
-            </Button>
-          )}
           {onEdit && (
             <Button onClick={onEdit}>
               <Pencil aria-hidden="true" />
@@ -388,7 +376,7 @@ function EventSignalMiniChart({
         <span data-testid="signal-headline" className="font-medium text-fg">
           {formatSignalHeadline(signal, granularity, spansDays)}
         </span>
-        {/* Same `expected > 0` gate the banner uses, so the two cannot disagree
+        {/* Same `hasBaseline` gate the banner uses, so the two cannot disagree
             about whether this signal had a baseline at all — and the SAME
             value-aware formatter the signal card 1200 lines up already uses, so
             they cannot disagree about what it was. `expected_count` is a mean of
@@ -396,7 +384,7 @@ function EventSignalMiniChart({
             (0.4/hour); `Math.round` wrote that as "baseline 0", contradicting
             the gate that had just decided a baseline existed. */}
         <span className="ml-auto text-fg-tertiary">
-          {signal.expected_count > 0
+          {hasBaseline(signal.expected_count)
             ? `baseline ${formatIncidentCount(signal.expected_count)} at the flagged bucket`
             : `${NO_BASELINE_LABEL} at the flagged bucket`}
         </span>
@@ -460,11 +448,14 @@ function EventStatStrip({
   event,
   stats,
   pending,
+  failed,
 }: {
   event: TEvent
   stats: EventDetailStats
   /** The series has not arrived: no "—" / "No events" claim yet. */
   pending: boolean
+  /** The series could not be loaded: "—" is then no claim about the event. */
+  failed: boolean
 }) {
   const deltaTone: MiniStatTone | undefined = stats.delta24h == null
     ? undefined
@@ -480,7 +471,9 @@ function EventStatStrip({
           ? <StatValueSkeleton />
           : stats.volume24h == null ? '—' : formatNumber(stats.volume24h)}
         empty={!pending && stats.volume24h == null}
-        hint={!pending && stats.volume24h == null ? 'No events in the last 24h' : undefined}
+        hint={failed
+          ? 'Could not load'
+          : !pending && stats.volume24h == null ? 'No events in the last 24h' : undefined}
       />
       <EventStat
         label="Change vs prior 24h"
@@ -503,7 +496,7 @@ function EventStatStrip({
             : deltaText}
         tone={pending ? undefined : deltaTone}
         empty={!pending && stats.delta24h == null}
-        hint={pending ? undefined : stats.deltaHint}
+        hint={failed ? 'Could not load' : pending ? undefined : stats.deltaHint}
       />
       <EventStat
         label="Schema drifts"

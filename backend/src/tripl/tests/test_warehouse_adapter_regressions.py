@@ -35,7 +35,7 @@ import pytest
 # ``tripl.worker.tasks`` participates in an import cycle that only resolves when
 # ``celery_app`` starts the load; entering any other way raises ImportError on a
 # partially initialised module.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.core.adapters import synthetic as synth
 from tripl.core.adapters.base import (
     AggregateSpec,

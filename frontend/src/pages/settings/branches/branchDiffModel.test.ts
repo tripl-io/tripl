@@ -24,6 +24,7 @@ import {
   housekeepingLine,
   isConflictRefusal,
   mergePrompt,
+  unknownMergePrompt,
   pairedDiffCounts,
   parseMinApprovals,
   revertOutcome,
@@ -210,6 +211,22 @@ describe('mergePrompt', () => {
 
     expect(prompt.message).not.toContain('Main has moved on')
     expect(prompt.message).not.toContain('refused')
+  })
+})
+
+describe('unknownMergePrompt', () => {
+  it('names no count, and warns of deletions nobody could see', () => {
+    const prompt = unknownMergePrompt()
+
+    expect(prompt.variant).toBe('danger')
+    expect(prompt.confirmLabel).toBe('Merge anyway')
+    expect(prompt.message).toContain('could not be loaded')
+    expect(prompt.message).toContain('overrides and drift history are deleted')
+    expect(prompt.message).not.toMatch(/\d/)
+  })
+
+  it('still names the conflicts, which are a separate answer', () => {
+    expect(unknownMergePrompt(2).message).toContain('2 fields were also changed on main')
   })
 })
 

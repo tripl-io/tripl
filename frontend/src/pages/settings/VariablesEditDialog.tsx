@@ -31,7 +31,8 @@ import { variableDetailPath } from './variable-detail/variableDetailPath'
  * `variable` is the LIVE row from the page's list, not a copy taken when the
  * dialog opened: after "Clear observed values" or a drift action the list
  * refetches, and a snapshot kept offering to clear "12 contexts" of a variable
- * that had none left. Only the form drafts are seeded once.
+ * that had none left. The form draft follows it
+ * too: fields not edited here take what a refetch brings.
  */
 export function VariablesEditDialog({
   slug,

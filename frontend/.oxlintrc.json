@@ -324,6 +324,7 @@
         "tripl/no-arbitrary-sizes": "error",
         "tripl/no-muted-foreground": "error",
         "tripl/no-bare-locale": "error",
+        "no-restricted-imports": ["error", { "paths": [{ "name": "@/components/ui/chart", "allowTypeImports": true, "message": "Import charts from @/components/ui/chart-lazy so recharts stays out of page chunks." }] }],
         "no-useless-assignment": "error"
       },
       "plugins": [

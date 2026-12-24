@@ -29,8 +29,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.middleware.request_id import bound_request_id
 from tripl.services import demo_history_service, demo_service
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ TASK_NAME = "tripl.worker.tasks.demo_provision.seed_demo_project"
 FILL_TASK_NAME = "tripl.worker.tasks.demo_provision.fill_demo_history"
 
 
-@celery_app.task(name=TASK_NAME)  # type: ignore[untyped-decorator]
+@worker_task(name=TASK_NAME, lane="warehouse")
 def seed_demo_project(project_id: str, request_id: str | None = None) -> str:
     """Seed one demo shell; returns ``ready``, ``failed``, ``cancelled`` or ``skipped``.
 
@@ -57,7 +57,7 @@ def seed_demo_project(project_id: str, request_id: str | None = None) -> str:
     return outcome
 
 
-@celery_app.task(name=FILL_TASK_NAME)  # type: ignore[untyped-decorator]
+@worker_task(name=FILL_TASK_NAME, lane="warehouse")
 def fill_demo_history(project_id: str, request_id: str | None = None) -> str:
     """Fill a ready demo's history.
 

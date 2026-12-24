@@ -259,7 +259,7 @@ def test_the_alert_destination_test_send_accepts_a_display_name_sender(
     # resolves when celery_app is the module that starts loading — which is what
     # the worker itself does. Entering from ``alerts`` raises ImportError on a
     # partially initialized module.
-    import tripl.worker.celery_app  # noqa: F401
+    import tripl.worker.app  # noqa: F401
     from tripl.services import _alerting_test_send, app_settings_service
     from tripl.worker.tasks import alerts
     from tripl.worker.tasks.alerts_plain import ChannelTarget, send_plain_message

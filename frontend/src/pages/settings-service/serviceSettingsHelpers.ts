@@ -191,6 +191,52 @@ export function editableFromSettings(settings: ServiceSettings): EditableSetting
 }
 
 /**
+ * Move the whole form onto newer stored settings: a field that still says what
+ * `previous` said takes the new value, an edited one stays. Edited means what
+ * `buildSectionDiff` would send, so "30" typed over a stored 30 is not an edit.
+ */
+export function rebaseSettings(
+  form: EditableSettings,
+  previous: ServiceSettings,
+  next: ServiceSettings,
+): EditableSettings {
+  const rebased = editableFromSettings(next)
+  for (const section of SECTION_KEYS) {
+    const edited = Object.keys(buildSectionDiff(section, COMPARE_FIELDS[section], form, previous))
+    copyFields(rebased, form, section, edited)
+  }
+  return rebased
+}
+
+function copyFields(
+  target: EditableSettings,
+  source: EditableSettings,
+  section: SectionKey,
+  fields: readonly string[],
+) {
+  const to = target[section] as unknown as Record<string, unknown>
+  const from = source[section] as unknown as Record<string, unknown>
+  for (const field of fields) to[field] = from[field]
+}
+
+/**
+ * {@link adoptSection} for the answer to a save: a field typed into since the
+ * request left (`sent` is the form it was built from) keeps its newer text.
+ */
+export function adoptSavedSection(
+  form: EditableSettings,
+  sent: EditableSettings,
+  settings: ServiceSettings,
+  section: SectionKey,
+): EditableSettings {
+  const adopted = adoptSection(form, settings, section)
+  const now = form[section] as unknown as Record<string, unknown>
+  const then = sent[section] as unknown as Record<string, unknown>
+  copyFields(adopted, form, section, COMPARE_FIELDS[section].filter(field => now[field] !== then[field]))
+  return adopted
+}
+
+/**
  * Refresh ONE section from the server's stored settings, leaving every other
  * section's in-progress edits alone.
  *
@@ -244,6 +290,19 @@ export function clearSectionSecrets(drafts: SecretDrafts, section: SectionKey): 
   const next: SecretDrafts = { ...drafts }
   for (const field of RESET_FIELDS[section]) {
     if (field in next) next[field as SecretField] = ''
+  }
+  return next
+}
+
+/** {@link clearSectionSecrets} after a save: a secret retyped since the request left stays. */
+export function settleSectionSecrets(
+  drafts: SecretDrafts,
+  sent: SecretDrafts,
+  section: SectionKey,
+): SecretDrafts {
+  const next = clearSectionSecrets(drafts, section)
+  for (const field of Object.keys(next) as SecretField[]) {
+    if (drafts[field] !== sent[field]) next[field] = drafts[field]
   }
   return next
 }

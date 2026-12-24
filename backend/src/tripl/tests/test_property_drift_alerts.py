@@ -27,9 +27,12 @@ from httpx import AsyncClient
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-import tripl.worker.celery_app  # noqa: F401  (import-order side effect, see test_rule_replay_sources)
+import tripl.worker.app  # noqa: F401  (import-order side effect, see test_rule_replay_sources)
 from tripl.alert_templates import DriftLineFacts, alert_scope_label, build_drift_line
-from tripl.alerting_matching import SCOPE_PROPERTY_DRIFT, rule_matches_anomaly
+from tripl.alerting_matching import (
+    SCOPE_PROPERTY_DRIFT,
+    rule_matches_anomaly,
+)
 from tripl.alerting_property_drift import (
     property_drift_candidate,
     property_drift_sample,
@@ -83,6 +86,7 @@ def test_missing_required_candidate_carries_presence_against_threshold() -> None
     config_id = uuid.uuid4()
     candidate = property_drift_candidate(drift, variable_name="plan", scan_config_id=config_id)
     assert candidate.scope_type == SCOPE_PROPERTY_DRIFT
+    assert candidate.id == drift.id
     assert candidate.scope_ref == str(drift.id)
     assert candidate.scan_config_id == config_id
     assert candidate.event_id == drift.event_id
@@ -112,6 +116,93 @@ def test_new_property_and_type_change_samples() -> None:
     )
     assert type_change.event_id is None
     assert (type_change.actual_count, type_change.expected_count) == (1.0, 0.0)
+
+
+def test_nested_clause_bounded() -> None:
+    changes: list[dict[str, Any]] = [
+        {"path": "seats", "change": "new_key"},
+        {"path": "plan_id", "change": "missing_required"},
+        {
+            "path": "price",
+            "change": "type_change",
+            "expected_type": "number",
+            "observed_type": "string",
+        },
+        {"path": "coupon", "change": "new_key"},
+        {"path": "region", "change": "new_key"},
+    ]
+    detail = {"expected_type": "json", "observed_type": "json", "nested_changes": changes}
+    assert property_drift_sample("type_change", detail) == (
+        "keys changed: seats new, plan_id missing though required, "
+        "price number\u2192string (+2 more)"
+    )
+    assert property_drift_sample("type_change", {**detail, "nested_changes": changes[:2]}) == (
+        "keys changed: seats new, plan_id missing though required"
+    )
+
+
+def test_intermittent_suffix() -> None:
+    base = {"observed_type": "string", "expected_type": "number"}
+    plain = "observed string, typed number"
+    assert (
+        property_drift_sample("type_change", {**base, "scans_checked": 7, "scans_disagreed": 3})
+        == f"{plain} in 3 of 7 scans"
+    )
+    assert (
+        property_drift_sample("type_change", {**base, "scans_checked": 4, "scans_disagreed": 4})
+        == plain
+    )
+    assert property_drift_sample("type_change", base) == plain
+    nested = {"nested_changes": [{"path": "seats", "change": "new_key"}]}
+    assert property_drift_sample(
+        "type_change", {**nested, "scans_checked": 5, "scans_disagreed": 2}
+    ) == ("keys changed: seats new in 2 of 5 scans")
+
+
+def test_several_observed_types_are_all_named() -> None:
+    base = {"expected_type": "number"}
+    two = {**base, "observed_type": "string", "observed_types": ["string", "boolean"]}
+    assert property_drift_sample("type_change", two) == "observed string and boolean, typed number"
+    three = {**two, "observed_types": ["string", "boolean", "date"]}
+    assert (
+        property_drift_sample("type_change", {**three, "scans_checked": 7, "scans_disagreed": 3})
+        == "observed string, boolean and date, typed number in 3 of 7 scans"
+    )
+    assert (
+        property_drift_sample("type_change", {**two, "scans_checked": 7, "scans_disagreed": 3})
+        == "observed string and boolean, typed number in 3 of 7 scans"
+    )
+    one = {**base, "observed_type": "string", "observed_types": ["string"]}
+    assert property_drift_sample("type_change", one) == "observed string, typed number"
+
+
+def test_nested_entry_wording() -> None:
+    detail = {
+        "nested_changes": [
+            {
+                "path": "",
+                "change": "type_change",
+                "expected_type": "number",
+                "observed_type": "string",
+            },
+            {"path": "price", "change": "type_change", "observed_type": "string"},
+            {"path": "seats", "change": "type_change", "expected_type": "number"},
+        ]
+    }
+    assert property_drift_sample("type_change", detail) == (
+        "keys changed: (value) number\u2192string, price changed type, seats changed type"
+    )
+
+
+def test_sample_is_trimmed_to_the_column() -> None:
+    changes = [{"path": f"{n}" * 200, "change": "new_key"} for n in range(3)]
+    candidate = property_drift_candidate(
+        _drift(PropertyDriftKind.type_change, {"nested_changes": changes}),
+        variable_name="price",
+        scan_config_id=None,
+    )
+    assert candidate.sample_value is not None
+    assert len(candidate.sample_value) <= 500
 
 
 def test_scope_name_and_drift_line() -> None:
@@ -668,3 +759,18 @@ async def test_summary_and_health_share_the_open_count(client: AsyncClient) -> N
     # Only the per-event drift is charged to the event; the type change is per property.
     assert drifts["counts"]["property"] == 1
     assert drifts["detail"] == "1 property drift"
+
+
+def test_the_declared_type_is_not_named_as_observed() -> None:
+    kept = {
+        "expected_type": "json",
+        "observed_type": "string_array",
+        "observed_types": ["json", "string_array"],
+    }
+    assert property_drift_sample("type_change", kept) == "observed string_array, typed json"
+    array = {
+        "expected_type": "json",
+        "observed_type": "json",
+        "observed_schema": {"type": "array"},
+    }
+    assert property_drift_sample("type_change", array) == "observed array, typed json"

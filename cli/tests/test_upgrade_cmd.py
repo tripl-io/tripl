@@ -90,6 +90,26 @@ def test_the_same_version_is_a_no_op_that_touches_nothing(
     assert "already at 1.4.0; nothing to do." in capsys.readouterr().out
 
 
+def test_a_legacy_compose_file_is_refused_before_any_command_runs(
+    installed: Path, fake_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unrefreshed compose.yaml still naming rabbitmq or celery-worker is refused."""
+    (installed / "compose.yaml").write_text(
+        "services:\n  rabbitmq:\n    image: rabbitmq:4.3-management\n",
+        encoding="utf-8",
+    )
+    before = (installed / ".env").read_bytes()
+
+    assert main(argv(installed, "1.5.0", "--yes")) == 2
+
+    err = capsys.readouterr().err
+    assert "legacy RabbitMQ/Celery services" in err
+    assert "tripl install --force" in err
+    assert fake_runner.calls == []
+    assert (installed / ".env").read_bytes() == before
+    assert backups(installed) == []
+
+
 def test_a_downgrade_is_refused_outright(
     installed: Path, fake_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -369,7 +389,7 @@ def test_a_failed_pull_leaves_the_env_byte_identical(
 
     assert (installed / ".env").read_bytes() == before
     assert backups(installed) == []
-    assert ("docker", "compose", "up", "-d") not in fake_runner.argvs
+    assert ("docker", "compose", "up", "-d", "--remove-orphans") not in fake_runner.argvs
     err = capsys.readouterr().err
     assert "the pin is still 1.4.0" in err
 
@@ -416,7 +436,7 @@ def test_a_happy_upgrade_pulls_then_pins_then_restarts(
     pull, up = fake_runner.calls[-2:]
     assert pull.argv == ("docker", "compose", "pull")
     assert dict(pull.env) == {"TRIPL_VERSION": "1.5.0"}
-    assert up.argv == ("docker", "compose", "up", "-d")
+    assert up.argv == ("docker", "compose", "up", "-d", "--remove-orphans")
     assert dict(up.env) == {}
     assert pull.cwd == up.cwd == installed
     assert fake_runner.captured[-2:] == [False, False]

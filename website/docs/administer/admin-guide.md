@@ -474,7 +474,10 @@ The organization's own settings are in **Settings → Organization**:
   wears a badge. Setting any endpoint
   field (SMTP host, AI base URL, model or key) makes that whole group the
   organization's, so the operator's key or password is never sent to the
-  organization's server. Limits and AI timeouts cannot exceed the platform's,
+  organization's server. The organization's own stored password or key is only
+  sent where it was saved for: changing the SMTP host or port or a base URL
+  asks for it again. The platform's stored SMTP password and AI key follow the same
+  rule. Limits and AI timeouts cannot exceed the platform's,
   and the SMTP host and AI base URL must be public addresses.
   An organization's own relay and AI and embedding endpoints are connected to
   at the public address that was checked, redirects are never followed, and the
@@ -1289,9 +1292,10 @@ A health/build panel. It starts with a **Version** tile showing the server
 version and edition (Community or Enterprise); quote it in bug reports. Each
 environment tile shows **Configured** or **Unset** and names its variable:
 Debug mode (`DEBUG`), Database URL (`DATABASE_URL`), Sync database URL
-(`SYNC_DATABASE_URL`), RabbitMQ URL (`RABBITMQ_URL`), Redis URL (`REDIS_URL`),
+(`SYNC_DATABASE_URL`), Redis URL (`REDIS_URL`),
 Encryption key (`ENCRYPTION_KEY`) and the OpenAI fallback key
-(`OPENAI_API_KEY`). A tile that needs action says which variable to set before
+(`OPENAI_API_KEY`), plus an **Active workers** count backed by
+`worker_heartbeats`. A tile that needs action says which variable to set before
 restarting. One further tile, **Schema revision**, reports the
 Alembic revision this instance's database is actually stamped with — the
 `version_num` in its `alembic_version` table — in one of four states:

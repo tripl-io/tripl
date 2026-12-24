@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -17,6 +17,7 @@ import { personaAuth, type Persona } from '@/test/persona'
 import { DemoGuideHost } from './DemoGuideHost'
 import { DemoScenarioProvider } from './DemoScenarioProvider'
 import { ScenarioCoachMark } from './ScenarioCoachMark'
+import { loadScenarioCoachOverlay } from './scenarioCoachOverlayLoader'
 import {
   CHAPTER_IDS,
   CHAPTER_TITLES,
@@ -32,6 +33,10 @@ import { setWelcomeDismissed } from './welcomeDismissal'
 
 const SLUG = 'acme'
 const POLL_MS = 10_000
+
+beforeAll(async () => {
+  await loadScenarioCoachOverlay()
+}, 30_000)
 
 /** How long a step goes without a mark before the host speaks. */
 const GUIDE_DELAY_MS = 400
@@ -596,5 +601,19 @@ describe('DemoGuideHost — when the coached control is nowhere on screen', () =
     expect(guide()).toHaveAttribute('data-guide-mode', 'face')
     expect(ring()).toBeNull()
     expect(missingLine()).toBeNull()
+  })
+
+  it('offers Skip step when the target is missing for both editors and viewers, and advances the step', () => {
+    renderHost(liveLoopState('live-loop/run-scan', { engaged: true }), SCANS_ROUTE, {
+      persona: 'viewer',
+    })
+    advance(MISSING_TARGET_DELAY_MS)
+
+    const skip = screen.getByRole('button', { name: 'Skip step' })
+    expect(skip).toBeInTheDocument()
+    fireEvent.click(skip)
+    advance(GUIDE_DELAY_MS)
+
+    expect(screen.getByRole('note', { name: 'Demo hint' })).toHaveTextContent(LIVE_LOOP[1]!.title)
   })
 })

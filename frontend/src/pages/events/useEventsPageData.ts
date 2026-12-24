@@ -52,7 +52,7 @@ export function useEventsPageData({
   // an independent axis — and used to be named as if it were.
   const inReviewCountQuery = useQuery({
     queryKey: eventsInReviewCountKey(slug, branchId),
-    queryFn: () => eventsApi.list(slug!, { status: ['in_review'], limit: 1 }, branchId),
+    queryFn: ({ signal }) => eventsApi.list(slug!, { status: ['in_review'], limit: 1 }, branchId, signal),
     enabled: !!slug,
   })
 

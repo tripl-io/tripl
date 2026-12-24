@@ -39,9 +39,10 @@ async def make_project(
     """A project with detection settings and (optionally) one hourly scan."""
     resp = await client.post("/api/v1/projects", json={"name": slug, "slug": slug})
     assert resp.status_code == 201, resp.text
-    if detection:
-        patched = await client.patch(base_url(slug), json=SETTINGS)
-        assert patched.status_code == 200, patched.text
+    # A new project has detection on; ``detection=False`` is an admin turning it off.
+    body = SETTINGS if detection else {"anomaly_detection_enabled": False}
+    patched = await client.patch(base_url(slug), json=body)
+    assert patched.status_code == 200, patched.text
     async with TestSessionLocal() as session:
         project_id = await session.scalar(select(Project.id).where(Project.slug == slug))
         assert project_id is not None

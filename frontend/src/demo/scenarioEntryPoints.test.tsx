@@ -28,6 +28,7 @@ import {
   readScenarioState,
   writeScenarioState,
 } from './scenarioModel'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
 import { chapterState, liveLoopState } from './scenarioTestState'
 import { setTourOpen, useTourOpen } from './tourOpen'
 import { setWelcomeDismissed } from './welcomeDismissal'
@@ -216,14 +217,16 @@ describe('DemoWelcomePanel — dismissing it', () => {
     expect(screen.getByRole('heading', { name: /Welcome to your demo project/ })).toBeInTheDocument()
   })
 
-  it('follows a dismissal made in another tab', () => {
+  it.each([
+    ['outside an organization', null, `tripl-demo-welcome-dismissed:${SLUG}`],
+    ['inside an organization', 'acme', `o:acme:tripl-demo-welcome-dismissed:${SLUG}`],
+  ])('follows a dismissal made in another tab, %s', (_where, org, key) => {
+    setCurrentOrgSlug(org)
     renderWithScenario(<DemoWelcomePanel project={demoProject()} />, demoProject())
 
     act(() => {
-      window.localStorage.setItem(`tripl-demo-welcome-dismissed:${SLUG}`, '1')
-      window.dispatchEvent(
-        new StorageEvent('storage', { key: `tripl-demo-welcome-dismissed:${SLUG}` }),
-      )
+      window.localStorage.setItem(key, '1')
+      window.dispatchEvent(new StorageEvent('storage', { key }))
     })
 
     expect(screen.queryByRole('heading', { name: /Welcome to your demo project/ })).toBeNull()

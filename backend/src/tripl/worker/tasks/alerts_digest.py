@@ -12,8 +12,8 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.project import Project
 from tripl.services import app_settings_service
 from tripl.services.active_org_scope import project_in_active_org
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks.alerts_channels import DIGEST_SUBJECT_TITLE
 from tripl.worker.tasks.alerts_channels import (
     _post_json as _channel_post_json,
@@ -171,7 +171,7 @@ class _OrgEmailConfigs:
         return self._by_org[org_id]
 
 
-@celery_app.task(name="tripl.worker.tasks.alerts.send_weekly_plan_digest")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.alerts.send_weekly_plan_digest", lane="fast")
 def send_weekly_plan_digest() -> dict[str, int]:
     session = _get_sync_session()
     sent = 0
@@ -227,7 +227,7 @@ def send_weekly_plan_digest() -> dict[str, int]:
         session.close()
 
 
-@celery_app.task(name="tripl.worker.tasks.alerts.check_deprecated_sunset_events")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.alerts.check_deprecated_sunset_events", lane="fast")
 def check_deprecated_sunset_events() -> dict[str, int]:
     """Alert on deprecated events that keep receiving data past their sunset_at.
 

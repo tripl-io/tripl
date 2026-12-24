@@ -98,8 +98,19 @@ tester.run('no-bare-locale', plugin.rules['no-bare-locale'], {
     'value.toString()',
     // Reading the browser's zone is not formatting in its locale.
     'Intl.DateTimeFormat().resolvedOptions().timeZone',
+    'new Intl.NumberFormat(APP_LOCALE)',
+    "new Intl.DateTimeFormat('en-US', { timeZone: zone })",
+    'new Intl.DateTimeFormat().resolvedOptions().timeZone',
+    // Ordering and naming, not number or date formatting.
+    "new Intl.Collator(undefined, { numeric: true })",
   ],
   invalid: [
+    ...['DateTimeFormat', 'ListFormat', 'NumberFormat', 'PluralRules', 'RelativeTimeFormat'].flatMap(
+      (name) =>
+        [`new Intl.${name}()`, `new Intl.${name}(undefined, {})`, `Intl.${name}().format(x)`].map(
+          (code) => ({ code, errors: [{ messageId: 'bareLocale' }] }),
+        ),
+    ),
     { code: 'total.toLocaleString()', errors: [{ messageId: 'bareLocale' }] },
     { code: '`${(n - 1).toLocaleString()} more`', errors: [{ messageId: 'bareLocale' }] },
     { code: 'row.count?.toLocaleString()', errors: [{ messageId: 'bareLocale' }] },

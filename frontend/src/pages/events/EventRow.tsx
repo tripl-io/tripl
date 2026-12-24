@@ -27,11 +27,12 @@ import { REVIEW_STATUS, rowSignalLevel } from '@/lib/statusLexicon'
 import { getMonitoringPath } from '@/lib/monitoring'
 import { resolveMetaFieldHref } from '@/lib/metaFields'
 import { useActiveBranchId, useBranchLinkProps } from '@/hooks/useBranch'
+import { USER_PENDING_LABEL, USER_UNAVAILABLE_LABEL } from '@/hooks/useUsersById'
 import { VariableValueContextTrigger } from '@/components/variable-value-contexts'
 import { EventName } from '@/components/event-name'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { useDemoScenario } from '@/demo/demoScenarioContext'
-import { SCENARIO_SEEDED } from '@/demo/scenarioModel'
+import { SCENARIO_SEEDED } from '@/demo/scenarioSeeded'
 import { EventWindowMetricsCell } from './EventWindowMetricsCell'
 import { HealthPopover } from '@/components/health/health-breakdown'
 import type { EventHealth } from '@/types/health'
@@ -149,7 +150,7 @@ export type EventRowProps = {
   health?: EventHealth
   hideOwner: boolean
   hideDelta: boolean
-  usersById: Map<string, { name: string | null; email: string }>
+  usersById: RowUsersById
   hideTags: boolean
   hideLastSeen: boolean
   fieldColumns: FieldDefinition[]
@@ -183,6 +184,11 @@ export type EventRowProps = {
   /** Created by the form the reader just left: marked so it can be found in a
    *  long list. */
   justCreated?: boolean
+}
+
+/** `user id -> person`, with where the roster request stands when known. */
+export type RowUsersById = Map<string, { name: string | null; email: string }> & {
+  readonly status?: 'pending' | 'error' | 'success'
 }
 
 export const EventRow = memo(function EventRow({
@@ -270,7 +276,7 @@ export const EventRow = memo(function EventRow({
   // reads `?branch=` only when it mounts, so a row link copied out of a branch
   // catalog without it opened a 404 in a fresh session — the event only exists
   // on that branch. useBranchLinkProps bundles the query param
-  // with the on-click branch set, so in-app and pasted navigation agree.
+  // with the state that opens main, so in-app and pasted navigation agree.
   const activeBranchId = useActiveBranchId()
   const branchLink = useBranchLinkProps()
   const detailLink = branchLink(
@@ -293,8 +299,7 @@ export const EventRow = memo(function EventRow({
     const target = event.target as HTMLElement
     if (target.closest(ROW_INTERACTIVE)) return
     if (window.getSelection()?.toString()) return
-    detailLink.onClick()
-    void navigate(detailLink.to)
+    void navigate(detailLink.to, { state: detailLink.state })
   }
 
   // The edit affordance is dimmed until the row is hovered, but the row the
@@ -380,8 +385,7 @@ export const EventRow = memo(function EventRow({
                   need an href. react-router's Link leaves modified clicks to
                   the browser. */}
               <Link
-                to={detailLink.to}
-                onClick={detailLink.onClick}
+                {...detailLink}
                 // Sans, not mono: "Home Screen View" is a display name, not
                 // code. Mono made the pinned column ~25% wider and set one
                 // entity in a different face from every other page.
@@ -663,10 +667,18 @@ export const EventRow = memo(function EventRow({
         <TableCell className={`text-caption ${PHONE_DROPPED_CELL}`}>
           {(() => {
             const u = ev.owner_id ? usersById.get(ev.owner_id) : undefined
-            return u ? (
-              <span className="text-fg-tertiary">{u.name ?? u.email}</span>
-            ) : (
-              <NoData title="No owner" />
+            if (u) return <span className="text-fg-tertiary">{u.name ?? u.email}</span>
+            if (!ev.owner_id) return <NoData title="No owner" />
+            // Owned, but not nameable: the roster is loading, failed, or no
+            // longer lists the account. None of those is "No owner".
+            return (
+              <span className="text-fg-tertiary">
+                {usersById.status === 'pending'
+                  ? USER_PENDING_LABEL
+                  : usersById.status === 'error'
+                    ? USER_UNAVAILABLE_LABEL
+                    : 'Unknown user'}
+              </span>
             )
           })()}
         </TableCell>

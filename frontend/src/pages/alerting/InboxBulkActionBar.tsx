@@ -357,7 +357,7 @@ export function InboxBulkActionBar({
         variant="outline"
         className="max-sm:h-9"
         aria-label={`Acknowledge ${target}`}
-        title="Stops re-delivery on each one until its scope goes quiet, then each reopens by itself. Reversible."
+        title="Stops repeat alerts for each selected incident. If one stops and fires again, the rule can alert again."
         disabled={actionsDisabled}
         onClick={() => run({ action: 'acknowledge' })}
       >
@@ -368,7 +368,7 @@ export function InboxBulkActionBar({
         variant="outline"
         className="max-sm:h-9"
         aria-label={`Resolve ${target}`}
-        title="Same suppression as Acknowledge, different bucket in the filter. Each reopens by itself once its scope goes quiet. Reversible."
+        title="Files each selected incident as handled. Stops repeat alerts and closes its PagerDuty page, if any. If one stops and fires again, the rule can alert again."
         disabled={actionsDisabled}
         onClick={() => run({ action: 'resolve' })}
       >

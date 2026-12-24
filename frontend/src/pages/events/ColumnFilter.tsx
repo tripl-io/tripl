@@ -63,17 +63,7 @@ export function ColumnFilter({
           {label}
         </div>
         {type === 'text' && (
-          <Input
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- filter popover opened by explicit user action; focusing its input is expected
-            autoFocus
-            value={value}
-            placeholder="Contains…"
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === 'Escape') setOpen(false)
-            }}
-            className="h-7"
-          />
+          <TextFilterInput value={value} onChange={onChange} onDone={() => setOpen(false)} />
         )}
         {type === 'enum' && options && (
           <div className="max-h-64 overflow-y-auto">
@@ -127,6 +117,51 @@ export function ColumnFilter({
         )}
       </PopoverContent>
     </Popover>
+  )
+}
+
+/**
+ * The box keeps its own text: the filter lives in the URL, and a router update
+ * lands after the keystroke, so a box bound straight to it lost characters and
+ * threw the caret to the end. It ignores the echo of its own typing and takes a
+ * change made outside. Same scheme as FilterBar's search box.
+ */
+function TextFilterInput({
+  value,
+  onChange,
+  onDone,
+}: {
+  value: string
+  onChange: (v: string) => void
+  onDone: () => void
+}) {
+  const [draft, setDraft] = useState(value)
+  const [seen, setSeen] = useState(value)
+  // What was sent and has not come back yet, oldest first.
+  const [pending, setPending] = useState<readonly string[]>([])
+  if (value !== seen) {
+    setSeen(value)
+    const echo = pending.indexOf(value)
+    setPending(pending.slice(echo < 0 ? pending.length : echo + 1))
+    if (echo < 0) setDraft(value)
+  }
+  return (
+    <Input
+      // eslint-disable-next-line jsx-a11y/no-autofocus -- filter popover opened by explicit user action; focusing its input is expected
+      autoFocus
+      value={draft}
+      placeholder="Contains…"
+      onChange={(e) => {
+        const next = e.target.value
+        setDraft(next)
+        setPending((sent) => [...sent, next])
+        onChange(next)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === 'Escape') onDone()
+      }}
+      className="h-7"
+    />
   )
 }
 

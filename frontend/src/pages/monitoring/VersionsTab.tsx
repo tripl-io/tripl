@@ -9,7 +9,7 @@ import { ReleaseRegressionPanel } from '@/components/monitoring/release-regressi
 import { Chip } from '@/components/primitives/chip'
 import { CodeToken } from '@/components/primitives/code-token'
 import { EmptyState } from '@/components/empty-state'
-import { ChartSkeleton } from '@/components/states'
+import { ChartSkeleton, RefreshFailedNotice } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -192,8 +192,8 @@ export function VersionsTab({
   // The tab is offered because the scan names a version column, but that
   // column can still be empty. Two chart cards with controls around one grey
   // line each said nothing about why: one empty state says it once.
-  const seriesSettled = !seriesQuery.isLoading && !seriesQuery.isError
-  const adoptionSettled = scope === 'metric' || (!adoptionQuery.isLoading && !adoptionQuery.isError)
+  const seriesSettled = !seriesQuery.isLoading && !seriesQuery.isLoadingError
+  const adoptionSettled = scope === 'metric' || (!adoptionQuery.isLoading && !adoptionQuery.isLoadingError)
   const noVersionData = seriesSettled && adoptionSettled
     && (seriesQuery.data?.series.length ?? 0) === 0
     && (adoptionQuery.data?.series.length ?? 0) === 0
@@ -293,7 +293,8 @@ export function VersionsTab({
           />
         </ChartCardHeader>
         <CardContent>
-          {seriesQuery.isError ? (
+          <RefreshFailedNotice queries={[seriesQuery]} what="version metrics" className="mb-3" />
+          {seriesQuery.isLoadingError ? (
             <ErrorState
               compact
               title="Could not load version metrics"
@@ -362,7 +363,8 @@ export function VersionsTab({
           )}
         </ChartCardHeader>
         <CardContent>
-          {adoptionQuery.isError ? (
+          <RefreshFailedNotice queries={[adoptionQuery]} what="version adoption" className="mb-3" />
+          {adoptionQuery.isLoadingError ? (
             <ErrorState
               compact
               title="Could not load version adoption"

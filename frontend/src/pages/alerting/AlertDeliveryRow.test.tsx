@@ -9,6 +9,7 @@ import { AlertDeliveryRow } from './AlertDeliveryRow'
 import type { RetryWatchOptions } from './retryWatch'
 import { type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 // Stubbed so a retry's success can be asserted as the sentence a reader sees.
 const { toastSuccess, toastError } = vi.hoisted(() => ({
@@ -188,7 +189,7 @@ function expandRow(detail: AlertDeliveryDetail) {
     if (url.endsWith('/alert-deliveries/delivery-1') && (init?.method ?? 'GET') === 'GET') {
       return mockJsonResponse(detail)
     }
-    throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+    throw recordUnhandledFetch(`${init?.method} ${url}`)
   })
   renderRow(detail)
   fireEvent.click(screen.getByRole('button', { name: 'Expand delivery details' }))
@@ -198,6 +199,36 @@ afterEach(() => {
   vi.restoreAllMocks()
   toastSuccess.mockClear()
   toastError.mockClear()
+})
+
+describe('AlertDeliveryRow failure text', () => {
+  it('shows the summary in the row and keeps the raw text in the expanded detail', async () => {
+    const raw = '<urlopen error [Errno 101] Network is unreachable>'
+    expandRow({ ...mockDelivery({ status: 'failed', error_message: raw }), items: [] })
+
+    expect(screen.getByText(/Couldn't reach the URL/)).toBeInTheDocument()
+    expect(await screen.findByText(raw)).toBeInTheDocument()
+  })
+
+  it('does not say "URL" for an email delivery', () => {
+    renderRow(
+      mockDelivery({ status: 'failed', channel: 'email', error_message: '[Errno 101] Network is unreachable' }),
+    )
+
+    expect(screen.getByText(/Couldn't reach the mail server/)).toBeInTheDocument()
+    expect(screen.queryByText(/URL/)).toBeNull()
+  })
+})
+
+describe('AlertDeliveryRow failure text, fixed-host channels', () => {
+  it('does not send a Telegram delivery looking for a URL', () => {
+    renderRow(
+      mockDelivery({ status: 'failed', channel: 'telegram', error_message: 'HTTP 404 from https://api.telegram.org/bot***/sendMessage' }),
+    )
+
+    expect(screen.getByText(/Check the token and IDs/)).toBeInTheDocument()
+    expect(screen.queryByText(/URL/)).toBeNull()
+  })
 })
 
 describe('AlertDeliveryRow retry', () => {
@@ -231,7 +262,7 @@ it('renders a Retry control only for failed deliveries', () => {
       if (url.endsWith('/alert-deliveries/delivery-1/retry') && init?.method === 'POST') {
         return mockJsonResponse({ ...mockDelivery({ status: 'pending', error_message: null }), items: [] })
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
 
     renderRow(mockDelivery({ status: 'failed' }))
@@ -262,7 +293,7 @@ it('renders a Retry control only for failed deliveries', () => {
           items: [],
         })
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
 
     renderRow(mockDelivery({ status: 'failed' }))
@@ -287,7 +318,7 @@ it('renders a Retry control only for failed deliveries', () => {
       if (url.endsWith('/alert-deliveries/delivery-1/retry') && init?.method === 'POST') {
         return mockJsonResponse(retried)
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
 
     const { queryClient } = renderRow(mockDelivery({ status: 'failed' }))
@@ -313,7 +344,7 @@ it('renders a Retry control only for failed deliveries', () => {
           items: [],
         })
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
 
     const { queryClient } = renderRow(mockDelivery({ status: 'failed' }))
@@ -340,7 +371,7 @@ it('renders a Retry control only for failed deliveries', () => {
       if (url.endsWith('/alert-deliveries/delivery-1/retry') && init?.method === 'POST') {
         return mockJsonResponse({ detail: 'Delivery is not in failed status' }, 409)
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
 
     renderRow(mockDelivery({ status: 'failed' }))
@@ -702,7 +733,7 @@ describe('AlertDeliveryRow deep link', () => {
       if (String(input).endsWith('/alert-deliveries/delivery-1')) {
         return mockJsonResponse(detail)
       }
-      throw new Error(`Unhandled fetch: ${String(input)}`)
+      throw recordUnhandledFetch(String(input))
     })
   }
 
@@ -814,7 +845,7 @@ describe('AlertDeliveryRow per-item anchor', () => {
       if (String(input).endsWith('/alert-deliveries/delivery-1')) {
         return mockJsonResponse({ ...sent(), items })
       }
-      throw new Error(`Unhandled fetch: ${String(input)}`)
+      throw recordUnhandledFetch(String(input))
     })
   }
 
@@ -921,7 +952,7 @@ describe('AlertDeliveryRow — the expanded row while its detail is not there', 
           items: [],
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderRow(mockDelivery({ status: 'sent', error_message: null }))
 
@@ -948,7 +979,7 @@ describe('AlertDeliveryRow — a retry says what it did', () => {
           items: [],
         })
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
   }
 
@@ -999,7 +1030,7 @@ describe('AlertDeliveryRow — a retry says what it did', () => {
         return mockJsonResponse(outcome)
       }
       if (method === 'GET') return mockJsonResponse({ items: [], total: 0 })
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
   }
 

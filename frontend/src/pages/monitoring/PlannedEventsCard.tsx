@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { readOnlyCopy } from '@/components/states'
+import { readOnlyCopy, RefreshFailedNotice } from '@/components/states'
 import { useConfirm } from '@/hooks/useConfirm'
 import { formatUtcOffset, toLocalDateTimeValue } from '@/lib/datetime'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -203,7 +203,8 @@ export function PlannedEventsCard({
               {createMut.error instanceof Error ? createMut.error.message : 'Failed to add the expected window.'}
             </p>
           )}
-          {query.isError ? (
+          <RefreshFailedNotice queries={[query]} what="planned events" />
+          {query.isLoadingError ? (
             <ErrorState
               compact
               title="Could not load expected windows"

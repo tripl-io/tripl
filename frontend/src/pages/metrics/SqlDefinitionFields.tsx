@@ -9,13 +9,9 @@ import { FieldError } from '@/components/forms/FieldError'
 import { DisabledReason, disabledReasonAria } from '@/components/states'
 import { SqlEditor } from '@/components/sql-editor'
 import { SCard, NativeSelect, type SelectOption, Field } from '@/components/settings/kit'
+import { useRequestScope } from '@/hooks/useRequestScope'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
-import type {
-  DataSource,
-  MetricPreviewRequest,
-  MetricPreviewResponse,
-  MetricScanInterval,
-} from '@/types'
+import type { DataSource, MetricPreviewRequest, MetricScanInterval } from '@/types'
 import type { TableSchema } from '@/types/dataSourceSchema'
 import { IntervalField } from './IntervalField'
 import { MetricPreviewPanel } from './MetricPreviewPanel'
@@ -24,6 +20,7 @@ import { starterSql } from './metricTemplates'
 import { examplePlaceholder, sqlPlaceholder } from '@/components/forms/placeholders'
 import { errorAria, fieldErrorId, type FieldErrors } from '@/lib/fieldErrors'
 import type { MetricDraft } from './metricDraft'
+import { sqlPreviewKey, sqlPreviewRequest, type SqlPreviewRun } from './sqlPreview'
 
 /** The saved SQL metric's query, compared against the draft's over one window. */
 export interface SavedSqlQuery {
@@ -52,21 +49,17 @@ interface SqlDefinitionFieldsProps {
   /** Column names offered by the time/value inputs. */
   columnSuggestions: string[]
   /**
-   * Columns the last clean preview returned, for the breakdown picker; `null`
-   * once an edit invalidates that preview.
+   * A preview ended: its columns feed the breakdown picker, and Create asks
+   * before saving a query that failed or never ran. It names the inputs it ran
+   * against; whether they are still the draft's is the caller's to check.
    */
-  onPreviewColumns: (columns: string[] | null) => void
-  /**
-   * Whether the last preview failed (true) or no longer applies (false), so
-   * Create can ask before saving a query that just errored.
-   */
-  onPreviewFailed?: (failed: boolean) => void
+  onPreviewSettled: (run: SqlPreviewRun) => void
 }
 
 /**
  * The SQL metric's Source card (data source + interval) and Query card (SQL,
- * dry-run preview, time/value columns). The preview lives here because every
- * input it depends on does: editing any of them clears it.
+ * dry-run preview, time/value columns). A result shows only beside the inputs it
+ * ran against; editing any of them hides it.
  */
 export function SqlDefinitionFields({
   slug,
@@ -83,20 +76,18 @@ export function SqlDefinitionFields({
   clearedReplayChunk,
   schemaTables,
   columnSuggestions,
-  onPreviewColumns,
-  onPreviewFailed,
+  onPreviewSettled,
 }: SqlDefinitionFieldsProps) {
-  // Last dry-run result, for the inputs it ran against.
-  const [preview, setPreview] = useState<MetricPreviewResponse | null>(null)
   // Saved vs draft over the same window; null until "Compare with saved" runs.
-  // The interval is the one the run used: an edit made while it was in flight
-  // must not relabel its buckets.
-  const [compare, setCompare] = useState<{
+  const [compared, setCompared] = useState<{
+    key: string
     saved: CompareSide
     draft: CompareSide
     interval: string
   } | null>(null)
-  const [comparing, setComparing] = useState(false)
+  // The inputs being compared right now, or null.
+  const [comparingKey, setComparingKey] = useState<string | null>(null)
+  const compareRequests = useRequestScope('')
 
   // Stateless dry-run of the current SQL config against the warehouse. User
   // mistakes come back as 200 with `error` set and render inside the result
@@ -115,43 +106,26 @@ export function SqlDefinitionFields({
       : !draft.sqlTimeColumn.trim()
         ? 'Name the time column to preview.'
         : null
-  const canPreview = previewBlocker === null && !previewMut.isPending
+  const request = sqlPreviewRequest(draft)
+  const inputKey = sqlPreviewKey(request)
+  const previewIsCurrent =
+    previewMut.variables !== undefined && sqlPreviewKey(previewMut.variables) === inputKey
+  const preview = previewIsCurrent ? previewMut.data : undefined
+  const previewing = previewIsCurrent && previewMut.isPending
+  const canPreview = previewBlocker === null && !previewing
 
   const onPreview = () => {
-    setPreview(null)
-    // The result is taken through the PER-CALL callback, not the options-level
-    // one: TanStack drops per-call callbacks for a mutation `reset()` detached,
-    // so a run still in flight when the SQL is edited can no longer paint its
-    // result beside the edited query.
-    previewMut.mutate(
-      {
-        data_source_id: draft.dataSourceId,
-        sql: draft.metricSql,
-        time_column: draft.sqlTimeColumn.trim(),
-        value_column: draft.sqlValueColumn.trim() || null,
-        interval: draft.interval,
-      },
-      {
-        onSuccess: result => {
-          setPreview(result)
-          onPreviewFailed?.(!!result.error)
-          if (!result.error && result.columns?.length) onPreviewColumns(result.columns)
-        },
-        onError: () => onPreviewFailed?.(true),
-      },
-    )
-  }
-
-  // The preview only describes the inputs it ran against; editing any of them
-  // — the interval included, which the request carries — invalidates it.
-  // The columns it returned go with it: the breakdown picker must not keep
-  // offering what an edited query no longer projects.
-  const resetPreview = () => {
-    setPreview(null)
-    setCompare(null)
-    previewMut.reset()
-    onPreviewColumns(null)
-    onPreviewFailed?.(false)
+    // Per-call callbacks: TanStack drops them for a run a newer one replaced, so
+    // only the last run started reports.
+    previewMut.mutate(request, {
+      onSuccess: result =>
+        onPreviewSettled({
+          inputKey,
+          columns: !result.error && result.columns?.length ? result.columns : null,
+          failed: !!result.error,
+        }),
+      onError: () => onPreviewSettled({ inputKey, columns: null, failed: true }),
+    })
   }
 
   // Dry-runs the saved query and the draft over the SAME data source, interval
@@ -164,6 +138,19 @@ export function SqlDefinitionFields({
       : !savedQuery.dataSourceId
         ? 'The saved query has no data source to compare against.'
         : null)
+  const savedRequest: MetricPreviewRequest | null = savedQuery?.dataSourceId
+    ? {
+        data_source_id: savedQuery.dataSourceId,
+        sql: savedQuery.sql,
+        time_column: savedQuery.timeColumn,
+        value_column: savedQuery.valueColumn,
+        interval: draft.interval,
+      }
+    : null
+  // Both queries: a colleague's save can move the stored side too.
+  const compareKey = JSON.stringify([savedRequest, request])
+  const compare = compared?.key === compareKey ? compared : null
+  const comparing = comparingKey === compareKey
   const canCompare = compareBlocker === null && !comparing
 
   const runSide = async (request: MetricPreviewRequest, label: string): Promise<CompareSide> => {
@@ -180,34 +167,18 @@ export function SqlDefinitionFields({
   }
 
   const onCompare = async () => {
-    if (!savedQuery || !savedQuery.dataSourceId) return
-    setComparing(true)
-    setCompare(null)
-    const timing = { interval: draft.interval }
+    if (!savedRequest) return
+    const ticket = compareRequests.begin()
+    setComparingKey(compareKey)
+    setCompared(null)
     const [saved, draftSide] = await Promise.all([
-      runSide(
-        {
-          data_source_id: savedQuery.dataSourceId,
-          sql: savedQuery.sql,
-          time_column: savedQuery.timeColumn,
-          value_column: savedQuery.valueColumn,
-          ...timing,
-        },
-        'Saved definition',
-      ),
-      runSide(
-        {
-          data_source_id: draft.dataSourceId,
-          sql: draft.metricSql,
-          time_column: draft.sqlTimeColumn.trim(),
-          value_column: draft.sqlValueColumn.trim() || null,
-          ...timing,
-        },
-        'Draft',
-      ),
+      runSide(savedRequest, 'Saved definition'),
+      runSide(request, 'Draft'),
     ])
-    setCompare({ saved, draft: draftSide, interval: timing.interval })
-    setComparing(false)
+    // A comparison started later owns the panel now.
+    if (!ticket.isCurrent()) return
+    setCompared({ key: compareKey, saved, draft: draftSide, interval: request.interval })
+    setComparingKey(null)
   }
 
   const dataSourceOptions: SelectOption[] = [
@@ -235,10 +206,7 @@ export function SqlDefinitionFields({
             <NativeSelect
               id="metric-sql-data-source"
               value={draft.dataSourceId}
-              onChange={value => {
-                resetPreview()
-                onDataSourceChange(value)
-              }}
+              onChange={onDataSourceChange}
               options={dataSourceOptions}
               aria-required
               {...errorAria(errors, 'metric-sql-data-source')}
@@ -258,10 +226,7 @@ export function SqlDefinitionFields({
         <IntervalField
           id="metric-sql-interval"
           value={draft.interval}
-          onChange={next => {
-            resetPreview()
-            onIntervalChange(next)
-          }}
+          onChange={onIntervalChange}
           replayChunkInterval={draft.replayChunkInterval}
           clearedReplayChunk={clearedReplayChunk}
         />
@@ -279,10 +244,7 @@ export function SqlDefinitionFields({
             id="metric-sql-query"
             ariaLabel="Metric SQL"
             value={draft.metricSql}
-            onChange={value => {
-              resetPreview()
-              patch({ metricSql: value })
-            }}
+            onChange={value => patch({ metricSql: value })}
             // A commented-out example in the selected warehouse's dialect: a
             // complete query as the placeholder read as SQL already in the
             // editor, so "SQL is required" looked wrong.
@@ -311,12 +273,12 @@ export function SqlDefinitionFields({
               {...disabledReasonAria('metric-sql-preview', previewBlocker)}
               className="inline-flex h-8 items-center gap-[6px] rounded-control border px-3 text-body-sm font-medium transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50 border-border text-fg-secondary"
             >
-              {previewMut.isPending ? (
+              {previewing ? (
                 <Loader2 className="animate-spin" size={12} />
               ) : (
                 <Play size={12} />
               )}
-              {previewMut.isPending ? 'Running…' : 'Preview'}
+              {previewing ? 'Running…' : 'Preview'}
             </button>
             {previewBlocker ? (
               <DisabledReason id="metric-sql-preview" reason={previewBlocker} />
@@ -326,7 +288,7 @@ export function SqlDefinitionFields({
               </span>
             )}
           </div>
-          {previewMut.isError && (
+          {previewIsCurrent && previewMut.isError && (
             <div className="mt-[10px]">
               <ErrorState compact title="Preview failed" error={previewMut.error} />
             </div>
@@ -374,10 +336,7 @@ export function SqlDefinitionFields({
             <ColumnSuggestInput
               id="metric-sql-time"
               value={draft.sqlTimeColumn}
-              onChange={value => {
-                resetPreview()
-                patch({ sqlTimeColumn: value })
-              }}
+              onChange={value => patch({ sqlTimeColumn: value })}
               suggestions={columnSuggestions}
               placeholder={examplePlaceholder('bucket')}
               aria-required
@@ -395,10 +354,7 @@ export function SqlDefinitionFields({
             <ColumnSuggestInput
               id="metric-sql-value"
               value={draft.sqlValueColumn}
-              onChange={value => {
-                resetPreview()
-                patch({ sqlValueColumn: value })
-              }}
+              onChange={value => patch({ sqlValueColumn: value })}
               suggestions={columnSuggestions}
               placeholder={examplePlaceholder('value')}
             />

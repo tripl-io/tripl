@@ -84,7 +84,7 @@ function settingsFixture(
       debug: false,
       database_url_configured: true,
       sync_database_url_configured: true,
-      rabbitmq_url_configured: true,
+      active_workers: 1,
       redis_url_configured: false,
       encryption_key_configured: true,
       openai_api_key_configured: false,

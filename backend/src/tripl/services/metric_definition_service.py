@@ -55,7 +55,6 @@ from tripl.schemas.metric_definition import (
     SqlMetricDefinition,
 )
 from tripl.services._alerting_destinations import drop_deleted_metric_from_rule_filters
-from tripl.services._celery_dispatch import dispatch
 from tripl.services.data_source_scope import (
     DATA_SOURCE_NOT_AVAILABLE,
     data_source_out_of_project_scope,
@@ -70,6 +69,7 @@ from tripl.services.monitoring_utils import classify_signal_state, scan_interval
 from tripl.services.owner_membership import require_project_member_owners
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_main_branch
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -1563,21 +1563,9 @@ async def _dispatch_metric_collection(
     window: tuple[datetime, datetime] | None,
     *,
     fact_metric_ids: list[uuid.UUID] | None = None,
+    organization_id: uuid.UUID | None = None,
 ) -> str | None:
-    """Enqueue the per-kind collection task and return its Celery id (if any).
-
-    Reuses the SAME tasks the scheduler dispatches: ``fact`` metrics through one
-    ``collect_fact_metrics_batch`` dependency group, ``sql`` /
-    ``event_composition`` through ``collect_metric_definitions``. Imported lazily
-    to avoid importing the Celery worker stack at module import time (mirrors
-    ``scan_service``). ``force=True`` keeps the clicked draft/archived metric in
-    the fact batch; the service only adds active siblings. The fifth task flag is
-    the manual-backfill marker on both tasks: on the batch it tells the worker to
-    compute a bounded manual window per interval group, and on the single-metric
-    task it tells the worker that the window it was handed is a floor to widen
-    from, not a replacement for a lagging metric's own resume window. It is False
-    for ``event_composition``, which is dispatched without a window at all.
-    """
+    """Enqueue the per-kind collection task and return its job id (if any)."""
     # Imported here to avoid circular imports at module level.
     from tripl.worker.tasks.metrics.metric_collect import (
         collect_fact_metrics_batch,
@@ -1588,25 +1576,27 @@ async def _dispatch_metric_collection(
     window_to = window[1].isoformat() if window is not None else None
     if kind is MetricKind.fact:
         metric_ids = fact_metric_ids or [metric_id]
-        async_result = await dispatch(
-            collect_fact_metrics_batch.delay,
+        enqueued = await enqueue_now(
+            collect_fact_metrics_batch,
             [str(item) for item in metric_ids],
             window_from,
             window_to,
             True,
             True,
             str(metric_id),
+            organization_id=organization_id,
         )
     else:
-        async_result = await dispatch(
-            collect_metric_definitions.delay,
+        enqueued = await enqueue_now(
+            collect_metric_definitions,
             str(metric_id),
             window_from,
             window_to,
             True,
             window is not None,
+            organization_id=organization_id,
         )
-    return getattr(async_result, "id", None)
+    return getattr(enqueued, "id", None)
 
 
 def _metric_fact_table_ids(metric: MetricDefinition) -> set[uuid.UUID]:
@@ -1935,6 +1925,11 @@ async def trigger_metric_collection(
         definition.last_collection_error = None
     await session.commit()
 
+    from tripl.models.project import Project
+
+    org_id = await session.scalar(
+        select(Project.organization_id).where(Project.id == collection_group[0].project_id)
+    )
     try:
         task_id = await _dispatch_metric_collection(
             metric_id,
@@ -1945,6 +1940,7 @@ async def trigger_metric_collection(
                 if kind is MetricKind.fact
                 else None
             ),
+            organization_id=org_id,
         )
     except Exception as exc:  # broker unavailable, etc.
         for definition in collection_group:

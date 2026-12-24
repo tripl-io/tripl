@@ -33,6 +33,7 @@ from tripl.core.analyzers.anomaly_detector import (
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.intervals import get_interval
+from tripl.event_monitoring import events_are_scored
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
@@ -1967,7 +1968,7 @@ def _recalculate_metric_anomalies(
             )
         )
 
-    if project_settings.detect_events:
+    if events_are_scored(project_settings):
         event_max_counts = _scope_max_counts(
             session,
             scan_config_id=config.id,

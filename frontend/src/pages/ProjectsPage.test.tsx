@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import ProjectsPage from './ProjectsPage'
+import { Link } from 'react-router-dom'
 import { at } from '@/test/at'
 import type { Role } from '@/types'
 
@@ -55,6 +56,32 @@ function jsonResponse(data: unknown, status = 200) {
 }
 
 describe('ProjectsPage', () => {
+  it('opens the create dialog when "?new=1" arrives while the page is already open', async () => {
+    mockSingleProject()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue('owner')}>
+          <MemoryRouter>
+            {/* The sidebar switcher's "New project" item. */}
+            <Link to="?new=1">switcher new project</Link>
+            <ProjectsPage />
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Beta')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'switcher new project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // A second click opens it again.
+    fireEvent.click(screen.getByRole('link', { name: 'switcher new project' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
   it('shows portfolio metrics and project summaries', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
       const url =
@@ -245,7 +272,7 @@ describe('ProjectsPage', () => {
     renderProjectsPage('member')
 
     expect(await screen.findByText('Alpha')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Delete Alpha/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Project actions for Alpha/i })).not.toBeInTheDocument()
   })
 
   it('enters a project at its home, from the title or the Open button', async () => {
@@ -1068,7 +1095,7 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
     await waitFor(() => expect(container.querySelector('[data-slot="skeleton"]')).toBeNull())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryByText('Keep your product analytics honest')).not.toBeInTheDocument()
+    expect(screen.queryByText('Your tracking plan, checked against your warehouse.')).not.toBeInTheDocument()
   })
 
   it('enters the new project after creating it instead of staying on the workspace', async () => {
@@ -1153,7 +1180,7 @@ describe('ProjectsPage', () => {
     )
 
     // Wait for the empty workspace welcome to settle, then open the create dialog.
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     fireEvent.click(at(screen.getAllByRole('button', { name: /New project/i }), 0))
 
     // Filling the name auto-derives the slug; submit the form.
@@ -1201,7 +1228,7 @@ describe('ProjectsPage', () => {
 
     renderProjectsPage('owner')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     // The h1 stays, but the duplicate header CTA pair is gone — each CTA now
     // exists exactly once, inside the hero.
     expect(screen.getByRole('heading', { level: 1, name: 'All projects' })).toBeInTheDocument()
@@ -1238,7 +1265,7 @@ describe('ProjectsPage', () => {
 
     renderProjectsPage('member')
 
-    expect(await screen.findByText('Keep your product analytics honest')).toBeInTheDocument()
+    expect(await screen.findByText('Your tracking plan, checked against your warehouse.')).toBeInTheDocument()
     // A member reads who to ask first; the demo and a project of their own
     // are still offered, as the two links under that note.
     expect(await screen.findByRole('button', { name: /Try a demo project/i })).toBeInTheDocument()
@@ -1251,7 +1278,7 @@ describe('ProjectsPage', () => {
     renderProjectsPage('owner')
 
     expect(await screen.findByText('Beta')).toBeInTheDocument()
-    expect(screen.queryByText('Keep your product analytics honest')).not.toBeInTheDocument()
+    expect(screen.queryByText('Your tracking plan, checked against your warehouse.')).not.toBeInTheDocument()
     // Stat band is back.
     expect(screen.getByText('Coverage')).toBeInTheDocument()
     expect(screen.getByText('In review', { selector: 'dt' })).toBeInTheDocument()
@@ -1352,5 +1379,74 @@ describe('ProjectsPage ?new=1 (#238)', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByLabelText(/project name/i)).toBeInTheDocument()
+  })
+
+  it('navigates into the newly created project instead of bouncing back to /workspace', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (init?.method === 'POST' && url.endsWith('/api/v1/projects')) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              id: 'p1',
+              name: 'Shop Web',
+              slug: 'shop-web',
+              description: '',
+              app_version_keep_releases: 5,
+              created_at: '2026-09-27T00:00:00Z',
+              updated_at: '2026-09-27T00:00:00Z',
+              summary: {},
+              template_branch_id: null,
+            },
+            201,
+          ),
+        )
+      }
+      if (
+        url.endsWith('/api/v1/projects') ||
+        url.endsWith('/api/v1/data-sources') ||
+        url.endsWith('/api/v1/project-templates')
+      ) {
+        return Promise.resolve(jsonResponse([]))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+    function BackTrigger() {
+      const navigate = useNavigate()
+      return (
+        <div>
+          <span>Opened project overview</span>
+          <button type="button" onClick={() => navigate(-1)}>
+            Back
+          </button>
+        </div>
+      )
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue('owner')}>
+          <MemoryRouter initialEntries={['/previous', '/workspace?new=1']} initialIndex={1}>
+            <Routes>
+              <Route path="/previous" element={<div>Previous screen</div>} />
+              <Route path="/workspace" element={<ProjectsPage />} />
+              <Route path="/p/:slug/overview" element={<BackTrigger />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByLabelText(/project name/i), {
+      target: { value: 'Shop Web' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+
+    expect(await screen.findByText('Opened project overview')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Previous screen')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

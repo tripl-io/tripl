@@ -360,3 +360,11 @@ describe('resolveDetailScope', () => {
     expect(() => resolveDetailScope('bogus', undefined)).toThrow(/unknown monitoring scope/)
   })
 })
+
+describe('formatSignalEffect against a negative baseline', () => {
+  it('states the change, and keeps "up from zero" for a zero baseline only', () => {
+    const base = { z_score: 5, direction: 'spike' as const, actual_count: -20 }
+    expect(formatSignalEffect({ ...base, expected_count: -100 })).toBe('+80%')
+    expect(formatSignalEffect({ ...base, expected_count: 0 })).toBe('up from zero')
+  })
+})

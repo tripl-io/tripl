@@ -15,12 +15,12 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
-from celery.exceptions import Retry
 
 from tripl.config import settings
 from tripl.models.search_document import SearchDocument
 from tripl.services import embedding_service
 from tripl.services.app_settings_service import env_ai_config
+from tripl.worker.exceptions import RetryTask as Retry
 from tripl.worker.tasks import search as search_tasks
 
 

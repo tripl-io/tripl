@@ -256,4 +256,17 @@ describe('DatePicker (date only)', () => {
     )
     expect(onChange).not.toHaveBeenCalled()
   })
+
+  it.each([
+    { button: 'Next month', value: '2025-11-25', bounds: { max: '2025-12-10' }, stop: 'Wednesday, December 10, 2025' },
+    { button: 'Previous month', value: '2026-01-05', bounds: { min: '2025-12-20' }, stop: 'Saturday, December 20, 2025' },
+  ])('keeps a day in the tab order after $button crosses a bound', async ({ button, value, bounds, stop }) => {
+    renderDatePicker(value, bounds)
+
+    fireEvent.click(screen.getByRole('button', { name: /^From:/ }))
+    fireEvent.click(await screen.findByRole('button', { name: button }))
+    const day = within(screen.getByRole('grid', { name: 'December 2025' })).getByRole('button', { name: stop })
+    expect(day).toBeEnabled()
+    expect(day).toHaveAttribute('tabindex', '0')
+  })
 })

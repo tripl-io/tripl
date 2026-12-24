@@ -459,10 +459,9 @@ describe('a batch says what it did, in the plural', () => {
   })
 
   it('makes no per-incident promise about what happens next', () => {
-    // "It stays quiet until the scope goes quiet, then reopens" is true of each
-    // member individually and, over a batch, reads as a promise about the batch
-    // — which is not a thing that exists: there is no group object, so there is
-    // nothing to reopen as a unit.
+    // What happens next is decided per incident. Over a batch, a sentence about
+    // it reads as a promise about the batch, which is not a thing that exists:
+    // there is no group object.
     const message = bulkInboxActionSuccessMessage('acknowledge', 12, null)
     expect(message).not.toMatch(/scope goes quiet/i)
     expect(message).not.toMatch(/reopens/i)
@@ -496,5 +495,13 @@ describe('a batch says what it did, in the plural', () => {
   it('says where a note landed', () => {
     expect(bulkInboxActionSuccessMessage('note', 1, null)).toBe('Note saved on 1 incident.')
     expect(bulkInboxActionSuccessMessage('note', 5, null)).toBe('Note saved on 5 incidents.')
+  })
+})
+
+describe('incidentMagnitudeLabel with a negative baseline', () => {
+  it('states it instead of reading "none expected"', () => {
+    expect(
+      incidentMagnitudeLabel({ actual_count: 5, expected_count: -100, percent_delta: null }, { withPercent: false }),
+    ).toBe('5 vs -100 expected')
   })
 })

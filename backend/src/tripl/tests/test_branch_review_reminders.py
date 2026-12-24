@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from celery.schedules import crontab
 from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -29,7 +28,8 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.services import branch_review_queue, notification_service
-from tripl.worker.celery_app import celery_app
+from tripl.worker.app import load_worker_registry
+from tripl.worker.schedules import CronSchedule
 from tripl.worker.tasks import notification_producers
 
 NOW = datetime(2026, 9, 27, 9, tzinfo=UTC)
@@ -270,12 +270,14 @@ def test_a_failure_never_escapes(
 
 def test_the_task_is_registered_and_scheduled_before_the_daily_digest() -> None:
     name = "tripl.worker.tasks.review_reminders.send_review_reminders"
-    assert name in celery_app.tasks
-    entry = celery_app.conf.beat_schedule["send-branch-review-reminders"]
-    assert entry["task"] == name
-    assert isinstance(entry["schedule"], crontab)
-    digest = celery_app.conf.beat_schedule["send-notification-digest-daily"]["schedule"]
-    assert (min(entry["schedule"].hour), min(entry["schedule"].minute)) < (
+    tasks, schedules = load_worker_registry()
+    assert name in tasks
+    entry = schedules["send-branch-review-reminders"]
+    assert entry.task == name
+    assert isinstance(entry.schedule, CronSchedule)
+    digest = schedules["send-notification-digest-daily"].schedule
+    assert isinstance(digest, CronSchedule)
+    assert (min(entry.schedule.hour), min(entry.schedule.minute)) < (
         min(digest.hour),
         min(digest.minute),
     )

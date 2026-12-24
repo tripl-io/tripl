@@ -1,7 +1,7 @@
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectsApi } from '@/api/projects'
 import { ActiveProjectContext } from '@/components/active-project-context'
 import {
@@ -13,9 +13,19 @@ import {
   projectMonitoringBreakdownsKey,
   projectMonitoringSeriesKey,
 } from '@/lib/queryKeys'
+import { invalidateForEvent } from '@/realtime/invalidationMap'
 import type { Project } from '@/types'
 import { DemoHistoryFillNotice } from './DemoHistoryFillNotice'
 import { FILL_POLL_MS, FILL_REFRESH_MIN_MS, useDemoHistoryFill } from './useDemoHistoryFill'
+
+// The real refresh, watched. It folds refreshes of one key that arrive within
+// a real-time window into one later refetch, and these tests move a mocked
+// clock through steps milliseconds apart: a count of refetches would lag the
+// hook's decisions by that window, so the throttle is counted at this call.
+vi.mock('@/realtime/invalidationMap', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/realtime/invalidationMap')>()
+  return { ...actual, invalidateForEvent: vi.fn(actual.invalidateForEvent) }
+})
 
 function demoProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -122,12 +132,19 @@ describe('useDemoHistoryFill', () => {
     )
   }
 
-  /** How many times the drilldown's series were invalidated. */
-  function seriesRefreshes(invalidate: { mock: { calls: unknown[][] } }) {
-    const series = JSON.stringify(projectMonitoringSeriesKey('demo'))
-    return invalidate.mock.calls.filter(
-      ([filters]) => JSON.stringify((filters as { queryKey?: unknown }).queryKey) === series,
-    ).length
+  // `restoreMocks` leaves a `vi.fn` its calls.
+  beforeEach(() => {
+    vi.mocked(invalidateForEvent).mockClear()
+  })
+
+  /** How many times the hook asked for the charts to be refreshed. */
+  function chartRefreshes(client: QueryClient) {
+    return vi
+      .mocked(invalidateForEvent)
+      .mock.calls.filter(
+        ([queryClient, type, slug]) =>
+          queryClient === client && type === 'metric_collection.updated' && slug === 'demo',
+      ).length
   }
 
   /** A polling hook whose first poll answered with the progress it opened on. */
@@ -166,48 +183,48 @@ describe('useDemoHistoryFill', () => {
     ]) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey })
     }
-    expect(seriesRefreshes(invalidate)).toBe(1)
+    expect(chartRefreshes(client)).toBe(1)
   })
 
   it('refreshes at most once per interval while the progress keeps moving', async () => {
     let clock = 1_000_000
     vi.spyOn(Date, 'now').mockImplementation(() => clock)
     const client = newClient()
-    const { result, invalidate } = await renderPoller(client)
+    const { result } = await renderPoller(client)
 
     // The first step after mount refreshes at once.
     advanceTo(client, { demo_history_progress: 45 })
     await waitFor(() => expect(result.current.progress).toBe(45))
-    expect(seriesRefreshes(invalidate)).toBe(1)
+    expect(chartRefreshes(client)).toBe(1)
 
     // The next poll's step, inside the interval, waits.
     clock += FILL_POLL_MS
     advanceTo(client, { demo_history_progress: 50 })
     await waitFor(() => expect(result.current.progress).toBe(50))
-    expect(seriesRefreshes(invalidate)).toBe(1)
+    expect(chartRefreshes(client)).toBe(1)
 
     // The first step past it goes.
     clock += FILL_REFRESH_MIN_MS
     advanceTo(client, { demo_history_progress: 55 })
     await waitFor(() => expect(result.current.progress).toBe(55))
-    expect(seriesRefreshes(invalidate)).toBe(2)
+    expect(chartRefreshes(client)).toBe(2)
   })
 
   it('stops refreshing the series once the fill is complete', async () => {
     let clock = 1_000_000
     vi.spyOn(Date, 'now').mockImplementation(() => clock)
     const client = newClient()
-    const { result, invalidate } = await renderPoller(client)
+    const { result } = await renderPoller(client)
     advanceTo(client, { demo_history_progress: 55 })
     await waitFor(() => expect(result.current.progress).toBe(55))
-    expect(seriesRefreshes(invalidate)).toBe(1)
+    expect(chartRefreshes(client)).toBe(1)
 
     // Past the interval, so only the status can hold it back. The end-of-fill
     // refetch of everything is the banner's, not this hook's.
     clock += FILL_REFRESH_MIN_MS
     advanceTo(client, { demo_history_status: 'complete', demo_history_progress: null })
     await waitFor(() => expect(result.current.filling).toBe(false))
-    expect(seriesRefreshes(invalidate)).toBe(1)
+    expect(chartRefreshes(client)).toBe(1)
   })
 
   it('a reader never invalidates, so a page with notices does not refetch twice', async () => {
@@ -221,6 +238,7 @@ describe('useDemoHistoryFill', () => {
       client.setQueryData(projectKey('demo'), demoProject({ demo_history_progress: 55 }))
     })
     await waitFor(() => expect(result.current.progress).toBe(55))
+    expect(invalidateForEvent).not.toHaveBeenCalled()
     expect(invalidate).not.toHaveBeenCalled()
     expect(get).not.toHaveBeenCalled()
   })

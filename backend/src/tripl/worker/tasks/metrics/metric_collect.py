@@ -90,7 +90,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.data_source_scope import data_source_out_of_project_scope
 from tripl.worker.analyzers.metric_composition import evaluate_composition
-from tripl.worker.celery_app import celery_app
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics._fact_conditions import (
     _conditions_from_config,
@@ -2673,12 +2673,13 @@ _COLLECTORS = {
 }
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.metrics.collect_metric_definitions",
     bind=True,
     max_retries=0,
     soft_time_limit=COLLECT_METRIC_DEFINITIONS_SOFT_TIME_LIMIT_SECONDS,
     time_limit=COLLECT_METRIC_DEFINITIONS_TIME_LIMIT_SECONDS,
+    lane="warehouse",
 )
 def collect_metric_definitions(
     self: object,
@@ -2856,12 +2857,13 @@ def _run_fact_metrics_batch(
     return totals
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.metrics.collect_fact_metrics_batch",
     bind=True,
     max_retries=0,
     soft_time_limit=COLLECT_METRIC_DEFINITIONS_SOFT_TIME_LIMIT_SECONDS,
     time_limit=COLLECT_METRIC_DEFINITIONS_TIME_LIMIT_SECONDS,
+    lane="warehouse",
 )
 def collect_fact_metrics_batch(
     self: object,

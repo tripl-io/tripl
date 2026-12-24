@@ -38,7 +38,7 @@ _CONTRACT_DETAIL_MAX = 3
 NOT_IMPLEMENTED_REASON = "Not implemented yet"
 NO_CONTRACT_RULES_REASON = "No contract rules on this event type"
 NOT_COVERED_REASON = "Not covered by any scan"
-DETECTION_OFF_REASON = "Anomaly detection is off for its scans"
+DETECTION_OFF_REASON = "Anomaly detection is off for events. Turn it on in Detection settings"
 NO_SCHEDULED_SOURCE_REASON = "No scheduled source"
 
 
@@ -69,6 +69,8 @@ class EventHealthFacts:
     distribution_drifts: int = 0
     covered: bool = False
     detection_enabled: bool = False
+    # At least one covering scan runs on a schedule, so the detector scores it.
+    scheduled: bool = False
     open_signals: int = 0
     # ``(config_name, status, lag_seconds)`` for each covering scan config.
     freshness: tuple[tuple[str, str, int | None], ...] = field(default=())
@@ -190,8 +192,12 @@ def _drifts(facts: EventHealthFacts) -> _Part:
 def _signals(facts: EventHealthFacts) -> _Part:
     if _is_planned(facts.status):
         return _excluded(NOT_IMPLEMENTED_REASON)
-    if not facts.covered or not facts.detection_enabled:
+    if not facts.covered:
+        return _excluded(NOT_COVERED_REASON)
+    if not facts.detection_enabled:
         return _excluded(DETECTION_OFF_REASON)
+    if not facts.scheduled:
+        return _excluded(NO_SCHEDULED_SOURCE_REASON)
     n = max(0, facts.open_signals)
     if n == 0:
         detail = "No signals need a verdict"

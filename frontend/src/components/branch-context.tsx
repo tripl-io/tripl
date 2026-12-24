@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { planBranchesApi } from '@/api/planBranches'
@@ -65,7 +65,8 @@ export function BranchProvider({ slug, children }: { slug: string | null; childr
 
 function BranchProviderState({ slug, children }: { slug: string | null; children: ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams()
-  const { pathname } = useLocation()
+  const { pathname, key: locationKey, state: locationState } = useLocation()
+  const navigationType = useNavigationType()
   const urlBranch = searchParams.get(BRANCH_PARAM)
   // The URL is the source of truth for a feature branch: a shared link carries
   // ?branch=<id> (branch-diff rows link this way) and wins over the visitor's
@@ -78,21 +79,32 @@ function BranchProviderState({ slug, children }: { slug: string | null; children
   // somebody deliberately opens by link stays on screen as a read-only view.
   const [workedIn, setWorkedIn] = useState<string | null>(() => (urlBranch ? null : readStored(slug)))
 
-  // Follow the URL when it changes: Back / Forward across entries with a
-  // different ?branch=, or a link that carries one. An entry WITHOUT the param
-  // leaves the selection alone. Render-time adjustment, not an effect, so no
-  // frame renders the page on the previous branch.
-  const [lastUrl, setLastUrl] = useState({ branch: urlBranch, pathname })
-  // A ?branch= change on the SAME path (Back into an older entry of this page)
+  // Follow each navigation once it commits: Back / Forward across entries with
+  // a different ?branch=, or a link that carries one. An entry WITHOUT the param
+  // leaves the selection alone, unless a link to main is opening it right now
+  // (see useBranchLinkProps). The entry keeps that link's state for good, so
+  // Back / Forward and a reload ignore it: a branch chosen since is newer.
+  // Render-time adjustment, not an effect, so no frame renders the page on the
+  // previous branch.
+  const [lastUrl, setLastUrl] = useState({ branch: urlBranch, pathname, key: locationKey })
+  // A branch change on the SAME path (Back into an older entry of this page)
   // is not seen by the page's navigation blocker, yet it swaps the data under
   // the page like the branch switcher does, so it asks the same question.
-  const [pendingUrlBranch, setPendingUrlBranch] = useState<{ target: string; kept: string | null } | null>(null)
-  if (lastUrl.branch !== urlBranch || lastUrl.pathname !== pathname) {
-    setLastUrl({ branch: urlBranch, pathname })
-    if (lastUrl.branch !== urlBranch && urlBranch && urlBranch !== branchId) {
+  const [pendingUrlBranch, setPendingUrlBranch] = useState<{ target: string | null; kept: string | null } | null>(null)
+  if (lastUrl.key !== locationKey) {
+    setLastUrl({ branch: urlBranch, pathname, key: locationKey })
+    const samePath = lastUrl.pathname === pathname
+    // Editing another param of this page (a filter, a tab) carries ?branch=
+    // along unchanged. That names no branch: it must not undo a switch whose
+    // own rewrite of the address has not landed yet.
+    const carriedAlong = samePath && lastUrl.branch === urlBranch
+    const opensMain =
+      navigationType !== 'POP' && (locationState as { switchBranch?: unknown } | null)?.switchBranch === null
+    const requested = urlBranch ? (carriedAlong ? undefined : urlBranch) : opensMain ? null : undefined
+    if (requested !== undefined && requested !== branchId) {
       // A different path has already been through the router's blocker.
-      if (lastUrl.pathname !== pathname) setBranchIdState(urlBranch)
-      else setPendingUrlBranch({ target: urlBranch, kept: branchId })
+      if (!samePath) setBranchIdState(requested)
+      else setPendingUrlBranch({ target: requested, kept: branchId })
     }
   }
 

@@ -174,6 +174,7 @@ export function EventsHeader({
   projectTotalSignal,
   eventTypeSignals,
   signalsPending = false,
+  signalsError = false,
   activeType = null,
   activeTab = 'all',
   slug,
@@ -205,6 +206,8 @@ export function EventsHeader({
   eventTypeSignals: Map<string, MonitoringSignal>
   /** The signals query has not settled: "0 · none" would be a false all-clear. */
   signalsPending?: boolean
+  /** The signals could not be loaded: the count is unknown, not zero. */
+  signalsError?: boolean
   // When a type tab is active (e.g. /events/pv) the heading reflects it
   // ("Page View events") instead of the generic "Events".
   activeType?: EventType | null
@@ -281,6 +284,13 @@ export function EventsHeader({
                 <MiniStat
                   label="Chart signals"
                   value={<StatValueSkeleton />}
+                  labelAddon={<ChartSignalsAddon />}
+                />
+              ) : signalsError ? (
+                <MiniStat
+                  label="Chart signals"
+                  value="—"
+                  delta="unavailable"
                   labelAddon={<ChartSignalsAddon />}
                 />
               ) : (

@@ -11,6 +11,7 @@ import { setOnboardingDismissed } from '@/lib/onboardingDismissal'
 import OverviewPage from './OverviewPage'
 import { formatNumber } from '@/lib/format'
 import type { Project } from '@/types'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 type LatestScanJob = NonNullable<Project['summary']>['latest_scan_job']
 
@@ -93,7 +94,7 @@ interface MockOpts {
 }
 
 function mockFetch(opts?: MockOpts) {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.includes('/metrics/total')) {
       if (opts?.holdVolume) return new Promise<Response>(() => {})
@@ -194,7 +195,16 @@ function mockFetch(opts?: MockOpts) {
         summary: { ...PROJECT.summary, ...opts?.summary },
       })
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    // The first-scan block's scan and its jobs: one hourly scan, one finished read.
+    if (url.includes('/projects/demo/scans/scan-1/jobs')) {
+      return jsonResponse([{ id: 'job-1', status: 'completed', result_summary: {} }])
+    }
+    if (url.endsWith('/projects/demo/scans')) {
+      return jsonResponse([{ id: 'scan-1', name: 'Warehouse scan', time_column: 'event_time', interval: '1h' }])
+    }
+    const ambient = matchAmbientGet(input, ['auth-status', 'branch-reviews'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -276,6 +286,8 @@ describe('OverviewPage', () => {
     expect(await screen.findByText('99.1%')).toBeInTheDocument()
     // Named as on the Coverage page the tile opens.
     expect(screen.getByText('Plan coverage')).toBeInTheDocument()
+    // ...and the counts behind the percentage, printed with it.
+    expect(screen.getByText('320 of 323 active events implemented')).toBeInTheDocument()
   })
 
   it('names the scan the volume card charts, not "project total"', async () => {
@@ -599,7 +611,7 @@ describe('OverviewPage', () => {
   it('short-circuits to the full-page not-found on a project 404', async () => {
     // A nonexistent slug 404s the project query; the whole widget grid is
     // replaced by NotFoundPage and the project-scoped widgets never fire.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/data-sources')) return jsonResponse([])
       if (url.includes('/projects/does-not-exist')) {
@@ -608,7 +620,9 @@ describe('OverviewPage', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['auth-status', 'branch-reviews'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderOverview('/p/does-not-exist/overview')
@@ -966,6 +980,8 @@ function makeSource(overrides: {
   name: string
   project_id: string | null
   last_test_status?: string
+  last_test_at?: string
+  last_successful_scan_at?: string | null
 }) {
   return {
     db_type: 'clickhouse',
@@ -1432,6 +1448,50 @@ describe('OverviewPage — what disagrees', () => {
     expect(shadowCalls).toEqual(['/api/v1/projects/demo/reconciliation/shadow-events?status=new&limit=5'])
   })
 
+  // Coverage (CoveragePage.test.tsx) reads "1 implemented event" for this shape.
+  it('counts Missing as Coverage does, and says what it leaves out', async () => {
+    mockFetch({
+      dead: {
+        items: [makeDead(0), { ...makeDead(1), name: '${action}' }],
+        total: 2,
+        days: 30,
+      },
+    })
+    renderOverview()
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByRole('link', { name: /^missing_0/ })).toBeInTheDocument()
+    expect(within(missing).getByRole('heading')).toHaveTextContent(/^Missing1$/)
+    expect(within(missing).queryByText('${action}')).not.toBeInTheDocument()
+    expect(within(missing).getByText(/1 event with placeholder names hidden/)).toBeInTheDocument()
+    expect(within(missing).getByRole('link', { name: 'see Reconciliation' })).toHaveAttribute(
+      'href',
+      '/p/demo/reconciliation',
+    )
+  })
+
+  it('gives no all-clear when the only missing event is hidden', async () => {
+    mockFetch({ dead: { items: [{ ...makeDead(0), name: '${action}' }], total: 1, days: 30 } })
+    renderOverview()
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(
+      await within(missing).findByText(/1 event with placeholder names hidden/),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Nothing undocumented, missing or changed sharply.'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('says nothing about hidden events when none are hidden', async () => {
+    mockFetch({ dead: { items: [makeDead(0)], total: 1, days: 30 } })
+    renderOverview()
+
+    const missing = await screen.findByRole('region', { name: 'Missing' })
+    expect(await within(missing).findByRole('link', { name: /^View all/ })).toBeInTheDocument()
+    expect(screen.queryByText(/placeholder names/)).not.toBeInTheDocument()
+  })
+
   it('says a broken property as "event X lost property Y", ahead of the signals', async () => {
     mockFetch({
       drifts: {
@@ -1630,6 +1690,54 @@ describe('OverviewPage — layout', () => {
     expect(screen.queryByRole('region', { name: /needs? attention/ })).not.toBeInTheDocument()
   })
 
+  it('raises no Start here row for a source whose scans are fresh, however old its test', async () => {
+    mockFetch({
+      sources: [
+        makeSource({
+          id: 's-scanned',
+          name: 'Scanned warehouse',
+          project_id: null,
+          last_successful_scan_at: new Date(Date.now() - 3600_000).toISOString(),
+        }),
+      ],
+    })
+    renderOverview()
+
+    await screen.findByRole('region', { name: 'What disagrees' })
+    expect(screen.queryByRole('link', { name: /Check data source|Check \d+ data sources/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Stale')).not.toBeInTheDocument()
+  })
+
+  it('says the last test failed when it did', async () => {
+    mockFetch({
+      sources: [
+        makeSource({
+          id: 's-bad',
+          name: 'Broken warehouse',
+          project_id: null,
+          last_test_status: 'failed',
+          last_successful_scan_at: new Date(Date.now() - 3600_000).toISOString(),
+        }),
+      ],
+    })
+    renderOverview()
+
+    const link = await screen.findByRole('link', { name: /Check data source Broken warehouse/ })
+    expect(link).toHaveTextContent('The last test of this data source failed.')
+    expect(link).not.toHaveTextContent('out of date')
+  })
+
+  it('says not tested or scanned when nothing has seen the source for longer than the window', async () => {
+    mockFetch({
+      sources: [makeSource({ id: 's-old', name: 'Old warehouse', project_id: null })],
+    })
+    renderOverview()
+
+    const link = await screen.findByRole('link', { name: /Check data source Old warehouse/ })
+    expect(link).toHaveTextContent(/has not been tested or scanned for \d+ days/)
+    expect(link).not.toHaveTextContent('failed')
+  })
+
   it('keeps the data-source banner and Start here row hidden when the sources query errors', async () => {
     mockFetch({ sourcesFail: true })
     renderOverview()
@@ -1732,5 +1840,86 @@ describe('OverviewPage — layout', () => {
 
     expect(await screen.findByText(/Watch an event or an event type/)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Mine' })).not.toBeInTheDocument()
+  })
+})
+
+describe('OverviewPage — first scan block', () => {
+  it('sits above the checklist after a scan and opens the replay flow from its prompt', async () => {
+    mockFetch({
+      summary: { latest_scan_job: SCANNED_JOB },
+      shadow: { items: [], total: 4, new_count: 4 },
+      dead: { items: [], total: 2, days: 30 },
+    })
+    renderOverview()
+    const block = (await screen.findByRole('heading', { name: 'Your first scan' })).closest('section')!
+    const checklistNode = await screen.findByRole('heading', { name: 'Get started' })
+    expect(
+      block.compareDocumentPosition(checklistNode) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: /Replay the last 30 days/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('is not shown before a scan has run', async () => {
+    mockFetch()
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
+  })
+
+  it.each(['failed', 'running'] as const)('is not shown while the latest scan is %s', async (status) => {
+    mockFetch({ summary: { latest_scan_job: { ...SCANNED_JOB, status } } })
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
+  })
+
+  it('is not shown in a demo project, whose welcome panel covers it', async () => {
+    mockFetch({ summary: { latest_scan_job: SCANNED_JOB }, project: { is_demo: true } })
+    renderOverview()
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('heading', { name: 'Your first scan' })).not.toBeInTheDocument()
+  })
+})
+
+describe('OverviewPage when a request fails', () => {
+  function failing(pattern: RegExp, opts?: MockOpts) {
+    const fetchSpy = mockFetch(opts)
+    const base = fetchSpy.getMockImplementation()!
+    fetchSpy.mockImplementation(async (input, init) =>
+      pattern.test(String(input))
+        ? new Response(JSON.stringify({ detail: 'boom' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        : base(input, init))
+  }
+
+  it('claims no missing data when the project itself failed to load', async () => {
+    failing(/\/projects\/demo(\?|$)/)
+    renderOverview()
+
+    expect(await screen.findByText('Home unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('No volume data yet.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No event volume in the last 48 hours.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No recent activity.')).not.toBeInTheDocument()
+  })
+
+  it('shows a dash, not a skeleton, for signals that failed to load', async () => {
+    failing(/signals/i)
+    renderOverview()
+
+    const tile = (await screen.findByText('Significant signals')).closest('a')!
+    await waitFor(() => expect(tile).toHaveTextContent('—'))
+  })
+
+  it('keeps the rest of Mine and offers a retry when one list fails', async () => {
+    failing(/event-type-owners/, { ownedEvents: [{ id: 'event-1', name: 'checkout_started' }] })
+    renderOverview()
+
+    const list = await screen.findByRole('list', { name: 'Mine' })
+    expect(within(list).getByText('checkout_started')).toBeInTheDocument()
+    const alert = screen.getByText('Could not load all of what you own or watch').closest('[role="alert"]')
+    expect(within(alert as HTMLElement).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 })

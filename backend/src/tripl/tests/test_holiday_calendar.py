@@ -133,10 +133,11 @@ async def test_sync_is_idempotent_and_rolls_into_a_new_year(client: AsyncClient)
 
 
 def test_the_nightly_task_is_scheduled() -> None:
-    from tripl.worker.celery_app import celery_app
+    from tripl.worker.app import load_worker_registry
 
+    tasks, schedules = load_worker_registry()
     assert any(
-        entry["task"] == "tripl.worker.tasks.holiday_calendar.sync_holiday_calendars"
-        for entry in celery_app.conf.beat_schedule.values()
+        entry.task == "tripl.worker.tasks.holiday_calendar.sync_holiday_calendars"
+        for entry in schedules.values()
     )
-    assert holiday_task.sync_holiday_calendars.name in celery_app.tasks
+    assert holiday_task.sync_holiday_calendars.name in tasks

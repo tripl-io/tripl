@@ -77,8 +77,8 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.active_org_scope import in_active_org
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks.metrics.alert_payload import _build_event_type_by_event_id
 from tripl.worker.tasks.metrics.dispatch import (
     _create_deliveries,
@@ -438,7 +438,7 @@ def _dispatch_digest(
         send_one.delay(str(delivery_id))  # type: ignore[attr-defined]
 
 
-@celery_app.task(name="tripl.worker.tasks.alert_flush.flush_due_alert_digests")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.alert_flush.flush_due_alert_digests", lane="fast")
 def flush_due_alert_digests() -> dict[str, int]:
     """Send the digest for every destination whose cadence has come round."""
     from tripl.worker.tasks.alert_digest_send import COMBINABLE_CHANNELS, send_alert_digest

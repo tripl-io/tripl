@@ -154,7 +154,9 @@ export default function ProjectSettingsPage({
         {tab === 'relations' && <RelationsTab slug={slug} />}
         {tab === 'variables' && itemId && <VariableDetailPage slug={slug} variableId={itemId} />}
         {tab === 'variables' && !itemId && <VariablesTab slug={slug} focusId={focusListId} />}
-        {tab === 'monitoring' && <MonitoringTab slug={slug} />}
+        {/* Keyed by project: an unsaved threshold typed for one project must not
+            be offered for saving on the next. */}
+        {tab === 'monitoring' && <MonitoringTab key={slug} slug={slug} />}
         {tab === 'alerting' && (
           <>
             {/* `itemId` focuses one delivery and `?item=` one row inside it —

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import type { Event, EventType } from '@/types'
-import { buildExamplePayload, buildSpecMarkdown } from '@/lib/eventSpec'
+import { buildExamplePayload, buildSpecMarkdown, REQUIRED_BY_NAME_HELP } from '@/lib/eventSpec'
 import { EventSpecCard } from './EventSpecCard'
 import { at } from '@/test/at'
 
@@ -98,6 +98,10 @@ describe('EventSpecCard', () => {
   it('says a name-building field is required by name when the type leaves it optional', () => {
     renderCard()
     expect(screen.getAllByText('required by name')).toHaveLength(3)
+    // The tag says what it means, in the words the Fields table uses.
+    for (const tag of screen.getAllByText('required by name')) {
+      expect(tag).toHaveAttribute('title', REQUIRED_BY_NAME_HELP)
+    }
   })
 
   it('formats a json value and caps the documented values with an expand', () => {

@@ -88,6 +88,7 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.models.worker_queue import WorkerHeartbeat, WorkerJob, WorkerScheduleRow
 
 __all__ = [
     "Base",
@@ -189,6 +190,9 @@ __all__ = [
     "VariableValue",
     "VariableValueDrift",
     "PropertyDrift",
+    "WorkerHeartbeat",
+    "WorkerJob",
+    "WorkerScheduleRow",
 ]
 
 # Extensions' model modules, named by the ``tripl.models`` entry point group:

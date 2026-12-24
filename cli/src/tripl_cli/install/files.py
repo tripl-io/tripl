@@ -1,16 +1,10 @@
 """What lands on disk, and the rules that keep it from destroying anything.
 
-Three files, and only three: ``compose.yaml``, ``infra/rabbitmq/rabbitmq.conf``
-and ``.env``. There is deliberately NO data directory — Postgres lives in the
-named volume ``pgdata18`` and uploaded event photos in the named volume
-``photos`` (both in compose.yaml), so an operator who backs up the install
-directory has backed up the configuration and none of the data.
-
-``infra/rabbitmq/rabbitmq.conf`` is not optional and is the whole reason a
-hand-copied ``compose.yaml`` is not enough: the compose file bind-mounts it, and
-Docker's response to a missing bind-mount SOURCE is to create a DIRECTORY at
-that path, after which RabbitMQ fails to start with an error that names neither
-tripl nor the mount.
+Two files, and only two: ``compose.yaml`` and ``.env``. There is deliberately
+NO data directory — Postgres lives in the named volume ``pgdata18`` and
+uploaded event photos in the named volume ``photos`` (both in compose.yaml), so
+an operator who backs up the install directory has backed up the configuration
+and none of the data.
 
 THE SAFETY RULES, in one place:
 
@@ -86,12 +80,10 @@ def example_tag() -> str:
 
 
 COMPOSE_NAME = "compose.yaml"
-RABBITMQ_NAME = "rabbitmq.conf"
-RABBITMQ_RELATIVE = Path("infra") / "rabbitmq" / RABBITMQ_NAME
 ENV_NAME = ".env"
 
 # 0600 for the file holding the database password, SECRET_KEY and the Fernet
-# key; 0644 for the two that are already public in a git repository.
+# key; 0644 for compose.yaml, which is already public in the git repository.
 MODE_PRIVATE = 0o600
 MODE_PUBLIC = 0o644
 
@@ -397,12 +389,9 @@ def plan_writes(
     force: bool = False,
     telemetry: bool | None = None,
 ) -> tuple[FileWrite, ...]:
-    """The three files, in the order they are reported and applied."""
+    """The two files, in the order they are reported and applied."""
     return (
         _plan_asset(directory / COMPOSE_NAME, COMPOSE_NAME, force=force, generated_at=generated_at),
-        _plan_asset(
-            directory / RABBITMQ_RELATIVE, RABBITMQ_NAME, force=force, generated_at=generated_at
-        ),
         plan_env(
             directory,
             app_base_url=app_base_url,

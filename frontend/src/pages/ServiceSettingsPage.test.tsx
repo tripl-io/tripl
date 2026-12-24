@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/api/auth'
@@ -108,7 +108,7 @@ const SETTINGS = {
     debug: false,
     database_url_configured: true,
     sync_database_url_configured: true,
-    rabbitmq_url_configured: true,
+    active_workers: 1,
     redis_url_configured: false,
     encryption_key_configured: true,
     openai_api_key_configured: false,
@@ -222,9 +222,26 @@ describe('Instance settings write-through vs the unsaved draft', () => {
    * was never sent.
    */
   function renderInstanceSettings(section: 'ai' | 'email' | 'security') {
-    vi.spyOn(serviceSettingsApi, 'get').mockResolvedValue(SETTINGS)
+    let stored = SETTINGS
+    vi.spyOn(serviceSettingsApi, 'get').mockImplementation(async () => stored)
     stubAuthStatus()
-    const update = vi.spyOn(serviceSettingsApi, 'update').mockResolvedValue(SETTINGS)
+    // Answers as the server does: a new object holding what was written. The
+    // same reference back would hide a form refilled from the answer.
+    const update = vi.spyOn(serviceSettingsApi, 'update').mockImplementation(async patch => {
+      stored = { ...stored, sources: { ...stored.sources } }
+      for (const section of ['ai', 'email', 'security'] as const) {
+        const values: Record<string, unknown> = { ...stored[section] }
+        for (const [field, value] of Object.entries(patch[section] ?? {})) {
+          if (['ai_api_key', 'search_embedding_api_key', 'smtp_password'].includes(field)) {
+            values[`${field}_configured`] = value !== null
+          } else {
+            values[field] = value ?? (SETTINGS[section] as unknown as Record<string, unknown>)[field]
+          }
+        }
+        stored = { ...stored, [section]: values }
+      }
+      return stored
+    })
     update.mockClear()
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const tree = (current: 'ai' | 'email' | 'security') => (
@@ -237,6 +254,11 @@ describe('Instance settings write-through vs the unsaved draft', () => {
     const view = render(tree(section))
     return {
       update,
+      /** Someone else changed the settings, and this page refetches them. */
+      refetch: async (next: ServiceSettings) => {
+        stored = next
+        await act(() => queryClient.refetchQueries())
+      },
       showSection: (next: 'ai' | 'email' | 'security') => view.rerender(tree(next)),
     }
   }
@@ -256,6 +278,7 @@ describe('Instance settings write-through vs the unsaved draft', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reset section' }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
 
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     showSection('ai')
     expect(await screen.findByLabelText('Ask prompt')).toHaveValue(PROMPT)
   })
@@ -270,6 +293,8 @@ describe('Instance settings write-through vs the unsaved draft', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith({ ai: { ai_api_key: null } }))
 
+    // The key is gone from the page, the prompt under it is not.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete stored key' })).toBeNull())
     expect(screen.getByLabelText('Ask prompt')).toHaveValue(PROMPT)
   })
 
@@ -288,10 +313,67 @@ describe('Instance settings write-through vs the unsaved draft', () => {
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
     expect(update).toHaveBeenCalledWith({ ai: { ask_system_prompt: PROMPT } })
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+    expect(screen.getByText(/Also unsaved: Security & access/)).toBeInTheDocument()
+
     // The Security edit is still a draft, not saved and not dropped.
     showSection('security')
     expect(await screen.findByLabelText('Login limit')).toHaveValue(9)
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('keeps a typed password when another section is saved or reset', async () => {
+    const { update, showSection } = renderInstanceSettings('email')
+    fireEvent.change(await screen.findByLabelText('SMTP password'), { target: { value: 'hunter2' } })
+
+    showSection('ai')
+    fireEvent.change(await screen.findByLabelText('Ask prompt'), { target: { value: PROMPT } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: /Reset to defaults/ }))
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reset section' }),
+    )
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByLabelText('Ask prompt')).toHaveValue(''))
+
+    showSection('email')
+    expect(await screen.findByLabelText('SMTP password')).toHaveValue('hunter2')
+  })
+
+  it('takes refetched settings into the fields nobody edited, and only those', async () => {
+    const { refetch, showSection } = renderInstanceSettings('email')
+    fireEvent.change(await screen.findByLabelText('SMTP password'), { target: { value: 'hunter2' } })
+    showSection('ai')
+    fireEvent.change(await screen.findByLabelText('Ask prompt'), { target: { value: PROMPT } })
+
+    await refetch({
+      ...SETTINGS,
+      ai: { ...SETTINGS.ai, ask_system_prompt: 'Theirs.', describe_system_prompt: 'Theirs too.' },
+    })
+
+    await waitFor(() => expect(screen.getByLabelText('Describe prompt')).toHaveValue('Theirs too.'))
+    expect(screen.getByLabelText('Ask prompt')).toHaveValue(PROMPT)
+    showSection('email')
+    expect(await screen.findByLabelText('SMTP password')).toHaveValue('hunter2')
+  })
+
+  it.each([
+    ['another value', 'Typed later.'],
+    ['the value stored before the save', ''],
+  ])('keeps a field changed to %s while its save was in flight', async (_what, later) => {
+    const { update } = renderInstanceSettings('ai')
+    let answer: (settings: ServiceSettings) => void = () => {}
+    update.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+
+    fireEvent.change(await screen.findByLabelText('Ask prompt'), { target: { value: PROMPT } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Ask prompt'), { target: { value: later } })
+    await act(async () => answer({ ...SETTINGS, ai: { ...SETTINGS.ai, ask_system_prompt: PROMPT } }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText('Ask prompt')).toHaveValue(later)
   })
 
   it('names the unsaved edits a reset of this section does drop', async () => {

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal, Plus, Settings2, Ticket } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { planBranchesApi } from '@/api/planBranches'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { PageContainer } from '@/components/primitives/page-container'
@@ -19,6 +20,7 @@ import { useBranchContext } from '@/hooks/useBranch'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useMyBranchReviews } from '@/hooks/useMyBranchReviews'
 import { useUsersById } from '@/hooks/useUsersById'
+import { ErrorState } from '@/components/error-state'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
 import { planBranchCountsKey, planBranchDiffKey, planBranchesKey } from '@/lib/queryKeys'
@@ -63,6 +65,8 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
     if (wantsNew && canWrite) setCreateOpenState(true)
   }
   const setCreateOpen = (open: boolean) => {
+    // A refusal belongs to the attempt that got it, not to the next dialog.
+    createMut.reset()
     setCreateOpenState(open)
     if (!open && searchParams.has('new')) {
       const next = new URLSearchParams(searchParams)
@@ -99,10 +103,13 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
   const usersById = useUsersById()
 
   // The plain list the switcher shares, so the rows render at once...
-  const { data, isLoading } = useQuery({
+  const branchesQuery = useQuery({
     queryKey: planBranchesKey(slug),
     queryFn: () => planBranchesApi.list(slug),
+    // A list that never loaded is rendered below, with a retry.
+    meta: SILENT_ERROR_META,
   })
+  const { data, isLoading } = branchesQuery
   // ...and the counted one for the badges, which costs one plan snapshot per
   // open branch and so arrives later. It replaced one 2-3.5 s diff request per
   // row. No badge beats an error toast when it fails.
@@ -130,7 +137,7 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
     // Below `lg` the list stacks above the review, so a tap changed content
     // off-screen: bring the review into view.
     if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches) {
-      requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }))
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() }))
     }
   }
 
@@ -269,6 +276,14 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
 
         {isLoading ? (
           <SectionSkeleton variant="cards" label="Loading branches…" />
+        ) : branchesQuery.isLoadingError ? (
+          // Without the list, "No open branches" and "Select a branch" would
+          // both be guesses.
+          <ErrorState
+            title="Couldn't load branches"
+            error={branchesQuery.error}
+            onRetry={() => { void branchesQuery.refetch() }}
+          />
         ) : (
           // `minmax(0,1fr)`, not `1fr`: a bare `1fr` track is `minmax(auto,1fr)`,
           // so its MINIMUM is the detail column's min-content width and the

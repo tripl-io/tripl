@@ -16,7 +16,7 @@ WHAT IT DELIBERATELY DOES NOT DO:
   instance's real bootstrap state over the unauthenticated ``/auth/status``
   instead and prints next steps that are true of THAT instance.
 * It does not overwrite ``.env``, and no flag makes it. ``--force`` reaches
-  ``compose.yaml`` and ``rabbitmq.conf`` only. Losing ``ENCRYPTION_KEY``
+  ``compose.yaml`` only. Losing ``ENCRYPTION_KEY``
   permanently destroys every stored warehouse credential. The one ``.env`` it
   ever removes is one this same run created, when the pull then failed and
   nothing had read it - see ``withdraw_unused_env``.
@@ -83,7 +83,7 @@ def register(
         parents=[parent],
         help="provision a tripl stack in a directory and start it",
         description=(
-            "Write compose.yaml, infra/rabbitmq/rabbitmq.conf and a generated 0600 .env into "
+            "Write compose.yaml and a generated 0600 .env into "
             "a directory, then run `docker compose pull` and `docker compose up -d` in it and "
             "wait for /health. Re-running converges: an existing .env is never overwritten, "
             "and a compose.yaml you have edited is reported and kept. Needs Docker Engine "
@@ -155,10 +155,7 @@ def register(
         "--force",
         dest="force",
         action="store_true",
-        help=(
-            "replace a compose.yaml or rabbitmq.conf that differs from the packaged one. "
-            "NEVER touches .env"
-        ),
+        help=("replace a compose.yaml that differs from the packaged one. NEVER touches .env"),
     )
     add_plan_flags(parser)
     parser.set_defaults(handler=run_install)

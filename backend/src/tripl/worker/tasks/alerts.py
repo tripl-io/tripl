@@ -41,8 +41,8 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.observability.metrics import alert_deliveries_total, alert_delivery_missing_items_total
 from tripl.services import app_settings_service
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks.alerts_channels import (
     _decrypt_secret,
     _parse_email_recipients,
@@ -827,9 +827,10 @@ def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
         logger.exception("Could not queue the owner follow-up for delivery %s", delivery.id)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.alerts.send_alert_delivery",
     bind=True,
+    lane="fast",
 )
 def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
     session = _get_sync_session()
@@ -1596,8 +1597,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
         session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.alerts.resolve_pagerduty_incidents",
+    lane="fast",
 )
 def resolve_pagerduty_incidents(
     project_id: str, correlation_group_ids: list[str]

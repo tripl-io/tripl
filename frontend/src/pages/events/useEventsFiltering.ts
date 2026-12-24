@@ -99,6 +99,52 @@ type EventFieldValueIndex = {
   byName: Map<string, EventFieldValue>
 }
 
+// Incremental per-object caches so appending a page does not rebuild every
+// already-loaded event's field and meta value maps. Keyed on the immutable
+// `allFieldDefs` map and `EventListItem` references so entries expire with GC.
+const fieldIndexCacheByDefs = new WeakMap<
+  Map<string, FieldDefinition>,
+  WeakMap<EventListItem, EventFieldValueIndex>
+>()
+const metaValuesCache = new WeakMap<EventListItem, Map<string, string[]>>()
+
+function getOrBuildFieldValueIndex(
+  ev: EventListItem,
+  allFieldDefs: Map<string, FieldDefinition>,
+): EventFieldValueIndex {
+  let byEvent = fieldIndexCacheByDefs.get(allFieldDefs)
+  if (!byEvent) {
+    byEvent = new WeakMap<EventListItem, EventFieldValueIndex>()
+    fieldIndexCacheByDefs.set(allFieldDefs, byEvent)
+  }
+  const cached = byEvent.get(ev)
+  if (cached) return cached
+  const byId = new Map<string, EventFieldValue>()
+  const byName = new Map<string, EventFieldValue>()
+  for (const fv of ev.field_values) {
+    byId.set(fv.field_definition_id, fv)
+    const def = allFieldDefs.get(fv.field_definition_id)
+    // First write wins, matching the scan's first-match tie-break.
+    if (def && !byName.has(def.name)) byName.set(def.name, fv)
+  }
+  const built = { byId, byName }
+  byEvent.set(ev, built)
+  return built
+}
+
+function getOrBuildMetaValues(ev: EventListItem): Map<string, string[]> {
+  const cached = metaValuesCache.get(ev)
+  if (cached) return cached
+  const mvMap = new Map<string, string[]>()
+  for (const mv of ev.meta_values) {
+    const existing = mvMap.get(mv.meta_field_definition_id)
+    if (existing) existing.push(mv.value)
+    else mvMap.set(mv.meta_field_definition_id, [mv.value])
+  }
+  metaValuesCache.set(ev, mvMap)
+  return mvMap
+}
+
 export type ColumnFilterContext = {
   fieldColumns: FieldDefinition[]
   metaFields: MetaFieldDefinition[]
@@ -227,18 +273,12 @@ export function useEventsFiltering({
   //
   // Ids and names get their own map rather than sharing one, so a field whose
   // name happens to look like a FieldDefinition id cannot answer for it.
+  // Reuse cached per-event field and meta indexes across paginated appends:
+  // previously loaded `EventListItem` objects keep their WeakMap entry.
   const fieldValueIndexByEvent = useMemo(() => {
     const map = new Map<string, EventFieldValueIndex>()
     for (const ev of rawEvents) {
-      const byId = new Map<string, EventFieldValue>()
-      const byName = new Map<string, EventFieldValue>()
-      for (const fv of ev.field_values) {
-        byId.set(fv.field_definition_id, fv)
-        const def = allFieldDefs.get(fv.field_definition_id)
-        // First write wins, matching the scan's first-match tie-break.
-        if (def && !byName.has(def.name)) byName.set(def.name, fv)
-      }
-      map.set(ev.id, { byId, byName })
+      map.set(ev.id, getOrBuildFieldValueIndex(ev, allFieldDefs))
     }
     return map
   }, [allFieldDefs, rawEvents])
@@ -248,13 +288,7 @@ export function useEventsFiltering({
   const metaValuesByEvent = useMemo(() => {
     const map = new Map<string, Map<string, string[]>>()
     for (const ev of rawEvents) {
-      const mvMap = new Map<string, string[]>()
-      for (const mv of ev.meta_values) {
-        const existing = mvMap.get(mv.meta_field_definition_id)
-        if (existing) existing.push(mv.value)
-        else mvMap.set(mv.meta_field_definition_id, [mv.value])
-      }
-      map.set(ev.id, mvMap)
+      map.set(ev.id, getOrBuildMetaValues(ev))
     }
     return map
   }, [rawEvents])

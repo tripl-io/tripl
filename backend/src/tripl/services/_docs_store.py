@@ -34,7 +34,6 @@ from tripl.schemas.docs import (
     DocSummary,
 )
 from tripl.services import docs_links
-from tripl.services._celery_dispatch import dispatch
 from tripl.services._id_chunks import chunked
 from tripl.services.docs_access import DOC_NOT_FOUND, DocAccess, DocPermission, scope_filter
 from tripl.services.docs_frontmatter import DocContentError, ParsedDoc, parse_frontmatter
@@ -45,6 +44,7 @@ from tripl.services.docs_paths import (
     path_key,
 )
 from tripl.services.search_service import reindex_main_branch, reindex_project_branch
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -393,12 +393,10 @@ async def reindex_after_write(
             )
             continue
         try:
-            from tripl.worker.celery_app import celery_app
-
-            await dispatch(
-                celery_app.send_task,
+            await enqueue_now(
                 "tripl.worker.tasks.search.reindex_search_branch",
-                args=[str(other_id), str(other_branch_id)],
+                str(other_id),
+                str(other_branch_id),
             )
         except Exception:
             logger.warning(

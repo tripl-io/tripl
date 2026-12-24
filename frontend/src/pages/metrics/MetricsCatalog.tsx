@@ -1,4 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   keepPreviousData,
@@ -7,7 +17,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
-import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core'
+import { DndContext, closestCenter, type Announcements, type DragEndEvent } from '@dnd-kit/core'
 import {
   SortableContext,
   arrayMove,
@@ -18,6 +28,8 @@ import { CSS } from '@dnd-kit/utilities'
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Copy,
   GripVertical,
@@ -32,6 +44,7 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { factTablesApi } from '@/api/factTables'
+import { createWithCopiedOwner } from '@/lib/createWithCopiedOwner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -84,7 +97,13 @@ import {
 } from '@/types'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useCanWriteProject } from '@/lib/permissions'
-import { factTablesKey, metricsCatalogKey, metricsCatalogListKey, usersKey } from '@/lib/queryKeys'
+import {
+  factTablesKey,
+  metricDefinitionKey,
+  metricsCatalogKey,
+  metricsCatalogListKey,
+  usersKey,
+} from '@/lib/queryKeys'
 import { listCatalogPage, type CatalogListParams } from './catalogRequests'
 import { copyName } from './copyName'
 import { usersApi } from '@/api/users'
@@ -352,9 +371,31 @@ function buildDuplicatePayload(
   return payload
 }
 
-/** Refresh every catalog list in the project — after any write or a settled collect. */
-function invalidateCatalog(qc: QueryClient, slug: string | undefined): void {
-  void qc.invalidateQueries({ queryKey: metricsCatalogKey(slug) })
+/**
+ * What a catalog write or a settled collect makes stale: every catalog list in
+ * the project, and the definitions the editor and the drilldown read. Without
+ * the latter, Edit right after Archive opened on the old status.
+ */
+function catalogKeys(slug: string | undefined) {
+  return [metricsCatalogKey(slug), metricDefinitionKey(slug)] as const
+}
+
+function invalidateCatalog(
+  qc: QueryClient,
+  slug: string | undefined,
+  keys: ReturnType<typeof catalogKeys> = catalogKeys(slug),
+): void {
+  for (const queryKey of keys) void qc.invalidateQueries({ queryKey })
+}
+
+/**
+ * The catalog's clock, read only by the "5m ago" texts, so the minute tick
+ * repaints those and not every row around them.
+ */
+const CatalogNowContext = createContext(0)
+
+function RelativeTime({ iso }: { iso: string }) {
+  return <>{formatRelativeTime(iso, useContext(CatalogNowContext))}</>
 }
 
 /**
@@ -456,7 +497,25 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
       { replace: true },
     )
   }
+  // The pending search write runs after the render that scheduled it, and the
+  // updater above patches the address of the render it was made in: the timer
+  // takes the newest one, so it cannot put back an address left since.
+  const latestSetFilterParams = useRef(setFilterParams)
+  useLayoutEffect(() => {
+    latestSetFilterParams.current = setFilterParams
+  })
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set())
+  // Returns the same empty set, so clearing nothing re-renders no row.
+  const clearSelection = () => setSelectedIds(prev => (prev.size === 0 ? prev : new Set()))
+  // Every filter but the search goes through here. Text typed less than a pause
+  // ago goes along in the same write; written on its own later, it would drop
+  // the filter just picked.
+  const applyFilter = (patch: Partial<Record<Exclude<FilterParam, 'q'>, string | null>>) => {
+    clearSelection()
+    window.clearTimeout(searchWriteTimer.current)
+    setWrittenSearch(searchInput)
+    setFilterParams({ q: searchInput, ...patch })
+  }
   const search = useDebouncedValue(searchInput, SEARCH_URL_WRITE_MS)
 
   const baseListKey = metricsCatalogListKey(slug, statusFilter, kindFilter, search, reviewFilter)
@@ -582,14 +641,16 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
   )
   const allSelected = visibleMetrics.length > 0 && selected.length === visibleMetrics.length
 
-  const toggleSelected = (id: string) => {
+  // Stable, like everything else a row is given: rows are memoized, and a
+  // catalog can hold hundreds of them.
+  const toggleSelected = useCallback((id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
-  }
+  }, [setSelectedIds])
   // From "some selected" the header box clears, as its minus sign promises;
   // only an empty selection selects everything.
   const toggleAll = () => {
@@ -600,28 +661,26 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
   // no longer sees — so every view change starts with a clean slate. A
   // server-side filter change also swaps the loaded set out from under the
   // client-side signal filter, so it drops that too.
-  const setServerFilter = (param: Exclude<FilterParam, 'signal'>, value: string) => {
-    setSelectedIds(new Set())
-    setFilterParams({ [param]: value, signal: null })
+  const setServerFilter = (param: Exclude<FilterParam, 'signal' | 'q'>, value: string) => {
+    applyFilter({ [param]: value, signal: null })
   }
   // Toggling a stat cell filters the table to that operational slice; clicking
   // the active one clears it. Every view change starts with a clean selection
   // so a later bulk action can't hit hidden rows.
   const changeSearch = (value: string) => {
-    setSelectedIds(new Set())
+    clearSelection()
     setSearchInput(value)
     window.clearTimeout(searchWriteTimer.current)
     searchWriteTimer.current = window.setTimeout(() => {
       setWrittenSearch(value)
-      setFilterParams({ q: value, signal: null })
+      latestSetFilterParams.current({ q: value, signal: null })
     }, SEARCH_URL_WRITE_MS)
   }
   const toggleSignalFilter = (filter: SignalFilter) => {
-    setSelectedIds(new Set())
-    setFilterParams({ signal: signalFilter === filter ? null : filter })
+    applyFilter({ signal: signalFilter === filter ? null : filter })
   }
   const clearFilters = () => {
-    setSelectedIds(new Set())
+    clearSelection()
     window.clearTimeout(searchWriteTimer.current)
     setSearchInput('')
     setWrittenSearch('')
@@ -717,7 +776,10 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
 
   // Shared pointer+keyboard sensor pair — keyboard so the handle's injected
   // "press space to lift" instructions are actually true.
-  const sensors = useEventsDndSensors()
+  // Held at their first value: they never change, and new ones on every render
+  // would push a new drag context, re-rendering every row.
+  const [sensors] = useState(useEventsDndSensors())
+  const sortableIds = useMemo(() => visibleMetrics.map(m => m.id), [visibleMetrics])
   const handleDragEnd = (event: DragEndEvent) => {
     const { active: dragged, over } = event
     if (!over || dragged.id === over.id) return
@@ -725,6 +787,27 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
     const newIndex = metrics.findIndex(m => m.id === over.id)
     if (oldIndex < 0 || newIndex < 0) return
     reorderMut.mutate(arrayMove(metrics, oldIndex, newIndex).map(m => m.id))
+  }
+
+  // dnd-kit's own announcements read the row ids, which are UUIDs.
+  const dragRow = (id: string | number) => {
+    const index = visibleMetrics.findIndex(m => m.id === id)
+    return { name: visibleMetrics[index]?.display_name ?? 'metric', position: index + 1 }
+  }
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => {
+      const { name, position } = dragRow(active.id)
+      return `Picked up ${name} at position ${position}.`
+    },
+    onDragOver: ({ active, over }) =>
+      over
+        ? `${dragRow(active.id).name} is over position ${dragRow(over.id).position}.`
+        : `${dragRow(active.id).name} is not over a row.`,
+    onDragEnd: ({ active, over }) =>
+      over
+        ? `${dragRow(active.id).name} was dropped at position ${dragRow(over.id).position}.`
+        : `${dragRow(active.id).name} was not moved.`,
+    onDragCancel: ({ active }) => `Moving ${dragRow(active.id).name} was cancelled.`,
   }
 
   return (
@@ -863,10 +946,7 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
                   variant="outline"
                   size="xs"
                   aria-label={`Stop showing only metrics that read ${factTableName}`}
-                  onClick={() => {
-                    setSelectedIds(new Set())
-                    setFilterParams({ fact_table: null, signal: null })
-                  }}
+                  onClick={() => setServerFilter('fact_table', '')}
                 >
                   Reads {factTableName}
                   <X aria-hidden="true" />
@@ -955,6 +1035,7 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
                 sensors={sensors}
                 collisionDetection={closestCenter}
                 onDragEnd={handleDragEnd}
+                accessibility={{ announcements }}
               >
                 <div
                   className="overflow-x-auto transition-opacity"
@@ -1002,25 +1083,27 @@ export function MetricsCatalog({ slug }: { slug?: string }) {
                       </div>
                     </div>
                     <SortableContext
-                      items={visibleMetrics.map(m => m.id)}
+                      items={sortableIds}
                       strategy={verticalListSortingStrategy}
                     >
-                      <div role="rowgroup">
-                        {visibleMetrics.map(metric => (
-                          <MetricRow
-                            key={metric.id}
-                            metric={metric}
-                            slug={slug}
-                            canReorder={canReorder}
-                            canWrite={canWrite}
-                            existingNames={existingNames}
-                            isSelected={selectedIds.has(metric.id)}
-                            onToggleSelected={() => toggleSelected(metric.id)}
-                            isCoachTarget={metric.id === coachTargetId}
-                            isScenarioMetric={metric.id === scenarioMetricId}
-                          />
-                        ))}
-                      </div>
+                      <CatalogNowContext value={nowMs}>
+                        <div role="rowgroup">
+                          {visibleMetrics.map(metric => (
+                            <MetricRow
+                              key={metric.id}
+                              metric={metric}
+                              slug={slug}
+                              canReorder={canReorder}
+                              canWrite={canWrite}
+                              existingNames={existingNames}
+                              isSelected={selectedIds.has(metric.id)}
+                              onToggleSelected={toggleSelected}
+                              isCoachTarget={metric.id === coachTargetId}
+                              isScenarioMetric={metric.id === scenarioMetricId}
+                            />
+                          ))}
+                        </div>
+                      </CatalogNowContext>
                     </SortableContext>
                   </div>
                 </div>
@@ -1040,14 +1123,14 @@ interface MetricRowProps {
   canWrite: boolean
   existingNames: ReadonlySet<string>
   isSelected: boolean
-  onToggleSelected: () => void
+  onToggleSelected: (id: string) => void
   /** The single row the demo scenario's collect step points at. */
   isCoachTarget: boolean
   /** This row is the metric the demo scenario is tracking to its chart. */
   isScenarioMetric: boolean
 }
 
-function MetricRow({
+const MetricRow = memo(function MetricRow({
   metric,
   slug,
   canReorder,
@@ -1085,6 +1168,7 @@ function MetricRow({
       ? 'warning'
       : 'danger'
     : undefined
+  const SignalIcon = signal?.direction === 'drop' ? ArrowDown : ArrowUp
   const anomalyIdx = isActiveSignal && metric.spark.length > 0 ? metric.spark.length - 1 : null
   const cell = canWrite ? PHONE_CELL : VIEWER_PHONE_CELL
 
@@ -1143,7 +1227,7 @@ function MetricRow({
             <Checkbox
               aria-label={`Select ${metric.display_name}`}
               checked={isSelected}
-              onCheckedChange={onToggleSelected}
+              onCheckedChange={() => onToggleSelected(metric.id)}
               onClick={event => event.stopPropagation()}
             />
           </span>
@@ -1151,7 +1235,7 @@ function MetricRow({
       )}
       <span role="cell" className={`flex min-w-0 items-center gap-2 ${cell.name}`}>
         {signalTone ? (
-          <Dot tone={signalTone} pulse size={7} />
+          <Dot tone={signalTone} pulse size={7} label={`Open signal: ${signal?.direction}`} />
         ) : (
           <span
             className="inline-block h-[7px] w-[7px] shrink-0 rounded-full"
@@ -1197,12 +1281,17 @@ function MetricRow({
         className={`tnum truncate text-body-sm font-medium md:text-right ${cell.latest}`}
         style={{ color: signalTone ? `var(--${signalTone})` : 'var(--fg)' }}
       >
+        {/* The direction in a shape, not only in the figure's colour; the dot
+            beside the name says it in words. */}
+        {isActiveSignal && (
+          <SignalIcon aria-hidden="true" className="mr-0.5 inline h-3 w-3 align-[-1px]" />
+        )}
         {formatMetricValue(metric.latest_value, metric.unit)}
         {/* The Updated column is gone on a phone; the time of the point
             behind the figure rides beside it, so a 0% left by a bucket
             that never filled reads as dated, not current. */}
         <span className="block text-micro font-normal text-fg-tertiary md:hidden">
-          {formatRelativeTime(metric.latest_bucket ?? metric.updated_at)}
+          <RelativeTime iso={metric.latest_bucket ?? metric.updated_at} />
         </span>
       </span>
       <span role="cell" className={PHONE_CELL.dropped}>
@@ -1231,7 +1320,7 @@ function MetricRow({
         role="cell"
         className={`tnum text-right text-micro ${UPDATED_CELL} text-fg-tertiary`}
       >
-        {formatRelativeTime(metric.updated_at)}
+        <RelativeTime iso={metric.updated_at} />
       </span>
       {canWrite && (
         <span role="cell" className={`flex justify-end ${PHONE_CELL.menu}`}>
@@ -1247,7 +1336,7 @@ function MetricRow({
       )}
     </div>
   )
-}
+})
 
 interface MetricRowMenuProps {
   metric: MetricDefinitionListItem
@@ -1269,7 +1358,6 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
   const navigate = useNavigate()
   const { notifyMetricCollectStarted } = useDemoScenarioActions()
   const isArchived = metric.status === 'archived'
-
   const duplicateMut = useMutation({
     mutationFn: async () => {
       const def = await metricsCatalogApi.get(slug, metric.id)
@@ -1280,9 +1368,11 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
       for (let attempt = 1; ; attempt += 1) {
         const name = copyName(def.name, taken)
         try {
-          return await metricsCatalogApi.create(
-            slug,
-            buildDuplicatePayload(def, `${def.display_name} (copy)`, name),
+          const payload = buildDuplicatePayload(def, `${def.display_name} (copy)`, name)
+          return await createWithCopiedOwner(
+            body => metricsCatalogApi.create(slug, body),
+            payload,
+            payload.owner_id,
           )
         } catch (error) {
           const nameTaken = error instanceof ApiError && error.status === 409
@@ -1291,9 +1381,13 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
         }
       }
     },
-    onSuccess: created => {
+    onSuccess: ({ created, ownerDropped }) => {
       invalidateCatalog(qc, slug)
-      toast.success('Metric duplicated as a draft.')
+      toast.success(
+        ownerDropped
+          ? 'Metric duplicated as a draft. The owner is not copied: they are no longer a member of this project.'
+          : 'Metric duplicated as a draft.',
+      )
       navigate(projectPath(currentOrgSlug(), slug, `/metrics/${created.id}/edit`))
     },
     // No onError: the global backstop already toasts this exact message.
@@ -1346,14 +1440,18 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
   const isCollecting = useIsMetricCollectionWatched(slug, metric.id)
   const collectMut = useMutation({
     meta: SILENT_ERROR_META,
-    mutationFn: () => metricsCatalogApi.collect(slug, metric.id),
-    onSuccess: () => {
+    // The organization and its cache keys are read when Collect is pressed and
+    // travel with the run: by the time it is accepted, or finished, the user may
+    // have switched to another organization, where the same slug is another project.
+    mutationFn: (_origin: { org: string | null; keys: ReturnType<typeof catalogKeys> }) =>
+      metricsCatalogApi.collect(slug, metric.id),
+    onSuccess: (_data, { org, keys }) => {
       toast.success('Collection started — you will be notified when it finishes.')
       // The slug travels with the watch: leaving the project mid-run must not
       // repoint the poll at another project's metric id.
       startMetricCollectionWatch(
-        { slug, metricId: metric.id, displayName: metric.display_name },
-        { onSettled: () => invalidateCatalog(qc, slug) },
+        { org, slug, metricId: metric.id, displayName: metric.display_name },
+        { onSettled: () => invalidateCatalog(qc, slug, keys) },
       )
       // Only a collect the USER started advances the scenario — the demo's tick
       // manufactures collections of its own. Inert elsewhere.
@@ -1420,7 +1518,7 @@ function MetricRowMenu({ metric, slug, existingNames, isCoachTarget }: MetricRow
           <DropdownMenuItem
             className="text-body-sm"
             disabled={busy}
-            onSelect={() => collectMut.mutate()}
+            onSelect={() => collectMut.mutate({ org: currentOrgSlug(), keys: catalogKeys(slug) })}
           >
             <RefreshCw className="h-3.5 w-3.5 shrink-0 text-fg-tertiary" /> Collect now
           </DropdownMenuItem>

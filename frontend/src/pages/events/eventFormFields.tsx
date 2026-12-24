@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { Check } from 'lucide-react'
 import type { FieldDefinition, MetaFieldDefinition, Variable } from '@/types'
 import { ChipListInput } from '@/components/chip-list-input'
+import type { BranchLinkProps } from '@/hooks/useBranch'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import {
   META_FIELD_LINK_EXAMPLE_KEY,
@@ -94,7 +95,7 @@ export function FieldBreakdownLink({
   onShowBreakdowns,
 }: {
   column: string
-  href: { to: string; onClick: () => void }
+  href: BranchLinkProps
   /** `collecting` = added in this session and not yet saved, so there is nothing to open. */
   state: 'collected' | 'collecting' | 'off'
   /** Brings the column's toggle in the Metric breakdowns row into view. */
@@ -104,8 +105,7 @@ export function FieldBreakdownLink({
     return (
       <p className="mt-1 text-body-sm">
         <Link
-          to={href.to}
-          onClick={href.onClick}
+          {...href}
           className="text-fg-tertiary underline underline-offset-2 hover:text-foreground"
         >
           See every value this field takes

@@ -7,12 +7,11 @@ the owning project's IANA timezone; the UI's friendly presets ("daily at
 09:00") are just cron strings the frontend generates, so there is exactly ONE
 encoding of a cadence in the system and one implementation that reads it.
 
-Parsing rides on :mod:`celery.schedules`' ``crontab_parser``, which is already
-a runtime dependency and already understands every field form worth
-supporting (``*/15``, ``9,17``, ``mon-fri``). What celery cannot do for us is
-answer "when did this last fire", because ``celery_app.conf.timezone`` is
-pinned to UTC and beat owns the only schedule it evaluates — so the walk over
-fire instants lives here.
+Parsing is a self-contained pure-Python 5-field cron implementation (supporting
+``*``, ``*/15``, ``9,17``, ``mon-fri``, month names, and ``0..7`` day-of-week
+with ``7`` folded onto ``0``). What standard cron evaluators cannot do on
+their own is answer "when did this last fire" in a project's IANA timezone —
+so the walk over fire instants lives here.
 
 Two properties the rest of the system depends on:
 
@@ -43,8 +42,6 @@ import datetime as _dt
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from celery.schedules import ParseException, crontab_parser
-
 __all__ = [
     "MAX_CRON_EXPRESSION_LENGTH",
     "CronSpec",
@@ -67,6 +64,31 @@ _MAX_LOOKAHEAD_DAYS = 400
 
 _FIELD_NAMES = ("minute", "hour", "day-of-month", "month", "day-of-week")
 
+_MONTH_NAMES: dict[str, int] = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+_WEEKDAY_NAMES: dict[str, int] = {
+    "sun": 0,
+    "mon": 1,
+    "tue": 2,
+    "wed": 3,
+    "thu": 4,
+    "fri": 5,
+    "sat": 6,
+}
+
 
 @dataclass(frozen=True)
 class CronSpec:
@@ -88,12 +110,71 @@ class CronSpec:
     dow_restricted: bool
 
 
-def _parse_field(parser: crontab_parser, raw: str, field_name: str) -> frozenset[int]:
+def _parse_atom(
+    token: str,
+    min_val: int,
+    max_val: int,
+    names: dict[str, int] | None,
+) -> int:
+    lowered = token.strip().lower()
+    if not lowered:
+        raise ValueError("empty value")
+    if names is not None and lowered in names:
+        return names[lowered]
+    if not lowered.isdigit():
+        raise ValueError(f"invalid literal {token!r}")
+    value = int(lowered)
+    if value < min_val or value > max_val:
+        raise ValueError(f"value {value} out of range {min_val}..{max_val}")
+    return value
+
+
+def _parse_field(
+    raw: str,
+    min_val: int,
+    max_val: int,
+    field_name: str,
+    names: dict[str, int] | None = None,
+) -> frozenset[int]:
     try:
-        return frozenset(parser.parse(raw))
-    except (ParseException, ValueError, KeyError) as exc:
-        # celery reports a bad minute as "Invalid weekday literal 'bogus'",
-        # which is actively misleading in a 422. Name the field ourselves.
+        text = raw.strip()
+        if not text:
+            raise ValueError("empty field")
+        values: set[int] = set()
+        for part in text.split(","):
+            piece = part.strip()
+            if not piece:
+                raise ValueError("empty list item")
+            if "/" in piece:
+                range_part, step_part = piece.split("/", 1)
+                if "/" in step_part or not step_part.isdigit():
+                    raise ValueError(f"invalid step {step_part!r}")
+                step = int(step_part)
+                if step < 1 or step > (max_val - min_val + 1):
+                    raise ValueError(f"step {step} out of range")
+            else:
+                range_part = piece
+                step = 1
+
+            if range_part == "*":
+                start, end = min_val, max_val
+            elif "-" in range_part:
+                start_s, end_s = range_part.split("-", 1)
+                if "-" in end_s:
+                    raise ValueError(f"invalid range {range_part!r}")
+                start = _parse_atom(start_s, min_val, max_val, names)
+                end = _parse_atom(end_s, min_val, max_val, names)
+                if start > end:
+                    raise ValueError(f"range start {start} exceeds end {end}")
+            else:
+                start = _parse_atom(range_part, min_val, max_val, names)
+                end = max_val if "/" in piece else start
+
+            values.update(range(start, end + 1, step))
+        if not values:
+            raise ValueError("empty value set")
+        return frozenset(values)
+    except ValueError as exc:
         raise ValueError(f"Invalid {field_name} field {raw!r}: {exc}") from exc
 
 
@@ -115,26 +196,19 @@ def parse_cron(expression: str) -> CronSpec:
             f"({' '.join(_FIELD_NAMES)}), got {len(fields)}: {expression!r}"
         )
     minute, hour, day_of_month, month, day_of_week = fields
-    # Standard cron accepts 7 as Sunday; celery's parser caps day-of-week at 6
-    # and rejects it with "Invalid end range: 7 > 6". So the field is parsed
-    # over 0..7 and 7 is folded onto 0 AFTERWARDS.
-    #
-    # Rewriting the string before parsing (the obvious approach) only reaches
-    # bare literals: `7` and `1,7` would work while `1-7` — Mon-Sun, the most
-    # common way to write "every day" — still hit the parser's range check and
-    # 422'd, along with `0-7` and `6-7`. Folding the parsed set covers every
-    # form at once: literals, lists, ranges, steps and weekday names. `8` is
-    # still rejected, because 8 is not a day.
+    # Standard cron accepts 7 as Sunday; parse day-of-week over 0..7 and fold 7
+    # onto 0 afterwards so literals, lists, ranges (`1-7`, `6-7`), steps and
+    # weekday names all work uniformly while `8` is still rejected.
     days_of_week = frozenset(
         0 if day == 7 else day
-        for day in _parse_field(crontab_parser(8), day_of_week, "day-of-week")
+        for day in _parse_field(day_of_week, 0, 7, "day-of-week", _WEEKDAY_NAMES)
     )
     return CronSpec(
         expression=expression,
-        minutes=_parse_field(crontab_parser(60), minute, "minute"),
-        hours=_parse_field(crontab_parser(24), hour, "hour"),
-        days_of_month=_parse_field(crontab_parser(31, 1), day_of_month, "day-of-month"),
-        months=_parse_field(crontab_parser(12, 1), month, "month"),
+        minutes=_parse_field(minute, 0, 59, "minute"),
+        hours=_parse_field(hour, 0, 23, "hour"),
+        days_of_month=_parse_field(day_of_month, 1, 31, "day-of-month"),
+        months=_parse_field(month, 1, 12, "month", _MONTH_NAMES),
         days_of_week=days_of_week,
         dom_restricted=day_of_month.strip() != "*",
         dow_restricted=day_of_week.strip() != "*",

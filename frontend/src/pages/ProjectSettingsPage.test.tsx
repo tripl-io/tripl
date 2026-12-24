@@ -1,13 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { createMemoryRouter, createRoutesFromElements, Link, MemoryRouter, Outlet, Route, RouterProvider, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
+import { projectAnomalySettingsKey } from '@/lib/queryKeys'
 import { PROJECT_SURFACES_MOVED_FROM_SETTINGS } from '@/lib/navigation'
 import ProjectSettingsPage from './ProjectSettingsPage'
 import ProjectScansPage from './ProjectScansPage'
 import { at } from '@/test/at'
 import { pickDate } from '@/test/pickers'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 // CodeMirror needs real layout measurement that jsdom can't provide and
 // tokenizes SQL across many spans. Stub it with a plain textarea that exposes
@@ -203,7 +205,17 @@ describe('ProjectSettingsPage', () => {
         return mockJsonResponse(settings)
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -259,8 +271,74 @@ describe('ProjectSettingsPage', () => {
     })
   })
 
+  it.each([
+    ['still to load', false],
+    ['already cached', true],
+  ])('drops a discarded detection draft when the next project is %s', async (_name, cached) => {
+    const settingsOf = (project: string, sigma: number) => ({
+      id: `settings-${project}`,
+      project_id: project,
+      anomaly_detection_enabled: true,
+      detect_project_total: true,
+      detect_event_types: true,
+      detect_events: true,
+      detect_metrics: true,
+      baseline_window_buckets: 21,
+      min_history_buckets: 9,
+      sigma_threshold: sigma,
+      min_expected_count: 25,
+      recent_signal_window_hours: 36,
+      anomaly_ingestion_settling_minutes: 120,
+      holiday_country: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/demo/anomaly-settings')) return mockJsonResponse(settingsOf('demo', 3))
+      if (url.endsWith('/other/anomaly-settings')) return mockJsonResponse(settingsOf('other', 4))
+      if (url.includes('/scope-overrides')) return mockJsonResponse({ items: [], total: 0 })
+      if (url.includes('/holiday-countries')) return mockJsonResponse([])
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    if (cached) queryClient.setQueryData(projectAnomalySettingsKey('other'), settingsOf('other', 4))
+    // A data router, because only there does the unsaved-changes prompt block.
+    const router = createMemoryRouter(
+      createRoutesFromElements(
+        <Route element={<><Link to="/p/other/settings/monitoring">Switch project</Link><Outlet /></>}>
+          {projectSettingsRoutes()}
+        </Route>,
+      ),
+      { initialEntries: ['/p/demo/settings/monitoring'] },
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByDisplayValue('3'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Switch project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+
+    expect(await screen.findByDisplayValue('4')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/p/other/settings/monitoring')
+    expect(screen.queryByDisplayValue('5')).not.toBeInTheDocument()
+  })
+
   it('shows added signals in scan job results', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.includes('/data-sources/') && url.includes('/schema')) {
@@ -368,7 +446,17 @@ describe('ProjectSettingsPage', () => {
         ])
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -515,7 +603,17 @@ describe('ProjectSettingsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -648,7 +746,17 @@ describe('ProjectSettingsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -693,7 +801,7 @@ describe('ProjectSettingsPage', () => {
   })
 
   it('renders alert destinations on the alerting tab', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/alert-destinations')) {
@@ -736,7 +844,17 @@ describe('ProjectSettingsPage', () => {
       if (url.includes('/api/v1/projects/demo/alert-deliveries')) return mockJsonResponse({ items: [], total: 0 })
       if (url.endsWith('/api/v1/projects/demo/monitors-summary')) return mockJsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -760,7 +878,7 @@ describe('ProjectSettingsPage', () => {
   })
 
   it('prefills a new alert rule with the default template and list property help', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/alert-destinations')) {
@@ -786,7 +904,17 @@ describe('ProjectSettingsPage', () => {
       if (url.includes('/api/v1/projects/demo/alert-deliveries')) return mockJsonResponse({ items: [], total: 0 })
       if (url.endsWith('/api/v1/projects/demo/monitors-summary')) return mockJsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -827,7 +955,7 @@ describe('ProjectSettingsPage', () => {
   it('starts the alerting tab fresh when the project changes', async () => {
     // the route element is reused across `:slug`, so an open rule
     // dialog (and filters, drafts) from project A carried into project B.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       const match = /\/api\/v1\/projects\/(demo|other)\/(.*)$/.exec(url)
       const rest = match?.[2] ?? ''
@@ -854,7 +982,17 @@ describe('ProjectSettingsPage', () => {
       if (rest.startsWith('alert-deliveries')) return mockJsonResponse({ items: [], total: 0 })
       if (rest === 'monitors-summary') return mockJsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -883,7 +1021,7 @@ describe('ProjectSettingsPage', () => {
   })
 
   it('renders alert rule summary on the alerting tab', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/alert-destinations')) {
@@ -939,7 +1077,17 @@ describe('ProjectSettingsPage', () => {
       if (url.includes('/api/v1/projects/demo/alert-deliveries')) return mockJsonResponse({ items: [], total: 0 })
       if (url.endsWith('/api/v1/projects/demo/monitors-summary')) return mockJsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -966,7 +1114,7 @@ describe('ProjectSettingsPage', () => {
   })
 
   it('does not collapse into setup when an audit filter matches nothing', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
 
       // A project whose destinations were deleted but whose delivery history
@@ -1015,7 +1163,7 @@ describe('ProjectSettingsPage', () => {
   })
 
   it('lands an alert deep link on the Inbox, not on the configuration tab', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/alert-destinations')) return mockJsonResponse([])
@@ -1061,7 +1209,7 @@ describe('ProjectSettingsPage', () => {
   })
 
   it('expands alert delivery audit items', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/alert-destinations')) return mockJsonResponse([])
@@ -1131,7 +1279,17 @@ describe('ProjectSettingsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -1184,7 +1342,17 @@ describe('ProjectSettingsPage', () => {
         return mockJsonResponse(metaFields[0])
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -1233,7 +1401,17 @@ describe('ProjectSettingsPage', () => {
       if (url.endsWith('/api/v1/projects/demo/meta-fields') && (!init || !init.method || init.method === 'GET')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -1387,7 +1565,17 @@ describe('ProjectSettingsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -1602,7 +1790,17 @@ describe('ProjectSettingsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -1855,7 +2053,17 @@ describe('ProjectSettingsPage', () => {
         ])
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -2104,7 +2312,17 @@ describe('ProjectSettingsPage', () => {
         return mockJsonResponse([])
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -2302,7 +2520,17 @@ describe('ProjectSettingsPage', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (/\/api\/v1\/projects\/(demo|other)$/.test(url)) {
+        const slug = url.endsWith('/other') ? 'other' : 'demo'
+        return mockJsonResponse({ id: slug === 'other' ? 'project-2' : 'project-1', name: slug, slug, description: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', data_source_id: 'ds-1', project_id: 'project-1', event_type_id: 'type-1', name: 'Main scan', base_query: 'SELECT * FROM analytics.events', event_type_column: null, time_column: 'created_at', event_name_format: null, json_value_paths: [], event_group_rules: [], metric_breakdown_columns: [], metric_breakdown_values_limit: null, distribution_drift_fields: [], cardinality_threshold: 100, interval: '1h', replay_chunk_interval: null, scan_lookback_hours: null, scan_row_limit: null, metrics_row_limit: null, auto_create_events: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' })
+      }
+      if (url.includes('/api/v1/projects/demo/scans/scan-1/jobs?')) return mockJsonResponse([])
+      const ambient = matchAmbientGet(input, ['alert-inbox', 'anomalies-signals', 'anomaly-settings', 'anomaly-holiday-countries', 'anomaly-scope-overrides', 'scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({

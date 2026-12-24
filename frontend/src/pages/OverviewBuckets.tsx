@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { reconciliationApi } from '@/api/reconciliation'
 import { propertyDriftsApi, type PropertyDrift } from '@/api/propertyDrifts'
+import { typeChangeSentence } from '@/lib/propertyDrift'
 import { cn } from '@/lib/utils'
 import { Dot } from '@/components/primitives/dot'
 import { Panel } from '@/components/settings/kit'
 import { Skeleton } from '@/components/ui/skeleton'
-import { DEAD_EVENT_DAYS } from '@/lib/coverage'
+import { HiddenPlaceholdersNote } from '@/components/HiddenPlaceholdersNote'
+import { DEAD_EVENT_DAYS, splitDeadEvents } from '@/lib/coverage'
 import { formatRelativeTime } from '@/lib/datetime'
 import { formatNumber } from '@/lib/format'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
@@ -23,7 +25,7 @@ import { MiddleTruncatedName } from './OverviewMiddleName'
 import { SignalRow } from './OverviewSignalRow'
 
 /** Rows a bucket shows before its "View all" link takes over. */
-const BUCKET_ROWS = 5
+export const BUCKET_ROWS = 5
 /** Of those, the rows held for broken properties when there are some. */
 const DRIFT_ROWS = 2
 
@@ -42,12 +44,8 @@ function propertyDriftSentence(drift: PropertyDrift): string {
       return `${event} lost property ${drift.variable_name}`
     case 'new_property':
       return `${event} sends a new property ${drift.variable_name}`
-    case 'type_change': {
-      const { expected_type: from, observed_type: to } = drift.detail
-      return from && to
-        ? `Property ${drift.variable_name} changed type from ${from} to ${to}`
-        : `Property ${drift.variable_name} changed type`
-    }
+    case 'type_change':
+      return typeChangeSentence(drift)
   }
 }
 
@@ -99,7 +97,7 @@ export function OverviewBuckets({
   const driftsPending = onMain && driftsQuery.isPending
 
   const shadow = shadowQuery.data
-  const dead = deadQuery.data
+  const dead = deadQuery.data ? splitDeadEvents(deadQuery.data) : undefined
   const drifts = onMain ? (driftsQuery.data?.items ?? []) : []
   const driftTotal = onMain ? driftsQuery.data?.total : undefined
   // A lost property is the break an analyst hears about first, so it leads.
@@ -122,7 +120,7 @@ export function OverviewBuckets({
     !scanned &&
     !loading &&
     shadow?.total === 0 &&
-    dead?.total === 0 &&
+    deadQuery.data?.total === 0 &&
     !signalsError &&
     signals.length === 0 &&
     drifts.length === 0
@@ -138,7 +136,7 @@ export function OverviewBuckets({
             loading={loading}
             allClear={[
               shadow?.total,
-              dead?.total,
+              deadQuery.data?.total,
               signalsError ? undefined : signals.length,
               driftTotal,
             ].every((count) => count === 0)}
@@ -176,7 +174,13 @@ export function OverviewBuckets({
           caption={`In the tracking plan but not arriving in the last ${DEAD_EVENT_DAYS} days${
             onMain ? '' : ', on the main branch'
           }.`}
-          count={dead?.total}
+          count={dead?.shown}
+          note={
+            <HiddenPlaceholdersNote
+              count={dead?.hiddenPlaceholders ?? 0}
+              reconciliationPath={reconciliationPath}
+            />
+          }
           href={reconciliationPath}
           pending={deadQuery.isPending}
           error={deadQuery.isError}
@@ -253,6 +257,7 @@ function Bucket({
   title,
   caption,
   count,
+  note,
   href,
   pending,
   error,
@@ -264,6 +269,8 @@ function Bucket({
   caption: string
   /** The full list's total; undefined while it loads. */
   count: number | undefined
+  /** What the count leaves out, said right after it. */
+  note?: ReactNode
   href: string
   pending: boolean
   error: boolean
@@ -289,7 +296,8 @@ function Bucket({
             <span className="tnum ml-1.5 text-fg-tertiary">{formatNumber(shown)}</span>
           )}
         </h3>
-        <span className="text-caption text-fg-tertiary sm:flex-1">
+        {note}
+        <span className="text-caption text-fg-tertiary sm:min-w-60 sm:flex-1">
           {isEmpty ? empty : caption}
         </span>
         {extraLink}

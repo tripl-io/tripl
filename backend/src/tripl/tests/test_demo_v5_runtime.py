@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 # Imported first and for its side effect: the worker task package is
 # import-order sensitive, and celery_app's bottom-of-file registration is what
 # pulls the task modules in an order they all survive.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import status as warehouse_status_module

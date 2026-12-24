@@ -1,9 +1,9 @@
 """Monitoring builder: how the demo team configured detection.
 
 Authors the project's anomaly settings (detection on, the demo thresholds, no
-ingestion settling), one per-scope override a team would set on a noisy series,
-and the field contract that makes the warehouse's zero-amount purchases a
-schema finding.
+ingestion settling, a two-day open-signal window), one per-scope override a team
+would set on a noisy series, and the field contract that makes the warehouse's
+zero-amount purchases a schema finding.
 
 No holiday calendar, deliberately: a calendar's holidays are project-wide
 expected windows, so on a holiday the day's incident would be tagged planned and
@@ -57,6 +57,7 @@ async def build_monitoring(session: AsyncSession, ctx: DemoContext) -> None:
             min_expected_count=settings.min_expected_count,
             # The writer completes every hour before a collection reads it.
             anomaly_ingestion_settling_minutes=noise.DEMO_INGESTION_SETTLING_MINUTES,
+            recent_signal_window_hours=noise.DEMO_RECENT_SIGNAL_WINDOW_HOURS,
         )
     )
     override_event_id = ctx.event_ids.get(OVERRIDE_EVENT_NAME)

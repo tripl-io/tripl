@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { Mail } from 'lucide-react'
 
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { Button } from '@/components/ui/button'
 import { getErrorMessage } from '@/lib/utils'
 import type { AlertOwnerNotification, MetricScopeType, SignalOwnerRef } from '@/types'
@@ -38,7 +39,7 @@ export function OwnersNotify({
   target: string
   className?: string
 }) {
-  const mutation = useMutation({ mutationFn: notify })
+  const mutation = useMutation({ meta: SILENT_ERROR_META, mutationFn: notify })
   const label = ownersLabel(owners, ownerSourceOf(scopeType))
   if (!label) return null
 

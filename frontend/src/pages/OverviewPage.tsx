@@ -33,6 +33,7 @@ import { Sparkline } from '@/components/primitives/sparkline'
 import { Panel } from '@/components/settings/kit'
 import { OverviewPlanHealthPanel } from './OverviewPlanHealthPanel'
 import { OverviewBuckets } from './OverviewBuckets'
+import { OverviewFirstScan } from './OverviewFirstScan'
 import { PanelLink } from './OverviewPanelLink'
 import { MiddleTruncatedName } from './OverviewMiddleName'
 import { OverviewMine } from './OverviewMine'
@@ -57,7 +58,12 @@ import { useWelcomeDismissed } from '@/demo/welcomeDismissal'
 import { currentOrgSlug, getAlertingPath, projectPath, settingsPath } from '@/lib/navigation'
 import { metricCadence } from '@/lib/metricFormat'
 import { formatPlanCoverage, planCoverageTone } from '@/lib/coverage'
-import { dataSourceHealthLexeme, type StatusLexeme } from '@/lib/statusLexicon'
+import {
+  dataSourceHealthLexeme,
+  dataSourceLastSeenAt,
+  isDataSourceStale,
+  type StatusLexeme,
+} from '@/lib/statusLexicon'
 import { formatDateTime, formatRelativeTime } from '@/lib/datetime'
 import { APP_LOCALE, formatNumber } from '@/lib/format'
 import { formatRatioDelta } from '@/lib/percentDelta'
@@ -65,6 +71,7 @@ import { countOf } from '@/lib/plural'
 import { getMonitoringPath } from '@/lib/monitoring'
 import { selectSignificantSignals } from '@/lib/signalMagnitude'
 import { useExpandedSignals } from '@/hooks/useExpandedSignals'
+import { useNow } from '@/hooks/useNow'
 import { useSourceFreshness } from '@/hooks/useSourceFreshness'
 import { FreshnessChip } from '@/components/source-freshness/freshness-chip'
 import { dataSourceFreshness } from '@/components/data-sources/data-source-freshness-model'
@@ -96,9 +103,6 @@ const ACTIVITY_LIMIT = 8
 // signals" headline on it keeps the number equal to the sidebar badge (project
 // summary monitoring_signal_count) and the Anomalies page's default
 // "Significant" view.
-// A successful source connection test older than this is shown as "stale" rather
-// than a confident "healthy" — an old green check is misleading.
-const SOURCE_HEALTH_STALE_MS = 24 * 60 * 60 * 1000
 // The volume card asked for the scan's ENTIRE metric history — the endpoint's
 // from/to simply were never passed — so it was still fetching 2.2 s after every
 // other panel on the page had rendered. Seven days matches the
@@ -212,10 +216,18 @@ export default function OverviewPage() {
     : allSources
 
   // Failing or stale sources (a source never tested is not a warning, it is new).
-  const attentionSources = sources.filter((source) => {
-    const { tone } = sourceHealth(source)
-    return tone === 'danger' || tone === 'warning'
-  })
+  const now = useNow(60_000)
+  const attentionSources = sources
+    .filter((source) => {
+      const { tone } = sourceHealth(source, now)
+      return tone === 'danger' || tone === 'warning'
+    })
+    .map((source) => ({
+      id: source.id,
+      name: source.name,
+      failed: source.last_test_status === 'failed',
+      lastSeenAt: dataSourceLastSeenAt(source),
+    }))
 
   // Source health lists attention sources first (danger, then warning), stable by name.
   const toneRank: Record<string, number> = { danger: 0, warning: 1 }
@@ -231,6 +243,7 @@ export default function OverviewPage() {
   const signalCount = signals.length
   const startHereActions = buildStartHere({
     attentionSources,
+    now,
     failingScans: summary?.failing_scan_config_count ?? 0,
     failingDestinations: summary?.failing_alert_destination_count ?? 0,
     openIncidents: summary?.open_incident_count ?? 0,
@@ -258,10 +271,13 @@ export default function OverviewPage() {
   // `isPending`, not `isLoading`: while the query waits on the projectQuery gate
   // it is pending but NOT fetching, so an `isLoading` check let the card claim
   // "No volume data yet." before it had even asked.
-  const isVolumePending = volumeQuery.isPending && !projectQuery.isError
+  // With no project there is nothing the gated panels could have asked, so
+  // none of them may report "no data"; "Home unavailable" speaks for them.
+  const projectUnavailable = projectQuery.isLoadingError
+  const isVolumePending = volumeQuery.isPending && !projectUnavailable
   // Same for every project-gated panel: pending-and-waiting is still pending.
-  const isSignalsPending = signalsQuery.isPending && !projectQuery.isError
-  const isTopEventsPending = topEventsQuery.isPending && !projectQuery.isError
+  const isSignalsPending = signalsQuery.isPending && !projectUnavailable
+  const isTopEventsPending = topEventsQuery.isPending && !projectUnavailable
   // The card's headline: the last 24 hours against the 24 before, not the
   // newest (partial) bucket, and a caption in dates rather than "167 buckets".
   const volumeSummary = summarizeVolume(volumePoints)
@@ -316,6 +332,18 @@ export default function OverviewPage() {
   const showFirstWords = !!slug && !demoWelcomeShown && !newcomerShown && !(checklistVisible && !newcomerRole)
   const checklistShown =
     !!slug && !newcomerRole && !projectQuery.data?.is_demo && canWriteHere && !checklistDismissed
+  // Right after the first scan, while the checklist is still up: the counts
+  // and the 30-day fill-in sit above it. Not in a demo (its welcome panel
+  // covers this, and its history is generated in full) and not for a newcomer.
+  const showFirstScan =
+    !!slug &&
+    !newcomerRole &&
+    !projectQuery.data?.is_demo &&
+    checklistVisible &&
+    !!summary &&
+    hasExecutedScanJob(summary) &&
+    // Counts of a scan that failed or is still running compare nothing.
+    summary.latest_scan_job?.status === 'completed'
   // When the project summary failed, the source row still shows (the other
   // counts default to 0): a failing source must not lose its warning because
   // another request failed. The signals query is gated on the project, so it
@@ -378,6 +406,14 @@ export default function OverviewPage() {
           projectId={projectQuery.data.id}
           projectName={projectQuery.data.name}
           role={newcomerRole}
+        />
+      )}
+
+      {showFirstScan && slug && (
+        <OverviewFirstScan
+          slug={slug}
+          branchId={branchId}
+          scanConfigId={summary?.latest_scan_job?.scan_config_id ?? null}
         />
       )}
 
@@ -456,7 +492,15 @@ export default function OverviewPage() {
             <MiniStat
               label="Significant signals"
               labelAddon={<ScopeNote>any scope</ScopeNote>}
-              value={signalsQuery.data ? formatNumber(signalCount) : <StatValueSkeleton />}
+              value={
+                signalsQuery.data ? (
+                  formatNumber(signalCount)
+                ) : signalsQuery.isError ? (
+                  '—'
+                ) : (
+                  <StatValueSkeleton />
+                )
+              }
               tone={signalsQuery.data && signalCount > 0 ? 'danger' : 'neutral'}
               valueTone={signalsQuery.data && signalCount > 0 ? 'danger' : undefined}
               // The one pulse on the page: the rows below are static. MiniStat
@@ -482,10 +526,17 @@ export default function OverviewPage() {
                   <StatValueSkeleton />
                 )
               }
-              tone={
+              // The counts behind the percentage, printed with it. The delta
+              // slot takes the tone off the figure, so the figure keeps it.
+              valueTone={
                 summary
                   ? planCoverageTone(summary.implemented_event_count, summary.active_event_count)
-                  : 'neutral'
+                  : undefined
+              }
+              delta={
+                summary && summary.active_event_count > 0
+                  ? `${formatNumber(summary.implemented_event_count)} of ${formatNumber(summary.active_event_count)} active events implemented`
+                  : undefined
               }
             />
           </KpiLink>
@@ -550,6 +601,7 @@ export default function OverviewPage() {
 
       {/* Volume — one scan config, named. Once labelled "project total", where it plotted 2.4 % of
           acme-ios's volume directly above a "Top events" row 12× larger. */}
+      {!projectUnavailable && (
       <Panel
         // The window is in the title because the card is capped at it; the
         // sibling panel below already names its own ("Top events · 48h").
@@ -666,10 +718,12 @@ export default function OverviewPage() {
         )}
         </div>
       </Panel>
+      )}
 
       {/* Top events by volume — summed across EVERY scan config, unlike the
           volume card above it, which charts one. Saying so is what stops the
           two panels reading as a contradiction. */}
+      {!projectUnavailable && (
       <Panel title="Top events · 48h" subtitle="Across every scan in this project.">
         <div className="p-4">
         {topEventsQuery.isError && (
@@ -768,9 +822,10 @@ export default function OverviewPage() {
         )}
         </div>
       </Panel>
+      )}
 
       {/* Recent activity — not while the rail shows the same feed beside it. */}
-      {!railShowsActivity && (
+      {!railShowsActivity && !projectUnavailable && (
       <Panel title="Recent activity">
         <div className="p-4">
         {activityQuery.isError && (
@@ -1071,13 +1126,11 @@ function newEventsTrendLabel(counts: number[]): string {
   return `New events added per day over the last 14 days. Latest ${formatNumber(latest)}, range ${formatNumber(min)} to ${formatNumber(max)}.`
 }
 
-// A green "healthy" badge over a months-old check is misleading. When the last
-// successful test is stale we downgrade the label to "stale" and the recency is
+// A green "healthy" badge over a months-old check is misleading. When the source
+// was not seen working (test or scan) within the shared window we downgrade the label to "stale" and the recency is
 // always made explicit ("checked 2mo ago" + an absolute timestamp tooltip) (M1).
 function sourceHealth(source: DataSource, now: number = Date.now()): StatusLexeme {
-  const checkedAt = source.last_test_at ? Date.parse(source.last_test_at) : NaN
-  const isStale = Number.isNaN(checkedAt) || now - checkedAt > SOURCE_HEALTH_STALE_MS
-  return dataSourceHealthLexeme(source.last_test_status, isStale)
+  return dataSourceHealthLexeme(source.last_test_status, isDataSourceStale(source, now))
 }
 
 function SourceRow({

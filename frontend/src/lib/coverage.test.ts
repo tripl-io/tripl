@@ -6,6 +6,7 @@ import {
   formatPlanCoverage,
   planCoverageRatio,
   planCoverageTone,
+  splitDeadEvents,
 } from './coverage'
 
 describe('formatPlanCoverage', () => {
@@ -100,5 +101,35 @@ describe('governance help', () => {
     expect(help).toContain('over the last 14 days')
     expect(help).toContain('Counts occurrences (warehouse rows), not tracking plan entries.')
     expect(help).toContain('plan coverage')
+  })
+})
+
+describe('splitDeadEvents', () => {
+  const dead = (names: string[], total: number) => ({
+    days: 30,
+    total,
+    items: names.map((name) => ({
+      event_id: name,
+      name,
+      event_type_id: 't',
+      event_type_name: 'Screen',
+      last_seen_at: null,
+      created_at: '2026-01-01T00:00:00Z',
+    })),
+  })
+
+  it('leaves out every placeholder form and subtracts it from the total', () => {
+    const split = splitDeadEvents(dead(['ok', '${action}', '{{name}}', 'tech:change:∅'], 10))
+
+    expect(split.items.map((item) => item.name)).toEqual(['ok'])
+    expect(split.hiddenPlaceholders).toBe(3)
+    expect(split.shown).toBe(7)
+  })
+
+  it('keeps the total when nothing is a placeholder', () => {
+    const split = splitDeadEvents(dead(['ok', 'also_ok'], 10))
+
+    expect(split.hiddenPlaceholders).toBe(0)
+    expect(split.shown).toBe(10)
   })
 })

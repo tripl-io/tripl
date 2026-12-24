@@ -9,6 +9,7 @@ import type { AlertDelivery, AlertDeliveryListResponse, Role } from '@/types'
 
 import { AlertAuditPanel } from './AlertAuditPanel'
 import type { DeliveryFilters } from './AlertAuditPanel'
+import type { RefreshableQuery } from '@/components/states'
 import { type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 
@@ -72,6 +73,7 @@ interface HarnessProps {
   inFlight?: (offset: number) => boolean
   onFilters?: (filters: DeliveryFilters) => void
   onOffset?: (offset: number) => void
+  refreshQuery?: RefreshableQuery
 }
 
 /**
@@ -91,6 +93,7 @@ function Harness({
   inFlight = () => false,
   onFilters,
   onOffset,
+  refreshQuery,
 }: HarnessProps) {
   const [filters, setFilters] = useState<DeliveryFilters>(initialFilters)
   const [offset, setOffset] = useState(initialOffset)
@@ -110,6 +113,7 @@ function Harness({
       isError={isError}
       deliveriesQuery={{ isSuccess: !isLoading && !isError, isPlaceholderData: inFlight(offset) }}
       pinnedDelivery={null}
+      refreshQuery={refreshQuery}
       deliveryFilters={filters}
       // What the page does: one write that sets the filters and drops the
       // offset together.
@@ -202,6 +206,23 @@ describe('AlertAuditPanel states', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load the delivery log')
     expect(screen.queryByText('No deliveries yet.')).toBeNull()
+  })
+
+  it('keeps the rows on screen when only a refresh of them failed', () => {
+    renderPanel({
+      deliveries: page(2, 2),
+      isError: true,
+      refreshQuery: {
+        isRefetchError: true,
+        isFetching: false,
+        error: new Error('boom'),
+        refetch: async () => {},
+      },
+    })
+
+    expect(screen.getByText(/Could not refresh the delivery log/)).toBeInTheDocument()
+    expect(screen.queryByText(/Could not load the delivery log/)).toBeNull()
+    expect(screen.getByRole('table')).toBeInTheDocument()
   })
 
   it('says nothing has been sent only when nothing has been sent', () => {

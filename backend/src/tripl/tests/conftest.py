@@ -1,9 +1,11 @@
 import asyncio
 import contextlib
 import contextvars
+import os
 import smtplib
 import socket
 import uuid
+import zlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from typing import Any
 
@@ -182,6 +184,44 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+_CALENDAR_TEST_FILE = "test_demo_warehouse_model.py"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Keep only the requested CI shard when ``TRIPL_PYTEST_SHARD`` is set."""
+    shard = os.environ.get("TRIPL_PYTEST_SHARD", "").strip()
+    if not shard:
+        return
+    if shard == "calendar":
+        items[:] = [item for item in items if item.path.name == _CALENDAR_TEST_FILE]
+        return
+    if shard == "demo":
+        items[:] = [
+            item
+            for item in items
+            if item.path.name.startswith("test_demo_") and item.path.name != _CALENDAR_TEST_FILE
+        ]
+        return
+    if shard.startswith("core:"):
+        idx_str, sep, total_str = shard.removeprefix("core:").partition("/")
+        if not sep:
+            msg = f"Invalid TRIPL_PYTEST_SHARD: {shard!r}"
+            raise ValueError(msg)
+        idx, total = int(idx_str), int(total_str)
+        if not (0 <= idx < total):
+            msg = f"Invalid TRIPL_PYTEST_SHARD bounds: {shard!r}"
+            raise ValueError(msg)
+        items[:] = [
+            item
+            for item in items
+            if not item.path.name.startswith("test_demo_")
+            and zlib.crc32(item.path.name.encode()) % total == idx
+        ]
+        return
+    msg = f"Unknown TRIPL_PYTEST_SHARD: {shard!r}"
+    raise ValueError(msg)
+
+
 @pytest.fixture(autouse=True)
 async def _bind_default_org(request: pytest.FixtureRequest) -> AsyncGenerator[None]:
     """Act in the default organization when a test calls a service directly.
@@ -223,9 +263,43 @@ def _reset_rate_limiters() -> None:
 async def override_get_session() -> AsyncGenerator[AsyncSession]:
     async with TestSessionLocal() as session:
         yield session
+        leaked = session.info.get("_uncommitted_worker_jobs")
+        assert not leaked, f"Session closed with uncommitted worker_jobs: {leaked}"
 
 
 app.dependency_overrides[get_session] = override_get_session
+
+
+@pytest.fixture(autouse=True)
+def _wire_worker_queue_sessions() -> Iterator[None]:
+    """Route ``enqueue_now`` to the test SQLite DB and ``enqueue_sync`` to an
+    isolated in-memory sync SQLite queue so unit tests never dial localhost:5432."""
+    from sqlalchemy import create_engine as _create_sync_engine
+    from sqlalchemy.orm import sessionmaker as _sync_sessionmaker
+    from sqlalchemy.pool import StaticPool as _StaticPool
+
+    from tripl.models.worker_queue import WorkerJob
+    from tripl.worker.queue import (
+        set_async_enqueue_session_factory,
+        set_sync_enqueue_session_factory,
+    )
+
+    sync_q_engine = _create_sync_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=_StaticPool,
+    )
+    WorkerJob.__table__.create(sync_q_engine)  # type: ignore[attr-defined]
+    sync_q_factory = _sync_sessionmaker(sync_q_engine, expire_on_commit=False)
+
+    set_async_enqueue_session_factory(TestSessionLocal)
+    set_sync_enqueue_session_factory(sync_q_factory)
+    try:
+        yield
+    finally:
+        set_async_enqueue_session_factory(None)
+        set_sync_enqueue_session_factory(None)
+        sync_q_engine.dispose()
 
 
 # Names the suite uses as "a public destination": RFC 2606 example domains and

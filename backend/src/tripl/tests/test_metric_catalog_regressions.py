@@ -65,7 +65,7 @@ from sqlalchemy import func, select
 # that package is import-order sensitive (alerts -> celery_app -> metrics ->
 # alerts), and the definition-update guard below pulls in
 # ``worker.tasks.metrics.schedule`` lazily from inside the request.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType

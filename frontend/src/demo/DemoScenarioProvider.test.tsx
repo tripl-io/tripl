@@ -8,6 +8,7 @@ import { scansApi } from '@/api/scans'
 import type { MetricDefinitionDetailResponse, Project, ScanJob } from '@/types'
 import { DemoScenarioProvider } from './DemoScenarioProvider'
 import { useDemoScenario, useDemoScenarioActions } from './demoScenarioContext'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
 import { readScenarioState, writeScenarioState } from './scenarioModel'
 import { chapterState, liveLoopState } from './scenarioTestState'
 
@@ -414,7 +415,11 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
     expect(screen.getByTestId('muted').textContent).toBe('true')
   })
 
-  it('adopts progress another tab made instead of overwriting it', () => {
+  it.each([
+    ['outside an organization', null, `tripl-demo-scenario:${SLUG}`],
+    ['inside an organization', 'acme', `o:acme:tripl-demo-scenario:${SLUG}`],
+  ])('adopts progress another tab made instead of overwriting it, %s', (_where, org, key) => {
+    setCurrentOrgSlug(org)
     renderProvider(demoProject())
     expect(step()).toBe('find-what-broke/open-mismatch')
 
@@ -423,7 +428,7 @@ describe('DemoScenarioProvider — eligibility and controls', () => {
     const otherTab = chapterState('edit-event', 'edit-event/save')
     act(() => {
       writeScenarioState(SLUG, otherTab)
-      window.dispatchEvent(new StorageEvent('storage', { key: `tripl-demo-scenario:${SLUG}` }))
+      window.dispatchEvent(new StorageEvent('storage', { key }))
     })
 
     expect(chapter()).toBe('edit-event')

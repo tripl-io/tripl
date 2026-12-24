@@ -207,6 +207,23 @@ describe('Project · Check runs', () => {
     expect(await screen.findByText(/must start with http:\/\/ or https:\/\//)).toBeInTheDocument()
   })
 
+  it('keeps a template typed on while a save was in flight', async () => {
+    let answer: (settings: { code_url_template: string }) => void = () => {}
+    vi.mocked(checkRunsApi.updateSettings).mockImplementation(
+      () => new Promise((resolve) => { answer = resolve }),
+    )
+    renderSection(true)
+    const input = await screen.findByLabelText('Repository URL template')
+    fireEvent.change(input, { target: { value: 'https://git.example.com/{path}' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await screen.findByRole('button', { name: /Saving/ })
+    fireEvent.change(input, { target: { value: 'https://git.example.com/{path}#L{line}' } })
+    answer({ code_url_template: 'https://git.example.com/{path}' })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(input).toHaveValue('https://git.example.com/{path}#L{line}')
+  })
+
   it('shows a viewer the template read-only, with no save bar', async () => {
     vi.mocked(checkRunsApi.getSettings).mockResolvedValue({
       code_url_template: 'https://git.example.com/{path}',

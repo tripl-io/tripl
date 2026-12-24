@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { orgGroupsApi, type OrgGroup, type OrgGroupDetail } from '@/api/orgGroups'
 import { orgsApi } from '@/api/orgs'
 import { ActiveOrgContext } from '@/components/active-org-context'
+import { UnsavedChangesProvider, type UnsavedWork } from '@/components/settings/unsaved-changes'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { authAs } from '@/test/auth'
 import type { Role, UserListItem } from '@/types'
@@ -45,6 +46,9 @@ function user(id: string, name: string): UserListItem {
 const ANALYSTS = group({ id: 'g1', name: 'Analysts', description: 'Data people', member_count: 1 })
 const ALICE = { user_id: 'u-alice', name: 'Alice', email: 'alice@example.com', added_at: STAMP }
 
+let unsaved: UnsavedWork | null = null
+const SHELL = { registerUnsaved: (work: UnsavedWork | null) => { unsaved = work } }
+
 function renderSection(role: Role = 'owner', groups: OrgGroup[] = [ANALYSTS]) {
   const list = vi.spyOn(orgGroupsApi, 'list').mockResolvedValue(groups)
   const get = vi.spyOn(orgGroupsApi, 'get').mockResolvedValue(detail(ANALYSTS, [ALICE]))
@@ -57,7 +61,9 @@ function renderSection(role: Role = 'owner', groups: OrgGroup[] = [ANALYSTS]) {
       <AuthContext.Provider value={auth(role)}>
         <ActiveOrgContext.Provider value={{ slug: 'acme', membership: null, orgs: [] }}>
           <MemoryRouter>
-            <OrgGroupsSection />
+            <UnsavedChangesProvider value={SHELL}>
+              <OrgGroupsSection />
+            </UnsavedChangesProvider>
           </MemoryRouter>
         </ActiveOrgContext.Provider>
       </AuthContext.Provider>
@@ -129,6 +135,74 @@ describe('Organization › Groups', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete group' }))
 
     await waitFor(() => expect(remove).toHaveBeenCalledWith('acme', 'g1'))
+  })
+
+  it.each([
+    ['with members', ANALYSTS],
+    ['without members', { ...ANALYSTS, member_count: 0 }],
+  ])('says before deleting a group %s that its Docs shares go with it', async (_what, target) => {
+    renderSection('owner', [target])
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Analysts' }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+      /Docs notes and folders shared with this group stop being shared with it, and creating the group again does not bring that back/,
+    )
+  })
+
+  describe('with an unsaved edit', () => {
+    const OPS = group({ id: 'g2', name: 'Ops' })
+
+    async function editDescription() {
+      const spies = renderSection('owner', [ANALYSTS, OPS])
+      spies.get.mockImplementation(async (_org, id) => (id === 'g1' ? detail(ANALYSTS, [ALICE]) : detail(OPS)))
+      fireEvent.click(await screen.findByRole('button', { name: 'Manage Analysts' }))
+      fireEvent.change(await screen.findByDisplayValue('Data people'), { target: { value: 'Rewritten' } })
+      return spies
+    }
+
+    it('registers it with the settings shell until it is undone', async () => {
+      await editDescription()
+      expect(unsaved?.keptBy('members')).toBe(false)
+      expect(unsaved?.dirtyPaths).toEqual(['organization/groups'])
+
+      fireEvent.change(screen.getByDisplayValue('Rewritten'), { target: { value: 'Data people' } })
+      expect(unsaved).toBeNull()
+    })
+
+    it.each(['Manage Ops', 'Manage Analysts'])('asks before %s drops it', async (button) => {
+      await editDescription()
+      fireEvent.click(screen.getByRole('button', { name: button }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(screen.getByDisplayValue('Rewritten')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: button }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+      await waitFor(() => expect(screen.queryByDisplayValue('Rewritten')).toBeNull())
+      await waitFor(() => expect(unsaved).toBeNull())
+    })
+
+    it('stays open when another group is created', async () => {
+      await editDescription()
+      vi.spyOn(orgGroupsApi, 'create').mockResolvedValue(detail(group({ id: 'g3', name: 'New' })))
+      fireEvent.click(screen.getByRole('button', { name: 'New group' }))
+      fireEvent.change(screen.getByPlaceholderText('e.g. Analysts'), { target: { value: 'New' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Create group' }))
+      await waitFor(() => expect(screen.queryByPlaceholderText('e.g. Analysts')).toBeNull())
+      expect(screen.getByDisplayValue('Rewritten')).toBeInTheDocument()
+    })
+
+    it('keeps what was typed while its save was in flight', async () => {
+      await editDescription()
+      let answer: (group: OrgGroupDetail) => void = () => {}
+      vi.spyOn(orgGroupsApi, 'update').mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await screen.findByRole('button', { name: 'Saving…' })
+      fireEvent.change(screen.getByDisplayValue('Rewritten'), { target: { value: 'Rewritten twice' } })
+      await act(async () => answer(detail({ ...ANALYSTS, description: 'Rewritten' }, [ALICE])))
+
+      expect(screen.getByDisplayValue('Rewritten twice')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    })
   })
 
   it('adds an organization member who is not in the group yet, and removes one', async () => {

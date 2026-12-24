@@ -86,11 +86,21 @@ export function InboxFilterBar({
   // moved underneath local state" (see useDirtySinceOpen in
   // hooks/useUnsavedChangesGuard.tsx). The
   // committed value can change without this box being typed in: a shared link,
-  // the Clear button, the browser's Back.
+  // the Clear button, the browser's Back. This bar's own write also lands late,
+  // possibly after more typing, so it must not reset the draft.
   const [committedScope, setCommittedScope] = useState(value.scope)
+  const [writtenScope, setWrittenScope] = useState(value.scope)
   if (value.scope !== committedScope) {
     setCommittedScope(value.scope)
-    setScopeDraft(value.scope)
+    if (value.scope !== writtenScope) {
+      setWrittenScope(value.scope)
+      setScopeDraft(value.scope)
+    }
+  } else if (
+    // The same condition the effect below commits on.
+    debouncedScope === scopeDraft && debouncedScope !== value.scope && debouncedScope !== writtenScope
+  ) {
+    setWrittenScope(debouncedScope)
   }
 
   useEffect(() => {
@@ -118,6 +128,7 @@ export function InboxFilterBar({
         // yet, so the resync above sees '' → '' and keeps the draft — and
         // the debounce then re-applied the very filter this just cleared.
         setScopeDraft('')
+        setWrittenScope('')
         onClearAll()
       }}
     >
