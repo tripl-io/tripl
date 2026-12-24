@@ -1,9 +1,11 @@
 import asyncio
 import contextlib
 import contextvars
+import os
 import smtplib
 import socket
 import uuid
+import zlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from typing import Any
 
@@ -180,6 +182,44 @@ def pytest_configure(config: pytest.Config) -> None:
         "no_default_org: do not bind the default organization around the test "
         "(for the org-context tests that assert what happens with none bound)",
     )
+
+
+_CALENDAR_TEST_FILE = "test_demo_warehouse_model.py"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Keep only the requested CI shard when ``TRIPL_PYTEST_SHARD`` is set."""
+    shard = os.environ.get("TRIPL_PYTEST_SHARD", "").strip()
+    if not shard:
+        return
+    if shard == "calendar":
+        items[:] = [item for item in items if item.path.name == _CALENDAR_TEST_FILE]
+        return
+    if shard == "demo":
+        items[:] = [
+            item
+            for item in items
+            if item.path.name.startswith("test_demo_") and item.path.name != _CALENDAR_TEST_FILE
+        ]
+        return
+    if shard.startswith("core:"):
+        idx_str, sep, total_str = shard.removeprefix("core:").partition("/")
+        if not sep:
+            msg = f"Invalid TRIPL_PYTEST_SHARD: {shard!r}"
+            raise ValueError(msg)
+        idx, total = int(idx_str), int(total_str)
+        if not (0 <= idx < total):
+            msg = f"Invalid TRIPL_PYTEST_SHARD bounds: {shard!r}"
+            raise ValueError(msg)
+        items[:] = [
+            item
+            for item in items
+            if not item.path.name.startswith("test_demo_")
+            and zlib.crc32(item.path.name.encode()) % total == idx
+        ]
+        return
+    msg = f"Unknown TRIPL_PYTEST_SHARD: {shard!r}"
+    raise ValueError(msg)
 
 
 @pytest.fixture(autouse=True)

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { expect, generateDemo, test, waitForDemoHistory } from './fixtures'
+import { demoTest, expect, test, waitForDemoHistory } from './fixtures'
 
 /**
  * The smoke suite: the paths a new team walks on day one, through the
@@ -51,9 +51,7 @@ test('sign up and sign in through the forms, then create a project', async ({ pa
   expect(((await created.json()) as { name: string }).name).toBe(name)
 })
 
-test('a scan run by hand completes on the worker and the alert inbox offers triage', async ({ page, account }) => {
-  void account
-  const slug = await generateDemo(page)
+demoTest('a scan run by hand completes on the worker and the alert inbox offers triage', async ({ page, demo: slug }) => {
   // Run now waits (409) while the demo fills in its history on the worker.
   await waitForDemoHistory(page, slug)
 
@@ -91,7 +89,66 @@ test('a scan run by hand completes on the worker and the alert inbox offers tria
   }
   expect(inbox.total).toBeGreaterThan(0)
   await page.goto(`/p/${slug}/alerting`)
-  await expect(page.getByRole('button', { name: /^Acknowledge / }).first()).toBeVisible({
-    timeout: 60_000,
-  })
+  const ackButton = page.getByRole('button', { name: /^Acknowledge / }).first()
+  await expect(ackButton).toBeVisible({ timeout: 60_000 })
+
+  // Acknowledge the incident through the UI and verify it persists after reload.
+  const ackWait = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.includes(`/projects/${slug}/alert-inbox/`) &&
+      new URL(response.url()).pathname.endsWith('/actions'),
+    { timeout: 30_000 },
+  )
+  await ackButton.click()
+  const ackResp = await ackWait
+  expect(ackResp.status(), await ackResp.text()).toBe(200)
+  const groupIdMatch = /\/alert-inbox\/([^/]+)\/actions$/.exec(new URL(ackResp.url()).pathname)
+  expect(groupIdMatch, ackResp.url()).not.toBeNull()
+  const groupId = groupIdMatch![1]!
+
+  await page.reload()
+  await expect
+    .poll(
+      async () => {
+        const resp = await page.request.get(`/api/v1/projects/${slug}/alert-inbox/${groupId}`)
+        expect(resp.status()).toBe(200)
+        return ((await resp.json()) as { status: string }).status
+      },
+      { timeout: 30_000 },
+    )
+    .toBe('acknowledged')
+
+  // Open the acknowledged queue and resolve that same incident, then verify persistence.
+  await page.goto(`/p/${slug}/alerting?status=acknowledged&incident=${groupId}`)
+  const resolveButton = page.getByRole('button', { name: /^Resolve / }).first()
+  await expect(resolveButton).toBeVisible({ timeout: 60_000 })
+  const resolveWait = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith(`/projects/${slug}/alert-inbox/${groupId}/actions`),
+    { timeout: 30_000 },
+  )
+  await resolveButton.click()
+  const resolveResp = await resolveWait
+  expect(resolveResp.status(), await resolveResp.text()).toBe(200)
+
+  await page.reload()
+  await expect
+    .poll(
+      async () => {
+        const resp = await page.request.get(`/api/v1/projects/${slug}/alert-inbox/${groupId}`)
+        expect(resp.status()).toBe(200)
+        return ((await resp.json()) as { status: string }).status
+      },
+      { timeout: 30_000 },
+    )
+    .toBe('resolved')
+
+  // Open the Delivery log tab and verify it renders cleanly without error.
+  await page.getByRole('tab', { name: /Delivery log/ }).click()
+  await expect(page.getByText('Loading deliveries…')).toBeHidden({ timeout: 60_000 })
+  const panel = page.getByRole('tabpanel')
+  await expect(panel).toBeVisible()
+  await expect(panel.getByText(/Could not load|Couldn't load/i)).toHaveCount(0)
 })
