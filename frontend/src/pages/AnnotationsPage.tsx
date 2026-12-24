@@ -10,7 +10,7 @@ import { DashedNote } from '@/components/primitives/dashed-note'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { Panel } from '@/components/settings/kit'
-import { SectionSkeleton } from '@/components/states'
+import { RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useConfirm } from '@/hooks/useConfirm'
 import { getMonitoringPath } from '@/lib/monitoring'
@@ -133,9 +133,10 @@ export default function AnnotationsPage() {
         title={`Expected windows (${planned.length})`}
         subtitle="A campaign, sale or holiday you expect to move a chart. Anomalies inside one are drawn muted and never become a signal or an alert."
       >
+        <RefreshFailedNotice queries={[plannedQuery]} what="expected windows" className="m-3" />
         {plannedQuery.isPending ? (
           <SectionSkeleton />
-        ) : plannedQuery.isError ? (
+        ) : plannedQuery.isLoadingError ? (
           <ErrorState
             compact
             title="Could not load expected windows"
@@ -184,9 +185,10 @@ export default function AnnotationsPage() {
           />
         }
       >
+        <RefreshFailedNotice queries={[annotationsQuery]} what="annotations" className="m-3" />
         {annotationsQuery.isPending ? (
           <SectionSkeleton />
-        ) : annotationsQuery.isError ? (
+        ) : annotationsQuery.isLoadingError ? (
           <ErrorState
             compact
             title="Could not load annotations"

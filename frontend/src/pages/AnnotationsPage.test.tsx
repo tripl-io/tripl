@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -52,7 +52,7 @@ const PLANNED: PlannedEvent = {
 
 function renderPage(auth: AuthContextValue | null = null) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={auth}>
         <SessionProject session={auth}>
@@ -65,6 +65,7 @@ function renderPage(auth: AuthContextValue | null = null) {
       </AuthContext.Provider>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 beforeEach(() => {
@@ -194,5 +195,20 @@ describe('AnnotationsPage', () => {
     renderPage(personaAuth('member'))
     await screen.findByTestId('annotations-list')
     expect(screen.getAllByRole('button', { name: /^Actions for / }).length).toBeGreaterThan(0)
+  })
+
+  it('keeps both loaded lists under notices when a refresh fails', async () => {
+    const { queryClient } = renderPage()
+    await screen.findByTestId('annotations-list')
+    await screen.findByTestId('planned-events-list')
+
+    vi.mocked(chartAnnotationsApi.list).mockRejectedValue(new Error('502'))
+    vi.mocked(plannedEventsApi.list).mockRejectedValue(new Error('502'))
+    await act(() => queryClient.refetchQueries())
+
+    expect(await screen.findByText('Could not refresh annotations. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByText('Could not refresh expected windows. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByTestId('annotations-list')).toBeInTheDocument()
+    expect(screen.getByTestId('planned-events-list')).toBeInTheDocument()
   })
 })
