@@ -132,10 +132,13 @@ export function useDriftReviewClock(
   const nextExpiry = nextDriftSnoozeExpiry(drifts, now)
   useEffect(() => {
     if (nextExpiry === null) return
-    // `nextExpiry` is strictly greater than `now` by construction, so the delay
-    // is at least 1ms and the callback cannot re-seed the instant it already
-    // holds — React bails out of that, and nothing would re-arm the timer.
-    const delay = Math.min(nextExpiry - now, MAX_DRIFT_TIMER_DELAY_MS)
+    // Measured from the clock, not from `now`: a drift can arrive with a refetch
+    // hours after `now` was taken, and counting from there would keep its row
+    // collapsed that much too long. A deadline already behind the clock fires
+    // at once. Whenever it fires, the clock has moved past `now`, so the
+    // callback never re-seeds the instant already held, which would re-arm
+    // nothing.
+    const delay = Math.min(Math.max(nextExpiry - Date.now(), 0), MAX_DRIFT_TIMER_DELAY_MS)
     const id = window.setTimeout(() => setNow(Date.now()), delay)
     return () => window.clearTimeout(id)
   }, [nextExpiry, now])
