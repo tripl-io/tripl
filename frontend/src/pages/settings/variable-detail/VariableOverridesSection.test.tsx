@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventsApi } from '@/api/events'
 import { variableOverridesApi, type VariableEventOverride } from '@/api/variableOverrides'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { Variable } from '@/types'
 import { VariableOverridesSection } from './VariableOverridesSection'
 
@@ -163,6 +164,44 @@ describe('the values editor', () => {
     vi.mocked(variableOverridesApi.list).mockResolvedValue([{ ...HOME, values: ['x1', 'x2', 'accepted'] }, CART])
     await act(() => client.invalidateQueries())
     await waitFor(() => expect(editorValues()).toEqual(['x1', 'x2', 'accepted', 'mine']))
+  })
+})
+
+describe('inside a dialog', () => {
+  it('asks before closing the dialog drops edited values, and not when there are none', async () => {
+    const onOpenChange = vi.fn()
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Dialog open onOpenChange={onOpenChange}>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>Edit</DialogTitle>
+            <VariableOverridesSection
+              slug="demo"
+              branchId={null}
+              variable={VARIABLE}
+              variableType="string"
+              canWrite
+              note=""
+            />
+          </DialogContent>
+        </Dialog>
+      </QueryClientProvider>,
+    )
+    const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit override for home' }))
+    close()
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+
+    addValue('new')
+    close()
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+    expect(editorValues()).toEqual(['x1', 'x2', 'new'])
+
+    close()
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledTimes(2))
   })
 })
 

@@ -9,6 +9,7 @@ import { NativeSelect } from '@/components/settings/kit'
 import { UNSAVED_CONFIRM_COPY } from '@/components/settings/unsaved-changes'
 import { RefreshFailedNotice, SectionSkeleton } from '@/components/states'
 import { Button } from '@/components/ui/button'
+import { useDialogDirty } from '@/components/ui/dialog-guard'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/hooks/useConfirm'
@@ -40,6 +41,7 @@ function OverrideValuesEditor({
   variableType,
   pending,
   dirtyRef,
+  onDirtyChange,
   onSave,
 }: {
   /** The stored override, or null when the event has none yet. */
@@ -48,6 +50,7 @@ function OverrideValuesEditor({
   pending: boolean
   /** Tells the section, at the click, whether switching events loses an edit. */
   dirtyRef: RefObject<boolean>
+  onDirtyChange?: (dirty: boolean) => void
   onSave: (values: string[]) => void
 }) {
   const { draft, base, patch } = useServerDraft(
@@ -58,8 +61,14 @@ function OverrideValuesEditor({
   const dirty = !sameValue(draft.values, base.values)
   useLayoutEffect(() => {
     dirtyRef.current = dirty
-    return () => { dirtyRef.current = false }
-  }, [dirty, dirtyRef])
+    onDirtyChange?.(dirty)
+    return () => {
+      dirtyRef.current = false
+      onDirtyChange?.(false)
+    }
+  }, [dirty, dirtyRef, onDirtyChange])
+  // In the quick-edit dialog, closing it loses the edit too.
+  useDialogDirty(dirty)
   const invalidValues = invalidValuesFor(variableType, draft.values)
 
   return (
@@ -95,7 +104,8 @@ function OverrideValuesEditor({
  * `variableType` checks the override values: the dialog passes the type being
  * edited, so a type change warns about the values it would strand; the page
  * passes the saved type. `note` is the second sentence of the intro, which
- * differs by where the section sits.
+ * differs by where the section sits. `onDirtyChange` hears whether edited values
+ * wait for Save override; pass a stable function.
  */
 export function VariableOverridesSection({
   slug,
@@ -104,6 +114,7 @@ export function VariableOverridesSection({
   variableType,
   canWrite,
   note,
+  onDirtyChange,
 }: {
   slug: string
   branchId: string | null
@@ -111,6 +122,7 @@ export function VariableOverridesSection({
   variableType: VariableType
   canWrite: boolean
   note: string
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const qc = useQueryClient()
   const { confirm, dialog } = useConfirm()
@@ -354,6 +366,7 @@ export function VariableOverridesSection({
               variableType={variableType}
               pending={overrideUpsertMut.isPending}
               dirtyRef={valuesDirtyRef}
+              onDirtyChange={onDirtyChange}
               onSave={values => { void handleOverrideSave(overrideEvent, values) }}
             />
           )}
