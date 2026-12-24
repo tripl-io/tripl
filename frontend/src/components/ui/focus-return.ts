@@ -32,14 +32,46 @@ export const OpenerContext = React.createContext<HTMLElement[]>(NO_OPENER)
 
 /**
  * For a dialog root: remembers what had focus in the render that opens it,
- * which is before a menu item or a replaced button leaves the page.
+ * which is before a menu item or a replaced button leaves the page. The chain
+ * of an enclosing dialog follows, for a confirm that closes together with it.
  */
 export function useOpener(open: boolean | undefined): HTMLElement[] {
+  const outer = React.useContext(OpenerContext)
   const [state, setState] = React.useState({ open: false, chain: NO_OPENER })
   if (Boolean(open) !== state.open) {
-    setState({ open: Boolean(open), chain: open ? openerChain() : state.chain })
+    setState({ open: Boolean(open), chain: open ? [...openerChain(), ...outer] : state.chain })
   }
   return state.chain
+}
+
+function contentLandmark(): HTMLElement | undefined {
+  return [MAIN_CONTENT_ID, SETTINGS_CONTENT_ID]
+    .map(id => document.getElementById(id))
+    .find(element => element !== null) ?? undefined
+}
+
+// The content region is tall; landing on it must not scroll the page.
+function focusContent() {
+  contentLandmark()?.focus({ preventScroll: true })
+}
+
+/**
+ * A confirmed delete disables the row's trigger and then removes it, after
+ * focus was already returned there. Watches until something else takes focus.
+ */
+function keepFocusOffBody(opener: HTMLElement) {
+  const stop = () => {
+    observer.disconnect()
+    document.removeEventListener("focusin", stop)
+  }
+  const observer = new MutationObserver(() => {
+    if (opener.isConnected && !opener.matches(":disabled")) return
+    stop()
+    const current = document.activeElement
+    if (!current || current === document.body || current === opener) focusContent()
+  })
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+  document.addEventListener("focusin", stop)
 }
 
 /**
@@ -60,14 +92,16 @@ export function useFocusReturn(onCloseAutoFocus?: (event: Event) => void) {
       event.preventDefault()
       return
     }
-    const fallback = [MAIN_CONTENT_ID, SETTINGS_CONTENT_ID].map(id => document.getElementById(id))
-    for (const element of [...fromRoot, ...atMount, ...fallback]) {
-      if (!element?.isConnected) continue
+    for (const element of [...fromRoot, ...atMount]) {
+      if (!element.isConnected) continue
       element.focus()
       if (document.activeElement === element) {
         event.preventDefault()
+        keepFocusOffBody(element)
         return
       }
     }
+    focusContent()
+    if (document.activeElement !== document.body) event.preventDefault()
   }
 }

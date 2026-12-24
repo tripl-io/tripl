@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MAIN_CONTENT_ID } from '@/components/landmarks'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from './alert-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './dialog'
@@ -102,6 +102,69 @@ describe('focus after closing a modal opened from state', () => {
     await screen.findByText('Body')
     escape()
     await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it.each(KINDS)('does not scroll to the main content after closing the %s', async kind => {
+    render(<Page kind={kind} removeOpener />)
+    const focus = vi.spyOn(screen.getByRole('main'), 'focus')
+    press(screen.getByRole('button', { name: 'Open' }))
+    escape()
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  })
+
+  it.each(['disabled', 'removed'] as const)(
+    'moves to the main content when the opener is %s after focus came back',
+    async fate => {
+      function Row() {
+        const [open, setOpen] = useState(false)
+        const [deleting, setDeleting] = useState<'no' | 'disabled' | 'removed'>('no')
+        return (
+          <main id={MAIN_CONTENT_ID} tabIndex={-1}>
+            {deleting !== 'removed' && (
+              <button type="button" disabled={deleting === 'disabled'} onClick={() => setOpen(true)}>Open</button>
+            )}
+            <button type="button" onClick={() => setDeleting(fate)}>Finish</button>
+            <Modal kind="alert dialog" open={open} onOpenChange={setOpen} />
+          </main>
+        )
+      }
+      render(<Row />)
+      const opener = screen.getByRole('button', { name: 'Open' })
+      press(opener)
+      escape()
+      await waitFor(() => expect(opener).toHaveFocus())
+      // The mutation lands without the user moving focus.
+      fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
+      await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
+    },
+  )
+
+  it('returns to the opener after Discard closes a conditionally mounted dirty dialog', async () => {
+    function Edit() {
+      const [editing, setEditing] = useState(false)
+      return (
+        <main id={MAIN_CONTENT_ID} tabIndex={-1}>
+          <button type="button" onClick={() => setEditing(true)}>Edit</button>
+          {editing && (
+            <Dialog open dirty onOpenChange={setEditing}>
+              <DialogContent>
+                <DialogTitle>Title</DialogTitle>
+                <DialogDescription>Body</DialogDescription>
+                <input aria-label="Name" />
+              </DialogContent>
+            </Dialog>
+          )}
+        </main>
+      )
+    }
+    render(<Edit />)
+    const opener = screen.getByRole('button', { name: 'Edit' })
+    press(opener)
+    screen.getByRole('textbox', { name: 'Name' }).focus()
+    escape()
+    press(await screen.findByRole('button', { name: 'Discard changes' }))
+    await waitFor(() => expect(opener).toHaveFocus())
   })
 
   it('leaves the caller in charge when it prevents the default', async () => {

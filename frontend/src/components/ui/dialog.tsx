@@ -50,14 +50,13 @@ function Dialog({
     [onOpenChange, requestClose],
   )
   return (
-    <>
+    // Around the confirm too: discarding can unmount the dialog it asked over.
+    <OpenerContext.Provider value={opener}>
       {confirmDialog}
       <DialogPrimitive.Root onOpenChange={handleOpenChange} {...props}>
-        <OpenerContext.Provider value={opener}>
-          <DialogGuardContext.Provider value={guard}>{children}</DialogGuardContext.Provider>
-        </OpenerContext.Provider>
+        <DialogGuardContext.Provider value={guard}>{children}</DialogGuardContext.Provider>
       </DialogPrimitive.Root>
-    </>
+    </OpenerContext.Provider>
   )
 }
 
