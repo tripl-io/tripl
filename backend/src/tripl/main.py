@@ -306,7 +306,9 @@ tenancy.check_deployment_mode()
 # navigation requests (Accept admits text/html), so browser deep links still
 # resolve while a fetch/XHR or mistyped asset URL gets a real 404 instead of the
 # SPA shell under a 200. The SPA responses pass through SecurityHeadersMiddleware
-# and BrotliMiddleware like any other. Off in dev (Vite serves the SPA with HMR).
+# and BrotliMiddleware like any other, except that StaticCacheMiddleware answers
+# an asset with the build's .br/.gz copy, which BrotliMiddleware then leaves alone.
+# Off in dev (Vite serves the SPA with HMR).
 if settings.serve_frontend and settings.frontend_dist_dir:
     app.frontend("/", directory=settings.frontend_dist_dir, fallback="index.html")
 

@@ -7,7 +7,14 @@ and requests content-hashed chunks the new build no longer has.
 
 from __future__ import annotations
 
+import gzip
+from pathlib import Path
+
+import brotli
 import pytest
+from brotli_asgi import BrotliMiddleware
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from starlette.types import Receive, Scope, Send
 
@@ -92,3 +99,113 @@ async def test_noop_when_the_api_does_not_serve_the_frontend(
     headers = await _get(_app_returning(b"text/html"), "/")
 
     assert "cache-control" not in headers
+
+
+# Larger than the compression threshold, so the outer middleware would act on it.
+_SOURCE = b"console.log('tripl');\n" * 200
+
+
+def _built_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """A build as Vite leaves it, behind the same two middlewares as the real app."""
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>tripl SPA</title>")
+    (assets / "app.js").write_bytes(_SOURCE)
+    # Different payloads, so a response shows which file it came from.
+    (assets / "app.js.br").write_bytes(brotli.compress(_SOURCE + b"//br"))
+    (assets / "app.js.gz").write_bytes(gzip.compress(_SOURCE + b"//gz"))
+    (assets / "gz-only.css").write_bytes(_SOURCE)
+    (assets / "gz-only.css.gz").write_bytes(gzip.compress(_SOURCE + b"//gz"))
+    (assets / "plain.js").write_bytes(_SOURCE)
+    monkeypatch.setattr(settings, "frontend_dist_dir", str(dist))
+
+    app = FastAPI()
+    app.frontend("/", directory=str(dist), fallback="index.html")
+    app.add_middleware(StaticCacheMiddleware)
+    app.add_middleware(BrotliMiddleware, quality=4, minimum_size=1024)
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    ("url", "accept", "encoding", "body"),
+    [
+        ("/assets/app.js", "gzip, deflate, br", "br", _SOURCE + b"//br"),
+        ("/assets/app.js", "gzip", "gzip", _SOURCE + b"//gz"),
+        ("/assets/app.js", "br;q=0, gzip", "gzip", _SOURCE + b"//gz"),
+        ("/assets/app.js", "identity", None, _SOURCE),
+        ("/assets/gz-only.css", "gzip, br", "gzip", _SOURCE + b"//gz"),
+        # No copy for this encoding: compressed on the way out, as before.
+        ("/assets/plain.js", "br", "br", _SOURCE),
+        ("/assets/plain.js", "identity", None, _SOURCE),
+    ],
+)
+def test_an_asset_is_answered_with_the_precompressed_copy_the_client_accepts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    accept: str,
+    encoding: str | None,
+    body: bytes,
+) -> None:
+    client = _built_app(tmp_path, monkeypatch)
+
+    response = client.get(url, headers={"accept-encoding": accept})
+
+    assert response.status_code == 200
+    assert response.headers.get("content-encoding") == encoding
+    assert response.content == body  # httpx has already decoded it
+    expected_type = "text/css" if url.endswith(".css") else "text/javascript"
+    assert response.headers["content-type"].startswith(expected_type)
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+    if "plain" not in url:
+        assert response.headers["vary"] == "Accept-Encoding"
+
+
+def test_a_precompressed_asset_revalidates_to_304(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _built_app(tmp_path, monkeypatch)
+    etag = client.get("/assets/app.js", headers={"accept-encoding": "br"}).headers["etag"]
+
+    response = client.get(
+        "/assets/app.js", headers={"accept-encoding": "br", "if-none-match": etag}
+    )
+
+    assert response.status_code == 304
+    assert "content-encoding" not in response.headers
+    assert response.headers["vary"] == "Accept-Encoding"
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "status"),
+    [
+        ("GET", "/assets/EventsPage-gone.js", 404),
+        ("HEAD", "/assets/EventsPage-gone.js", 404),
+        ("POST", "/assets/app.js", 405),
+        ("GET", "/assets/%2e%2e/%2e%2e/secret", 404),
+        ("GET", "/assets/a%00b.js", 404),
+    ],
+)
+def test_a_failed_asset_request_is_never_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, url: str, status: int
+) -> None:
+    """A chunk that is missing now can exist again after a rollback or on another replica."""
+    client = _built_app(tmp_path, monkeypatch)
+
+    response = client.request(method, url, headers={"accept": "*/*"})
+
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_the_shell_answering_a_missing_asset_is_not_cached_as_that_asset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _built_app(tmp_path, monkeypatch)
+
+    response = client.get("/assets/EventsPage-gone.js", headers={"accept": "text/html"})
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
