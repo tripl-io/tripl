@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { DemoScenarioProvider } from '@/demo/DemoScenarioProvider'
 import {
   buildChapterSteps,
@@ -654,6 +655,8 @@ describe('ScanDetail', () => {
     expect(cancel).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop run' }))
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1))
+    // The panel shows its own failure, so no toast repeats it.
+    expect(queryClient.getMutationCache().getAll()[0]?.options.meta).toEqual(SILENT_ERROR_META)
   })
 
   it('caps Recent runs at ten rows and reveals the rest on request', async () => {

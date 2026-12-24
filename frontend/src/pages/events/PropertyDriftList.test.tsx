@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { propertyDriftsApi, type PropertyDrift } from '@/api/propertyDrifts'
 import { branchPropertyEntriesKey } from '@/lib/queryKeys'
 import { PropertyDriftList } from './PropertyDriftList'
@@ -125,9 +126,12 @@ describe('PropertyDriftList (F23)', () => {
   it('shows the error the server gave', async () => {
     list.mockResolvedValue({ items: [drift({ kind: 'type_change', event_id: null, detail: {} })], total: 1 })
     act.mockRejectedValue(new Error('Observed type is not a property type'))
-    renderList({ eventId: undefined })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderList({ eventId: undefined }, queryClient)
     fireEvent.click(await screen.findByRole('button', { name: 'Retype' }))
     expect(await screen.findByText('Observed type is not a property type')).toBeInTheDocument()
+    // Shown here, so no toast repeats it.
+    expect(queryClient.getMutationCache().getAll()[0]?.options.meta).toEqual(SILENT_ERROR_META)
   })
 
   it('adds the type changes of the listed properties when given them', async () => {

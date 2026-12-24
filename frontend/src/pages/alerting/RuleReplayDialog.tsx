@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { DashedNote } from '@/components/primitives/dashed-note'
 import { InlineAlert } from '@/components/primitives/inline-alert'
 import { useMutation } from '@tanstack/react-query'
@@ -256,6 +257,7 @@ export function RuleReplayDialog({
   }
 
   const simulateMut = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: async (request: ReplayRequest): Promise<ReplayResult> => {
       const { n, overrides } = request
       // Two runs, always: `*_used`/`*_saved` name the thresholds a single run

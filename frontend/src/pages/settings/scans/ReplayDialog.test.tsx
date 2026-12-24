@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import type { IntervalCode, ScanConfig } from '@/types'
 
 import { CLOCK_SKEW_MARGIN_MS, ReplayDialog } from './ReplayDialog'
@@ -19,11 +20,12 @@ const QUARTER_BOUNDARY = Date.UTC(2026, 8, 12, 14, 30)
 function renderDialog(interval: IntervalCode | null, days?: number) {
   const scanConfig = { id: 'scan-1', interval } as unknown as ScanConfig
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <ReplayDialog slug="demo" scanConfig={scanConfig} open onOpenChange={() => {}} days={days} />
     </QueryClientProvider>,
   )
+  return client
 }
 
 /**
@@ -106,5 +108,14 @@ describe('ReplayDialog — the seeded period must be one the backend accepts', (
 
     expect(instantOf('To')).toBe(Date.UTC(2026, 8, 12, 14))
     expect(instantOf('To') - instantOf('From')).toBe(30 * 24 * 60 * 60 * 1000)
+  })
+})
+
+describe('ReplayDialog errors', () => {
+  it('are shown in the dialog only, not again as a toast', async () => {
+    const client = renderDialog('1h', 30)
+    fireEvent.click(screen.getByRole('button', { name: 'Replay period' }))
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(1))
+    expect(client.getMutationCache().getAll()[0]?.options.meta).toEqual(SILENT_ERROR_META)
   })
 })
