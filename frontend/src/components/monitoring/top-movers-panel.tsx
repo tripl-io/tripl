@@ -14,7 +14,7 @@ import { MetricsChart } from '@/components/ui/chart-lazy'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { granularityForInterval } from '@/lib/metricAdapters'
 import { formatSignalEffectDetail } from '@/lib/monitoring'
-import { NO_BASELINE_LABEL, formatRatioDelta, ratioDelta } from '@/lib/percentDelta'
+import { NO_BASELINE_LABEL, formatRatioDelta, ratioDelta, hasBaseline } from '@/lib/percentDelta'
 import { signalDirectionColor, signalDirectionTone } from '@/lib/statusLexicon'
 import type {
   BreakdownTimelinePoint,
@@ -232,7 +232,7 @@ function TopMoverRow({
     {/* Outside the row button: a button cannot hold another button, and the
         tip must stay reachable by keyboard and touch (a title= is neither). */}
     <InfoTip help={formatSignalEffectDetail(item)} label="About this move" />
-    {pct && item.expected_count <= 0 && (
+    {pct && !hasBaseline(item.expected_count) && (
       <InfoTip help="No baseline to compare against for this breakdown value." label="Why no baseline" />
     )}
     </div>

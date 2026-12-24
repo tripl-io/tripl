@@ -91,6 +91,16 @@ describe('TopMoversPanel', () => {
     expect(screen.getByText('+137')).toBeInTheDocument()
   })
 
+  it('treats a negative expectation as a baseline', async () => {
+    vi.mocked(eventMetricsApi.getTopMovers).mockResolvedValue([
+      mover({ actual_count: -20, expected_count: -100 }),
+    ])
+    renderPanel()
+
+    expect(await screen.findByText('+80%')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Why no baseline' })).not.toBeInTheDocument()
+  })
+
   it('still prints nothing for a real change too small to round to a percent', async () => {
     // The two cases used to share the empty string. This one genuinely has
     // nothing to add: the absolute-delta badge beside it already says +0.
