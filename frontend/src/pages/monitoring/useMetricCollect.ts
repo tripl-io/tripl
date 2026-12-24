@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { metricsCatalogApi } from '@/api/metricsCatalog'
@@ -7,6 +7,7 @@ import {
   startMetricCollectionWatch,
   useIsMetricCollectionWatched,
 } from '@/hooks/useMetricCollectionWatcher'
+import { currentOrgSlug } from '@/lib/activeOrg'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import {
   metricDefinitionKey,
@@ -29,6 +30,24 @@ export type CollectTarget = {
   displayName: string
   isFactMetric: boolean
 }
+
+/**
+ * The target with what depends on the organization, read at the press: a query
+ * key built when the run settles names whichever organization is active then.
+ */
+function pressedCollect(target: CollectTarget) {
+  const keys: QueryKey[] = [
+    monitoringSeriesKey(target.slug, target.scope, target.scopeId),
+    metricDefinitionKey(target.slug, target.scopeId),
+    metricsCatalogKey(target.slug),
+  ]
+  // A fact collect refreshes every active dependent metric in the shared source
+  // batch, so every dependent series may change.
+  if (target.isFactMetric) keys.push(monitoringSeriesScopeKey(target.slug, 'metric'))
+  return { target, org: currentOrgSlug(), keys }
+}
+
+type PressedCollect = ReturnType<typeof pressedCollect>
 
 export interface MetricCollect {
   start: (target: CollectTarget) => void
@@ -65,23 +84,10 @@ export function useMetricCollect(scopeId: string): MetricCollect {
   const { notifyMetricCollectStarted } = useDemoScenarioActions()
   const isWatched = useIsMetricCollectionWatched(slug, scopeId)
 
-  // Refresh what the run just changed — keyed to the target captured at
-  // collect-start, never whatever the page has since navigated to.
-  // Runs on success AND error: a failed run still
-  // rewrites the definition's status and the catalog row.
-  const refreshAfterRun = (target: CollectTarget) => {
-    void queryClient.invalidateQueries({
-      queryKey: monitoringSeriesKey(target.slug, target.scope, target.scopeId),
-    })
-    void queryClient.invalidateQueries({ queryKey: metricDefinitionKey(target.slug, target.scopeId) })
-    void queryClient.invalidateQueries({ queryKey: metricsCatalogKey(target.slug) })
-    if (target.isFactMetric) {
-      // A fact collect refreshes every active dependent metric in the shared
-      // source batch, so every dependent series may change.
-      void queryClient.invalidateQueries({
-        queryKey: monitoringSeriesScopeKey(target.slug, 'metric'),
-      })
-    }
+  // Refresh what the run just changed. Runs on success AND error: a failed run
+  // still rewrites the definition's status and the catalog row.
+  const refreshAfterRun = (keys: PressedCollect['keys']) => {
+    for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey })
   }
 
   const collectMut = useMutation({
@@ -90,16 +96,16 @@ export function useMetricCollect(scopeId: string): MetricCollect {
     // react-query refreshes the observer's options every render, so onSuccess saw
     // the CURRENT scopeId: firing a collect for metric A and navigating to B
     // before the POST resolved attached the watcher to B.
-    mutationFn: (target: CollectTarget) => metricsCatalogApi.collect(target.slug, target.scopeId),
-    onSuccess: (data, target) => {
+    mutationFn: ({ target }: PressedCollect) => metricsCatalogApi.collect(target.slug, target.scopeId),
+    onSuccess: (data, { target, org, keys }) => {
       toast.success(
         target.isFactMetric
           ? factCollectMessage(data.metric_count)
           : 'Collection started — you will be notified when it finishes.',
       )
       startMetricCollectionWatch(
-        { slug: target.slug, metricId: target.scopeId, displayName: target.displayName },
-        { onSettled: () => refreshAfterRun(target) },
+        { org, slug: target.slug, metricId: target.scopeId, displayName: target.displayName },
+        { onSettled: () => refreshAfterRun(keys) },
       )
       // The scenario binds to the metric the USER collected — the demo's tick
       // runs collections of its own, so only this path counts.
@@ -112,12 +118,12 @@ export function useMetricCollect(scopeId: string): MetricCollect {
   })
 
   return {
-    start: target => collectMut.mutate(target),
+    start: target => collectMut.mutate(pressedCollect(target)),
     // Key the spinner to the metric actually being collected — both while the
     // POST is in flight and while the watch polls — so a run on metric A does
     // not read as "collecting" once the page navigates to metric B.
     isCollecting:
-      (collectMut.isPending && collectMut.variables?.scopeId === scopeId)
+      (collectMut.isPending && collectMut.variables?.target.scopeId === scopeId)
       || isWatched,
   }
 }
