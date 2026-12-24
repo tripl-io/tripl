@@ -15,7 +15,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { projectEventTypesKey, projectEventsKey, projectVariablesKey } from '@/lib/queryKeys'
+import { useRequestScope } from '@/hooks/useRequestScope'
+import { SILENT_ERROR_META } from '@/lib/errorFeedback'
+import {
+  projectEventTypesKey,
+  projectEventsKey,
+  projectKey,
+  projectVariablesKey,
+  projectsKey,
+} from '@/lib/queryKeys'
 import { getErrorMessage } from '@/lib/utils'
 import { downloadCsv } from '@/pages/events/eventsCsv'
 import type { PlanCsvChange, PlanCsvPreview } from '@/types/planImport'
@@ -53,17 +61,26 @@ export function PlanCsvImportDialog({
   // file is picked again, so every pick gets a fresh input.
   const [inputKey, setInputKey] = useState(0)
 
+  // Reading the file and previewing it both take a while, and another file can
+  // be picked meanwhile. Only the latest pick may fill the table Apply confirms.
+  const pickRequest = useRequestScope(`${slug}:${branchId ?? 'main'}`)
+
   const previewMutation = useMutation({
+    // Both errors render in the dialog.
+    meta: SILENT_ERROR_META,
     mutationFn: (text: string) => planImportApi.preview(slug, text, branchId),
-    onSuccess: setPreview,
   })
   const applyMutation = useMutation({
+    meta: SILENT_ERROR_META,
     mutationFn: (text: string) => planImportApi.apply(slug, text, branchId),
     onSuccess: async (result) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: projectEventTypesKey(slug) }),
         queryClient.invalidateQueries({ queryKey: projectEventsKey(slug) }),
         queryClient.invalidateQueries({ queryKey: projectVariablesKey(slug) }),
+        // The sidebar counts come from the project list, Home from the project.
+        queryClient.invalidateQueries({ queryKey: projectKey(slug) }),
+        queryClient.invalidateQueries({ queryKey: projectsKey() }),
       ])
       toast.success(
         `Imported: ${result.counts.create} created, ${result.counts.update} updated.`,
@@ -73,6 +90,7 @@ export function PlanCsvImportDialog({
   })
 
   function reset() {
+    pickRequest.cancel()
     setFile(null)
     setPreview(null)
     previewMutation.reset()
@@ -88,9 +106,15 @@ export function PlanCsvImportDialog({
     reset()
     setInputKey((key) => key + 1)
     if (!picked) return
+    const ticket = pickRequest.begin()
     const text = await picked.text()
+    if (!ticket.isCurrent()) return
     setFile({ name: picked.name, text })
-    previewMutation.mutate(text)
+    previewMutation.mutate(text, {
+      onSuccess: (result) => {
+        if (ticket.isCurrent()) setPreview(result)
+      },
+    })
   }
 
   const error = previewMutation.error ?? applyMutation.error
@@ -176,8 +200,9 @@ export function PlanCsvImportDialog({
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {changes.map((change) => (
-                        <TableRow key={`${change.kind}-${change.name}`}>
+                      {/* A name repeats across event types; the list is never reordered. */}
+                      {changes.map((change, index) => (
+                        <TableRow key={`${change.line}-${change.kind}-${change.name}-${index}`}>
                           <TableCell className="font-mono">{change.line}</TableCell>
                           <TableCell>{change.action === 'create' ? 'Create' : 'Update'}</TableCell>
                           <TableCell>{KIND_LABEL[change.kind]}</TableCell>
