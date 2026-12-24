@@ -16,6 +16,7 @@ import {
   driftStatusNote,
   useDriftReviewClock,
 } from '@/lib/variableDrift'
+import { propertyWriteScope } from './propertyWriteScope'
 
 const SNOOZE_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -83,6 +84,7 @@ export function DriftReviewList({
   const actionMut = useMutation({
     // Reported inline below; the global toast would say it a second time.
     meta: SILENT_ERROR_META,
+    scope: propertyWriteScope(slug, branchId),
     mutationFn: ({ driftId, action, scope, snoozedUntil }: {
       driftId: string
       action: 'accept' | 'snooze' | 'false_positive' | 'reopen'

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import { AuthContext } from '@/components/auth-context'
 import { eventsApi } from '@/api/events'
 import { variablesApi } from '@/api/variables'
 import { propertyEntriesApi, type PropertyEventEntry } from '@/api/propertyEntries'
+import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 import { variableDriftsApi, type VariableValueDrift } from '@/api/variableDrifts'
 import { variableOverridesApi } from '@/api/variableOverrides'
 import type { Variable } from '@/types'
@@ -223,6 +224,35 @@ describe('VariableDetailPage', () => {
         ),
       )
     })
+
+    it('keeps the value when Save is pressed while the accept is still running', async () => {
+      const accept = vi.mocked(variableDriftsApi.action).getMockImplementation()!
+      let finishAccept = () => {}
+      const held = new Promise<void>((resolve) => { finishAccept = resolve })
+      vi.mocked(variableDriftsApi.action).mockImplementation(async (...args) => {
+        await held
+        return accept(...args)
+      })
+      renderPage('/p/demo/variables/var-1')
+      const input = await screen.findByLabelText('Add possible value')
+      fireEvent.change(input, { target: { value: 'd' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      openTab(screen.getByRole('tab', { name: /Drift/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+      await waitFor(() => expect(variableDriftsApi.action).toHaveBeenCalled())
+      openTab(screen.getByRole('tab', { name: 'Definition' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
+      expect(await screen.findByText('Saving…')).toBeInTheDocument()
+      expect(variablesApi.update).not.toHaveBeenCalled()
+
+      finishAccept()
+      await waitFor(() =>
+        expect(variablesApi.update).toHaveBeenCalledWith(
+          'demo', 'var-1', { allowed_values: ['a', 'b', 'c', 'd'] }, null,
+        ),
+      )
+      expect(variablesApi.update).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('says when a type change could not be checked against the overrides, and Retry checks it', async () => {
@@ -287,6 +317,33 @@ describe('VariableDetailPage', () => {
     await waitFor(() => expect(variableOverridesApi.clearValues).toHaveBeenCalled())
     openTab(screen.getByRole('tab', { name: /Events/ }))
     expect(await screen.findByText('Documented list')).toBeInTheDocument()
+  })
+
+  it('keeps edited override values across a tab switch, and asks before they are left behind', async () => {
+    vi.mocked(variableOverridesApi.list).mockResolvedValue([
+      { id: 'ov-1', variable_id: 'var-1', event_id: 'ev-1', event_name: 'checkout', values: ['a'], required: false },
+    ])
+    renderPage('/p/demo/variables/var-1?tab=overrides')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit override for checkout' }))
+    const leave = vi.fn()
+    act(() => requestPageLeave(leave))
+    expect(leave).toHaveBeenCalledTimes(1)
+
+    const input = screen.getByLabelText('Add override value')
+    fireEvent.change(input, { target: { value: 'zz' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    openTab(screen.getByRole('tab', { name: /Events/ }))
+    // One panel on screen: the kept one is hidden.
+    expect(await screen.findByRole('tabpanel', { name: /Events/ })).toBeInTheDocument()
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+
+    act(() => requestPageLeave(leave))
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(leave).toHaveBeenCalledTimes(1)
+
+    openTab(screen.getByRole('tab', { name: /Overrides/ }))
+    expect(screen.getByRole('button', { name: 'Remove zz' })).toBeVisible()
   })
 
   it('opens the tab named in the URL and says when there is no drift', async () => {

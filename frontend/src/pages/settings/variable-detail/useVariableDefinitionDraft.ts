@@ -15,6 +15,7 @@ import {
 import type { PropertySchema, Variable, VariableType } from '@/types'
 import { isValidVariableName, VARIABLE_NAME_RULE_MESSAGE } from '../variablesShared'
 import { invalidValuesFor, valueRuleFor } from '../variableValueValidation'
+import { propertyWriteScope } from './propertyWriteScope'
 
 interface VariableDefinition {
   name: string
@@ -69,6 +70,12 @@ function toPayload({ name, typing, description, allowedValues, bindings }: Varia
 }
 
 type VariablePatch = Partial<ReturnType<typeof toPayload>>
+
+interface DefinitionSave {
+  sent: VariableDefinition
+  base: VariableDefinition
+  patch: VariablePatch
+}
 
 /**
  * The definition draft of ONE variable — name, type, description, documented
@@ -135,8 +142,27 @@ export function useVariableDefinitionDraft({
   const updateMut = useMutation({
     // Its error is rendered at the foot of the form.
     meta: SILENT_ERROR_META,
-    mutationFn: ({ patch }: { sent: VariableDefinition; patch: VariablePatch }) =>
-      variablesApi.update(slug, variable.id, patch, branchId),
+    scope: propertyWriteScope(slug, branchId),
+    mutationFn: async ({ sent, base, patch }: DefinitionSave) => {
+      const body = { ...patch }
+      // The backend replaces a list whole, and this form may not have seen the
+      // newest one: an accepted drift value reaches it only with the next
+      // refetch, which can be late or fail. If the current list cannot be
+      // read, the save fails rather than overwrite it.
+      if (patch.allowed_values !== undefined || patch.bindings !== undefined) {
+        const latest = (await variablesApi.list(slug, branchId)).find((v) => v.id === variable.id)
+        if (latest) {
+          const current = toDefinition(latest)
+          if (patch.allowed_values !== undefined) {
+            body.allowed_values = mergeList(sent.allowedValues, base.allowedValues, current.allowedValues)
+          }
+          if (patch.bindings !== undefined) {
+            body.bindings = mergeList(sent.bindings, base.bindings, current.bindings)
+          }
+        }
+      }
+      return variablesApi.update(slug, variable.id, body, branchId)
+    },
     onSuccess: (saved, { sent, patch }) => {
       settle(sent, toDefinition(saved))
       qc.invalidateQueries({ queryKey: variablesKey(slug, branchId) })
@@ -162,7 +188,7 @@ export function useVariableDefinitionDraft({
     }
     if (typeChangeBlocked || schemaIssues.length > 0) return
     // Nothing was edited: Save still closes the dialog, without a request.
-    if (dirty) updateMut.mutate({ sent: draft, patch })
+    if (dirty) updateMut.mutate({ sent: draft, base, patch })
     else onSaved?.()
   }
 

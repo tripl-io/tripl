@@ -6,7 +6,7 @@ import { variablesApi } from '@/api/variables'
 import type { Variable } from '@/types'
 import { useVariableDefinitionDraft, type VariableDefinitionDraft } from './useVariableDefinitionDraft'
 
-vi.mock('@/api/variables', () => ({ variablesApi: { update: vi.fn() } }))
+vi.mock('@/api/variables', () => ({ variablesApi: { list: vi.fn(), update: vi.fn() } }))
 
 const VARIABLE: Variable = {
   id: 'var-1',
@@ -43,6 +43,7 @@ const sentBody = () => vi.mocked(variablesApi.update).mock.calls[0]?.[2]
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(variablesApi.list).mockResolvedValue([VARIABLE])
   vi.mocked(variablesApi.update).mockImplementation(async (_slug, _id, data) => ({ ...VARIABLE, ...data }))
 })
 
@@ -64,6 +65,40 @@ describe('useVariableDefinitionDraft', () => {
     expect(sentBody()).toEqual(body)
     // Before any refetch: the prop is still the old row.
     expect(result.current.dirty).toBe(false)
+  })
+
+  it.each<[string, (draft: VariableDefinitionDraft) => void, Partial<Variable>, object]>([
+    [
+      'documented values',
+      (d) => d.setAllowedValues(['2', '4']),
+      { allowed_values: ['1', '2', '3'] },
+      { allowed_values: ['2', '3', '4'] },
+    ],
+    [
+      'bindings',
+      (d) => d.setBindings(['page.arm']),
+      { bindings: ['page.variant', 'page.found'] },
+      { bindings: ['page.found', 'page.arm'] },
+    ],
+  ])('keeps %s the server gained that this form never saw', async (_field, edit, stored, body) => {
+    vi.mocked(variablesApi.list).mockResolvedValue([{ ...VARIABLE, ...stored }])
+    const { result, onSaved } = renderDraft()
+    act(() => edit(result.current))
+    submit(result.current)
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(sentBody()).toEqual(body)
+    expect(result.current).toMatchObject({ dirty: false })
+  })
+
+  it('does not overwrite a list it could not read, and keeps the edit', async () => {
+    vi.mocked(variablesApi.list).mockRejectedValue(new Error('timed out'))
+    const { result, onSaved } = renderDraft()
+    act(() => result.current.setAllowedValues(['1', '2', '4']))
+    submit(result.current)
+    await waitFor(() => expect(result.current.updateMut.error).toEqual(new Error('timed out')))
+    expect(variablesApi.update).not.toHaveBeenCalled()
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({ allowedValues: ['1', '2', '4'], dirty: true })
   })
 
   it('closes without a request when nothing was edited', () => {
