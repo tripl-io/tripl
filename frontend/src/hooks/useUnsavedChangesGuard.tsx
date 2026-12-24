@@ -19,6 +19,11 @@ type PageGuardOptions = GuardOptions & {
    * path without it would otherwise unmount the editor with no prompt.
    */
   alsoBlock?: BlockerFunction
+  /**
+   * Called when a dirty form is about to be asked whether to leave. For work
+   * the page has in flight that must not finish behind the open question.
+   */
+  onAsk?: () => void
 }
 
 /**
@@ -125,7 +130,7 @@ function useConfirmDiscard(isDirty: boolean, message: string) {
  */
 export function useUnsavedChangesGuard(
   isDirty: boolean,
-  { message = UNSAVED_CHANGES_MESSAGE, alsoBlock }: PageGuardOptions = {},
+  { message = UNSAVED_CHANGES_MESSAGE, alsoBlock, onAsk }: PageGuardOptions = {},
 ): { dialog: ReactNode; requestLeave: (action: () => void) => void; release: () => void } {
   const { confirmDiscard, runIfDiscarded, dialog: confirmDialog, dirtyRef } = useConfirmDiscard(isDirty, message)
   const releasedRef = useRef(false)
@@ -140,12 +145,25 @@ export function useUnsavedChangesGuard(
 
   useBeforeUnloadWhile(isDirty)
 
+  // Read through a ref, as `alsoBlock` is below: callers pass it inline.
+  const onAskRef = useRef(onAsk)
+  useLayoutEffect(() => {
+    onAskRef.current = onAsk
+  }, [onAsk])
+  const requestLeave = useCallback(
+    (action: () => void, onCancel?: () => void) => {
+      if (dirtyRef.current) onAskRef.current?.()
+      runIfDiscarded(action, onCancel)
+    },
+    [dirtyRef, runIfDiscarded],
+  )
+
   useEffect(() => {
-    activePageLeave = runIfDiscarded
+    activePageLeave = requestLeave
     return () => {
-      if (activePageLeave === runIfDiscarded) activePageLeave = null
+      if (activePageLeave === requestLeave) activePageLeave = null
     }
-  }, [runIfDiscarded])
+  }, [requestLeave])
 
   // Read through a ref so an inline `alsoBlock` does not re-register the blocker.
   const alsoBlockRef = useRef(alsoBlock)
@@ -161,6 +179,7 @@ export function useUnsavedChangesGuard(
   )
   const ask = useCallback(async () => {
     // The blocker already knows the form is dirty; ask unconditionally.
+    onAskRef.current?.()
     const leave = await confirmDiscard()
     if (leave) releasedRef.current = true
     return leave
@@ -173,7 +192,7 @@ export function useUnsavedChangesGuard(
       {hasDataRouter && <NavigationBlocker shouldBlock={shouldBlock} ask={ask} />}
     </>
   )
-  return { dialog, requestLeave: runIfDiscarded, release }
+  return { dialog, requestLeave, release }
 }
 
 /**

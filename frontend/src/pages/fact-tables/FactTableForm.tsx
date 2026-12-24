@@ -501,7 +501,14 @@ export function FactTableForm({
   })
   const [initialSnapshot] = useState(draftSnapshot)
   // A viewer's form is disabled and so never dirty.
-  const unsaved = useUnsavedChangesGuard(canWrite && draftSnapshot !== initialSnapshot)
+  // Being asked whether to leave withdraws the waiting save too: it would
+  // otherwise land behind the question, where "Discard changes" cannot undo it.
+  const unsaved = useUnsavedChangesGuard(canWrite && draftSnapshot !== initialSnapshot, {
+    onAsk: () => {
+      saveRequests.cancel()
+      setReadingForSave(false)
+    },
+  })
 
   const saveMut = useMutation({
     // Rendered inline at the foot of the form ("Could not save …").

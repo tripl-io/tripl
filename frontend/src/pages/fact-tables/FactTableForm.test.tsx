@@ -5,8 +5,10 @@ import { surfaceMutationError } from '@/lib/errorFeedback'
 import { createElement, type ReactNode } from 'react'
 import { AuthContext } from '@/components/auth-context'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import type { DataSource, FactTable } from '@/types'
 import { FactTableForm } from './FactTableForm'
+import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 
 vi.mock('@/api/factTables', () => ({
   factTablesApi: {
@@ -933,5 +935,46 @@ describe('FactTableForm while a save reads the columns', () => {
 
     expect(factTablesApi.create).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a link or Back', (go: () => Promise<void>) => go()],
+    ['the branch switcher', async () => requestPageLeave(() => {})],
+  ])('saves nothing while it asks whether to leave by %s', async (_way, leaveBy) => {
+    let answerPreview: () => void = () => {}
+    vi.mocked(factTablesApi.preview).mockReturnValue(
+      new Promise(resolve => { answerPreview = () => resolve(PREVIEWED) }),
+    )
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/new',
+          element: (
+            <FactTableForm slug="demo" factTable={null} dataSources={DATA_SOURCES} onClose={() => {}} />
+          ),
+        },
+        { path: '/elsewhere', element: <p>Elsewhere</p> },
+      ],
+      { initialEntries: ['/new'] },
+    )
+    render(<RouterProvider router={router} />, { wrapper })
+    fillRequired()
+    submit()
+    await waitFor(() => expect(factTablesApi.preview).toHaveBeenCalledTimes(1))
+
+    await act(async () => { await leaveBy(() => router.navigate('/elsewhere')) })
+    await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    await act(async () => { answerPreview() })
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(factTablesApi.create).not.toHaveBeenCalled()
+    // The form is unlocked and the save can be asked for again.
+    expect(screen.getByLabelText('Display name', { exact: false })).toBeEnabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create fact table' })).toBeEnabled(),
+    )
+    submit()
+    await waitFor(() => expect(factTablesApi.create).toHaveBeenCalledTimes(1))
   })
 })
