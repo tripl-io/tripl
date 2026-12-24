@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 export interface Account {
@@ -102,6 +103,13 @@ export const test = base.extend<
   // never handed to the next test.
   sharedDemo: [
     async ({ browser }, provide, workerInfo) => {
+      const prebuiltSlug = process.env.E2E_SHARED_DEMO_SLUG
+      const prebuiltState = process.env.E2E_SHARED_DEMO_STATE
+      if (prebuiltSlug && prebuiltState) {
+        const session = JSON.parse(readFileSync(prebuiltState, 'utf8')) as SessionState
+        await provide({ slug: prebuiltSlug, session })
+        return
+      }
       const context = await browser.newContext({ baseURL: workerInfo.project.use.baseURL })
       const page = await context.newPage()
       await signUp(page, 'E2E Shared Demo')
