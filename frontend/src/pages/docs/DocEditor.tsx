@@ -268,7 +268,8 @@ export function DocEditor({
             onChange={e => setMessage(e.target.value.slice(0, 500))}
             placeholder="What changed? (optional)"
             aria-label="Revision message"
-            disabled={busy}
+            // Not `disabled`: that drops focus to the page when Ctrl+S is pressed here.
+            readOnly={busy}
             className="h-7 w-64 max-w-full"
           />
         )}

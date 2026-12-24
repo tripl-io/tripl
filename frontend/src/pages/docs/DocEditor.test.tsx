@@ -509,7 +509,9 @@ describe('DocEditor while a save is in flight', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(screen.getByLabelText('Markdown source')).toHaveAttribute('readonly')
-    expect(screen.getByLabelText('Revision message')).toBeDisabled()
+    // Read-only, not disabled, so a field that had focus keeps it through the save.
+    expect(screen.getByLabelText('Revision message')).toHaveAttribute('readonly')
+    expect(screen.getByLabelText('Revision message')).toBeEnabled()
     expect(screen.queryByRole('button', { name: relink })).toBeNull()
     fireEvent.mouseDown(option)
     expect(screen.getByLabelText('Markdown source')).toHaveValue('[[metric:signup_rte]] [[sig')
