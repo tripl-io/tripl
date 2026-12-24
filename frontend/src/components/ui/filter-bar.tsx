@@ -213,18 +213,15 @@ function FilterSearch({
   const ref = React.useRef<HTMLInputElement>(null)
   // The box keeps its own text. Callers mostly hold the search in the URL, and
   // a router update lands after the keystroke: a box bound straight to it lost
-  // characters typed quickly and threw the caret to the end. So the box tells
-  // the echo of its own typing, which it ignores, from a change made outside
-  // (Clear filters, a saved view, Back), which it takes even while focused.
+  // characters typed quickly and threw the caret to the end. While the box has
+  // focus it is the source of truth; a change from outside (Clear filters, a
+  // saved view, Back) reaches it once focus is elsewhere.
   const [draft, setDraft] = React.useState(value)
+  const [focused, setFocused] = React.useState(false)
   const [seen, setSeen] = React.useState(value)
-  // What was sent and has not come back yet, oldest first.
-  const [pending, setPending] = React.useState<readonly string[]>([])
   if (value !== seen) {
     setSeen(value)
-    const echo = pending.indexOf(value)
-    setPending(pending.slice(echo < 0 ? pending.length : echo + 1))
-    if (echo < 0) setDraft(value)
+    if (!focused) setDraft(value)
   }
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -252,10 +249,16 @@ function FilterSearch({
         {...props}
         value={draft}
         onChange={event => {
-          const next = event.target.value
-          setDraft(next)
-          setPending(sent => [...sent, next])
-          onValueChange(next)
+          setDraft(event.target.value)
+          onValueChange(event.target.value)
+        }}
+        onFocus={event => {
+          setFocused(true)
+          props.onFocus?.(event)
+        }}
+        onBlur={event => {
+          setFocused(false)
+          props.onBlur?.(event)
         }}
       />
     </div>

@@ -169,36 +169,6 @@ describe('FilterSearch', () => {
     expect(onValue).toHaveBeenLastCalledWith('au')
   })
 
-  it('takes a value set from outside while the box has focus', () => {
-    const { rerender } = render(<FilterSearch things="events" value="sign" onValueChange={() => {}} />)
-    const search = screen.getByRole('searchbox', { name: 'Search events' })
-    act(() => search.focus())
-    // Back, with the cursor still in the box.
-    rerender(<FilterSearch things="events" value="checkout" onValueChange={() => {}} />)
-    expect(search).toHaveValue('checkout')
-    fireEvent.blur(search)
-    expect(search).toHaveValue('checkout')
-  })
-
-  it('takes an outside value equal to one typed earlier and already applied', () => {
-    function Applied({ outside }: { outside?: string }) {
-      const [value, setValue] = useState('')
-      const [seenOutside, setSeenOutside] = useState(outside)
-      if (outside !== seenOutside) {
-        setSeenOutside(outside)
-        setValue(outside ?? '')
-      }
-      return <FilterSearch things="events" value={value} onValueChange={setValue} />
-    }
-    const { rerender } = render(<Applied />)
-    const search = screen.getByRole('searchbox', { name: 'Search events' })
-    act(() => search.focus())
-    fireEvent.change(search, { target: { value: 'a' } })
-    fireEvent.change(search, { target: { value: 'au' } })
-    rerender(<Applied outside="a" />)
-    expect(search).toHaveValue('a')
-  })
-
   it('takes a value set from outside once focus is elsewhere', () => {
     const { rerender } = render(<FilterSearch things="events" value="sign" onValueChange={() => {}} />)
     const search = screen.getByRole('searchbox', { name: 'Search events' })
