@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, AUTH_SIGNED_OUT_EVENT, AUTH_UNAUTHORIZED_EVENT } from '@/api/client'
 import type { AuthUser } from '@/types'
-import { AuthProvider } from './auth-provider'
+import { AuthProvider, SESSION_USER_KEY } from './auth-provider'
 import { useAuth } from './auth-context'
 
 // Mock only the auth API (the thin wrapper over the client); the provider's
@@ -11,6 +11,7 @@ import { useAuth } from './auth-context'
 vi.mock('@/api/auth', () => ({
   authApi: {
     me: vi.fn(),
+    status: vi.fn(() => Promise.resolve({ has_users: true, registration_enabled: true })),
     login: vi.fn(),
     logout: vi.fn(),
   },
@@ -210,6 +211,97 @@ describe('AuthProvider unauthorized event cycle', () => {
 
     await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('anonymous'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('AuthProvider session shared with other tabs', () => {
+  const other = () => ({ id: 'u-2', email: 'grace@b.com', name: 'Grace' }) as AuthUser
+
+  /** A page holding input typed by whoever was signed in when it mounted. */
+  function Draft() {
+    return <input aria-label="Draft" defaultValue="" />
+  }
+
+  function renderWithDraft() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <Probe />
+          <Draft />
+        </AuthProvider>
+      </QueryClientProvider>,
+    )
+    return queryClient
+  }
+
+  const otherTabWrote = (value: string) =>
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: SESSION_USER_KEY, newValue: value }))
+    })
+
+  it('tells other tabs who is signed in', async () => {
+    meMock.mockResolvedValue(makeUser())
+    logoutMock.mockResolvedValue(undefined)
+    renderProvider()
+    await waitFor(() => expect(localStorage.getItem(SESSION_USER_KEY)).toBe('u-1'))
+
+    meMock.mockRejectedValue(new ApiError('Unauthorized', 401))
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    await waitFor(() => expect(localStorage.getItem(SESSION_USER_KEY)).toBe(''))
+  })
+
+  it('drops the cache, watches and pages of the account another tab replaced', async () => {
+    const signedOut = vi.fn()
+    window.addEventListener(AUTH_SIGNED_OUT_EVENT, signedOut)
+    meMock.mockResolvedValueOnce(makeUser()).mockResolvedValue(other())
+    const queryClient = renderWithDraft()
+    await waitFor(() => expect(screen.getByTestId('email').textContent).toBe('a@b.com'))
+    queryClient.setQueryData(['projects'], ['secret'])
+    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'typed by Ada' } })
+
+    otherTabWrote('u-2')
+
+    await waitFor(() => expect(screen.getByTestId('email').textContent).toBe('grace@b.com'))
+    expect(queryClient.getQueryData(['projects'])).toBeUndefined()
+    expect(screen.getByLabelText('Draft')).toHaveValue('')
+    expect(signedOut).toHaveBeenCalledTimes(1)
+    window.removeEventListener(AUTH_SIGNED_OUT_EVENT, signedOut)
+  })
+
+  it('asks to sign in when another tab signed out, keeping the page', async () => {
+    meMock.mockResolvedValueOnce(makeUser()).mockRejectedValue(new ApiError('Unauthorized', 401))
+    renderWithDraft()
+    await waitFor(() => expect(screen.getByTestId('email').textContent).toBe('a@b.com'))
+    fireEvent.change(screen.getByLabelText('Draft', { selector: 'input' }), {
+      target: { value: 'typed by Ada' },
+    })
+
+    otherTabWrote('')
+
+    await screen.findByRole('dialog', { name: 'Your session has expired' })
+    expect(screen.getByDisplayValue('typed by Ada')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['the window regains focus', () => window.dispatchEvent(new Event('focus'))],
+    ['the tab becomes visible', () => document.dispatchEvent(new Event('visibilitychange'))],
+  ])('closes the dialog after signing in elsewhere, when %s', async (_, comeBack) => {
+    meMock.mockResolvedValue(makeUser())
+    renderWithDraft()
+    await waitFor(() => expect(screen.getByTestId('email').textContent).toBe('a@b.com'))
+    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'typed by Ada' } })
+    act(() => {
+      window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT))
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Your session has expired' })
+
+    act(() => {
+      comeBack()
+    })
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Draft')).toHaveValue('typed by Ada')
   })
 })
 

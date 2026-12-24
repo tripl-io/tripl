@@ -1,4 +1,6 @@
 import {
+  Fragment,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -20,20 +22,42 @@ import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 // chunk that failed to load after a deploy would reload that page away.
 import { SessionExpiredDialog } from './session-expired-dialog'
 
+/**
+ * The account this browser's session cookie belongs to ('' for none). Every tab
+ * shares the cookie, so a tab that sees the value change asks who it is now.
+ */
+export const SESSION_USER_KEY = 'tripl:session-user'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
-  const meQuery = useQuery<AuthUser | null, Error>({
-    meta: SILENT_ERROR_META,
-    queryKey: AUTH_QUERY_KEY,
-    queryFn: authApi.me,
-    retry: false,
-    staleTime: 60_000,
-  })
   // The account whose session ran out while the app was open. While set, the
   // shell stays mounted as that user under a sign-in dialog instead of
   // redirecting to /auth and throwing away unsaved input.
   const [expiredUser, setExpiredUser] = useState<AuthUser | null>(null)
+  // Bumped when another account takes over the session, to remount the app.
+  const [accountEpoch, setAccountEpoch] = useState(0)
+
+  const fetchMe = useCallback(async () => {
+    const previous = queryClient.getQueryData<AuthUser | null>(AUTH_QUERY_KEY)
+    const user = await authApi.me()
+    if (previous && user && previous.id !== user.id) {
+      // Nothing of the previous account may be shown or saved as this one:
+      // not its cache, its watches, or the drafts typed on its pages.
+      window.dispatchEvent(new Event(AUTH_SIGNED_OUT_EVENT))
+      clearProtectedQueries(queryClient)
+      setExpiredUser(null)
+      setAccountEpoch((epoch) => epoch + 1)
+    }
+    return user
+  }, [queryClient])
+
+  const meQuery = useQuery<AuthUser | null, Error>({
+    meta: SILENT_ERROR_META,
+    queryKey: AUTH_QUERY_KEY,
+    queryFn: fetchMe,
+    retry: false,
+    staleTime: 60_000,
+  })
   // Requests still in flight when the user signs out answer 401 once the
   // cookie is gone; that is the sign-out working, not a session running out.
   const loggingOutRef = useRef(false)
@@ -117,6 +141,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     status = lastAnswer ? 'authenticated' : 'anonymous'
   }
 
+  // Undefined while loading or under the dialog: nothing new is known then.
+  const sessionUserId = status === 'anonymous'
+    ? ''
+    : status === 'authenticated' && !heldUser ? meQuery.data?.id : undefined
+  useEffect(() => {
+    if (sessionUserId === undefined) return
+    try {
+      localStorage.setItem(SESSION_USER_KEY, sessionUserId)
+    } catch {
+      /* storage unavailable: other tabs learn on their next request */
+    }
+  }, [sessionUserId])
+
+  const isExpired = heldUser !== null
+  useEffect(() => {
+    const recheck = async () => {
+      if (loggingOutRef.current) return
+      try {
+        await queryClient.fetchQuery({
+          meta: SILENT_ERROR_META,
+          queryKey: AUTH_QUERY_KEY,
+          queryFn: fetchMe,
+          retry: false,
+          staleTime: 0,
+        })
+      } catch {
+        // Still signed out, or unreachable: the query holds the error.
+        return
+      }
+      if (!isExpired) return
+      setExpiredUser(null)
+      void queryClient.invalidateQueries({ predicate: query => query.queryKey[0] !== 'auth' })
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_USER_KEY) void recheck()
+    }
+    // Signing back in through a provider happens in another tab, and the same
+    // account leaves the stored value as it was: look again on the way back.
+    const onReturn = () => {
+      if (isExpired && document.visibilityState !== 'hidden') void recheck()
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [isExpired, fetchMe, queryClient])
+
   const value: AuthContextValue = {
     user: heldUser ?? meQuery.data ?? null,
     status,
@@ -133,7 +208,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={value}>
-      {children}
+      <Fragment key={accountEpoch}>{children}</Fragment>
       {heldUser && (
         <SessionExpiredDialog
           user={heldUser}
