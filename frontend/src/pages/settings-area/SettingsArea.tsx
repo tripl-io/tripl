@@ -9,6 +9,7 @@ import { QUICK_START_URL } from '@/lib/docsSite'
 import { currentOrgSlug, projectHomePath, projectPath, workspacePath } from '@/lib/navigation'
 import { OnboardingReturnBar } from '@/components/onboarding-return-bar'
 import { useAuth } from '@/components/auth-context'
+import { RouteErrorBoundary } from '@/components/error-boundary'
 import { ErrorState } from '@/components/error-state'
 import { SCard, SHeader } from '@/components/settings/kit'
 import { SettingsLayout } from '@/components/settings/SettingsLayout'
@@ -211,24 +212,27 @@ export default function SettingsArea({ section }: { section: string }) {
           }}
         />
       )}
-      <Suspense fallback={<SectionFallback section={railPathFor(section)} />}>
-        {renderSection({
-          section,
-          slug,
-          isOwner,
-          isOrgOwner,
-          platformAdmin,
-          publicDemo,
-          projects,
-          projectsStatus: projectsQuery.status,
-          onPickProject: pickProject,
-          onSlugChanged: followRename,
-          projectsError: projectsQuery.error,
-          onRetryProjects: () => {
-            void projectsQuery.refetch()
-          },
-        })}
-      </Suspense>
+      {/* A section that throws keeps the rail and the back link around it. */}
+      <RouteErrorBoundary>
+        <Suspense fallback={<SectionFallback section={railPathFor(section)} />}>
+          {renderSection({
+            section,
+            slug,
+            isOwner,
+            isOrgOwner,
+            platformAdmin,
+            publicDemo,
+            projects,
+            projectsStatus: projectsQuery.status,
+            onPickProject: pickProject,
+            onSlugChanged: followRename,
+            projectsError: projectsQuery.error,
+            onRetryProjects: () => {
+              void projectsQuery.refetch()
+            },
+          })}
+        </Suspense>
+      </RouteErrorBoundary>
     </SettingsLayout>
   )
 }
