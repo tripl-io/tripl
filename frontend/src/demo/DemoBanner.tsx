@@ -53,7 +53,7 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { formatRelativeTime } from '@/lib/datetime'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { canManageProject } from '@/lib/permissions'
-import { projectKey, projectsKey } from '@/lib/queryKeys'
+import { keySegment, projectKey, projectsKey } from '@/lib/queryKeys'
 import { cn, getErrorMessage } from '@/lib/utils'
 import type { Project } from '@/types'
 import { ProductTour } from './ProductTour'
@@ -229,7 +229,11 @@ export function DemoBanner({
     // the project list and this project, which the shell resolves the route
     // from — dropping those swapped the whole shell for "Loading project…".
     // The project survives a reset; its summary counts are refreshed instead.
-    clearProtectedQueries(queryClient, (key) => key[0] === 'projects' || key[0] === 'project')
+    clearProtectedQueries(
+      queryClient,
+      // By position after the organization root, which every key starts with.
+      (key) => keySegment(key, 0) === 'projects' || keySegment(key, 0) === 'project',
+    )
     void queryClient.invalidateQueries({ queryKey: projectsKey() })
     void queryClient.invalidateQueries({ queryKey: projectKey(project.slug) })
   }

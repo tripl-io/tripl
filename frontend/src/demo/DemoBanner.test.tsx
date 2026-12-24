@@ -9,6 +9,7 @@ import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { BranchProvider } from '@/components/branch-context'
 import { projectsApi } from '@/api/projects'
 import { ApiError } from '@/api/client'
+import { setCurrentOrgSlug } from '@/lib/activeOrg'
 import { eventTypesKey, projectKey, projectsKey } from '@/lib/queryKeys'
 import type { Project, Role } from '@/types'
 import { DemoBanner } from './DemoBanner'
@@ -706,6 +707,29 @@ describe('DemoBanner — what a reset drops from the cache', () => {
     // Removing the session put the signed-in user back to 'loading' and
     // unmounted the whole app behind the route guard.
     expect(queryClient.getQueryData(['auth', 'me'])).toEqual(user)
+    expect(queryClient.getQueryCache().find({ queryKey: projectsKey() })).toBeDefined()
+    expect(queryClient.getQueryCache().find({ queryKey: projectKey('demo-1') })).toBeDefined()
+  })
+
+  it('keeps the project list and the project inside an organization too', async () => {
+    setCurrentOrgSlug('acme')
+    vi.spyOn(projectsApi, 'resetDemo').mockResolvedValue(makeProject({ id: 'p-2' }))
+    vi.spyOn(projectsApi, 'list').mockResolvedValue([makeProject({ id: 'p-2' })])
+    vi.spyOn(projectsApi, 'get').mockResolvedValue(makeProject({ id: 'p-2' }))
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    queryClient.setQueryData(projectsKey(), [makeProject()])
+    queryClient.setQueryData(projectKey('demo-1'), makeProject())
+    queryClient.setQueryData(eventTypesKey('demo-1', null), [{ id: 'old-seeded-row' }])
+
+    renderBanner({ queryClient })
+    await chooseAction(/^reset demo project…$/i)
+    fireEvent.click(await screen.findByRole('button', { name: /reset demo/i }))
+
+    await waitFor(() =>
+      expect(queryClient.getQueryCache().find({ queryKey: eventTypesKey('demo-1', null) })).toBeUndefined(),
+    )
     expect(queryClient.getQueryCache().find({ queryKey: projectsKey() })).toBeDefined()
     expect(queryClient.getQueryCache().find({ queryKey: projectKey('demo-1') })).toBeDefined()
   })
