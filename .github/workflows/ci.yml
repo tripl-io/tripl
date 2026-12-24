@@ -111,14 +111,18 @@ jobs:
           -m "not conformance and not relevance and not pg_concurrency"
           --cov=tripl --cov-report= --cov-fail-under=0
 
+      # Non-hidden filename: actions/upload-artifact@v7 skips dotfiles by
+      # default (`include-hidden-files: false`), which would silently drop
+      # `.coverage.<shard>` with only a warning.
       - name: Label shard coverage file
-        run: mv .coverage ".coverage.${{ matrix.name }}"
+        run: mv .coverage "coverage.${{ matrix.name }}"
 
       - name: Upload shard coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-coverage-${{ matrix.name }}-${{ github.run_attempt }}
-          path: backend/.coverage.${{ matrix.name }}
+          path: backend/coverage.${{ matrix.name }}
+          if-no-files-found: error
           retention-days: 1
 
   backend-coverage:
@@ -150,9 +154,10 @@ jobs:
 
       - name: Combine and verify coverage floor
         run: |
-          ls -la .coverage.*
-          count=$(find . -maxdepth 1 -name '.coverage.*' | wc -l)
+          ls -la coverage.*
+          count=$(find . -maxdepth 1 -name 'coverage.*' | wc -l)
           test "$count" -eq 4
+          for f in coverage.*; do mv "$f" ".$f"; done
           uv run coverage combine
           uv run coverage report --skip-covered --show-missing
 
