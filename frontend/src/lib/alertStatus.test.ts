@@ -497,3 +497,11 @@ describe('a batch says what it did, in the plural', () => {
     expect(bulkInboxActionSuccessMessage('note', 5, null)).toBe('Note saved on 5 incidents.')
   })
 })
+
+describe('incidentMagnitudeLabel with a negative baseline', () => {
+  it('states it instead of reading "none expected"', () => {
+    expect(
+      incidentMagnitudeLabel({ actual_count: 5, expected_count: -100, percent_delta: null }, { withPercent: false }),
+    ).toBe('5 vs -100 expected')
+  })
+})

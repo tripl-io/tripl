@@ -24,7 +24,7 @@ import type {
 } from '@/types'
 
 import { formatDateTime } from './datetime'
-import { formatPercentDelta } from './percentDelta'
+import { formatPercentDelta, hasBaseline } from './percentDelta'
 import { countOf } from './plural'
 
 /** A status rendered as a coloured word: its human label and canonical tone. */
@@ -249,7 +249,7 @@ export function incidentMagnitudeLabel(
     ? ''
     : ` · ${formatPercentDelta(group.percent_delta, group.expected_count)}`
   const actual = formatIncidentCount(group.actual_count)
-  if (group.expected_count <= 0) {
+  if (!hasBaseline(group.expected_count)) {
     return `${actual} actual, none expected${delta}`
   }
   return `${actual} vs ${formatIncidentCount(group.expected_count)} expected${delta}`
