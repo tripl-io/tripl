@@ -1380,4 +1380,56 @@ describe('ProjectsPage ?new=1 (#238)', () => {
     )
     expect(await screen.findByLabelText(/project name/i)).toBeInTheDocument()
   })
+
+  it('navigates into the newly created project instead of bouncing back to /workspace', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (init?.method === 'POST' && url.endsWith('/api/v1/projects')) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              id: 'p1',
+              name: 'Shop Web',
+              slug: 'shop-web',
+              description: '',
+              app_version_keep_releases: 5,
+              created_at: '2026-09-27T00:00:00Z',
+              updated_at: '2026-09-27T00:00:00Z',
+              summary: {},
+              template_branch_id: null,
+            },
+            201,
+          ),
+        )
+      }
+      if (
+        url.endsWith('/api/v1/projects') ||
+        url.endsWith('/api/v1/data-sources') ||
+        url.endsWith('/api/v1/project-templates')
+      ) {
+        return Promise.resolve(jsonResponse([]))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue('owner')}>
+          <MemoryRouter initialEntries={['/workspace?new=1']}>
+            <Routes>
+              <Route path="/workspace" element={<ProjectsPage />} />
+              <Route path="/p/:slug/overview" element={<div>Opened project overview</div>} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByLabelText(/project name/i), {
+      target: { value: 'Shop Web' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+
+    expect(await screen.findByText('Opened project overview')).toBeInTheDocument()
+  })
 })

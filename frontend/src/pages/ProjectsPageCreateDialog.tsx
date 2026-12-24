@@ -45,9 +45,16 @@ function isSlugConflict(error: unknown): error is ApiError {
  */
 export function CreateProjectDialog({
   onClose,
+  onCreated,
   existingSlugs,
 }: {
   onClose: () => void
+  /**
+   * Called instead of `onClose` when creation succeeds and navigates into
+   * the new project, so `/workspace?new=1` query cleanup does not issue a
+   * competing `setSearchParams` navigation back to `/workspace`.
+   */
+  onCreated?: () => void
   /** Slugs already taken, so a name with no Latin letters gets a free `project-<n>`. */
   existingSlugs: readonly string[]
 }) {
@@ -91,7 +98,7 @@ export function CreateProjectDialog({
           ? projectPath(currentOrgSlug(), created.slug, `/branches/${created.template_branch_id}`)
           : projectPath(currentOrgSlug(), created.slug, '/overview'),
       )
-      onClose()
+      ;(onCreated ?? onClose)()
     },
     onError: (error) => {
       if (!isSlugConflict(error)) return
