@@ -23,7 +23,7 @@ import { formatRelativeTime } from '@/lib/datetime'
 import { eventNameLabel } from '@/lib/eventName'
 import { EVENT_STATUS_LABELS, EVENT_STATUS_TONE, type EventStatus } from '@/lib/eventStatus'
 import { granularityForInterval } from '@/lib/metricAdapters'
-import { NO_BASELINE_LABEL } from '@/lib/percentDelta'
+import { NO_BASELINE_LABEL, hasBaseline } from '@/lib/percentDelta'
 import { signalDirectionTone } from '@/lib/statusLexicon'
 import type { Event as TEvent, EventMetricPoint, EventMetricsResponse, EventType, MonitoringSignal } from '@/types'
 import { formatSignalHeadline } from '../signalHeadline'
@@ -366,7 +366,7 @@ function EventSignalMiniChart({
         <span data-testid="signal-headline" className="font-medium text-fg">
           {formatSignalHeadline(signal, granularity, spansDays)}
         </span>
-        {/* Same `expected > 0` gate the banner uses, so the two cannot disagree
+        {/* Same `hasBaseline` gate the banner uses, so the two cannot disagree
             about whether this signal had a baseline at all — and the SAME
             value-aware formatter the signal card 1200 lines up already uses, so
             they cannot disagree about what it was. `expected_count` is a mean of
@@ -374,7 +374,7 @@ function EventSignalMiniChart({
             (0.4/hour); `Math.round` wrote that as "baseline 0", contradicting
             the gate that had just decided a baseline existed. */}
         <span className="ml-auto text-fg-tertiary">
-          {signal.expected_count > 0
+          {hasBaseline(signal.expected_count)
             ? `baseline ${formatIncidentCount(signal.expected_count)} at the flagged bucket`
             : `${NO_BASELINE_LABEL} at the flagged bucket`}
         </span>

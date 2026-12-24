@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -252,7 +252,7 @@ function renderMonitoringPage(search = '', project?: Project) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ActiveProjectContext.Provider value={project}>
         <MemoryRouter initialEntries={[`/p/demo/monitoring/project-total/scan-1${search}`]}>
@@ -264,6 +264,7 @@ function renderMonitoringPage(search = '', project?: Project) {
       </ActiveProjectContext.Provider>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 afterEach(() => {
@@ -746,7 +747,7 @@ function eventFixture() {
 
 function renderEventDetail(search = '') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[`/p/demo/monitoring/event/event-1${search}`]}>
         <Routes>
@@ -757,6 +758,7 @@ function renderEventDetail(search = '') {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 describe('MonitoringDetailPage back affordance', () => {
@@ -3014,5 +3016,200 @@ describe('Event implementation tickets', () => {
 
     await screen.findByText('Metric breakdowns')
     expect(screen.queryByText('Implementation tickets')).not.toBeInTheDocument()
+  })
+})
+
+describe('MonitoringDetailPage when a refresh fails', () => {
+  const signal = {
+    ...dropToZeroSignal(),
+    scope_type: 'event',
+    scope_ref: 'event-1',
+    event_id: 'event-1',
+  }
+
+  /** The event page, with a switch that makes the named requests fail. */
+  function installFailing() {
+    const fetchSpy = installEventDetailFetch({ latestSignal: signal })
+    const base = fetchSpy.getMockImplementation()!
+    const failing = { pattern: null as RegExp | null }
+    fetchSpy.mockImplementation(async (input, init) =>
+      failing.pattern?.test(String(input)) ? errorResponse(502) : base(input, init))
+    return failing
+  }
+
+  it('keeps the page and a half-written annotation when every refetch fails', async () => {
+    const failing = installFailing()
+    const { queryClient } = renderEventDetail()
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    fireEvent.click(await screen.findByRole('button', { name: 'New annotation' }))
+    fireEvent.change(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)'), {
+      target: { value: 'deploy 5.2' },
+    })
+
+    failing.pattern = /./
+    await act(() => queryClient.refetchQueries())
+
+    expect(await screen.findByText('Could not refresh this event. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'checkout_completed' })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Label (e.g. v1.4 deploy)')).toHaveValue('deploy 5.2')
+    expect(screen.queryByText('Could not load this event')).not.toBeInTheDocument()
+  })
+
+  it('shows a failed range change in the chart area and keeps the verdict note', async () => {
+    const failing = installFailing()
+    renderEventDetail()
+    const card = await screen.findByTestId('signal-verdict-card')
+    fireEvent.click(within(card).getByRole('button', { name: 'Real issue' }))
+    fireEvent.change(within(card).getByRole('textbox'), { target: { value: 'checking' } })
+
+    failing.pattern = /\/events\/event-1\/metrics\?/
+    fireEvent.click(screen.getAllByRole('button', { name: '90d' })[0]!)
+
+    expect(await screen.findByText('Could not load this chart')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'checkout_completed' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('signal-verdict-card')).getByRole('textbox')).toHaveValue('checking')
+  })
+
+  it('does not call the history empty while it is still loading', async () => {
+    const fetchSpy = installEventDetailFetch()
+    const base = fetchSpy.getMockImplementation()!
+    fetchSpy.mockImplementation(async (input, init) =>
+      String(input).includes('/events/event-1/history')
+        ? new Promise<Response>(() => {})
+        : base(input, init))
+    renderEventDetail()
+
+    expect(await screen.findByRole('status', { name: 'Loading recent activity' })).toBeInTheDocument()
+    expect(screen.queryByText('No recent changes')).not.toBeInTheDocument()
+  })
+
+  it('opens the annotation form again after Cancel, and not on coming back to the tab', async () => {
+    installEventDetailFetch({ latestSignal: signal })
+    renderEventDetail()
+    const annotate = await screen.findByRole('button', { name: 'Annotate' })
+    const form = () => screen.queryByPlaceholderText('Label (e.g. v1.4 deploy)')
+
+    fireEvent.click(annotate)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(form()).not.toBeInTheDocument()
+    fireEvent.click(annotate)
+    expect(form()).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Heatmap/ }))
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Volume/ }))
+    await screen.findByRole('button', { name: 'New annotation' })
+    expect(form()).not.toBeInTheDocument()
+  })
+})
+
+describe('MonitoringDetailPage tabs when a refresh fails', () => {
+  it.each([
+    {
+      tab: 'breakdowns',
+      url: '/metrics/breakdowns',
+      notice: 'Could not refresh breakdowns. Showing older data.',
+      body: {
+        event_id: 'event-1',
+        scan_config_id: 'scan-1',
+        interval: '1h',
+        columns: ['platform'],
+        selected_column: 'platform',
+        series: [{
+          breakdown_value: 'ios',
+          is_other: false,
+          total_count: 60,
+          data: [metricPoint('2026-01-02T00:00:00Z', 10)],
+          parity_anomalies: [],
+        }],
+      },
+    },
+    {
+      tab: 'distribution',
+      url: '/distribution-drift',
+      notice: 'Could not refresh distribution drift. Showing older data.',
+      body: {
+        fields: ['platform'],
+        data: [{
+          bucket: '2026-01-02T00:00:00Z',
+          field_name: 'platform',
+          id: 'drift-1',
+          psi: 0.3,
+          chi_square: 1,
+          band: 'significant',
+          baseline_total: 100,
+          current_total: 100,
+          top_movers: [],
+        }],
+      },
+    },
+  ])('keeps the loaded $tab chart under a notice', async ({ tab, url, notice, body }) => {
+    const fetchSpy = installEventDetailFetch()
+    const base = fetchSpy.getMockImplementation()!
+    let failing = false
+    fetchSpy.mockImplementation(async (input, init) => {
+      if (!String(input).includes(url)) return base(input, init)
+      return failing ? errorResponse(502) : mockJsonResponse(body)
+    })
+    const { queryClient } = renderEventDetail(`?tab=${tab}`)
+    const panel = await screen.findByRole('tabpanel')
+    await waitFor(() => expect(within(panel).getAllByText(/ios|platform/).length).toBeGreaterThan(0))
+
+    failing = true
+    await act(() => queryClient.refetchQueries())
+
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    expect(within(panel).getAllByText(/ios|platform/).length).toBeGreaterThan(0)
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('MonitoringDetailPage By version tab when a refresh fails', () => {
+  it('keeps both version charts under their notices', async () => {
+    let failing = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/metrics/total')) {
+        return mockJsonResponse({
+          scope: 'project_total',
+          scan_config_id: 'scan-1',
+          event_id: null,
+          event_type_id: null,
+          interval: '1h',
+          latest_signal: null,
+          data: [metricPoint('2026-01-02T00:00:00Z', 210)],
+          forecast: [],
+        })
+      }
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) {
+        return mockJsonResponse({ id: 'scan-1', app_version_column: 'app_version' })
+      }
+      if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
+      if (url.includes('/scans/scan-1/app-versions')) {
+        return failing ? errorResponse(502) : mockJsonResponse(appVersionResponse('scan-1'))
+      }
+      if (url.includes('/scans/scan-1/version-adoption')) {
+        return failing ? errorResponse(502) : mockJsonResponse(appVersionAdoptionResponse('scan-1'))
+      }
+      if (url.includes('/scans/scan-1/release-regressions')) {
+        return mockJsonResponse({
+          scan_config_id: 'scan-1',
+          app_version_column: 'app_version',
+          latest_version: '2.10.0',
+          items: [],
+        })
+      }
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+    const { queryClient } = renderMonitoringPage('?tab=versions')
+    await waitFor(() => expect(screen.getAllByTestId('multi-chart')).toHaveLength(2))
+
+    failing = true
+    await act(() => queryClient.refetchQueries())
+
+    expect(await screen.findByText('Could not refresh version metrics. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByText('Could not refresh version adoption. Showing older data.')).toBeInTheDocument()
+    expect(screen.getAllByTestId('multi-chart')).toHaveLength(2)
   })
 })

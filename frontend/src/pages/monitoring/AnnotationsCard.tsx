@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarPlus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { readOnlyCopy } from '@/components/states'
+import { readOnlyCopy, RefreshFailedNotice } from '@/components/states'
 import { useConfirm } from '@/hooks/useConfirm'
 import {
   ANNOTATION_DEFAULT_COLOR,
@@ -37,6 +37,7 @@ export function AnnotationsCard({
   canWrite,
   query,
   prefillBucket = null,
+  onPrefillConsumed,
   dataEnd = null,
 }: {
   slug: string
@@ -49,6 +50,8 @@ export function AnnotationsCard({
    * summary's "Annotate" sent the reader here.
    */
   prefillBucket?: string | null
+  /** Called once the form has the prefill, so the caller can drop it. */
+  onPrefillConsumed?: () => void
   /** Where the collected series ends (the newest bucket's end), to say when a
    *  new annotation is past the data. */
   dataEnd?: string | null
@@ -67,11 +70,16 @@ export function AnnotationsCard({
   // Adopt a new prefill during render, not in an effect, so the form never
   // paints the old time first.
   const [appliedPrefill, setAppliedPrefill] = useState(prefillBucket)
-  if (prefillBucket && prefillBucket !== appliedPrefill) {
+  if (prefillBucket !== appliedPrefill) {
     setAppliedPrefill(prefillBucket)
-    setBucket(toLocalDateTimeValue(new Date(prefillBucket)))
-    setFormOpen(true)
+    if (prefillBucket) {
+      setBucket(toLocalDateTimeValue(new Date(prefillBucket)))
+      setFormOpen(true)
+    }
   }
+  useEffect(() => {
+    if (prefillBucket) onPrefillConsumed?.()
+  }, [prefillBucket, onPrefillConsumed])
   const createMut = useMutation({
     meta: SILENT_ERROR_META,
     mutationFn: () =>
@@ -207,7 +215,8 @@ export function AnnotationsCard({
               {createMut.error instanceof Error ? createMut.error.message : 'Failed to add annotation.'}
             </p>
           )}
-          {query.isError ? (
+          <RefreshFailedNotice queries={[query]} what="annotations" />
+          {query.isLoadingError ? (
             <ErrorState
               compact
               title="Could not load annotations"

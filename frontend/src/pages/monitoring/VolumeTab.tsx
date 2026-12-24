@@ -1,5 +1,6 @@
 import { TrendingUp } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { TopMoversPanel } from '@/components/monitoring/top-movers-panel'
 import { ChartSkeleton } from '@/components/states'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
@@ -33,6 +34,8 @@ export function VolumeTab({
   metricUnit,
   chartData,
   chartIsLoading,
+  chartError,
+  onRetryChart,
   chartEmptyDescription,
   chartColor,
   granularity,
@@ -45,6 +48,7 @@ export function VolumeTab({
   tooltipFormatter,
   annotationsQuery,
   annotatePrefill,
+  onAnnotatePrefillConsumed,
   dataEnd,
   canWrite,
   onAnnotate,
@@ -59,6 +63,9 @@ export function VolumeTab({
   metricUnit: string | null
   chartData: EventMetricPoint[]
   chartIsLoading: boolean
+  /** The series request failed with nothing to draw for this range. */
+  chartError?: unknown
+  onRetryChart?: () => void
   chartEmptyDescription: string
   chartColor: string | undefined
   granularity: MetricsGranularity
@@ -71,6 +78,7 @@ export function VolumeTab({
   tooltipFormatter: ((value: number) => string) | undefined
   annotationsQuery: ReturnType<typeof useChartAnnotations>
   annotatePrefill: string | null
+  onAnnotatePrefillConsumed?: () => void
   dataEnd: string | null
   canWrite: boolean
   /** The summary's "Annotate" on the flagged bucket; omitted for a viewer. */
@@ -136,7 +144,15 @@ export function VolumeTab({
           />
         </ChartCardHeader>
         <CardContent>
-          {chartIsLoading ? (
+          {chartError ? (
+            <ErrorState
+              compact
+              headingLevel={3}
+              title="Could not load this chart"
+              error={chartError}
+              onRetry={onRetryChart}
+            />
+          ) : chartIsLoading ? (
             <ChartSkeleton height={200} label="Loading monitoring data…" />
           ) : chartData.length === 0 ? (
             <div className="h-[200px] flex items-center justify-center">
@@ -180,7 +196,7 @@ export function VolumeTab({
               collection (L4), not the raw interval string; nothing under an
               empty chart, and nothing on a metric, whose Definition already
               names the cadence and the next update. */}
-          {!chartIsLoading && chartData.length > 0 && !isMetricScope && nativeGranularity && (
+          {!chartError && !chartIsLoading && chartData.length > 0 && !isMetricScope && nativeGranularity && (
             <p className="mt-2 text-caption text-fg-tertiary" data-testid="chart-caption">
               {chartCaption({
                 cadence: nativeGranularity,
@@ -201,6 +217,7 @@ export function VolumeTab({
           canWrite={canWrite}
           query={annotationsQuery}
           prefillBucket={annotatePrefill}
+          onPrefillConsumed={onAnnotatePrefillConsumed}
           dataEnd={dataEnd}
         />
       )}
