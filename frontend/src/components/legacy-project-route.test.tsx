@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -97,6 +97,25 @@ describe('LegacyProjectRoute', () => {
     renderAt('/p/web', [BETA, ACME])
 
     expect(await screen.findByTestId('where')).toHaveTextContent('/o/beta/p/web')
+  })
+
+  it('asks again instead of guessing when an organization did not answer', async () => {
+    mockProjects({ default: [] })
+    renderAt('/p/web/overview', [DEFAULT, ACME])
+
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.queryByTestId('where')).toBeNull()
+
+    mockProjects({ default: [], acme: ['web'] })
+    fireEvent.click(retry)
+    expect(await screen.findByTestId('where')).toHaveTextContent('/o/acme/p/web/overview')
+  })
+
+  it('goes to a known holder although another organization did not answer', async () => {
+    mockProjects({ acme: ['web'] })
+    renderAt('/p/web/overview', [DEFAULT, ACME])
+
+    expect(await screen.findByTestId('where')).toHaveTextContent('/o/acme/p/web/overview')
   })
 
   it('renders the legacy page for a session in no organization', () => {

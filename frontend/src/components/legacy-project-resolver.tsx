@@ -2,6 +2,7 @@ import { useQueries } from '@tanstack/react-query'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
 
 import { orgsApi } from '@/api/orgs'
+import { ErrorState } from '@/components/error-state'
 import { PageSkeleton } from '@/components/states/skeletons'
 import { orgHomePath, resolveLegacyProjectOrg } from '@/lib/activeOrg'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
@@ -28,6 +29,23 @@ export function MultiOrgLegacyRedirect({ orgs }: { orgs: readonly OrgMembership[
     return <PageSkeleton variant="list" label="Opening the project…" />
   }
   const holders = orgs.filter((_, index) => holdings[index]?.data?.some((project) => project.slug === slug))
+  // An organization that did not answer may be the one holding the slug. With
+  // no holder found, guessing would replace the link with the wrong address.
+  const failed = holdings.filter((query) => query.isLoadingError)
+  if (holders.length === 0 && failed.length > 0) {
+    return (
+      <div className="p-6">
+        <ErrorState
+          title="The project could not be opened"
+          description="One of your organizations did not answer, so this link cannot be matched to a project yet."
+          error={failed[0]?.error}
+          onRetry={() => {
+            for (const query of failed) void query.refetch()
+          }}
+        />
+      </div>
+    )
+  }
   const org = resolveLegacyProjectOrg(orgs, holders) ?? orgs[0]?.slug ?? null
   return (
     <Navigate
