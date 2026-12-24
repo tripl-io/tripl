@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/api/auth'
+import { ApiError } from '@/api/client'
 import type { AuthUser } from '@/types'
 import { SessionExpiredDialog } from './session-expired-dialog'
 
@@ -29,18 +30,40 @@ function renderDialog() {
 }
 
 describe('SessionExpiredDialog', () => {
-  it('offers password recovery in a new tab, keeping the draft on this page', () => {
+  it('offers password recovery in a new tab, keeping the draft on this page', async () => {
     renderDialog()
-    const link = screen.getByRole('link', { name: 'Forgot password?' })
+    const link = await screen.findByRole('link', { name: 'Forgot password?' })
     expect(link).toHaveAttribute('href', '/auth?mode=forgot')
     expect(link).toHaveAttribute('target', '_blank')
   })
 
-  it('keeps Sign in as the primary action while it waits for a password', () => {
+  it('keeps Sign in as the primary action while it waits for a password', async () => {
     renderDialog()
-    const signIn = screen.getByRole('button', { name: 'Sign in' })
+    const signIn = await screen.findByRole('button', { name: 'Sign in' })
     expect(signIn).toBeDisabled()
     expect(signIn.className).toContain('disabled:bg-accent-solid')
+  })
+
+  it('shows no password form before the instance has said how to sign in', () => {
+    statusMock.mockReturnValue(new Promise(() => {}))
+    renderDialog()
+
+    expect(screen.getByRole('status')).toHaveTextContent('Checking sign-in options…')
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  })
+
+  it('says ways in may be missing when the status is refused, and asks again', async () => {
+    statusMock.mockRejectedValue(new ApiError('Forbidden', 403))
+    renderDialog()
+
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByText("Couldn't load all sign-in options.")).toBeInTheDocument()
+    expect(screen.getByLabelText('Password')).toBeInTheDocument()
+
+    statusMock.mockResolvedValue({ ...OPEN_STATUS, google_sign_in: true })
+    fireEvent.click(retry)
+    expect(await screen.findByRole('link', { name: 'Continue with Google' })).toBeInTheDocument()
   })
 
   it('offers every way in the instance has, each in a new tab', async () => {

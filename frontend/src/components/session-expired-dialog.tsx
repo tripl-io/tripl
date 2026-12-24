@@ -50,7 +50,12 @@ export function SessionExpiredDialog({
     onSuccess: onSignedIn,
   })
 
-  const status = useQuery(authStatusQueryOptions()).data
+  const statusQuery = useQuery(authStatusQueryOptions())
+  const status = statusQuery.data
+  // As on the sign-in page: until the instance answers, nobody knows whether a
+  // password form belongs here, and a failed answer may hide ways in.
+  const optionsLoading = statusQuery.isPending
+  const optionsFailed = statusQuery.isError && status === undefined
   // As on the sign-in page: a public demo's visitors have Google and no password.
   const googleOnly = status?.public_demo === true && status.google_sign_in === true
   const providers = [
@@ -89,7 +94,29 @@ export function SessionExpiredDialog({
             saved is still on the page.
           </DialogDescription>
         </DialogHeader>
-        {providers.length > 0 && (
+        {optionsLoading && (
+          <p role="status" className="text-body text-fg-tertiary">
+            Checking sign-in options…
+          </p>
+        )}
+        {optionsFailed && (
+          <InlineAlert
+            tone="warning"
+            action={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void statusQuery.refetch()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            Couldn't load all sign-in options.
+          </InlineAlert>
+        )}
+        {!optionsLoading && providers.length > 0 && (
           <div className="space-y-2">
             {providers.map((provider) => (
               <Button key={provider.key} asChild variant="outline" className="w-full justify-center">
@@ -104,7 +131,13 @@ export function SessionExpiredDialog({
             </p>
           </div>
         )}
-        {googleOnly ? (
+        {optionsLoading ? (
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onSignOut}>
+              Sign out
+            </Button>
+          </DialogFooter>
+        ) : googleOnly ? (
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onSignOut}>
               Sign out
