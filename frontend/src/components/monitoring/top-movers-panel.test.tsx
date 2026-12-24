@@ -262,7 +262,7 @@ describe('TopMoversPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /platform=ios/ }))
     const chart = await screen.findByRole('img', { name: 'events (platform=ios) over time' })
-    expect(chart).toHaveAccessibleDescription(/3 data points\. 1 anomal/)
+    expect(chart).toHaveAccessibleDescription(/3 data points\..*lowest 90, highest 240\. 1 anomaly detected/)
   })
 
   // the drilldown handed the chart a plain string, so a one-event

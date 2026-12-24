@@ -66,13 +66,13 @@ const authValue: AuthContextValue = {
  * counts, and a fixture that only ever carries zeros keeps the tests about
  * which DESTINATIONS are offered.
  */
-function demoProject(overrides: { id?: string; name?: string; slug?: string } = {}) {
+function demoProject(overrides: Partial<Project> = {}): Project {
   return {
     id: 'project-1',
     name: 'Demo',
     slug: 'demo',
-    ...overrides,
     description: '',
+    app_version_keep_releases: 5,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     summary: {
@@ -87,9 +87,13 @@ function demoProject(overrides: { id?: string; name?: string; slug?: string } = 
       alert_destination_count: 0,
       alert_rule_count: 0,
       monitoring_signal_count: 0,
+      firing_monitor_count: 0,
+      open_incident_count: 0,
+      failing_scan_config_count: 0,
       latest_scan_job: null,
       latest_signal: null,
     },
+    ...overrides,
   }
 }
 
@@ -1271,6 +1275,9 @@ describe('CommandPalette keyword-first results', () => {
       alert_destination_count: 0,
       alert_rule_count: 0,
       monitoring_signal_count: 0,
+      firing_monitor_count: 0,
+      open_incident_count: 0,
+      failing_scan_config_count: 0,
       latest_scan_job: null,
       latest_signal: null,
     },
