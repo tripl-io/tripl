@@ -188,7 +188,7 @@ describe('AuthProvider unauthorized event cycle', () => {
     expect(screen.getByTestId('status').textContent).toBe('authenticated')
     expect(screen.getByTestId('email').textContent).toBe('a@b.com')
 
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     await waitFor(() => expect(dialog).not.toBeInTheDocument())
     expect(screen.getByTestId('status').textContent).toBe('authenticated')
