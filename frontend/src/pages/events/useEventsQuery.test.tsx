@@ -260,3 +260,21 @@ describe('useEventsQuery status filter', () => {
     expect(result.current.queryStatuses).not.toContain('archived')
   })
 })
+
+describe('useEventsQuery list request', () => {
+  it('cancels the page whose filters the reader has left', async () => {
+    const signals: (AbortSignal | undefined)[] = []
+    vi.mocked(eventsApi.list).mockImplementation((_slug, _params, _branch, signal) => {
+      signals.push(signal)
+      return new Promise<EventListResponse>(() => {})
+    })
+    const { result } = renderEventsQuery()
+    await waitFor(() => expect(signals).toHaveLength(1))
+
+    act(() => result.current.setSearch('checkout'))
+
+    await waitFor(() => expect(signals).toHaveLength(2))
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(false)
+  })
+})
