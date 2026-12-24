@@ -18,11 +18,19 @@ from __future__ import annotations
 
 import sys
 from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.orm import Session
 
 from tripl.core.demo_warehouse import incidents_between
+from tripl.models.organization import DEFAULT_ORG_ID
+from tripl.models.project import Project
+from tripl.models.project_anomaly_settings import ProjectAnomalySettings
+from tripl.services.demo.builders.alerts import FLAKY_RULE_NAME
+from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.tasks.metrics.signals import _alert_recent_window
 
 #: The day after a two-hour incident, five minutes before its signals turned a
 #: day old.
@@ -95,3 +103,89 @@ async def test_a_demo_shows_an_open_signal_across_hour_and_day_boundaries(
         if not response.json():
             empty.append(instant.isoformat())
     assert not empty, f"no open signal at {empty}"
+
+
+async def test_a_demo_files_alerts_when_dispatch_crosses_the_24h_boundary(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A demo dispatching after 14:00 UTC still alerts on yesterday's incident."""
+    yesterday = BUILT_AT.replace(hour=0, minute=0) - timedelta(days=1)
+    (incident,) = incidents_between(yesterday, yesterday + timedelta(days=1))
+    assert incident.end - incident.start == timedelta(hours=2)
+
+    _Now.instant = BUILT_AT
+    import tripl.core.adapters.demo_memory
+    import tripl.services.monitoring_utils
+    import tripl.worker.tasks.lifecycle
+    import tripl.worker.tasks.metrics.dispatch
+    import tripl.worker.tasks.metrics.signals
+    import tripl.worker.tasks.metrics.tasks as metrics_tasks
+    import tripl.worker.tasks.scan  # noqa: F401
+
+    _pin_the_clock(monkeypatch)
+    real_prepare = metrics_tasks._prepare_alert_deliveries
+
+    def _dispatch_after_boundary(*args: Any, **kwargs: Any) -> Any:
+        _Now.instant = datetime(2026, 12, 22, 14, 0, 5, tzinfo=UTC)
+        return real_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(metrics_tasks, "_prepare_alert_deliveries", _dispatch_after_boundary)
+
+    created = await client.post("/api/v1/projects/demo")
+    assert created.status_code == 202, created.text
+    assert created.json()["generation_status"] == "ready", created.json()
+    slug = created.json()["slug"]
+
+    inbox_resp = await client.get(f"/api/v1/projects/{slug}/alert-inbox")
+    assert inbox_resp.status_code == 200, inbox_resp.text
+    assert inbox_resp.json()["items"], "demo alert inbox is empty after 14:00 UTC"
+
+    deliveries_resp = await client.get(f"/api/v1/projects/{slug}/alert-deliveries")
+    assert deliveries_resp.status_code == 200, deliveries_resp.text
+    payload = deliveries_resp.json()
+    deliveries = payload["items"] if isinstance(payload, dict) else payload
+    assert deliveries, "demo alert deliveries are empty after 14:00 UTC"
+    assert any(d.get("rule_name") == FLAKY_RULE_NAME for d in deliveries), (
+        f"no volume-anomaly delivery for {FLAKY_RULE_NAME!r}: "
+        f"{[d.get('rule_name') for d in deliveries]}"
+    )
+
+
+async def test_alert_recent_window_only_widens_for_demo_projects() -> None:
+    """Alert dispatch widens past 24h for demos only and never narrows below 24h."""
+    async with TestSessionLocal() as session:
+        demo_wide = Project(
+            name="Demo Wide",
+            slug="demo-alert-window-wide",
+            organization_id=DEFAULT_ORG_ID,
+            is_demo=True,
+        )
+        demo_narrow = Project(
+            name="Demo Narrow",
+            slug="demo-alert-window-narrow",
+            organization_id=DEFAULT_ORG_ID,
+            is_demo=True,
+        )
+        regular_wide = Project(
+            name="Regular Wide",
+            slug="regular-alert-window-wide",
+            organization_id=DEFAULT_ORG_ID,
+            is_demo=False,
+        )
+        session.add_all([demo_wide, demo_narrow, regular_wide])
+        await session.flush()
+        session.add_all(
+            [
+                ProjectAnomalySettings(project_id=demo_wide.id, recent_signal_window_hours=48),
+                ProjectAnomalySettings(project_id=demo_narrow.id, recent_signal_window_hours=6),
+                ProjectAnomalySettings(project_id=regular_wide.id, recent_signal_window_hours=48),
+            ]
+        )
+        await session.flush()
+
+        def _check(sync_session: Session) -> None:
+            assert _alert_recent_window(sync_session, demo_wide.id) == timedelta(hours=48)
+            assert _alert_recent_window(sync_session, demo_narrow.id) is None
+            assert _alert_recent_window(sync_session, regular_wide.id) is None
+
+        await session.run_sync(_check)
