@@ -92,7 +92,6 @@ def test_the_generated_env_is_exactly_this(install_dir: Path) -> None:
         "ENCRYPTION_KEY=q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=\n"
         "SECRET_KEY=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS\n"
         "POSTGRES_PASSWORD=abababababababababababababababababababababababab\n"
-        "RABBITMQ_PASSWORD=abababababababababababababababababababababababab\n"
         "\n"
         "# Anonymous usage telemetry: one small ping a day, no names, emails, hosts or\n"
         "# data. What it holds: https://docs.tripl.io/run/telemetry\n"
@@ -245,7 +244,7 @@ def test_both_passwords_are_hex_only() -> None:
     the encoding.
     """
     values = secrets.generate()
-    for name in ("POSTGRES_PASSWORD", "RABBITMQ_PASSWORD"):
+    for name in ("POSTGRES_PASSWORD",):
         assert set(values[name]) <= set("0123456789abcdef"), name
         assert len(values[name]) == 48, name
 
@@ -253,7 +252,6 @@ def test_both_passwords_are_hex_only() -> None:
 def test_no_generated_value_is_a_dev_credential() -> None:
     """``assert_production_ready`` refuses ``tripl:tripl`` and ``guest:guest``."""
     values = secrets.generate()
-    assert values["POSTGRES_PASSWORD"] != values["RABBITMQ_PASSWORD"]
     assert "tripl" not in values.values()
     assert "guest" not in values.values()
 
@@ -292,24 +290,20 @@ def plan(
     )
 
 
-def test_a_fresh_directory_plans_three_creates_and_applying_sets_the_modes(
+def test_a_fresh_directory_plans_two_creates_and_applying_sets_the_modes(
     install_dir: Path,
 ) -> None:
     writes = plan(install_dir)
-    assert [w.action for w in writes] == [CREATE, CREATE, CREATE]
+    assert [w.action for w in writes] == [CREATE, CREATE]
 
     install_dir.mkdir(parents=True)
     files.apply(writes)
 
     assert (install_dir / "compose.yaml").read_text() == files.packaged("compose.yaml")
-    assert (install_dir / "infra/rabbitmq/rabbitmq.conf").read_text() == files.packaged(
-        "rabbitmq.conf"
-    )
     if sys.platform == "win32":  # pragma: no cover - POSIX-only assertion
         return
     assert (install_dir / ".env").stat().st_mode & 0o777 == 0o600
     assert (install_dir / "compose.yaml").stat().st_mode & 0o777 == 0o644
-    assert (install_dir / "infra/rabbitmq/rabbitmq.conf").stat().st_mode & 0o777 == 0o644
 
 
 def test_a_complete_env_is_never_opened_for_writing(install_dir: Path) -> None:
@@ -321,7 +315,7 @@ def test_a_complete_env_is_never_opened_for_writing(install_dir: Path) -> None:
     stat_before = env.stat()
 
     again = plan(install_dir, values=stub_values(0x11))
-    assert [w.action for w in again] == [UNCHANGED, UNCHANGED, KEPT]
+    assert [w.action for w in again] == [UNCHANGED, KEPT]
     files.apply(again)
 
     assert env.read_bytes() == before
@@ -341,23 +335,22 @@ def test_an_incomplete_env_is_appended_to_and_every_existing_line_survives(
         "\n"
         "ENCRYPTION_KEY=already-set\n"
         "SECRET_KEY=already-set\n"
-        "POSTGRES_PASSWORD=already-set\n"
         "TRIPL_IMAGE=ghcr.io/tripl-io/tripl\n"
         "TRIPL_VERSION=1.4.0"
     )
     env.write_text(original, encoding="utf-8")
     os.chmod(env, 0o600)
 
-    write = plan(install_dir)[2]
+    write = plan(install_dir)[1]
     assert write.action == APPEND
-    assert write.keys == ("RABBITMQ_PASSWORD",)
+    assert write.keys == ("POSTGRES_PASSWORD",)
     files.apply([write])
 
     updated = env.read_text(encoding="utf-8")
     assert updated.startswith(original)
     assert files.parse_env(updated)["TRIPL_VERSION"] == "1.4.0"
     assert files.parse_env(updated)["ENCRYPTION_KEY"] == "already-set"
-    assert files.parse_env(updated)["RABBITMQ_PASSWORD"] == stub_values()["RABBITMQ_PASSWORD"]
+    assert files.parse_env(updated)["POSTGRES_PASSWORD"] == stub_values()["POSTGRES_PASSWORD"]
     if sys.platform != "win32":
         assert env.stat().st_mode & 0o777 == 0o600
 
@@ -388,19 +381,15 @@ def test_force_keeps_a_timestamped_copy_of_what_it_replaced(install_dir: Path) -
     """
     install_dir.mkdir(parents=True)
     compose = install_dir / "compose.yaml"
-    rabbit = install_dir / files.RABBITMQ_RELATIVE
-    rabbit.parent.mkdir(parents=True)
     compose.write_text("services: {}  # mine\n", encoding="utf-8")
-    rabbit.write_text("consumer_timeout = 1\n", encoding="utf-8")
 
     writes = plan(install_dir, force=True)
-    assert [w.action for w in writes[:2]] == [REPLACE, REPLACE]
-    files.apply(writes[:2])
+    assert [w.action for w in writes[:1]] == [REPLACE]
+    files.apply(writes[:1])
 
-    for path, original in ((compose, "services: {}  # mine\n"), (rabbit, "consumer_timeout = 1\n")):
-        backup = files.backup_path(path, STAMP)
-        assert backup.name == f"{path.name}.bak.20260801T120000Z"
-        assert backup.read_text() == original, f"{path.name} was replaced with no copy kept"
+    backup = files.backup_path(compose, STAMP)
+    assert backup.name == "compose.yaml.bak.20260801T120000Z"
+    assert backup.read_text() == "services: {}  # mine\n"
     # ...and the note names it, so the operator can diff without being told where.
     assert "compose.yaml.bak.20260801T120000Z" in writes[0].note
     assert compose.read_text() == files.packaged("compose.yaml")

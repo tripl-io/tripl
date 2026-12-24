@@ -1655,21 +1655,6 @@ def test_both_stacks_forward_every_documented_embedding_variable() -> None:
         )
 
 
-def test_the_packaged_rabbitmq_conf_matches_the_repo_one() -> None:
-    """No transform at all here - and it is not optional.
-
-    compose.yaml bind-mounts `./infra/rabbitmq/rabbitmq.conf`. Docker's response
-    to a missing bind-mount source is to create a DIRECTORY at that path, after
-    which RabbitMQ fails to start with an error naming neither tripl nor the
-    mount. Its `consumer_timeout` is also what stops a long metrics replay from
-    being force-requeued mid-run.
-    """
-    from tripl_cli.install.files import packaged
-
-    source = REPO_ROOT / "infra" / "rabbitmq" / "rabbitmq.conf"
-    assert packaged("rabbitmq.conf") == source.read_text(encoding="utf-8")
-
-
 def test_every_generated_variable_name_is_documented() -> None:
     """The .env `tripl install` writes is a published interface; pin the NAMES.
 

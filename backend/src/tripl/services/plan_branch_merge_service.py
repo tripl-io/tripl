@@ -33,7 +33,6 @@ from tripl.services import (
 )
 from tripl.services._branch_counterparts import main_counterparts
 from tripl.services._branch_event_threads import move_event_threads
-from tripl.services._celery_dispatch import dispatch
 from tripl.services._plan_branch_locks import lock_main_plan_for_merge
 from tripl.services._plan_branch_merge_events import apply_event_types, apply_events
 from tripl.services._plan_branch_merge_fields import (
@@ -67,6 +66,7 @@ from tripl.services.plan_revision_service import (
 )
 from tripl.services.project_branch_settings_service import read_branch_merge_policy
 from tripl.services.project_links import project_link
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -675,12 +675,10 @@ async def _enqueue_implementation_ticket(
         if config is None or not config.enabled:
             return
         summary = f"Implement {len(event_ids)} event(s) from branch '{branch_name}'"
-        # Lazy import: the worker task module pulls in Celery/worker deps that the
-        # async request path shouldn't import at module load (cycle avoidance).
         from tripl.worker.tasks.implementation_tickets import create_implementation_ticket
 
-        await dispatch(
-            create_implementation_ticket.delay,
+        await enqueue_now(
+            create_implementation_ticket,
             str(project_id),
             str(branch_id),
             event_ids,

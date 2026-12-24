@@ -29,7 +29,7 @@ import pytest
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.core.dead_events import DEAD_EVENT_DAYS, dead_event_clause
 from tripl.models import Base
 from tripl.models.data_source import DataSource

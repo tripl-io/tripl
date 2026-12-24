@@ -128,9 +128,18 @@ SMTP_SECURITY_MODES = (
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://tripl:tripl@localhost:5432/tripl"
     sync_database_url: str = "postgresql+psycopg://tripl:tripl@localhost:5432/tripl"
-    rabbitmq_url: str = "amqp://guest:guest@localhost:5672//"
     # Empty string disables caching — every read falls through to DB.
     redis_url: str = ""
+    # Background worker supervisor settings (PostgreSQL-backed queue).
+    worker_concurrency: int = 4
+    worker_fast_reserved: int = 1
+    worker_max_warehouse_per_org: int = 2
+    worker_db_pool_size: int = 2
+    worker_db_max_overflow: int = 2
+    worker_lease_seconds: int = 90
+    worker_heartbeat_seconds: int = 20
+    worker_max_lost_leases: int = 3
+    worker_paused: bool = False
     encryption_key: str = ""  # Fernet key for encrypting data source secrets
     # Application secret used to key HMAC over session tokens (see
     # auth_utils.hash_session_token). Required in production; rotating it
@@ -701,7 +710,6 @@ class Settings(BaseSettings):
         for label, url in (
             ("DATABASE_URL", self.database_url),
             ("SYNC_DATABASE_URL", self.sync_database_url),
-            ("RABBITMQ_URL", self.rabbitmq_url),
         ):
             if any(marker in url for marker in _DEV_CREDENTIAL_MARKERS):
                 problems.append(

@@ -56,7 +56,7 @@ from tripl.models.variable_value import VariableValue
 from tripl.services import app_settings_service
 from tripl.services.shadow_identity import resolve_held_candidates
 from tripl.services.source_freshness import compute_config_freshness, is_holding
-from tripl.worker.celery_app import celery_app
+from tripl.worker.registry import worker_task
 from tripl.worker.search_reindex import reindex_main_branch_from_worker
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics._helpers import (
@@ -603,12 +603,13 @@ def _widen_for_held_buckets(
     return widened if time_from.tzinfo is not None else widened.replace(tzinfo=None)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.metrics.collect_metrics",
     bind=True,
     max_retries=0,
     soft_time_limit=COLLECT_METRICS_SOFT_TIME_LIMIT_SECONDS,
     time_limit=COLLECT_METRICS_TIME_LIMIT_SECONDS,
+    lane="warehouse",
 )
 def collect_metrics(
     self: object,

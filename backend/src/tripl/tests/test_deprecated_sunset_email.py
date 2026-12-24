@@ -34,6 +34,11 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+# Enter the worker package through ``celery_app``. It is what binds the task
+# names before the task modules import one another, so importing
+# ``tripl.worker.tasks.alerts_digest`` directly walks into the
+# alerts <-> alerts_digest cycle (ImportError: partially initialized module).
+import tripl.worker.app  # noqa: F401
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN
 from tripl.config import SMTP_SECURITY_STARTTLS
 from tripl.crypto import encrypt_value
@@ -44,12 +49,6 @@ from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.services import app_settings_service
 from tripl.tests._sunset_findings import open_sunset_finding
-
-# Enter the worker package through ``celery_app``. It is what binds the task
-# names before the task modules import one another, so importing
-# ``tripl.worker.tasks.alerts_digest`` directly walks into the
-# alerts <-> alerts_digest cycle (ImportError: partially initialized module).
-from tripl.worker.celery_app import celery_app  # noqa: F401
 from tripl.worker.tasks import alerts_channels
 from tripl.worker.tasks.alerts_channels import DIGEST_SUBJECT_TITLE
 from tripl.worker.tasks.alerts_digest import (

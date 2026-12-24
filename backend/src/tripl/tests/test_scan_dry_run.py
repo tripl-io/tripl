@@ -6,8 +6,6 @@ keeping that promise: the answer comes out of the real planner, and it never
 claims to be more complete than the sample it looked at.
 """
 
-import ast
-import pathlib
 import uuid
 from datetime import datetime
 
@@ -23,7 +21,7 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.schemas.scan_config import ScanDryRunResponse
-from tripl.worker import celery_app as celery_app_module
+from tripl.worker import app as worker_app_module
 from tripl.worker import db as worker_db
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 
@@ -699,28 +697,8 @@ class TestDryRunTaskWiring:
         dry-run job already queued by the running deployment unroutable."""
         assert dry_run_tasks.dry_run_scan_config_async.name == DRY_RUN_TASK_NAME
 
-    def test_the_celery_app_imports_this_module_so_the_worker_registers_the_task(self) -> None:
-        """Read at the SOURCE level on purpose.
-
-        ``celery_app.tasks`` cannot answer this question, and a test that asks it
-        passes whether or not the registration line exists — importing this test
-        module already imports ``scan_dry_run``, and the decorator registers the
-        task as a side effect. The worker process imports only
-        ``tripl.worker.celery_app``, so that file's import list IS the mechanism,
-        and it is invisible to every runtime assertion the suite can make. Drop
-        the line and the API dispatches dry-run messages a worker answers
-        ``NotRegistered`` to.
-        """
-        module_source = pathlib.Path(celery_app_module.__file__ or "").read_text()
-        imported = {
-            alias.name
-            for node in ast.parse(module_source).body
-            if isinstance(node, ast.Import)
-            for alias in node.names
-        }
-        assert "tripl.worker.tasks.scan_dry_run" in imported, sorted(
-            name for name in imported if name.startswith("tripl.worker.tasks")
-        )
+    def test_the_worker_app_lists_this_module_so_the_worker_registers_the_task(self) -> None:
+        assert "tripl.worker.tasks.scan_dry_run" in worker_app_module.TASK_MODULES
 
     def test_the_db_helpers_are_module_level_in_the_module_that_owns_the_task(self) -> None:
         """``_get_sync_session``/``_build_adapter`` are patched through

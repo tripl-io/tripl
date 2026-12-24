@@ -343,7 +343,7 @@ const CORE_WORKSPACE_GROUPS: SettingsNavGroup[] = [
         icon: Server,
         path: platformSectionPath('system'),
         platformOnly: true,
-        keywords: ['version', 'health', 'migration', 'celery', 'redis'],
+        keywords: ['version', 'health', 'migration', 'worker', 'redis'],
       },
     ],
   },

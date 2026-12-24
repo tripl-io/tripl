@@ -956,7 +956,7 @@ jobs:
         env:
           RATE_LIMIT_ENABLED: "false"
         run: |
-          docker compose -f compose.dev.yaml up --build -d api celery-worker celery-beat frontend
+          docker compose -f compose.dev.yaml up --build -d api worker frontend
           for i in $(seq 1 90); do
             curl -sf -o /dev/null http://127.0.0.1:5173/api/v1/auth/status && exit 0
             sleep 5
@@ -998,7 +998,7 @@ jobs:
       # when the logs and the report are needed most.
       - name: Stack logs
         if: ${{ failure() || cancelled() }}
-        run: docker compose -f compose.dev.yaml logs --no-color --tail 300 api celery-worker frontend
+        run: docker compose -f compose.dev.yaml logs --no-color --tail 300 api worker frontend
 
       # Uploaded from green runs too: a test that passed on its retry leaves the
       # job green, and the first attempt's trace and video are only here. The

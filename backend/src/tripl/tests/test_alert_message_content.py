@@ -58,7 +58,7 @@ from sqlalchemy.orm import Session, sessionmaker
 # ``alerts_digest`` has not defined yet. Under pytest the alphabetically earlier
 # test_alert_*.py files happen to enter safely first; this file does not rely on
 # that, so it can also be run on its own.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,

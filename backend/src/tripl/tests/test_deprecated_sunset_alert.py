@@ -116,7 +116,7 @@ from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.tests._sunset_findings import open_sunset_finding
 from tripl.tests.test_alerting import _seed_telegram_length_case
-from tripl.worker.celery_app import celery_app
+from tripl.worker.app import load_worker_registry
 from tripl.worker.tasks import alerts_messages as am
 from tripl.worker.tasks.alerts import (
     TELEGRAM_DELIVERED_ITEM_IDS_KEY,
@@ -335,21 +335,21 @@ def test_the_sunset_alert_is_scheduled_and_the_name_it_is_scheduled_under_is_reg
     operator is told, and the argument for daily is written out beside the
     entry. Moving it should mean editing that argument too.
     """
-    schedule = celery_app.conf.beat_schedule
-    assert _BEAT_ENTRY in schedule, (
+    tasks, schedules = load_worker_registry()
+    assert _BEAT_ENTRY in schedules, (
         "check_deprecated_sunset_events is registered and callable but nothing "
         "calls it; a task with no caller is dead code"
     )
 
-    entry = schedule[_BEAT_ENTRY]
-    assert entry["task"] == _TASK_NAME
-    assert _TASK_NAME in celery_app.tasks, (
-        "beat names a task the worker will not have registered at run time"
+    entry = schedules[_BEAT_ENTRY]
+    assert entry.task == _TASK_NAME
+    assert _TASK_NAME in tasks, (
+        "schedule names a task the worker will not have registered at run time"
     )
-    schedule = entry["schedule"]
-    assert schedule.hour == {6}
-    assert schedule.minute == {0}
-    assert schedule.day_of_week == set(range(7))
+    schedule = entry.schedule
+    assert schedule.hour == frozenset({6})  # type: ignore[union-attr]
+    assert schedule.minute == frozenset({0})  # type: ignore[union-attr]
+    assert schedule.day_of_week == frozenset(range(7))  # type: ignore[union-attr]
 
 
 def test_the_sunset_alert_is_not_scheduled_at_the_weekly_digests_own_cadence() -> None:
@@ -361,10 +361,11 @@ def test_the_sunset_alert_is_not_scheduled_at_the_weekly_digests_own_cadence() -
     day someone "aligns" the two schedules the reason they diverge is in front
     of them.
     """
-    sunset = celery_app.conf.beat_schedule[_BEAT_ENTRY]["schedule"]
-    weekly = celery_app.conf.beat_schedule["send-weekly-plan-digest"]["schedule"]
-    assert sunset.day_of_week == set(range(7))
-    assert weekly.day_of_week == {1}
+    _, schedules = load_worker_registry()
+    sunset = schedules[_BEAT_ENTRY].schedule
+    weekly = schedules["send-weekly-plan-digest"].schedule
+    assert sunset.day_of_week == frozenset(range(7))  # type: ignore[union-attr]
+    assert weekly.day_of_week == frozenset({1})  # type: ignore[union-attr]
 
 
 # ---------------------------------------------------------------------------

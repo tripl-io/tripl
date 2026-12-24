@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from celery import Task
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,6 +12,7 @@ from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.notification import Notification
 from tripl.tests._anomaly_dry_run_support import run_new_job, seeded_database
 from tripl.tests.test_detect_scoring_parity import _Fixture
+from tripl.worker.queue import set_enqueue_observer
 from tripl.worker.tasks import alert_owner_notify, alerts
 from tripl.worker.tasks.metrics import dispatch
 
@@ -25,7 +25,7 @@ def seeded(
 
 
 def test_no_alert_notification_or_task_is_reached(
-    seeded,
+    seeded: tuple[sessionmaker[Session], _Fixture],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory, fixture = seeded
@@ -37,11 +37,11 @@ def test_no_alert_notification_or_task_is_reached(
     monkeypatch.setattr(alert_owner_notify, "enqueue_owner_notifications", refuse)
     monkeypatch.setattr(alerts.send_alert_delivery, "delay", refuse)
     monkeypatch.setattr(alert_owner_notify.notify_owners, "delay", refuse)
-    # Any task's ``.delay`` goes through ``apply_async``.
-    monkeypatch.setattr(Task, "apply_async", refuse)
-    monkeypatch.setattr(Task, "delay", refuse)
-
-    job = run_new_job(factory, fixture.config.project_id, draft={"sigma_threshold": 30.0})
+    set_enqueue_observer(refuse)
+    try:
+        job = run_new_job(factory, fixture.config.project_id, draft={"sigma_threshold": 30.0})
+    finally:
+        set_enqueue_observer(None)
 
     assert job.status == "completed", job.error_message
     with factory() as session:

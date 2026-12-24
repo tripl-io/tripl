@@ -223,9 +223,43 @@ def _reset_rate_limiters() -> None:
 async def override_get_session() -> AsyncGenerator[AsyncSession]:
     async with TestSessionLocal() as session:
         yield session
+        leaked = session.info.get("_uncommitted_worker_jobs")
+        assert not leaked, f"Session closed with uncommitted worker_jobs: {leaked}"
 
 
 app.dependency_overrides[get_session] = override_get_session
+
+
+@pytest.fixture(autouse=True)
+def _wire_worker_queue_sessions() -> Iterator[None]:
+    """Route ``enqueue_now`` to the test SQLite DB and ``enqueue_sync`` to an
+    isolated in-memory sync SQLite queue so unit tests never dial localhost:5432."""
+    from sqlalchemy import create_engine as _create_sync_engine
+    from sqlalchemy.orm import sessionmaker as _sync_sessionmaker
+    from sqlalchemy.pool import StaticPool as _StaticPool
+
+    from tripl.models.worker_queue import WorkerJob
+    from tripl.worker.queue import (
+        set_async_enqueue_session_factory,
+        set_sync_enqueue_session_factory,
+    )
+
+    sync_q_engine = _create_sync_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=_StaticPool,
+    )
+    WorkerJob.__table__.create(sync_q_engine)  # type: ignore[attr-defined]
+    sync_q_factory = _sync_sessionmaker(sync_q_engine, expire_on_commit=False)
+
+    set_async_enqueue_session_factory(TestSessionLocal)
+    set_sync_enqueue_session_factory(sync_q_factory)
+    try:
+        yield
+    finally:
+        set_async_enqueue_session_factory(None)
+        set_sync_enqueue_session_factory(None)
+        sync_q_engine.dispose()
 
 
 # Names the suite uses as "a public destination": RFC 2606 example domains and

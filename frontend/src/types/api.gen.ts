@@ -20107,6 +20107,11 @@ export interface components {
         SyntheticSettings: Record<string, never>;
         /** SystemSettings */
         SystemSettings: {
+            /**
+             * Active Workers
+             * @default 0
+             */
+            active_workers: number;
             /** Alembic Head Revision */
             alembic_head_revision?: string | null;
             /** Alembic Revision */
@@ -20127,8 +20132,6 @@ export interface components {
             encryption_key_configured: boolean;
             /** Openai Api Key Configured */
             openai_api_key_configured: boolean;
-            /** Rabbitmq Url Configured */
-            rabbitmq_url_configured: boolean;
             /** Redis Url Configured */
             redis_url_configured: boolean;
             /** Sync Database Url Configured */

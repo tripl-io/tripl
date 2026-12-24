@@ -39,7 +39,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.services.active_org_scope import in_active_org, project_in_active_org
-from tripl.worker.celery_app import celery_app
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics._helpers import (
     STALE_ACTIVE_SCAN_JOB_TIMEOUT,
@@ -332,7 +332,7 @@ _DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_017
 _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_018
 
 
-@celery_app.task(name="tripl.worker.tasks.metrics.check_metrics_due")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.metrics.check_metrics_due", lane="fast")
 def check_metrics_due() -> dict[str, int]:
     """Check which scan configs are due for metrics collection and dispatch tasks."""
     session = _get_sync_session()
@@ -539,11 +539,17 @@ def check_metrics_due() -> dict[str, int]:
                 session.add(job)
                 session.commit()
 
+                org_id = session.scalar(
+                    select(Project.organization_id).where(Project.id == config.project_id)
+                )
                 logger.info(
                     f"Dispatching collect_metrics for {config.name!r} (interval={config.interval})"
                 )
                 try:
-                    collect_metrics.delay(str(config.id), str(job.id))
+                    collect_metrics.apply_async(
+                        args=(str(config.id), str(job.id)),
+                        organization_id=org_id,
+                    )
                 except Exception as exc:
                     job.status = ScanJobStatus.failed.value
                     job.completed_at = datetime.now(UTC)
@@ -858,7 +864,7 @@ def _demo_projects_held(
     }
 
 
-@celery_app.task(name="tripl.worker.tasks.metrics.check_metric_definitions_due")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.metrics.check_metric_definitions_due", lane="fast")
 def check_metric_definitions_due() -> dict[str, int]:
     """Dispatch ``collect_metric_definitions`` for every active metric that is due.
 
@@ -891,14 +897,23 @@ def check_metric_definitions_due() -> dict[str, int]:
             .all()
         )
 
+        project_ids = {d.project_id for d in definitions}
+        org_by_project: dict[uuid.UUID, uuid.UUID] = {}
+        if project_ids:
+            org_by_project = {
+                pid: oid
+                for pid, oid in session.execute(
+                    select(Project.id, Project.organization_id).where(Project.id.in_(project_ids))
+                ).all()
+            }
+
         now = datetime.now(UTC)
-        held = _demo_projects_held(session, {d.project_id for d in definitions}, now=now)
+        held = _demo_projects_held(session, project_ids, now=now)
         dispatched = 0
         # Fact metrics are collected in shared warehouse scans, so they are
-        # grouped by interval (one bucket grid per group) and dispatched as a
-        # single batch task per group. ``sql`` / ``event_composition`` metrics
-        # have no shared scan to exploit and stay per-metric.
-        fact_groups: dict[str, list[MetricDefinition]] = {}
+        # grouped by (organization_id, interval): one bucket grid per group AND
+        # one owning organization per job so warehouse per-org caps apply cleanly.
+        fact_groups: dict[tuple[uuid.UUID | None, str], list[MetricDefinition]] = {}
         for definition in definitions:
             if definition.project_id in held:
                 continue
@@ -931,7 +946,8 @@ def check_metric_definitions_due() -> dict[str, int]:
                 else MetricKind(definition.kind)
             )
             if kind is MetricKind.fact and definition.interval is not None:
-                fact_groups.setdefault(str(definition.interval), []).append(definition)
+                org_id = org_by_project.get(definition.project_id)
+                fact_groups.setdefault((org_id, str(definition.interval)), []).append(definition)
                 continue
 
             # Mark running before dispatch (the one-active guard, analogous to
@@ -945,7 +961,10 @@ def check_metric_definitions_due() -> dict[str, int]:
                 definition.kind,
             )
             try:
-                collect_metric_definitions.delay(str(definition.id))
+                collect_metric_definitions.apply_async(
+                    args=(str(definition.id),),
+                    organization_id=org_by_project.get(definition.project_id),
+                )
             except Exception as exc:
                 mark_collection_error(
                     definition, f"Failed to dispatch collect_metric_definitions: {exc}"
@@ -954,7 +973,7 @@ def check_metric_definitions_due() -> dict[str, int]:
                 raise
             dispatched += 1
 
-        for interval_code, group in fact_groups.items():
+        for (org_id, interval_code), group in fact_groups.items():
             # Mark ALL members running before dispatch so the one-active guard
             # holds for the whole batch (mirrors the per-metric path above).
             for definition in group:
@@ -963,12 +982,16 @@ def check_metric_definitions_due() -> dict[str, int]:
 
             metric_ids = [str(definition.id) for definition in group]
             logger.info(
-                "Dispatching collect_fact_metrics_batch for %s fact metrics (interval=%s)",
+                "Dispatching collect_fact_metrics_batch for %s fact metrics (interval=%s org=%s)",
                 len(group),
                 interval_code,
+                org_id,
             )
             try:
-                collect_fact_metrics_batch.delay(metric_ids)
+                collect_fact_metrics_batch.apply_async(
+                    args=(metric_ids,),
+                    organization_id=org_id,
+                )
             except Exception as exc:
                 for definition in group:
                     mark_collection_error(

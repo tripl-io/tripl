@@ -1292,9 +1292,10 @@ A health/build panel. It starts with a **Version** tile showing the server
 version and edition (Community or Enterprise); quote it in bug reports. Each
 environment tile shows **Configured** or **Unset** and names its variable:
 Debug mode (`DEBUG`), Database URL (`DATABASE_URL`), Sync database URL
-(`SYNC_DATABASE_URL`), RabbitMQ URL (`RABBITMQ_URL`), Redis URL (`REDIS_URL`),
+(`SYNC_DATABASE_URL`), Redis URL (`REDIS_URL`),
 Encryption key (`ENCRYPTION_KEY`) and the OpenAI fallback key
-(`OPENAI_API_KEY`). A tile that needs action says which variable to set before
+(`OPENAI_API_KEY`), plus an **Active workers** count backed by
+`worker_heartbeats`. A tile that needs action says which variable to set before
 restarting. One further tile, **Schema revision**, reports the
 Alembic revision this instance's database is actually stamped with — the
 `version_num` in its `alembic_version` table — in one of four states:

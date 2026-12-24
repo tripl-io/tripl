@@ -8,11 +8,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.services import telemetry_service
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.registry import worker_task
 
 
-@celery_app.task(name="tripl.worker.tasks.telemetry.send_telemetry")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.telemetry.send_telemetry", lane="fast")
 def send_telemetry() -> dict[str, Any]:
     reason = telemetry_service.inactive_reason()
     if reason is not None:

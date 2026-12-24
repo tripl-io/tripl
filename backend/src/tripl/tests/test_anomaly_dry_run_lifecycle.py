@@ -8,7 +8,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -22,6 +21,7 @@ from tripl.tests._anomaly_dry_run_support import (
     seeded_database,
 )
 from tripl.tests.test_detect_scoring_parity import _Fixture
+from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.tasks.metrics import dry_run
 
 

@@ -919,36 +919,40 @@ async def test_a_draft_test_refuses_an_unknown_severity(client: AsyncClient) -> 
 
 
 def test_enqueue_publishes_inline_in_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tripl.worker.celery_app import celery_app
+    from tripl.worker import queue as queue_module
+    from tripl.worker.app import load_worker_registry
 
-    sent: list[tuple[str, list[object]]] = []
-    monkeypatch.setattr(celery_app, "send_task", lambda name, args: sent.append((name, args)))
+    tasks, _ = load_worker_registry()
+    sent: list[tuple[object, tuple[object, ...]]] = []
+    monkeypatch.setattr(
+        queue_module, "enqueue_sync", lambda name, *args, **_kw: sent.append((name, args))
+    )
     project_id, group_id = uuid.uuid4(), uuid.uuid4()
 
     alerts_pagerduty.enqueue_resolve(project_id, [group_id])
 
-    assert sent == [(alerts_pagerduty.RESOLVE_TASK_NAME, [str(project_id), [str(group_id)]])]
-    assert alerts_pagerduty.RESOLVE_TASK_NAME in celery_app.tasks
+    assert sent == [(alerts_pagerduty.RESOLVE_TASK_NAME, (str(project_id), [str(group_id)]))]
+    assert alerts_pagerduty.RESOLVE_TASK_NAME in tasks
 
 
 @pytest.mark.asyncio
 async def test_enqueue_stays_off_the_event_loop_and_never_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """On the API side the publish is offloaded, and a broker failure is swallowed."""
+    """On the API side the publish is offloaded, and a queue failure is swallowed."""
     import asyncio
     import threading
 
-    from tripl.worker.celery_app import celery_app
+    from tripl.worker import queue as queue_module
 
     loop_thread = threading.get_ident()
     threads: list[int] = []
 
-    def broker_down(name: str, args: list[object]) -> None:
+    def queue_down(*_args: object, **_kwargs: object) -> None:
         threads.append(threading.get_ident())
-        raise ConnectionError("broker unreachable")
+        raise ConnectionError("queue unreachable")
 
-    monkeypatch.setattr(celery_app, "send_task", broker_down)
+    monkeypatch.setattr(queue_module, "enqueue_sync", queue_down)
     alerts_pagerduty.enqueue_resolve(uuid.uuid4(), [uuid.uuid4()])
     pending = list(alerts_pagerduty._BACKGROUND)
     await asyncio.gather(*pending, return_exceptions=True)

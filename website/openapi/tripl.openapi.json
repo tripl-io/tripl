@@ -73844,9 +73844,10 @@
             "type": "boolean",
             "title": "Sync Database Url Configured"
           },
-          "rabbitmq_url_configured": {
-            "type": "boolean",
-            "title": "Rabbitmq Url Configured"
+          "active_workers": {
+            "type": "integer",
+            "title": "Active Workers",
+            "default": 0
           },
           "redis_url_configured": {
             "type": "boolean",
@@ -73911,7 +73912,6 @@
           "debug",
           "database_url_configured",
           "sync_database_url_configured",
-          "rabbitmq_url_configured",
           "redis_url_configured",
           "encryption_key_configured",
           "openai_api_key_configured"

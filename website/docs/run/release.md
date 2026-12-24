@@ -307,10 +307,11 @@ docker compose ps -a     # migrate and metrics-init one-shots Completed; app/wor
 ```
 
 The stack from [`compose.yaml`](https://github.com/tripl-io/tripl/blob/main/compose.yaml)
-is `postgres`, `rabbitmq`, `redis`, a one-shot `migrate` (`alembic upgrade head`
+is `postgres`, `redis`, a one-shot `migrate` (`alembic upgrade head`
 before anything starts), a one-shot `metrics-init` (clears stale Prometheus
 multiprocess files from the shared volume, then exits like `migrate`), the `app`
-(API + SPA on `:8000`), and `celery-worker` / `celery-beat` — all from the same
+(API + SPA on `:8000`), and `worker` (PostgreSQL-backed queue supervisor +
+DB-leased scheduler) — all from the same
 image. The `migrate`
 one-shot must reach **Completed** before `app`/workers start, so a multi-worker
 deploy never races the schema upgrade.

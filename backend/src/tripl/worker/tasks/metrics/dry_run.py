@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, event, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
@@ -58,8 +57,9 @@ from tripl.models.signal_triage import SignalTriage
 from tripl.services import signal_triage_service
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS
 from tripl.services.planned_event_service import planned_event_for
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.exceptions import SoftTimeLimitExceeded
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 from tripl.worker.tasks.metrics.detect import (
@@ -769,7 +769,7 @@ def execute_dry_run(
         return AnomalyDryRunStatus.failed.value
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.metrics.dry_run.run_anomaly_settings_dry_run",
     bind=True,
     max_retries=0,
@@ -777,6 +777,7 @@ def execute_dry_run(
     # soft limit only catches a scope that hangs.
     soft_time_limit=17 * 60,
     time_limit=20 * 60,
+    lane="warehouse",
 )
 def run_anomaly_settings_dry_run(self: object, job_id: str) -> dict[str, object]:
     """Score a detector settings dry run off the request path."""
@@ -794,8 +795,9 @@ def run_anomaly_settings_dry_run(self: object, job_id: str) -> dict[str, object]
         job_session.close()
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.metrics.dry_run.requeue_stranded_anomaly_dry_runs",
+    lane="fast",
 )
 def requeue_stranded_anomaly_dry_runs() -> dict[str, int]:
     """Fail dry runs whose worker is gone and start the next waiting one.

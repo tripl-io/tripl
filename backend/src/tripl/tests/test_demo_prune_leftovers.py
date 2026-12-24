@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first and for its side effect: the worker task package is
 # import-order sensitive (see test_demo_v5_runtime).
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.models import Base
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus

@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from tripl.worker.celery_app import celery_app
+from tripl.worker.app import COMMUNITY_SCHEDULES
 from tripl.worker.tasks import alert_flush, demo_runtime
 from tripl.worker.tasks.metrics import dry_run as anomaly_dry_run
 from tripl.worker.tasks.metrics import freshness_sweep
@@ -174,23 +174,18 @@ def _polls_around_the_clock(schedule: Any) -> bool:
 
 
 def test_every_polling_beat_entry_expires_within_its_interval() -> None:
-    # Community's own entries; an extension's carry their own options.
-    community = {
-        name: entry
-        for name, entry in celery_app.conf.beat_schedule.items()
-        if entry["task"].startswith("tripl.worker.")
-    }
+    community = {entry.name: entry for entry in COMMUNITY_SCHEDULES}
     for name, entry in community.items():
-        expires = entry.get("options", {}).get("expires")
-        schedule = entry["schedule"]
+        expires = entry.expires_seconds
+        schedule = entry.schedule
         if _polls_around_the_clock(schedule):
-            interval = 3600 // len(schedule.minute)
+            interval = 3600 // len(schedule.minute)  # type: ignore[attr-defined]
             assert expires is not None and 0 < expires <= interval, name
         else:
             # A late daily or weekly run beats a skipped one.
             assert expires is None, name
 
-    assert community["flush-due-alert-digests"]["options"] == {"expires": 60}
-    assert community["send-instant-notification-emails"]["options"] == {"expires": 60}
-    assert community["check-metrics-due"]["options"] == {"expires": 300}
-    assert community["requeue-stranded-anomaly-dry-runs"]["options"] == {"expires": 300}
+    assert community["flush-due-alert-digests"].expires_seconds == 60
+    assert community["send-instant-notification-emails"].expires_seconds == 60
+    assert community["check-metrics-due"].expires_seconds == 300
+    assert community["requeue-stranded-anomaly-dry-runs"].expires_seconds == 300

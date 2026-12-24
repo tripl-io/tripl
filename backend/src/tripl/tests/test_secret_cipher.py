@@ -169,13 +169,12 @@ def test_check_refuses_a_cipher_that_cannot_be_built() -> None:
 
 
 def test_the_worker_refuses_to_start_on_a_failing_cipher() -> None:
-    """Celery swallows an ``Exception`` from a signal handler, so it is a SystemExit."""
-    from tripl.worker.celery_app import _check_secret_cipher
+    from tripl.worker.app import check_secret_cipher
 
     with override_extensions([_Supplies(_Reversing(broken=True))]), pytest.raises(SystemExit):
-        _check_secret_cipher()
+        check_secret_cipher()
     with override_extensions([]):
-        _check_secret_cipher()
+        check_secret_cipher()
 
 
 async def test_the_api_refuses_to_start_on_a_failing_cipher(

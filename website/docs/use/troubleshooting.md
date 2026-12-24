@@ -12,11 +12,10 @@ worker, adapters, and startup checks actually behave — not guesswork.
 Before you dig into a specific symptom, two facts explain most "nothing is
 happening" reports:
 
-- **The background worker and scheduler do the work, not the API.** Scans,
-  metric collection, anomaly detection, and alert delivery all run as Celery
-  tasks on the `celery-worker` container, dispatched on a schedule by
-  `celery-beat`. If either container is down, the UI stays up but nothing
-  progresses.
+- **The background worker does the work, not the API.** Scans,
+  metric collection, anomaly detection, and alert delivery all run as background
+  tasks on the `worker` container, which also hosts the DB-leased periodic
+  scheduler. If it is down, the UI stays up but nothing progresses.
 - **Filling the catalog and collecting metric points are two different things.**
   A run of a scan (`run_scan`) discovers events and fills the tracking plan.
   Metric points, anomalies, and alerts come from a separate, scheduled
@@ -27,13 +26,12 @@ A quick health check for a Docker deployment:
 
 ```bash
 docker compose ps
-docker compose logs -f celery-worker
-docker compose logs -f celery-beat
+docker compose logs -f worker
 ```
 
-You want to see `postgres`, `rabbitmq`, `redis`, `app`, `celery-worker`, and
-`celery-beat` healthy/running, and the `migrate` one-shot already exited
-successfully (`Exited (0)` in `docker compose ps`).
+You want to see `postgres`, `redis`, `app`, and `worker` healthy/running, and
+the `migrate` one-shot already exited successfully (`Exited (0)` in
+`docker compose ps`).
 
 ---
 
@@ -75,9 +73,10 @@ monitoring charts stay empty and no anomalies or alerts ever show up.
    A config missing either is silently skipped — it will never collect metrics,
    only catalog events. Its runs still succeed, which is why this looks like
    nothing is wrong.
-2. **`celery-beat` is not running.** Metric collection is triggered by the
-   beat schedule entry `check-metrics-due`, which fires every 300 seconds. With
-   no beat container, `collect_metrics` is never dispatched.
+2. **The `worker` scheduler is not running.** Metric collection is triggered by
+   the `check-metrics-due` schedule entry (every 300 seconds, coordinated via
+   `worker_schedules` in PostgreSQL). With no `worker` container (or with
+   `WORKER_PAUSED=true`), `collect_metrics` is never dispatched.
 3. **The first complete bucket hasn't closed yet.** On the very first run
    (nothing collected yet) the dispatcher collects immediately; after that it
    only fires once a *new complete* interval bucket exists — the latest complete
@@ -126,11 +125,10 @@ monitoring charts stay empty and no anomalies or alerts ever show up.
 - If the scan is deliberately **Catalog only**, nothing is broken: that mode
   records no metric points by design, so it raises no anomalies and sends no
   alerts.
-- Confirm beat is alive:
+- Confirm the worker supervisor and scheduler are alive:
 
   ```bash
-  docker compose logs --tail=50 celery-beat
-  docker compose logs --tail=100 celery-worker | grep check_metrics_due
+  docker compose logs --tail=100 worker | grep check_metrics_due
   ```
 
   You should see lines like `check_metrics_due: N configs checked, M dispatched`
@@ -277,9 +275,9 @@ sends. A break anywhere in that chain produces silence.
 
 ```bash
 # collect_metrics logs its result, including how many deliveries it queued:
-docker compose logs --tail=200 celery-worker | grep -iE "collect_metrics|alerts_queued"
+docker compose logs --tail=200 worker | grep -iE "collect_metrics|alerts_queued"
 # Why did a specific send fail? The error is persisted on the delivery and logged:
-docker compose logs --tail=200 celery-worker | grep "Failed to send alert delivery"
+docker compose logs --tail=200 worker | grep "Failed to send alert delivery"
 ```
 
 :::tip
@@ -509,7 +507,7 @@ The full exception (with host/port/driver detail) is only in the **worker
 logs**, so always check there first:
 
 ```bash
-docker compose logs --tail=200 celery-worker | grep -iE "scan failed|connection"
+docker compose logs --tail=200 worker | grep -iE "scan failed|connection"
 ```
 
 A handful of **scan** conditions are surfaced **verbatim** because they're
@@ -720,19 +718,19 @@ failed:` followed by a bulleted list. Each bullet is a missing/unsafe setting:
   or `APP_BASE_URL` to your explicit frontend origin. A wildcard breaks
   cookie-based auth because browsers reject credentialed requests against `*`.
 - **A connection URL still uses the dev defaults** (`tripl:tripl` or
-  `guest:guest`). Set real credentials for `DATABASE_URL`, `SYNC_DATABASE_URL`,
-  and `RABBITMQ_URL`.
+  `guest:guest`). Set real credentials for `DATABASE_URL` and
+  `SYNC_DATABASE_URL`.
 
 The production compose file wires these from `.env` and will refuse to even
-render if `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD`, `ENCRYPTION_KEY`,
-`SECRET_KEY`, or `APP_BASE_URL` are unset. See
+render if `POSTGRES_PASSWORD`, `ENCRYPTION_KEY`, `SECRET_KEY`, or
+`APP_BASE_URL` are unset. See
 [Configuration](../run/configuration) and [Deployment](../run/deployment).
 
 ### Schema migration failed
 
 In production, schema upgrades run **once** via the `migrate` one-shot
-(`alembic upgrade head`) *before* the app and workers start — `app`,
-`celery-worker`, and `celery-beat` all wait for
+(`alembic upgrade head`) *before* the app and workers start — `app` and
+`worker` both wait for
 `migrate: service_completed_successfully`. If `migrate` fails, the app never
 starts. Inspect it:
 
@@ -758,44 +756,28 @@ the module directly: `uv run python -m alembic upgrade head`.
 
 ---
 
-## RabbitMQ or PostgreSQL connection errors
+## Worker queue or PostgreSQL connection errors
 
-**Symptom.** The worker/beat logs show repeated broker connection errors, tasks
-never run, or the API logs database connection errors.
+**Symptom.** The worker logs show repeated database connection errors, queued
+jobs stay pending, or scheduled tasks never fire.
 
-### RabbitMQ (the Celery broker)
+### Background worker queue
 
-- The broker URL comes from `RABBITMQ_URL` (e.g.
-  `amqp://tripl:<password>@rabbitmq:5672//`). In production it must **not** use
-  the `guest:guest` dev default — the startup check rejects it.
-- Celery is configured to **retry the broker connection on startup**
-  (`broker_connection_retry_on_startup = True`), so a worker that boots before
-  RabbitMQ is ready keeps trying rather than crashing. Persistent failures mean
-  the broker is genuinely unreachable or the credentials are wrong.
-- In compose, `celery-worker` and `celery-beat` wait for
-  `rabbitmq: service_healthy` (a `rabbitmq-diagnostics ping` health check). If
-  RabbitMQ never becomes healthy, those services won't start.
+- Jobs live in PostgreSQL (`worker_jobs`, `worker_schedules`, and
+  `worker_heartbeats`). There is no RabbitMQ broker to run or tune.
+- Check that `worker` is running, that `WORKER_PAUSED` is not `true`, and that
+  **Settings → Platform → System** shows a non-zero **Active workers** count.
+- Inspect the supervisor logs:
 
 ```bash
-docker compose ps rabbitmq
-docker compose logs --tail=80 rabbitmq
-docker compose logs --tail=80 celery-worker | grep -i amqp
+docker compose ps worker
+docker compose logs --tail=80 worker
 ```
-
-:::note
-The broker's `consumer_timeout` in
-[`infra/rabbitmq/rabbitmq.conf`](https://github.com/tripl-io/tripl/blob/main/infra/rabbitmq/rabbitmq.conf)
-is raised to 26 hours — above the `collect_metrics` hard time limit (25 hours) —
-so a long metrics replay that holds its delivery unacked for the whole run isn't
-force-requeued mid-run. If you replace that config, keep the consumer timeout
-above the `collect_metrics` time limit or long replays will be redelivered and
-run twice as duplicate, competing executions.
-:::
 
 ### PostgreSQL (application database)
 
 - The async API uses `DATABASE_URL`
-  (`postgresql+asyncpg://...`); Celery workers use `SYNC_DATABASE_URL`
+  (`postgresql+asyncpg://...`); background workers use `SYNC_DATABASE_URL`
   (`postgresql+psycopg://...`). **Both** must point at the same database with
   real credentials. A worker that can't reach Postgres can't claim jobs or write
   results, even if the API is fine.
@@ -895,7 +877,7 @@ records no metric points, so nothing downstream of them can fire. Metric points
 come from `collect_metrics`, and the dispatcher only ever selects scans that set
 **both** a schedule and a time column — the pair **Catalog + monitoring** asks
 for. What you never have to do is trigger that collection: pick the mode, and
-`celery-beat` dispatches it from then on. Starting a run by hand adds events and
+the `worker` scheduler dispatches it from then on. Starting a run by hand adds events and
 fields to your plan and writes no metric point — and the one manual metrics path,
 **Replay a period…** in the scan page header, is itself disabled until the scan
 has both.
@@ -926,7 +908,7 @@ same time.
 **A scan failed with a generic "internal error" — where's the real reason?**
 User-facing fields are sanitized to avoid leaking host/port/driver details. The
 full exception is in the worker logs:
-`docker compose logs celery-worker`.
+`docker compose logs worker`.
 
 **My alert never arrived but the UI shows an anomaly. What now?**
 Walk the delivery chain in [Alerts never fire](#alerts-never-fire): destination
@@ -1046,7 +1028,7 @@ Collect the relevant logs and open an issue on
 
 ```bash
 docker compose ps
-docker compose logs --tail=300 celery-worker
+docker compose logs --tail=300 worker
 docker compose logs --tail=100 app
 docker compose logs --tail=100 migrate
 ```

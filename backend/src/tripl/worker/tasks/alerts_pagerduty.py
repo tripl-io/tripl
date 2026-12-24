@@ -301,21 +301,47 @@ def _triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> An
 def queue_pagerduty_resolves(
     session: Session, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
 ) -> None:
-    """Sync (worker) side: resolve these incidents once this session commits."""
-    ids = set(group_ids)
+    """Sync (worker) side: resolve these incidents atomically with this transaction."""
+    ids = sorted(set(group_ids), key=str)
     if not ids or not session.execute(_triggered_here(project_id, ids)).scalar():
         return
-    _register(session, project_id, ids)
+    if enqueue_resolve is not _DEFAULT_ENQUEUE_RESOLVE:
+        _register(session, project_id, set(ids))
+        return
+    from tripl.worker.queue import enqueue_in_tx_sync
+
+    org_id = session.scalar(select(Project.organization_id).where(Project.id == project_id))
+    with session.begin_nested():
+        enqueue_in_tx_sync(
+            session,
+            RESOLVE_TASK_NAME,
+            str(project_id),
+            [str(group_id) for group_id in ids],
+            organization_id=org_id,
+        )
 
 
 async def queue_pagerduty_resolves_async(
     session: AsyncSession, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
 ) -> None:
     """Async (API) side of :func:`queue_pagerduty_resolves`."""
-    ids = set(group_ids)
+    ids = sorted(set(group_ids), key=str)
     if not ids or not await session.scalar(_triggered_here(project_id, ids)):
         return
-    _register(session.sync_session, project_id, ids)
+    if enqueue_resolve is not _DEFAULT_ENQUEUE_RESOLVE:
+        _register(session.sync_session, project_id, set(ids))
+        return
+    from tripl.worker.queue import enqueue_in_tx
+
+    org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
+    async with session.begin_nested():
+        await enqueue_in_tx(
+            session,
+            RESOLVE_TASK_NAME,
+            str(project_id),
+            [str(group_id) for group_id in ids],
+            organization_id=org_id,
+        )
 
 
 def _register(session: Session, project_id: uuid.UUID, ids: set[uuid.UUID]) -> None:
@@ -341,20 +367,13 @@ def _publish_pending(session: Session) -> None:
 
 
 def enqueue_resolve(project_id: uuid.UUID, group_ids: list[uuid.UUID]) -> None:
-    """Publish the resolve task; never raises — the close is already committed.
+    """Publish the resolve task in its own short transaction; never raises."""
+    from tripl.worker.queue import enqueue_sync
 
-    On the API side this runs inside the commit of an ``AsyncSession``, i.e. on
-    the event loop, where a kombu publish against a hung broker would freeze
-    every request on the worker (``services/_celery_dispatch``). There it is
-    scheduled onto the loop through the same thread offload; in a worker, where
-    there is no loop, it is published inline like every other worker publish.
-    """
-    from tripl.worker.celery_app import celery_app
-
-    args = [str(project_id), [str(group_id) for group_id in group_ids]]
+    args = (str(project_id), [str(group_id) for group_id in group_ids])
 
     def publish() -> None:
-        celery_app.send_task(RESOLVE_TASK_NAME, args=args)
+        enqueue_sync(RESOLVE_TASK_NAME, *args)
 
     try:
         loop = asyncio.get_running_loop()
@@ -369,6 +388,9 @@ def enqueue_resolve(project_id: uuid.UUID, group_ids: list[uuid.UUID]) -> None:
         task.add_done_callback(_finish_background)
     except Exception:  # noqa: BLE001 — a lost resolve must not fail the close
         logger.exception("Could not queue the PagerDuty resolve for project %s", project_id)
+
+
+_DEFAULT_ENQUEUE_RESOLVE = enqueue_resolve
 
 
 def _finish_background(task: asyncio.Task[Any]) -> None:

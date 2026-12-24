@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first and for its side effect: the worker task package is
 # import-order sensitive (see test_demo_v5_runtime).
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import EVENTS_SCAN_SQL

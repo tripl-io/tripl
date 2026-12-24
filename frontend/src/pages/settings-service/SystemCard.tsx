@@ -239,14 +239,22 @@ function systemRows(system: SystemSettings): SystemRow[] {
       'Sync database URL',
       'SYNC_DATABASE_URL',
       system.sync_database_url_configured,
-      'The sync Postgres connection Celery tasks check their sessions out of.',
+      'The sync Postgres connection background worker tasks check their sessions out of.',
     ),
-    required(
-      'RabbitMQ URL',
-      'RABBITMQ_URL',
-      system.rabbitmq_url_configured,
-      'The Celery broker every scan, alert and digest task is dispatched through.',
-    ),
+    {
+      label: 'Background worker',
+      env: 'tripl.worker',
+      value:
+        system.active_workers > 0
+          ? `${system.active_workers} online`
+          : 'No active worker',
+      tone: system.active_workers > 0 ? 'success' : 'warning',
+      problem: system.active_workers > 0 ? undefined : 'No active background worker',
+      note:
+        system.active_workers > 0
+          ? 'PostgreSQL-backed worker supervisor is reporting a live heartbeat.'
+          : 'Scans, metrics, alerts, and scheduled tasks wait in the queue until a worker starts.',
+    },
     {
       label: 'Redis URL',
       env: 'REDIS_URL',

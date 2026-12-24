@@ -371,13 +371,12 @@ def test_the_sweep_deletes_only_old_unreferenced_photo_blobs(
 
 
 def test_the_sweep_is_on_the_beat_schedule() -> None:
-    from celery.schedules import crontab
+    from tripl.worker.app import COMMUNITY_SCHEDULES
+    from tripl.worker.schedules import CronSchedule
 
-    from tripl.worker.celery_app import celery_app
-
-    entry = celery_app.conf.beat_schedule["sweep-orphan-photo-blobs"]
-    assert entry["task"] == "tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs"
-    assert isinstance(entry["schedule"], crontab)
+    entry = {e.name: e for e in COMMUNITY_SCHEDULES}["sweep-orphan-photo-blobs"]
+    assert entry.task == "tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs"
+    assert isinstance(entry.schedule, CronSchedule)
 
 
 def test_orphan_sweep_refuses_when_no_row_references_the_backend(tmp_path, monkeypatch) -> None:

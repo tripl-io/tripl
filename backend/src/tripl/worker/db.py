@@ -1,8 +1,9 @@
-"""Shared sync SQLAlchemy engine + session factory for Celery tasks.
+"""Shared sync SQLAlchemy engine + session factory for background worker tasks.
 
-Each worker process creates ONE engine on first use (lazy), then every task
-checks out a session from that engine's connection pool. This avoids the
-overhead of spinning up a fresh engine per task invocation.
+Each worker child process creates ONE engine on first use (lazy), sized via
+``worker_db_pool_size`` / ``worker_db_max_overflow`` (2+2 by default because
+each child runs one task at a time), then every task checks out a session
+from that pool.
 
 Tests do not touch this module directly — they monkey-patch the
 ``_get_sync_session`` name inside each task module's globals.
@@ -20,10 +21,8 @@ from sqlalchemy.pool import NullPool
 
 from tripl.config import settings
 from tripl.db_config import (
-    MAX_OVERFLOW,
     POOL_PRE_PING,
     POOL_RECYCLE_SECONDS,
-    POOL_SIZE,
     postgres_connect_args,
 )
 
@@ -42,8 +41,8 @@ def _ensure_initialized() -> sessionmaker[Session]:
             settings.sync_database_url,
             connect_args=postgres_connect_args(settings.sync_database_url),
             echo=settings.debug,
-            pool_size=POOL_SIZE,
-            max_overflow=MAX_OVERFLOW,
+            pool_size=settings.worker_db_pool_size,
+            max_overflow=settings.worker_db_max_overflow,
             pool_pre_ping=POOL_PRE_PING,
             pool_recycle=POOL_RECYCLE_SECONDS,
         )
