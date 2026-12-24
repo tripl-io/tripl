@@ -177,12 +177,16 @@ async def open_full_demo_env(
     enable_sqlite_foreign_keys(local_engine.sync_engine)
     local_sessionmaker = async_sessionmaker(local_engine, expire_on_commit=False)
     previous_override = app.dependency_overrides.get(get_session)
+    previous_warehouse_mode = settings.demo_warehouse_mode
+    previous_history_days = settings.demo_history_days
 
     async def _override_get_session() -> AsyncGenerator[AsyncSession]:
         async with local_sessionmaker() as session:
             yield session
 
     app.dependency_overrides[get_session] = _override_get_session
+    settings.demo_warehouse_mode = "memory"
+    settings.demo_history_days = noise.DEMO_HISTORY_DAYS
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             login_resp = await ac.post(
@@ -196,6 +200,8 @@ async def open_full_demo_env(
             app.dependency_overrides.pop(get_session, None)
         else:
             app.dependency_overrides[get_session] = previous_override
+        settings.demo_warehouse_mode = previous_warehouse_mode
+        settings.demo_history_days = previous_history_days
         await local_engine.dispose()
 
 
