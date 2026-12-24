@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bookmark, ChevronRight, Download, GitBranch, GitMerge, History, Plus } from 'lucide-react'
 
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { planBranchesApi } from '@/api/planBranches'
 import { planExportApi } from '@/api/planExport'
 import { planRevisionsApi } from '@/api/planRevisions'
@@ -328,7 +329,7 @@ export function HistoryTab({ slug }: { slug: string }) {
                         // bring it into view, or the tap changes nothing visible.
                         if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches) {
                           requestAnimationFrame(() =>
-                            detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+                            detailRef.current?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() }),
                           )
                         }
                       }}

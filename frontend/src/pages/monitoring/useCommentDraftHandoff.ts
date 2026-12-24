@@ -1,10 +1,11 @@
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 /** Scroll the event's discussion into view and focus its composer. */
 function focusDiscussionComposer() {
   window.setTimeout(() => {
-    document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
     document.getElementById('event-detail-discussion-body')?.focus({ preventScroll: true })
   }, 0)
 }

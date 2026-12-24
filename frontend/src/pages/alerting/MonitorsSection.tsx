@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { formatNumber } from '@/lib/format'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -793,7 +794,7 @@ function RuleRow({
   const rowRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // `?.`: jsdom has no scrollIntoView, and a highlight is not worth a throw.
-    if (highlighted) rowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    if (highlighted) rowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: scrollBehavior() })
   }, [highlighted])
 
   return (

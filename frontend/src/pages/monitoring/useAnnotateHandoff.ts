@@ -1,10 +1,11 @@
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 /** Scroll the Volume tab's annotation form into view and focus its label. */
 function focusAnnotationForm() {
   window.setTimeout(() => {
-    document.getElementById('chart-annotations')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    document.getElementById('chart-annotations')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
     document.getElementById('annotation-label')?.focus({ preventScroll: true })
   }, 0)
 }

@@ -14,6 +14,7 @@
  *   4. On a blocked submit, name what is missing next to Save with
  *      `missingSummary(labels)` in `--danger`, and `focusFirstInvalid(form)`.
  */
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { fieldErrorId, focusField } from '@/lib/fieldErrors'
 
 /** The message under an empty required control. */
@@ -62,7 +63,7 @@ export function focusFirstInvalid(root: ParentNode = document): boolean {
   if (el.id) {
     focusField(el.id)
   } else {
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
     el.focus()
   }
   return true

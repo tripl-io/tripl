@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { GitBranch, GitCompareArrows, Grid3x3, Layers } from 'lucide-react'
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { eventCommentsApi } from '@/api/eventComments'
 import { eventTypesApi } from '@/api/eventTypes'
 import { eventsApi } from '@/api/events'
@@ -395,7 +396,7 @@ export default function MonitoringDetailPage() {
     }
   }
   const jumpToDiscussion = () => {
-    document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    document.getElementById('event-discussion')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
     // Only a writer has a composer; a viewer just lands on the thread.
     document.getElementById('event-detail-discussion-body')?.focus({ preventScroll: true })
   }

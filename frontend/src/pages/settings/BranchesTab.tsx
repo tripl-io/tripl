@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal, Plus, Settings2, Ticket } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { scrollBehavior } from '@/components/ui/scroll-behavior'
 import { planBranchesApi } from '@/api/planBranches'
 import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
 import { PageContainer } from '@/components/primitives/page-container'
@@ -136,7 +137,7 @@ export function BranchesTab({ slug, branchId }: { slug: string; branchId?: strin
     // Below `lg` the list stacks above the review, so a tap changed content
     // off-screen: bring the review into view.
     if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches) {
-      requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }))
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() }))
     }
   }
 
