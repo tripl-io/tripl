@@ -8,6 +8,7 @@ import { BranchContext } from './branch-context-internal'
 import { setCurrentOrgSlug } from '@/lib/activeOrg'
 import { NAV_MORE_OPEN_KEY } from '@/components/shell/nav-more-state'
 import { revealInSidebar } from '@/components/shell/nav-reveal'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 function mockJsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -37,9 +38,10 @@ function makeAuth(role: 'owner' | 'admin' | 'member' = 'owner'): AuthContextValu
 }
 
 function mockProjectsFetch(openSignals = 9) {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
-    if (url.endsWith('/api/v1/projects')) {
+    const pathname = new URL(url, 'http://localhost').pathname
+    if (/^\/api\/v1(?:\/orgs\/[^/]+)?\/projects$/.test(pathname)) {
       return mockJsonResponse([
         {
           id: 'project-1',
@@ -76,7 +78,7 @@ function mockProjectsFetch(openSignals = 9) {
         },
       ])
     }
-    if (url.endsWith('/api/v1/projects/demo/event-types')) {
+    if (/^\/api\/v1(?:\/orgs\/[^/]+)?\/projects\/demo\/event-types$/.test(pathname)) {
       return mockJsonResponse([
         {
           id: 'event-type-1',
@@ -104,7 +106,7 @@ function mockProjectsFetch(openSignals = 9) {
         },
       ])
     }
-    if (url.endsWith('/api/v1/projects/demo/branches')) {
+    if (/^\/api\/v1(?:\/orgs\/[^/]+)?\/projects\/demo\/branches$/.test(pathname)) {
       return mockJsonResponse({
         items: [
           {
@@ -125,7 +127,9 @@ function mockProjectsFetch(openSignals = 9) {
         total: 1,
       })
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    const ambient = matchAmbientGet(input, ['auth-status'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 

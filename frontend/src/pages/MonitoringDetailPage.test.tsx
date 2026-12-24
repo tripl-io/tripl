@@ -20,6 +20,7 @@ import MonitoringDetailPage from './MonitoringDetailPage'
 import { at } from '@/test/at'
 import { personaAuth } from '@/test/persona'
 import { SessionProject } from '@/test/PersonaProject'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 const { anchorCalls } = vi.hoisted(() => ({
   anchorCalls: [] as Array<[unknown, { smooth?: boolean; isPending?: () => boolean } | undefined]>,
@@ -278,7 +279,7 @@ afterEach(() => {
 
 describe('MonitoringDetailPage on a demo still filling its history', () => {
   it('says the history is loading, just above the charts', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/metrics/total')) {
@@ -297,7 +298,11 @@ describe('MonitoringDetailPage on a demo still filling its history', () => {
         return mockJsonResponse({ id: 'scan-1', app_version_column: null })
       }
       if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderMonitoringPage('', {
@@ -322,7 +327,7 @@ describe('MonitoringDetailPage on a demo still filling its history', () => {
 
 describe('MonitoringDetailPage app-version view', () => {
   it('renders semver-ordered version charts and filters to latest', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -357,7 +362,11 @@ describe('MonitoringDetailPage app-version view', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderMonitoringPage()
@@ -387,7 +396,7 @@ describe('MonitoringDetailPage app-version view', () => {
   })
 
   it('treats a non-active SemVer-newest version as a pre-release, not the primary latest', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -422,7 +431,11 @@ describe('MonitoringDetailPage app-version view', () => {
         })
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderMonitoringPage()
@@ -454,7 +467,7 @@ describe('MonitoringDetailPage app-version view', () => {
 
   it('hides the tab when the scan has no app version column', async () => {
     const calls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       calls.push(url)
 
@@ -476,7 +489,11 @@ describe('MonitoringDetailPage app-version view', () => {
       }
       if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderMonitoringPage()
@@ -508,7 +525,7 @@ describe('MonitoringDetailPage volume granularity follows range', () => {
     forecast: Array<{ bucket: string; expected_count: number; stddev: number }> = [],
     interval = '1h',
   ) {
-    return vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
@@ -534,7 +551,11 @@ describe('MonitoringDetailPage volume granularity follows range', () => {
       }
       if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -763,7 +784,7 @@ function renderEventDetail(search = '') {
 
 describe('MonitoringDetailPage back affordance', () => {
   function installProjectTotalOnlyFetch() {
-    return vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/metrics/total')) {
@@ -783,7 +804,11 @@ describe('MonitoringDetailPage back affordance', () => {
       }
       if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -807,7 +832,7 @@ describe('MonitoringDetailPage back affordance', () => {
 
 describe('MonitoringDetailPage event detail', () => {
   it('renders the event-aware detail with signal summary and routes Edit to the edit page', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
 
       if (url.endsWith('/api/v1/projects/demo/event-types')) {
@@ -851,7 +876,11 @@ describe('MonitoringDetailPage event detail', () => {
       }
       if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderEventDetail()
@@ -904,7 +933,7 @@ function installEventDetailFetch(
   const metricsData = opts.metricsData ?? [metricPoint('2026-01-02T00:00:00Z', 200)]
   const latestSignal = opts.latestSignal ?? null
   const event = opts.event ?? eventFixture()
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.endsWith('/api/v1/projects/demo/event-types')) {
       return mockJsonResponse([eventTypeFixture()])
@@ -965,7 +994,11 @@ function installEventDetailFetch(
     }
     if (url.includes('/api/v1/projects/demo/annotations')) return mockJsonResponse([])
 
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+    if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+    const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -1035,9 +1068,11 @@ describe('MonitoringDetailPage event-detail header and semantics', () => {
     expect(screen.queryByRole('button', { name: 'Charts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Spec' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled()
+    // Watch became a live action in #259; the test previously passed only
+    // because the unmocked subscription GET threw silently.
+    expect(await screen.findByRole('button', { name: 'Watch' })).toBeEnabled()
 
     // Coming-soon actions no longer sit in the primary row as inert disabled buttons.
-    expect(screen.queryByRole('button', { name: 'Watch' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Implementation' })).not.toBeInTheDocument()
 
     // They live behind an overflow ("…") menu instead.
@@ -2013,7 +2048,11 @@ describe('MonitoringDetailPage catalog-metric drilldown', () => {
         return mockJsonResponse(annotations)
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -3195,7 +3234,7 @@ describe('MonitoringDetailPage tabs when a refresh fails', () => {
 describe('MonitoringDetailPage By version tab when a refresh fails', () => {
   it('keeps both version charts and the regressions under their notices', async () => {
     let failing = false
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo/event-types')) return mockJsonResponse([])
       if (url.includes('/api/v1/projects/demo/metrics/total')) {
@@ -3229,7 +3268,11 @@ describe('MonitoringDetailPage By version tab when a refresh fails', () => {
           comparability: [],
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/api/v1/projects/demo/events/event-1/properties')) return mockJsonResponse([])
+      if (url.includes('/api/v1/projects/demo/events/event-1/health')) return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      const ambient = matchAmbientGet(input, ['auth-status', 'dependencies', 'distribution-drifts', 'docs-backlinks', 'event-type-owners', 'implementation-tickets', 'members', 'planned-events', 'variable-drifts', 'property-drifts', 'properties', 'seasonality', 'top-movers', 'subscriptions'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const { queryClient } = renderMonitoringPage('?tab=versions')
     await waitFor(() => expect(screen.getAllByTestId('multi-chart')).toHaveLength(2))

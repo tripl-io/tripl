@@ -9,6 +9,7 @@ import { ScanConfigurationTab, ScanCreatePage } from './ScanConfigForm'
 import { at } from '@/test/at'
 import { personaAuth, type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 // CodeMirror needs real layout measurement jsdom can't provide; a plain textarea
 // keeps the SQL field queryable and the suite deterministic.
@@ -74,7 +75,7 @@ const previewPayload = {
 }
 
 function setupFetch(eventTypes: unknown[] = []) {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.includes('/data-sources/') && url.includes('/schema')) {
       return mockJsonResponse({ tables: [] })
@@ -91,7 +92,10 @@ function setupFetch(eventTypes: unknown[] = []) {
       })
     }
     if (url.includes('/event-types')) return mockJsonResponse(eventTypes)
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.includes('/scans/dry-run')) return mockJsonResponse({ matched_events: [], new_events: [], warnings: [], sample_size: 0, total_rows: 0 })
+    const ambient = matchAmbientGet(input, ['row-limits'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -719,7 +723,7 @@ describe('ScanFormSections — field labelling', () => {
 
 describe('ScanFormSections — source scoping', () => {
   it("offers only this project's and workspace-wide sources", async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/api/v1/data-sources')) {
         return mockJsonResponse([
@@ -729,7 +733,10 @@ describe('ScanFormSections — source scoping', () => {
         ])
       }
       if (url.includes('/event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.includes('/scans/dry-run')) return mockJsonResponse({ matched_events: [], new_events: [], warnings: [], sample_size: 0, total_rows: 0 })
+      const ambient = matchAmbientGet(input, ['row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(

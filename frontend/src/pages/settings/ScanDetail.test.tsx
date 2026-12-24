@@ -17,6 +17,7 @@ import { ActiveProjectContext } from '@/components/active-project-context'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { at } from '@/test/at'
 import { authAs } from '@/test/auth'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 function mockJsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -82,14 +83,16 @@ afterEach(() => {
 
 describe('ScanDetail', () => {
   it('offers Apply to existing events only to owners, on the group rules row (#247)', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
         return mockJsonResponse({ scan_config_id: 'scan-1', platform_column: null, platforms: [], items: [] })
       }
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -126,11 +129,13 @@ describe('ScanDetail', () => {
   })
 
   it('offers no Apply action on a scan with no group rules (#247)', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -153,7 +158,7 @@ describe('ScanDetail', () => {
   })
 
   it('shows replay chunk progress for running jobs', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -188,7 +193,9 @@ describe('ScanDetail', () => {
         ])
       }
 
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -210,7 +217,7 @@ describe('ScanDetail', () => {
   })
 
   it('renders the overview panels with real ScanConfig fields', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -219,7 +226,9 @@ describe('ScanDetail', () => {
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -246,7 +255,7 @@ describe('ScanDetail', () => {
   })
 
   it('labels a failed job, offers a retry, and never shows raw scan internals', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -269,7 +278,9 @@ describe('ScanDetail', () => {
           },
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -341,7 +352,7 @@ describe('ScanDetail', () => {
     // The stat card used to read `breakdown_event_metrics ?? event_metrics`,
     // so a run with breakdowns reported 5 here and 17 on the scan list — two
     // numbers for one run. Both now call scanUtils.jobMetricPoints.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -367,7 +378,9 @@ describe('ScanDetail', () => {
           },
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -394,7 +407,7 @@ describe('ScanDetail', () => {
     // scan_rows_processed and metrics collection's query_rows_scanned, each
     // bounded by its own cap. The column header cannot vary per run, so the
     // stat card and the cell carry it as a title.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -415,7 +428,9 @@ describe('ScanDetail', () => {
           },
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -440,7 +455,7 @@ describe('ScanDetail', () => {
   // run report used to print those two counts as dead numbers — the owner got
   // "Scan: Snowplow Events (iOS)" in Telegram and could reach nothing from it.
   async function renderExpandedRun(summary: Record<string, number>) {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -461,7 +476,9 @@ describe('ScanDetail', () => {
           },
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -508,7 +525,7 @@ describe('ScanDetail', () => {
   })
 
   it('renders the platform presence grid from a mocked response', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -525,7 +542,9 @@ describe('ScanDetail', () => {
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -553,7 +572,7 @@ describe('ScanDetail', () => {
   })
 
   it('says there is no platform column in Event mapping instead of an empty panel', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -567,7 +586,9 @@ describe('ScanDetail', () => {
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({
@@ -587,7 +608,7 @@ describe('ScanDetail', () => {
   })
 
   it('says the platform presence failed to load instead of claiming no column', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -597,7 +618,9 @@ describe('ScanDetail', () => {
         })
       }
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -638,7 +661,9 @@ describe('ScanDetail', () => {
           updated_at: queuedAt,
         }])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -674,7 +699,7 @@ describe('ScanDetail', () => {
       updated_at: at,
     }
   }
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
     if (url.endsWith('/platform-presence')) {
@@ -683,7 +708,9 @@ describe('ScanDetail', () => {
     if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) {
       return mockJsonResponse(Array.from({ length: 14 }, (_, n) => okJob(n)))
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -711,7 +738,7 @@ it('collapses a wall of consecutive failed runs behind an expander', async () =>
       created_at: startedAt,
       updated_at: startedAt,
     })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -725,7 +752,9 @@ it('collapses a wall of consecutive failed runs behind an expander', async () =>
           failedJob('j4', '2026-01-01T00:00:00Z'),
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -757,7 +786,7 @@ describe('ScanDetail — streak banner for a read-only project role', () => {
       id, scan_config_id: 'scan-1', status: 'failed', started_at: at, completed_at: at,
       result_summary: null, error_message: 'Read timed out.', created_at: at, updated_at: at,
     })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor(2))
       if (url.endsWith('/platform-presence')) {
@@ -766,7 +795,9 @@ describe('ScanDetail — streak banner for a read-only project role', () => {
       if (url.endsWith('/api/v1/projects/demo/scans/scan-1/jobs')) {
         return mockJsonResponse([failedJob('j1', '2026-01-02T00:00:00Z'), failedJob('j2', '2026-01-01T00:00:00Z')])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     // can_mutate is what the app shell resolves for a viewer grant.
@@ -798,7 +829,7 @@ describe('ScanDetail — streak past the loaded page', () => {
       created_at: startedAt,
       updated_at: startedAt,
     })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       // 120 straight failures; the page below only holds the newest two.
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor(120))
@@ -811,7 +842,9 @@ describe('ScanDetail — streak past the loaded page', () => {
           failedJob('j2', '2026-01-03T00:00:00Z'),
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -826,7 +859,7 @@ describe('ScanDetail — streak past the loaded page', () => {
   })
 
   it('renders the runs as a table whose every column is named, the actions column included', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/scans/activity')) return mockJsonResponse(activityFor())
       if (url.endsWith('/platform-presence')) {
@@ -845,7 +878,9 @@ describe('ScanDetail — streak past the loaded page', () => {
           updated_at: '2026-01-04T00:00:05Z',
         }])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -910,7 +945,9 @@ describe('ScanDetail — coached demo scenario', () => {
       if (url.endsWith('/scans/scan-1/jobs')) {
         return mockJsonResponse([job('job-fail', 'failed', 'Read timed out.'), job('job-tick', 'completed')])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['anomalies-signals'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 
