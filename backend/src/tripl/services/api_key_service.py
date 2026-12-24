@@ -22,6 +22,7 @@ from tripl.middleware.org_context import require_org_id
 from tripl.models.api_key import ApiKey
 from tripl.models.domain_enums import ApiKeyScope
 from tripl.models.project import Project
+from tripl.models.user import User
 
 ALLOWED_SCOPES = tuple(scope.value for scope in ApiKeyScope)
 _PREFIX = "tk_"
@@ -74,6 +75,7 @@ async def create_key(
     expires_in_days: int | None,
     project_id: uuid.UUID | None = None,
     created_with_sso_org_id: uuid.UUID | None = None,
+    credential_epoch: int | None = None,
 ) -> tuple[ApiKey, str]:
     """Create a key row and return ``(row, raw_token)``.
 
@@ -95,6 +97,11 @@ async def create_key(
         datetime.now(UTC) + timedelta(days=expires_in_days) if expires_in_days is not None else None
     )
     created_at = datetime.now(UTC)
+    epoch = (
+        credential_epoch
+        if credential_epoch is not None
+        else (await session.scalar(select(User.credential_epoch).where(User.id == user_id)) or 0)
+    )
     row = ApiKey(
         user_id=user_id,
         project_id=project_id,
@@ -108,6 +115,7 @@ async def create_key(
         scope=scope,
         expires_at=expires_at,
         created_with_sso_org_id=created_with_sso_org_id,
+        credential_epoch=epoch,
         created_at=created_at,
         updated_at=created_at,
     )
@@ -145,10 +153,17 @@ async def verify_and_touch(session: AsyncSession, raw_token: str) -> ApiKey | No
     it is in error responses)."""
     if not raw_token.startswith(_PREFIX):
         return None
-    row = await session.scalar(select(ApiKey).where(ApiKey.key_hash == _hash_token(raw_token)))
-    if row is None:
+    hit = (
+        await session.execute(
+            select(ApiKey, User.credential_epoch)
+            .join(User, User.id == ApiKey.user_id)
+            .where(ApiKey.key_hash == _hash_token(raw_token))
+        )
+    ).first()
+    if hit is None:
         return None
-    if row.revoked_at is not None:
+    row, user_epoch = hit
+    if row.revoked_at is not None or row.credential_epoch != user_epoch:
         return None
     if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
         return None

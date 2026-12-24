@@ -62,8 +62,11 @@ async def reclaim(session: AsyncSession, user: User, now: datetime) -> None:
     # lock before it creates a session, so one that verified the old password
     # either finishes before this runs (and its session is deleted below) or
     # waits and sees the unusable hash.
-    await session.execute(select(User.id).where(User.id == user.id).with_for_update())
+    current_epoch = await session.scalar(
+        select(User.credential_epoch).where(User.id == user.id).with_for_update()
+    )
     user.password_hash = await unusable_password_hash()
+    user.credential_epoch = (current_epoch or 0) + 1
     for model in (UserSession, PasswordResetToken, EmailVerificationToken):
         await session.execute(
             delete(model)
@@ -76,6 +79,7 @@ async def reclaim(session: AsyncSession, user: User, now: datetime) -> None:
         .values(revoked_at=now)
         .execution_options(synchronize_session=False)
     )
+    await session.flush()
 
 
 async def reclaim_if_unclaimed(session: AsyncSession, user: User) -> bool:

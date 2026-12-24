@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, String
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
@@ -73,4 +73,7 @@ class ApiKey(UUIDMixin, TimestampMixin, Base):
     # organization that requires SSO only such a key (or an owner's) is accepted.
     created_with_sso_org_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True
+    )
+    credential_epoch: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
     )

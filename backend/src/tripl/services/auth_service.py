@@ -110,8 +110,14 @@ async def _create_user_session(
     user_id: uuid.UUID,
     *,
     sso_organization_id: uuid.UUID | None = None,
+    credential_epoch: int | None = None,
 ) -> str:
     """A new browser session; an SSO one when ``sso_organization_id`` is given."""
+    epoch = (
+        credential_epoch
+        if credential_epoch is not None
+        else (await session.scalar(select(User.credential_epoch).where(User.id == user_id)) or 0)
+    )
     session_token = new_session_token()
     session.add(
         UserSession(
@@ -120,6 +126,7 @@ async def _create_user_session(
             expires_at=_session_expires_at(),
             auth_method=AUTH_METHOD_PASSWORD if sso_organization_id is None else AUTH_METHOD_SSO,
             sso_organization_id=sso_organization_id,
+            credential_epoch=epoch,
         )
     )
     await session.flush()
@@ -405,14 +412,19 @@ async def authenticate_user(session: AsyncSession, data: LoginRequest) -> tuple[
     # (``oidc.accounts.reclaim``) or a password reset may have committed since;
     # re-read the hash under a share lock (it waits for one in flight) so a
     # session, or the rehash below, is never minted from a replaced password.
-    current_hash = await session.scalar(
-        select(User.password_hash).where(User.id == user.id).with_for_update(read=True)
-    )
-    if current_hash != user.password_hash:
+    row = (
+        await session.execute(
+            select(User.password_hash, User.credential_epoch)
+            .where(User.id == user.id)
+            .with_for_update(read=True)
+        )
+    ).first()
+    if row is None or row[0] != user.password_hash:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
+    current_epoch = row[1]
 
     # Opportunistic rehash: if the stored hash predates a scrypt-cost bump, we
     # have the plaintext in hand, so upgrade it to the current parameters now.
@@ -427,7 +439,7 @@ async def authenticate_user(session: AsyncSession, data: LoginRequest) -> tuple[
         )
         .execution_options(synchronize_session=False)
     )
-    session_token = await _create_user_session(session, user.id)
+    session_token = await _create_user_session(session, user.id, credential_epoch=current_epoch)
     await session.commit()
     await session.refresh(user)
     return user, session_token
@@ -448,7 +460,10 @@ async def get_session_by_token(session: AsyncSession, session_token: str) -> Use
     if db_session is None:
         return None
 
-    if db_session.expires_at <= datetime.now(UTC):
+    if (
+        db_session.expires_at <= datetime.now(UTC)
+        or db_session.credential_epoch != db_session.user.credential_epoch
+    ):
         await session.delete(db_session)
         await session.commit()
         return None
@@ -472,14 +487,34 @@ async def credential_still_live(
     now = datetime.now(UTC)
     async with session_factory() as session:
         if user_session_id is not None:
-            expires_at = await session.scalar(
-                select(UserSession.expires_at).where(UserSession.id == user_session_id)
-            )
-            if expires_at is None or expires_at <= now:
+            session_row = (
+                await session.execute(
+                    select(
+                        UserSession.expires_at,
+                        UserSession.credential_epoch,
+                        User.credential_epoch,
+                    )
+                    .join(User, User.id == UserSession.user_id)
+                    .where(UserSession.id == user_session_id)
+                )
+            ).first()
+            if session_row is None:
+                return False
+            expires_at, session_epoch, user_epoch = session_row
+            if expires_at <= now or session_epoch != user_epoch:
                 return False
         if api_key_id is not None:
-            key = await session.get(ApiKey, api_key_id)
-            if key is None or key.revoked_at is not None:
+            key_row = (
+                await session.execute(
+                    select(ApiKey, User.credential_epoch)
+                    .join(User, User.id == ApiKey.user_id)
+                    .where(ApiKey.id == api_key_id)
+                )
+            ).first()
+            if key_row is None:
+                return False
+            key, user_epoch = key_row
+            if key.revoked_at is not None or key.credential_epoch != user_epoch:
                 return False
             if key.expires_at is not None and key.expires_at <= now:
                 return False
@@ -636,14 +671,28 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
                 detail=_PASSWORD_RESET_INVALID_MESSAGE,
             )
 
+    current_epoch = await session.scalar(
+        select(User.credential_epoch).where(User.id == user.id).with_for_update()
+    )
+    fresh_row = await session.scalar(
+        select(PasswordResetToken)
+        .where(PasswordResetToken.id == row.id)
+        .execution_options(populate_existing=True)
+    )
+    if fresh_row is None or fresh_row.used_at is not None or fresh_row.expires_at <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_PASSWORD_RESET_INVALID_MESSAGE,
+        )
     user.password_hash = await asyncio.to_thread(hash_password, new_password)
+    user.credential_epoch = (current_epoch or 0) + 1
     # The address is proven or vouched for (see the docstring). No
     # platform-admin grant here: only a confirmed verification link does that.
     # A link an owner or admin handed over reached whoever they gave it to,
     # not necessarily the address, so it proves nothing about the address.
     email_verification_service.mark_verified(user, now=now, proven=row.issued_by_id is None)
-    row.used_at = now
-    await session.execute(_reset_tokens_of(user.id, exclude_id=row.id))
+    fresh_row.used_at = now
+    await session.execute(_reset_tokens_of(user.id, exclude_id=fresh_row.id))
     # A password reset invalidates existing sessions: whoever reset the password
     # gets a fresh login, and any other live session is forced to re-authenticate.
     await session.execute(

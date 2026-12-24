@@ -91,6 +91,9 @@ async def create_api_key(
         expires_in_days=data.expires_in_days,
         project_id=project_id,
         created_with_sso_org_id=sso_org_id,
+        # getattr matches _sso_org_of_session so test overrides of
+        # get_current_user that skip request.state keep working.
+        credential_epoch=getattr(request.state, "session_credential_epoch", None),
     )
     await audit_service.record(
         session,

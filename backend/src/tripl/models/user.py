@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, String, Text, false
+from sqlalchemy import Boolean, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
@@ -37,6 +37,13 @@ class User(UUIDMixin, TimestampMixin, Base):
     # taken over by the first provider-verified sign-in for its address
     # (``oidc.accounts.is_unproven``). Not exposed in any API response.
     email_proven_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    # Incremented on account takeover (``oidc.accounts.reclaim``) and password
+    # reset so any session or API key minted with an older epoch (e.g. by a
+    # request already authenticated before the reset/takeover committed) is
+    # rejected. Not exposed in any API response.
+    credential_epoch: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
 
     sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan", lazy="selectin"

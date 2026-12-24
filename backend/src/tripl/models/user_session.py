@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, ForeignKey, String
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
@@ -37,6 +37,9 @@ class UserSession(UUIDMixin, TimestampMixin, Base):
     )
     sso_organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    credential_epoch: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
     )
 
     user: Mapped[User] = relationship(back_populates="sessions", lazy="selectin")
