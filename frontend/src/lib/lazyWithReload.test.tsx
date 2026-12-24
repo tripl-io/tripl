@@ -1,11 +1,13 @@
 import { Suspense } from 'react'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { withThrowingStorage } from '@/test/storage'
 import {
   CHUNK_RELOAD_KEY,
   CHUNK_RELOAD_WINDOW_MS,
+  RELOAD_DECLINED_AFTER_MS,
   isChunkLoadError,
   lazyWithReload,
 } from './lazyWithReload'
@@ -41,6 +43,33 @@ describe('lazyWithReload', () => {
 
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
     expect(Number(sessionStorage.getItem(CHUNK_RELOAD_KEY))).toBeGreaterThan(0)
+  })
+
+  // A page with a draft asks before unloading; on "Stay" the document lives on.
+  it('says why the page is still loading when the reload was declined', async () => {
+    vi.useFakeTimers()
+    try {
+      const reload = stubReload()
+      const warning = vi.spyOn(toast, 'warning').mockReturnValue('id')
+      renderLazy(() => Promise.reject(chunkError()))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(warning).not.toHaveBeenCalled()
+
+      await act(() => vi.advanceTimersByTimeAsync(RELOAD_DECLINED_AFTER_MS))
+
+      expect(warning).toHaveBeenCalledWith(
+        'A newer version of tripl was deployed',
+        expect.objectContaining({ duration: Infinity }),
+      )
+      // Still the loading state: an error card would replace the draft.
+      expect(screen.getByText('Loading')).toBeInTheDocument()
+      const options = warning.mock.calls[0]![1] as unknown as { action: { onClick: () => void } }
+      options.action.onClick()
+      expect(reload).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not loop: a second failure after the reload reaches the error boundary', async () => {

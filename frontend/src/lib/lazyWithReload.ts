@@ -1,4 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
+import { toast } from 'sonner'
 
 // One reload is allowed to recover from a chunk that no longer exists. The key
 // holds the time of the last chunk reload, so a genuinely broken build cannot
@@ -13,6 +14,25 @@ export const CHUNK_RELOAD_KEY = 'tripl:chunk-reload'
  * is still recovered by a reload.
  */
 export const CHUNK_RELOAD_WINDOW_MS = 10_000
+
+/** A document still running this long after `reload()` was most likely kept by the user. */
+export const RELOAD_DECLINED_AFTER_MS = 3_000
+
+/**
+ * A page with a draft asks before unloading, and "Stay" leaves the lazy part
+ * loading for good. Say why, without rejecting: an error boundary would replace
+ * the page and the draft the user just chose to keep.
+ */
+function explainDeclinedReload(): void {
+  setTimeout(() => {
+    toast.warning('A newer version of tripl was deployed', {
+      id: CHUNK_RELOAD_KEY,
+      description: 'Part of this page cannot load until you reload. Save your work first.',
+      duration: Infinity,
+      action: { label: 'Reload', onClick: () => window.location.reload() },
+    })
+  }, RELOAD_DECLINED_AFTER_MS)
+}
 
 /**
  * sessionStorage access that never throws. With site data blocked (third-party
@@ -92,6 +112,7 @@ export function lazyWithReload<T extends ComponentType<any>>(
         if (stored === undefined || reloadedRecently(stored)) throw error
         if (!safeSession.write(CHUNK_RELOAD_KEY, String(Date.now()))) throw error
         window.location.reload()
+        explainDeclinedReload()
         // The reload replaces the document, so this promise intentionally never
         // settles — resolving would flash an error UI on the way out.
         return new Promise<never>(() => {})
