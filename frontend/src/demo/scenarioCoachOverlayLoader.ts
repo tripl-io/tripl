@@ -4,6 +4,12 @@ import type { ScenarioCoachOverlayProps } from './ScenarioCoachOverlay'
 
 let loadedOverlay: ComponentType<ScenarioCoachOverlayProps> | null = null
 
+export function registerScenarioCoachOverlay(
+  component: ComponentType<ScenarioCoachOverlayProps>,
+): void {
+  loadedOverlay = component
+}
+
 export function loadScenarioCoachOverlay() {
   return import('./ScenarioCoachOverlay').then((mod) => {
     loadedOverlay = mod.default

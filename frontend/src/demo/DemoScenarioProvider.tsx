@@ -12,8 +12,14 @@
 import type { ReactNode } from 'react'
 import type { Project } from '@/types'
 import { DemoScenarioContexts } from './DemoScenarioContexts'
+import ScenarioCoachOverlay from './ScenarioCoachOverlay'
 import { useCoachPresenceState } from './demoScenarioContext'
+import { registerScenarioCoachOverlay } from './scenarioCoachOverlayLoader'
 import { useDemoScenarioRuntime } from './useDemoScenarioRuntime'
+
+// DemoScenarioProvider is only mounted outside the lazy shell (tests and eager
+// hosts), so non-demo page chunks never pull in ScenarioCoachOverlay.
+registerScenarioCoachOverlay(ScenarioCoachOverlay)
 
 interface DemoScenarioProviderProps {
   /** The project in scope, or undefined outside a project route. */

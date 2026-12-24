@@ -8,7 +8,14 @@
 import { useLayoutEffect } from 'react'
 import type { Project } from '@/types'
 import type { DemoScenarioActions, DemoScenarioValue } from './demoScenarioContext'
+import ScenarioCoachOverlay from './ScenarioCoachOverlay'
+import { registerScenarioCoachOverlay } from './scenarioCoachOverlayLoader'
 import { useDemoScenarioRuntime } from './useDemoScenarioRuntime'
+
+// DemoScenarioRuntime is lazily loaded only for ready demo projects, so
+// registering the overlay here keeps non-demo chunks free of DemoGuide and
+// CoachBeacon while avoiding a Suspense flash once the demo runtime arrives.
+registerScenarioCoachOverlay(ScenarioCoachOverlay)
 
 /** What the runtime publishes, tagged with the project it was computed for. */
 export interface PublishedScenario {
