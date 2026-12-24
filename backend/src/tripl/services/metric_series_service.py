@@ -34,7 +34,6 @@ import math
 import re
 import uuid
 from datetime import datetime, timedelta
-from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnExpressionArgument, func, select
@@ -921,26 +920,20 @@ async def _metric_source_data_source_id(
 ) -> uuid.UUID | None:
     """Resolve the data source whose project total defines metric release maturity."""
     if scan_config_id is not None:
-        return cast(
-            uuid.UUID | None,
-            await session.scalar(
-                select(ScanConfig.data_source_id).where(
-                    ScanConfig.id == scan_config_id,
-                    ScanConfig.project_id == project_id,
-                )
-            ),
+        return await session.scalar(
+            select(ScanConfig.data_source_id).where(
+                ScanConfig.id == scan_config_id,
+                ScanConfig.project_id == project_id,
+            )
         )
     if metric.data_source_id is not None:
         return metric.data_source_id
     if metric.fact_table_id is not None:
-        return cast(
-            uuid.UUID | None,
-            await session.scalar(
-                select(FactTable.data_source_id).where(
-                    FactTable.id == metric.fact_table_id,
-                    FactTable.project_id == project_id,
-                )
-            ),
+        return await session.scalar(
+            select(FactTable.data_source_id).where(
+                FactTable.id == metric.fact_table_id,
+                FactTable.project_id == project_id,
+            )
         )
     return None
 
@@ -1007,15 +1000,12 @@ async def _resolve_maturity_scan_config_id(
     requested window, which avoids mixing overlapping scans or bucket grids.
     """
     if metric_scan_config_id is not None:
-        return cast(
-            uuid.UUID | None,
-            await session.scalar(
-                select(ScanConfig.id).where(
-                    ScanConfig.id == metric_scan_config_id,
-                    ScanConfig.project_id == project_id,
-                    ScanConfig.app_version_column.is_not(None),
-                )
-            ),
+        return await session.scalar(
+            select(ScanConfig.id).where(
+                ScanConfig.id == metric_scan_config_id,
+                ScanConfig.project_id == project_id,
+                ScanConfig.app_version_column.is_not(None),
+            )
         )
     if data_source_id is None:
         return None
@@ -1039,7 +1029,7 @@ async def _resolve_maturity_scan_config_id(
         query = query.where(EventMetricBreakdown.bucket >= time_from)
     if time_to is not None:
         query = query.where(EventMetricBreakdown.bucket < time_to)
-    return cast(uuid.UUID | None, await session.scalar(query))
+    return await session.scalar(query)
 
 
 async def get_metric_version_series(

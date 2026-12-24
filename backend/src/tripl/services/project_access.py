@@ -281,7 +281,7 @@ def _grant_role(value: object | None) -> ProjectRole | None:
     return {1: EDITOR, 2: VIEWER}.get(value) if isinstance(value, int) else None
 
 
-def _role_rows(user_id: uuid.UUID, *, with_grants: bool = True) -> Select[Any]:
+def _role_rows(user_id: uuid.UUID, *, with_grants: bool = True) -> Select[*tuple[Any, ...]]:
     """``(project id, org role, membership role, project org id, org default, grant)``.
 
     One row per project, for one user. The org role and the default are joined
@@ -317,8 +317,8 @@ def _role_rows(user_id: uuid.UUID, *, with_grants: bool = True) -> Select[Any]:
 
 
 def _in_bound_org(
-    statement: Select[Any],
-) -> Select[Any]:
+    statement: Select[*tuple[Any, ...]],
+) -> Select[*tuple[Any, ...]]:
     """Fence ``statement`` to the request's organization when one is bound.
 
     A worker or script with no organization bound sees every organization's

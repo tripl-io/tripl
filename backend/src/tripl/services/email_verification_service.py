@@ -39,7 +39,6 @@ from __future__ import annotations
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, select
@@ -176,13 +175,10 @@ async def confirm(
     invalid = HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_VERIFICATION_MESSAGE
     )
-    row = cast(
-        EmailVerificationToken | None,
-        await session.scalar(
-            select(EmailVerificationToken).where(
-                EmailVerificationToken.token_hash == _hash_token(raw_token)
-            )
-        ),
+    row = await session.scalar(
+        select(EmailVerificationToken).where(
+            EmailVerificationToken.token_hash == _hash_token(raw_token)
+        )
     )
     now = datetime.now(UTC)
     if row is None or row.used_at is not None or row.expires_at <= now:
