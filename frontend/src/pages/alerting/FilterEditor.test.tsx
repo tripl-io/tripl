@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FilterEditor } from './FilterEditor'
 import type { RuleFilterDraft } from './constants'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -32,7 +33,7 @@ function mockEventsFetch(): string[] {
       ].filter((event) => !search || event.name.includes(search))
       return jsonResponse({ items, total: search ? items.length : TOTAL_EVENTS })
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return calls
 }
@@ -49,7 +50,7 @@ function mockBlankEventFetch() {
     if (url.includes('/events')) {
       return jsonResponse({ items: [{ id: 'evt-blank', name: '' }], total: 1 })
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -225,7 +226,7 @@ function mockMetricsFetch(): string[] {
         total: 2,
       })
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return calls
 }

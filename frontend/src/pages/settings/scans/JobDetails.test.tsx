@@ -8,6 +8,7 @@ import { JobDetails } from './JobDetails'
 import type { ScanMode } from './scanMode'
 import { personaAuth, type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 /** Every counter the panel used to BE, in the order it renders them. */
 const RAW_COUNTERS = [
@@ -91,7 +92,7 @@ function renderDetails(
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
     const url = String(input)
     if (url.includes('/anomalies/signals')) return new Promise<Response>(() => {})
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (openNow != null) {

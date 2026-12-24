@@ -70,7 +70,29 @@ async function deleteOwnDemos(page: Page): Promise<void> {
  * the first account becomes its owner; later ones join the default
  * organization as members, who may still generate a demo.
  */
-export const test = base.extend<{ account: Account }, { sharedDemo: SharedDemo }>({
+export const test = base.extend<
+  { account: Account; allowPageErrors: boolean; failOnPageError: void },
+  { sharedDemo: SharedDemo }
+>({
+  allowPageErrors: [false, { option: true }],
+  failOnPageError: [
+    async ({ page, allowPageErrors }, provide) => {
+      const errors: string[] = []
+      const onPageError = (error: Error) => {
+        errors.push(error.stack || error.message || String(error))
+      }
+      page.on('pageerror', onPageError)
+      try {
+        await provide()
+      } finally {
+        page.off('pageerror', onPageError)
+      }
+      if (!allowPageErrors) {
+        expect(errors, 'Uncaught pageerror(s) during test').toEqual([])
+      }
+    },
+    { auto: true },
+  ],
   account: async ({ page }, provide) => {
     await provide(await signUp(page, 'E2E Visitor'))
     await deleteOwnDemos(page)

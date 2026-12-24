@@ -2679,3 +2679,225 @@ async def test_list_events_filters_by_watched(client: AsyncClient):
 
     rest = (await client.get(f"/api/v1/projects/{slug}/events?watched=false")).json()
     assert sorted(item["id"] for item in rest["items"]) == sorted([ids["Checkout"], ids["Login"]])
+
+
+async def test_list_events_field_and_meta_column_filters(client: AsyncClient):
+    slug = f"col-filters-{uuid.uuid4().hex[:8]}"
+    await client.post("/api/v1/projects", json={"name": "Col Filters", "slug": slug})
+
+    et_a = (
+        await client.post(
+            f"/api/v1/projects/{slug}/event-types",
+            json={"name": "track", "display_name": "Track"},
+        )
+    ).json()["id"]
+    et_b = (
+        await client.post(
+            f"/api/v1/projects/{slug}/event-types",
+            json={"name": "page", "display_name": "Page"},
+        )
+    ).json()["id"]
+
+    page_a = (
+        await client.post(
+            f"/api/v1/projects/{slug}/event-types/{et_a}/fields",
+            json={"name": "screen", "display_name": "Screen", "field_type": "string"},
+        )
+    ).json()["id"]
+    page_b = (
+        await client.post(
+            f"/api/v1/projects/{slug}/event-types/{et_b}/fields",
+            json={"name": "screen", "display_name": "Screen", "field_type": "string"},
+        )
+    ).json()["id"]
+    platform_a = (
+        await client.post(
+            f"/api/v1/projects/{slug}/event-types/{et_a}/fields",
+            json={
+                "name": "platform",
+                "display_name": "Platform",
+                "field_type": "enum",
+                "enum_options": ["ios", "ios_beta", "android"],
+            },
+        )
+    ).json()["id"]
+    flag_a = (
+        await client.post(
+            f"/api/v1/projects/{slug}/event-types/{et_a}/fields",
+            json={"name": "critical", "display_name": "Critical", "field_type": "boolean"},
+        )
+    ).json()["id"]
+    meta_team = (
+        await client.post(
+            f"/api/v1/projects/{slug}/meta-fields",
+            json={"name": "team", "display_name": "Team", "field_type": "string"},
+        )
+    ).json()["id"]
+    meta_tier = (
+        await client.post(
+            f"/api/v1/projects/{slug}/meta-fields",
+            json={
+                "name": "tier",
+                "display_name": "Tier",
+                "field_type": "enum",
+                "enum_options": ["p1", "p10", "p2"],
+            },
+        )
+    ).json()["id"]
+    meta_ticket = (
+        await client.post(
+            f"/api/v1/projects/{slug}/meta-fields",
+            json={
+                "name": "ticket",
+                "display_name": "Ticket",
+                "field_type": "string",
+                "allow_multiple": True,
+            },
+        )
+    ).json()["id"]
+
+    ev1 = (
+        await client.post(
+            f"/api/v1/projects/{slug}/events",
+            json={
+                "event_type_id": et_a,
+                "name": "checkout_started",
+                "status": "live",
+                "field_values": [
+                    {"field_definition_id": page_a, "value": "Cart_100%"},
+                    {"field_definition_id": platform_a, "value": "ios"},
+                    {"field_definition_id": flag_a, "value": "true"},
+                ],
+                "meta_values": [
+                    {"meta_field_definition_id": meta_team, "value": "Growth"},
+                    {"meta_field_definition_id": meta_tier, "value": "p1"},
+                    {"meta_field_definition_id": meta_ticket, "value": "PAY-1"},
+                    {"meta_field_definition_id": meta_ticket, "value": "PAY-2"},
+                ],
+            },
+        )
+    ).json()["id"]
+    ev2 = (
+        await client.post(
+            f"/api/v1/projects/{slug}/events",
+            json={
+                "event_type_id": et_a,
+                "name": "checkout_beta",
+                "status": "draft",
+                "field_values": [
+                    {"field_definition_id": page_a, "value": "CartX1000"},
+                    {"field_definition_id": platform_a, "value": "ios_beta"},
+                    {"field_definition_id": flag_a, "value": "false"},
+                ],
+                "meta_values": [
+                    {"meta_field_definition_id": meta_team, "value": "Core"},
+                    {"meta_field_definition_id": meta_tier, "value": "p10"},
+                ],
+            },
+        )
+    ).json()["id"]
+    ev3 = (
+        await client.post(
+            f"/api/v1/projects/{slug}/events",
+            json={
+                "event_type_id": et_b,
+                "name": "cart_page_view",
+                "status": "live",
+                "field_values": [{"field_definition_id": page_b, "value": "cart_main"}],
+            },
+        )
+    ).json()["id"]
+
+    # Case-insensitive substring across shared field name on All tab
+    all_cart = (
+        await client.get(
+            f"/api/v1/projects/{slug}/events", params={"field_filter": ["screen=CART"]}
+        )
+    ).json()
+    assert all_cart["total"] == 3
+    assert {item["id"] for item in all_cart["items"]} == {ev1, ev2, ev3}
+
+    # Wildcard characters `_` and `%` are escaped literally
+    literal = (
+        await client.get(
+            f"/api/v1/projects/{slug}/events", params={"field_filter": ["screen=_100%"]}
+        )
+    ).json()
+    assert literal["total"] == 1
+    assert [item["id"] for item in literal["items"]] == [ev1]
+
+    # Enum and boolean fields match exact value (ios must not match ios_beta)
+    exact_enum = (
+        await client.get(
+            f"/api/v1/projects/{slug}/events", params={"field_filter": ["platform=ios"]}
+        )
+    ).json()
+    assert exact_enum["total"] == 1
+    assert [item["id"] for item in exact_enum["items"]] == [ev1]
+
+    exact_bool = (
+        await client.get(
+            f"/api/v1/projects/{slug}/events", params={"field_filter": ["critical=false"]}
+        )
+    ).json()
+    assert exact_bool["total"] == 1
+    assert [item["id"] for item in exact_bool["items"]] == [ev2]
+
+    # Multiple field_filter + meta_filter AND-combine, incl. exact enum meta & allow_multiple
+    combined = (
+        await client.get(
+            f"/api/v1/projects/{slug}/events",
+            params={
+                "status": ["live"],
+                "field_filter": ["screen=cart", "platform=ios"],
+                "meta_filter": ["team=grow", "tier=p1", "ticket=PAY-2"],
+            },
+        )
+    ).json()
+    assert combined["total"] == 1
+    assert [item["id"] for item in combined["items"]] == [ev1]
+
+    # Meta enum exact match: p1 must not match p10
+    tier_p1 = (
+        await client.get(f"/api/v1/projects/{slug}/events", params={"meta_filter": ["tier=p1"]})
+    ).json()
+    assert tier_p1["total"] == 1
+    assert [item["id"] for item in tier_p1["items"]] == [ev1]
+
+    # Unknown field/meta name yields 0 matches (not unfiltered list)
+    unknown_field = (
+        await client.get(f"/api/v1/projects/{slug}/events", params={"field_filter": ["nope=x"]})
+    ).json()
+    assert unknown_field == {"items": [], "total": 0}
+    unknown_meta = (
+        await client.get(f"/api/v1/projects/{slug}/events", params={"meta_filter": ["nope=x"]})
+    ).json()
+    assert unknown_meta == {"items": [], "total": 0}
+
+    # Empty value is skipped as no filter
+    empty_val = (
+        await client.get(f"/api/v1/projects/{slug}/events", params={"field_filter": ["screen="]})
+    ).json()
+    assert empty_val["total"] == 3
+
+    # Malformed entries return 422
+    for bad in ("no_equals", "=value", "   =value"):
+        resp = await client.get(f"/api/v1/projects/{slug}/events", params={"field_filter": [bad]})
+        assert resp.status_code == 422, bad
+        resp_meta = await client.get(
+            f"/api/v1/projects/{slug}/events", params={"meta_filter": [bad]}
+        )
+        assert resp_meta.status_code == 422, bad
+
+    # Branch isolation: field_filter reads definitions from the requested branch
+    branch = (
+        await client.post(f"/api/v1/projects/{slug}/branches", json={"name": "feat/col"})
+    ).json()["id"]
+    on_branch = (
+        await client.get(
+            f"/api/v1/projects/{slug}/events",
+            params={"branch": branch, "field_filter": ["platform=ios"]},
+        )
+    ).json()
+    assert on_branch["total"] == 1
+    assert on_branch["items"][0]["name"] == "checkout_started"

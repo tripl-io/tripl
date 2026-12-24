@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { draftOf, fieldError, previewChangesOf } from './detectorDraft'
 import { DetectorDryRunPanel } from './DetectorDryRunPanel'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 const SETTINGS = {
   id: 's1',
@@ -111,7 +112,7 @@ function mockApi(handlers: {
     }
     if (url.includes('/signals')) return json({ items: [], total: 0, next_cursor: null })
     if (url.includes('/dry-runs/')) return handlers.get?.() ?? json(job())
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return calls
 }

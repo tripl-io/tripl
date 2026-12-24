@@ -11,7 +11,7 @@ import { useRequestScope } from '@/hooks/useRequestScope'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { SCENARIO_SEEDED } from '@/demo/scenarioModel'
+import { SCENARIO_SEEDED } from '@/demo/scenarioSeeded'
 import { EVENT_STATUS_LABELS, type EventStatus } from '@/lib/eventStatus'
 import { getErrorMessage } from '@/lib/utils'
 import { getMonitoringPath } from '@/lib/monitoring'
@@ -416,11 +416,11 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
     !healthAvailable || activeTab === 'archived' || hiddenColumns.has(HEALTH_COL_KEY)
   const colCount = baseColCount + (hideHealth ? 0 : 1)
 
-  // `useEventsFiltering` returns the exact `rawEvents` reference when no
-  // client-side field/meta filter is active and a fresh filtered array
-  // otherwise, so identity tells whether the server `total` still counts the
-  // rows the table shows.
-  const isClientFiltered = events !== rawEvents
+  // Column filters now run on the server (`field_filter` / `meta_filter`), so
+  // `rawEvents` already contains matching rows and `events.length === rawEvents.length`.
+  // Client-side filtering only activates when rows were actually dropped (e.g.
+  // a stale cache page or a mock fixture ignoring query params).
+  const isClientFiltered = events.length < rawEvents.length
 
   const dndSensors = useEventsDndSensors()
 

@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { compression } from 'vite-plugin-compression2'
 import path from 'path'
+import { writeFileSync } from 'node:fs'
 import zlib from 'node:zlib'
 
 // https://vite.dev/config/
@@ -30,6 +31,26 @@ export default defineConfig({
       threshold: 1024,
       deleteOriginalAssets: false,
     }),
+    // Write chunk module composition outside dist/ so check-bundle-budget.mjs
+    // can assert forbidden packages never land on the critical path without
+    // shipping build metadata inside the runtime image.
+    {
+      name: 'tripl-bundle-meta',
+      apply: 'build',
+      generateBundle(_options, bundle) {
+        const chunks: Record<string, string[]> = {}
+        for (const [fileName, item] of Object.entries(bundle)) {
+          if (item.type !== 'chunk') continue
+          chunks[path.basename(fileName)] = Object.keys(item.modules).map((id) =>
+            id.replace(/\\/g, '/'),
+          )
+        }
+        writeFileSync(
+          path.resolve(import.meta.dirname, '.bundle-meta.json'),
+          JSON.stringify({ chunks }),
+        )
+      },
+    },
   ],
   resolve: {
     alias: {

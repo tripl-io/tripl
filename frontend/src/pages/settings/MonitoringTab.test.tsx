@@ -8,6 +8,7 @@ import { MonitoringTab } from './MonitoringTab'
 import { requestPageLeave } from '@/hooks/useUnsavedChangesGuard'
 import { personaAuth } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -84,7 +85,7 @@ function mockSettingsFetch(
       }
       return jsonResponse(settingsPayload(overrides))
     }
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return { patches, deletes }
 }
@@ -283,7 +284,7 @@ describe('MonitoringTab — settling allowance vs open signal window', () => {
         }
         return jsonResponse(settingsPayload())
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderTab()
 
@@ -418,7 +419,7 @@ describe('MonitoringTab — false-positive scope overrides', () => {
       if (url.includes('/anomaly-settings')) {
         return jsonResponse(settingsPayload())
       }
-      throw new Error(`Unhandled fetch: ${init?.method} ${url}`)
+      throw recordUnhandledFetch(`${init?.method} ${url}`)
     })
     renderTab()
 
@@ -500,7 +501,7 @@ describe('MonitoringTab — a failed settings load', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderTab()
 
@@ -529,7 +530,7 @@ describe('MonitoringTab — a failed refresh after a save', () => {
               headers: { 'Content-Type': 'application/json' },
             })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderTab()
 

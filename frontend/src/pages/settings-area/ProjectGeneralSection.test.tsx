@@ -10,6 +10,7 @@ import ProjectGeneralSection from './ProjectGeneralSection'
 import { UnsavedChangesProvider, type UnsavedWork } from '@/components/settings/unsaved-changes'
 import { at } from '@/test/at'
 import type { Role } from '@/types'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -103,7 +104,7 @@ describe('ProjectGeneralSection', () => {
         patchBody = JSON.parse(String(init.body)) as { app_version_keep_releases?: number }
         return jsonResponse({ ...PROJECT, ...patchBody })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection()
@@ -123,7 +124,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection()
 
@@ -149,7 +150,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection()
 
@@ -185,7 +186,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     setCurrentOrgSlug('acme')
     try {
@@ -208,7 +209,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection()
@@ -244,7 +245,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection()
@@ -258,7 +259,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection()
@@ -270,7 +271,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection()
@@ -283,7 +284,7 @@ describe('ProjectGeneralSection', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection(authValue('member'))
@@ -305,7 +306,7 @@ describe('ProjectGeneralSection', () => {
       if (url.endsWith('/api/v1/projects/demo')) {
         return jsonResponse({ ...PROJECT, created_by_user_id: 'member-1' })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection(authValue('member'))
 
@@ -321,7 +322,7 @@ describe('ProjectGeneralSection', () => {
       if (url.endsWith('/api/v1/projects/demo')) {
         return jsonResponse({ ...PROJECT, created_by_user_id: 'someone-else' })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection(authValue('member'))
 
@@ -341,7 +342,7 @@ describe('ProjectGeneralSection', () => {
       if (url.endsWith('/api/v1/projects/demo')) {
         return jsonResponse({ ...PROJECT, created_by_user_id: 'someone-else', can_mutate: false })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection(authValue('member'))
 
@@ -357,7 +358,7 @@ describe('ProjectGeneralSection', () => {
       if (url.endsWith('/api/v1/projects/demo')) {
         return jsonResponse({ ...PROJECT, my_role: 'viewer', can_mutate: false })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection(authValue('member'))
 
@@ -386,7 +387,7 @@ describe('ProjectGeneralSection', () => {
         resetBody = body
         return jsonResponse({ metric_anomalies: 5, metric_breakdown_anomalies: 2 })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderSection()
@@ -429,7 +430,7 @@ describe('ProjectGeneralSection — reset preview', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection()
 
@@ -464,7 +465,7 @@ describe('ProjectGeneralSection — retire unused properties', () => {
         }
         return jsonResponse(dryRun ? counts : { ...counts, retirable: 0, retired: 4 })
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderSection()
 
@@ -504,7 +505,7 @@ describe('ProjectGeneralSection unsaved-changes guard', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
   }
 
@@ -546,7 +547,7 @@ describe('ProjectGeneralSection — #207', () => {
         if (method === 'GET') return jsonResponse(PROJECT)
       }
       if (url.endsWith('/api/v1/projects')) return jsonResponse([PROJECT])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     return calls
   }
@@ -760,7 +761,7 @@ describe('ProjectGeneralSection — #207', () => {
       if (url.endsWith('/api/v1/projects/demo')) return jsonResponse(PROJECT)
       if (url.endsWith('/api/v1/projects/demo-renamed')) return jsonResponse(renamed)
       if (url.endsWith('/api/v1/projects')) return jsonResponse([renamed])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     const onSlugChanged = vi.fn()
     // Stands in for SettingsArea: it rebinds the section to the slug it hears.

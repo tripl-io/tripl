@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -11,6 +11,7 @@ import type { MetricDefinitionDetailResponse, Project, ScanJob } from '@/types'
 import { DemoScenarioProvider } from './DemoScenarioProvider'
 import { DemoScenarioStrip } from './DemoScenarioStrip'
 import { ScenarioCoachMark } from './ScenarioCoachMark'
+import { loadScenarioCoachOverlay } from './scenarioCoachOverlayLoader'
 import {
   CHAPTER_IDS,
   CHAPTER_STEP_IDS,
@@ -28,6 +29,10 @@ import { at } from '@/test/at'
 
 const SLUG = 'acme'
 const POLL_MS = 10_000
+
+beforeAll(async () => {
+  await loadScenarioCoachOverlay()
+}, 30_000)
 
 function demoProject(overrides: Partial<Project> = {}): Project {
   return {

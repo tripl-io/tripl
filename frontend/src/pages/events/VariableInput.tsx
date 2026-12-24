@@ -2,7 +2,7 @@ import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { AnchoredListbox } from '@/components/ui/anchored-listbox'
 import { isInDemoGuide } from '@/components/ui/demo-guide-layer'
 import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
-import { SCENARIO_SEEDED } from '@/demo/scenarioModel'
+import { SCENARIO_SEEDED } from '@/demo/scenarioSeeded'
 import { cn } from '@/lib/utils'
 import { useEvDescribedBy } from './evFieldContext'
 import { TEXT_INPUT_CLASS } from './eventFormLayout'

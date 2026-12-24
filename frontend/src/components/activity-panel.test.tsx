@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ActivityPanel } from './activity-panel'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function implementedEvent(name: string, occurredAt: string) {
   return {
@@ -74,7 +75,7 @@ describe('ActivityPanel', () => {
         if (fail) return new Response(JSON.stringify({ detail: 'boom' }), { status: 500 })
         return mockJsonResponse([implementedEvent('Signup', new Date().toISOString())])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     renderActivityPanel('demo')
     expect(await screen.findByText('Event implemented: Signup')).toBeInTheDocument()
@@ -97,7 +98,7 @@ describe('ActivityPanel', () => {
         if (url.endsWith('/api/v1/activity/projects/demo?limit=20')) {
           return mockJsonResponse([implementedEvent('Signup', new Date().toISOString())])
         }
-        throw new Error(`Unhandled fetch: ${url}`)
+        throw recordUnhandledFetch(url)
       })
       renderActivityPanel('demo')
       expect(await screen.findByText('just now')).toBeInTheDocument()
@@ -131,7 +132,7 @@ describe('ActivityPanel', () => {
           },
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     const { container } = renderActivityPanel('demo')
@@ -147,7 +148,7 @@ describe('ActivityPanel', () => {
       if (url.endsWith('/api/v1/activity?limit=20')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderActivityPanel()
@@ -174,7 +175,7 @@ describe('ActivityPanel', () => {
           },
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderActivityPanel('demo')
@@ -202,7 +203,7 @@ describe('ActivityPanel', () => {
           implementedEvent('purchase', stamp),
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderActivityPanel('demo')
@@ -231,7 +232,7 @@ describe('ActivityPanel', () => {
           implementedEvent('page_view', stamp),
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderActivityPanel('demo')
@@ -255,7 +256,7 @@ describe('ActivityPanel', () => {
           completedRun('1', 'Nightly scan', stamp),
         ])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderActivityPanel('demo')
@@ -270,7 +271,7 @@ describe('ActivityPanel', () => {
       if (url.endsWith('/api/v1/activity?limit=20')) {
         return mockJsonResponse([])
       }
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
 
     renderActivityPanel()

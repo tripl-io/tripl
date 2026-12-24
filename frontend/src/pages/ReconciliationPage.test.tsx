@@ -22,6 +22,7 @@ import ReconciliationPage from './ReconciliationPage'
 import { at } from '@/test/at'
 import { personaAuth } from '@/test/persona'
 import { SessionProject } from '@/test/PersonaProject'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -114,7 +115,7 @@ function statusFromUrl(url: string): ShadowEventStatus {
 }
 
 function mockFetch(): void {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
     if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -123,7 +124,10 @@ function mockFetch(): void {
     }
     if (url.includes('/event-types')) return jsonResponse([])
     if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+    const ambient = matchAmbientGet(input, ['branches'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -225,13 +229,16 @@ describe('ReconciliationPage', () => {
       summary: { total_count: 89327935, matched_count: 89327935, coverage_pct: 100 },
       items: [{ bucket: '2026-06-01', total_count: 89327935, matched_count: 89327935 }],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(bigCoverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -257,13 +264,16 @@ describe('ReconciliationPage', () => {
       summary: { total_count: 672190769, matched_count: 672190768, coverage_pct: 100 },
       items: [{ bucket: '2026-06-01', total_count: 672190769, matched_count: 672190768 }],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(nearPerfect)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -280,13 +290,16 @@ describe('ReconciliationPage', () => {
       summary: { total_count: 1000, matched_count: 996, coverage_pct: 99.6 },
       items: [{ bucket: '2026-06-01', total_count: 1000, matched_count: 996 }],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(almost)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -296,13 +309,16 @@ describe('ReconciliationPage', () => {
   })
 
   it('still prints 100% for a genuinely complete match', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(steadyCoverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -310,7 +326,7 @@ describe('ReconciliationPage', () => {
   })
 
   it('does not show the previous tab\'s rows while another status tab loads', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -320,7 +336,10 @@ describe('ReconciliationPage', () => {
       }
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -354,7 +373,7 @@ describe('ReconciliationPage', () => {
         ],
       }],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -363,7 +382,10 @@ describe('ReconciliationPage', () => {
       }
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -494,13 +516,16 @@ describe('ReconciliationPage', () => {
         },
       ],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(deadZero)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -533,13 +558,16 @@ describe('ReconciliationPage', () => {
         },
       ],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(deadColon)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -578,13 +606,16 @@ describe('ReconciliationPage', () => {
         },
       ],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(deadLong)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -594,13 +625,16 @@ describe('ReconciliationPage', () => {
   })
 
   it('shows a reassuring compact empty state when the new shadow inbox is empty', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -623,7 +657,7 @@ describe('ReconciliationPage', () => {
 
   it('searches the whole inbox on the server and starts again at offset 0', async () => {
     const shadowUrls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -638,7 +672,10 @@ describe('ReconciliationPage', () => {
         return jsonResponse({ total: search ? 0 : 120, new_count: 120, items })
       }
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -675,13 +712,16 @@ describe('ReconciliationPage', () => {
         name: `missing_${i}`,
       })),
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(many)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -727,13 +767,16 @@ describe('ReconciliationPage', () => {
   })
 
   it('shows a thin steady sparkline (not the per-day histogram) when data-match is constant', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(steadyCoverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -812,7 +855,10 @@ describe('ReconciliationPage', () => {
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(deadPayload)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -834,7 +880,7 @@ describe('ReconciliationPage', () => {
   })
 
   it('surfaces an error and keeps the selection when archive fails', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events/archive')) {
@@ -846,7 +892,10 @@ describe('ReconciliationPage', () => {
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -881,7 +930,10 @@ describe('ReconciliationPage', () => {
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -919,7 +971,10 @@ describe('ReconciliationPage', () => {
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
@@ -968,13 +1023,16 @@ describe('ReconciliationPage', () => {
   // atomic archive request, which would 404 the whole batch.
   it('drops selected dead events that disappear on refetch', async () => {
     let deadPayload: DeadEventsResponse = dead
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(deadPayload)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     renderPage(null, { queryClient })
@@ -1000,13 +1058,16 @@ describe('ReconciliationPage', () => {
       ...coverage,
       items: [...coverage.items, { bucket: '2026-06-04', total_count: 0, matched_count: 0 }],
     }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(withGap)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(emptyShadow)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -1026,7 +1087,7 @@ describe('ReconciliationPage', () => {
   // request per click.
   it('says how much of the inbox is shown and loads more on request', async () => {
     const shadowUrls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -1042,7 +1103,10 @@ describe('ReconciliationPage', () => {
         return jsonResponse(page)
       }
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -1091,7 +1155,10 @@ describe('ReconciliationPage', () => {
       }
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(typed)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -1118,7 +1185,7 @@ describe('ReconciliationPage', () => {
   // Dismiss only flips a candidate's status: it refreshes the inbox, not the
   // project summary, events and the 14-day data match an accept moves.
   it('refreshes only the inbox after a single dismiss', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -1126,7 +1193,10 @@ describe('ReconciliationPage', () => {
       if (dismiss?.[1]) return jsonResponse({ candidate_id: dismiss[1], status: 'dismissed' })
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(shadowNew)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
@@ -1158,7 +1228,7 @@ describe('ReconciliationPage', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(coverage)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(dead)
@@ -1174,7 +1244,10 @@ describe('ReconciliationPage', () => {
       }
       if (url.includes('/reconciliation/shadow-events')) return jsonResponse(typed)
       if (url.includes('/event-types')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderPage()
 
@@ -1205,7 +1278,7 @@ describe('ReconciliationPage design review (#248)', () => {
     latestScanStatus: string | null = null,
     history: ShadowEventsResponse = emptyShadow,
   ) {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/reconciliation/coverage')) return jsonResponse(cov)
       if (url.includes('/reconciliation/dead-events')) return jsonResponse(deadResponse)
@@ -1214,7 +1287,10 @@ describe('ReconciliationPage design review (#248)', () => {
       }
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.endsWith('/projects/demo')) return jsonResponse(projectWith(latestScanStatus))
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/projects/demo')) return jsonResponse(projectWith('completed'))
+      const ambient = matchAmbientGet(input, ['branches'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 

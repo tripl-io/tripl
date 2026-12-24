@@ -60,6 +60,8 @@ const EDGE_GAP_PX = 16
 const PHONE_GAP_PX = 12
 /** Set on the root while the guide holds a bottom corner; Layout pads the column by it. */
 const CLEARANCE_VAR = '--demo-guide-clearance'
+/** Minimum time between full-page `busyBoxes` DOM scans during scroll/mutation bursts. */
+const BUSY_BOXES_THROTTLE_MS = 150
 
 function isPhone(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches
@@ -300,9 +302,13 @@ export function DemoGuide({
   // A narrow card's, by its width: the same words wrap onto more lines.
   const narrowHeight = useRef<{ width: number; height: number } | null>(null)
   const heldCorner = useRef<GuideCorner | null>(null)
+  const busyBoxesCacheRef = useRef<WeightedBox[]>([])
+  const busyBoxesMeasuredAtRef = useRef<number>(-Infinity)
+  const busyBoxesTimerRef = useRef<number | null>(null)
+  const measureRef = useRef<(options?: { refreshBusy?: boolean }) => void>(() => {})
   const small = muted || minimised || (squeezed && !openAnyway)
 
-  const measure = useCallback(() => {
+  const measure = useCallback((options?: { refreshBusy?: boolean }) => {
     const onPhone = isPhone()
     setPhone(onPhone)
     const frame = guideFrame(onPhone)
@@ -319,11 +325,33 @@ export function DemoGuide({
     const card = { width: cardWidth(onPhone), height: cardHeight.current }
     // A phone's card spans the screen, so there is no emptier side to find:
     // the bottom, unless the control is down there.
+    let busy: WeightedBox[] = []
+    if (!onPhone) {
+      const now = Date.now()
+      const elapsed = now - busyBoxesMeasuredAtRef.current
+      if (options?.refreshBusy || elapsed >= BUSY_BOXES_THROTTLE_MS) {
+        if (busyBoxesTimerRef.current !== null) {
+          window.clearTimeout(busyBoxesTimerRef.current)
+          busyBoxesTimerRef.current = null
+        }
+        busy = busyBoxes(element)
+        busyBoxesCacheRef.current = busy
+        busyBoxesMeasuredAtRef.current = now
+      } else {
+        busy = busyBoxesCacheRef.current
+        if (busyBoxesTimerRef.current === null) {
+          busyBoxesTimerRef.current = window.setTimeout(() => {
+            busyBoxesTimerRef.current = null
+            measureRef.current({ refreshBusy: true })
+          }, Math.max(0, BUSY_BOXES_THROTTLE_MS - elapsed))
+        }
+      }
+    }
     const cardAt = pickCardCorner(
       frame,
       card,
       avoidBoxes,
-      onPhone ? [] : busyBoxes(element),
+      busy,
       order,
       heldCorner.current,
     )
@@ -370,36 +398,51 @@ export function DemoGuide({
 
   // Placed before paint, so it never shows in a corner it is about to leave.
   useLayoutEffect(() => {
-    const place = () => measure()
+    measureRef.current = measure
+    const place = () => measure({ refreshBusy: true })
     place()
   }, [measure, title, instruction, cue, note])
 
   // The control moves without telling anyone — a row is inserted above it, a
   // section expands, the page scrolls — so the guide re-measures on every
-  // layout change, coalesced to one measurement a frame.
+  // layout change, coalesced to one measurement a frame. `busyBoxes` scans
+  // every control and text node in <main>, so scroll/mutation bursts reuse a
+  // cached snapshot throttled to BUSY_BOXES_THROTTLE_MS with a trailing refresh.
   useEffect(() => {
     let frame = 0
-    const schedule = () => {
+    let pendingRefreshBusy = false
+    const schedule = (refreshBusy = false) => {
+      pendingRefreshBusy ||= refreshBusy
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(measure)
+      frame = requestAnimationFrame(() => {
+        const refresh = pendingRefreshBusy
+        pendingRefreshBusy = false
+        measure({ refreshBusy: refresh })
+      })
     }
-    window.addEventListener('resize', schedule)
-    window.addEventListener('scroll', schedule, { capture: true, passive: true })
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    const onResize = () => schedule(true)
+    const onLayout = () => schedule(false)
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onLayout, { capture: true, passive: true })
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onLayout)
     if (ref.current) resize?.observe(ref.current)
     // Attributes too: a menu mounts first and is positioned after, by its style.
     const mutations =
-      typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule)
+      typeof MutationObserver === 'undefined' ? null : new MutationObserver(onLayout)
     mutations?.observe(document.body, { childList: true, subtree: true, attributes: true })
     // A dialog or menu that animates in ends somewhere new.
-    window.addEventListener('transitionend', schedule, true)
-    window.addEventListener('animationend', schedule, true)
+    window.addEventListener('transitionend', onLayout, true)
+    window.addEventListener('animationend', onLayout, true)
     return () => {
       cancelAnimationFrame(frame)
-      window.removeEventListener('resize', schedule)
-      window.removeEventListener('scroll', schedule, { capture: true })
-      window.removeEventListener('transitionend', schedule, true)
-      window.removeEventListener('animationend', schedule, true)
+      if (busyBoxesTimerRef.current !== null) {
+        window.clearTimeout(busyBoxesTimerRef.current)
+        busyBoxesTimerRef.current = null
+      }
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onLayout, { capture: true })
+      window.removeEventListener('transitionend', onLayout, true)
+      window.removeEventListener('animationend', onLayout, true)
       resize?.disconnect()
       mutations?.disconnect()
     }

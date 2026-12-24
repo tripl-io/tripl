@@ -15,6 +15,7 @@ import type { Project, ScanConfig } from '@/types'
 import ProjectScansPage from '../ProjectScansPage'
 import { ScanConfigDetail } from './ScanConfigDetailView'
 import { at } from '@/test/at'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 // CodeMirror (pulled in by the configuration tab) needs layout jsdom can't give.
 vi.mock('@uiw/react-codemirror', () => ({
@@ -141,7 +142,11 @@ function setupFetch(runCalls: { method: string; url: string }[] = []) {
     if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([scanConfig])
     if (url.includes('/data-sources')) return mockJsonResponse([])
     if (url.includes('event-types') || url.includes('eventTypes')) return mockJsonResponse([])
-    throw new Error(`Unhandled fetch: ${url}`)
+    if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+    if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+    const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -210,7 +215,7 @@ describe('ScanConfigDetail — header status wording', () => {
     // while the run pill two lines below read SCAN_RUN_STATUS and said
     // "Succeeded" — one run, two words. "Healthy" is also the Monitors lexeme,
     // and a scan has no alert rule to be healthy or firing about.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/platform-presence')) {
         return mockJsonResponse({ scan_config_id: 'scan-1', platform_column: null, platforms: [], items: [] })
@@ -223,7 +228,11 @@ describe('ScanConfigDetail — header status wording', () => {
       if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([scanConfig])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types') || url.includes('eventTypes')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderDetail(demoProject({ is_demo: false }))
@@ -241,12 +250,16 @@ describe('ScanConfigDetail — header status wording', () => {
 
 describe('ScanConfigDetail — a scan that does not exist (#237)', () => {
   it('says "Scan not found" with the way back to Scans, not an error', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types') || url.includes('eventTypes')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     renderDetail(demoProject({ is_demo: false }))
@@ -430,7 +443,11 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     renderAt(`/p/${SLUG}/scans/scan-1?tab=configuration`)
 
@@ -471,11 +488,16 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
         patches.push({ url, body })
         return mockJsonResponse({ ...target, ...body })
       }
+      if (target && method === 'GET') return mockJsonResponse(target)
       if (url.endsWith('/projects/demo/scans')) return list.answer()
       if (/\/scans\/scan-[12]\/jobs/.test(url)) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     return { first, second, patches, list }
   }
@@ -576,7 +598,11 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
 
@@ -677,7 +703,11 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     renderAt(`/p/${SLUG}/scans/scan-1?tab=configuration`)
 
@@ -698,13 +728,17 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
 
   it('discards edits back to the saved configuration (#247)', async () => {
     const saveable = { ...scanConfig, event_type_column: 'event_name' }
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([saveable])
       if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderAt(`/p/${SLUG}/scans/scan-1?tab=configuration`)
 
@@ -718,13 +752,17 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
   })
 
   it('opens Replay from the header as a dialog, not from the Danger zone (#247)', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([scanConfig])
       if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderAt(`/p/${SLUG}/scans/scan-1?tab=configuration`)
 
@@ -747,7 +785,11 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${method} ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(`${method} ${url}`)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
     render(
@@ -775,7 +817,7 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
 
   it('puts the scheduler\'s next metrics run in the header', async () => {
     const nextRunAt = new Date(Date.now() + 3 * 24 * 3_600_000 + 60_000).toISOString()
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.endsWith('/projects/demo/scans/scan-1')) {
         return mockJsonResponse({ ...scanConfig, last_metrics_run_at: null, next_metrics_run_at: nextRunAt })
@@ -788,7 +830,11 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       if (url.includes('/scans/activity')) return mockJsonResponse({ window_from: '', window_to: '', items: [] })
       if (url.includes('/data-sources')) return mockJsonResponse([])
       if (url.includes('event-types')) return mockJsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      if (url.endsWith('/api/v1/projects/demo')) return mockJsonResponse(demoProject())
+      if (url.endsWith('/api/v1/projects/demo/scans/scan-1')) return mockJsonResponse(scanConfig)
+      const ambient = matchAmbientGet(input, ['scans-activity', 'row-limits'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderAt(`/p/${SLUG}/scans/scan-1`)
 

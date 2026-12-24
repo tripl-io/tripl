@@ -15,6 +15,7 @@ import { at } from '@/test/at'
 import { viewerProject, type Persona } from '@/test/persona'
 import { PersonaProject } from '@/test/PersonaProject'
 import { ActiveProjectContext } from '@/components/active-project-context'
+import { matchAmbientGet, recordUnhandledFetch } from '@/test/fetchGuard'
 
 /** The Inbox's status facet is a FilterSelect chip now, not toggle buttons. */
 async function pickInboxStatus(label: string) {
@@ -239,7 +240,7 @@ function mockAlertingFetch(
     scanCount = undefined as number | undefined,
   } = {},
 ) {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     // The tab reads the project to know whether it is a zero-egress demo.
     if (/\/projects\/[^/]+$/.test(url)) {
@@ -270,7 +271,9 @@ function mockAlertingFetch(
     if (url.includes('/event-types')) return jsonResponse([])
     if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
     if (url.includes('/scans')) return jsonResponse([])
-    throw new Error(`Unhandled fetch: ${url}`)
+    const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+    if (ambient) return ambient
+    throw recordUnhandledFetch(url)
   })
 }
 
@@ -505,7 +508,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
   ) {
     const inboxUrls: string[] = []
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (/\/alert-inbox\/[^/?]+$/.test(url)) {
         if (!pinned) return new Response('null', { status: 404 })
@@ -535,7 +538,9 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     return { inboxUrls }
@@ -774,7 +779,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
         scope_names: [`event_${index}`],
       }),
     )
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (/\/alert-inbox(\?|$)/.test(url)) {
         const offset = Number(new URL(url, 'http://test').searchParams.get('offset') ?? '0')
@@ -797,7 +802,9 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderInboxTab()
 
@@ -820,7 +827,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
       }),
     )
     const inboxUrls: URL[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (/\/alert-inbox(\?|$)/.test(url)) {
         const parsed = new URL(url, 'http://test')
@@ -850,7 +857,9 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderInboxTab()
 
@@ -916,7 +925,9 @@ describe('ProjectAlertingTab — an inbox action reports on its own row', () => 
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return { actionBodies, release: () => releaseAction?.(new Response()) }
   }
@@ -1038,7 +1049,9 @@ describe('ProjectAlertingTab — an open-ended mute is confirmed and sent explic
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return { actionBodies }
   }
@@ -1198,7 +1211,9 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
 
     return { bulkBodies, singleActionUrls, listFetches }
@@ -1562,7 +1577,9 @@ describe('ProjectAlertingTab — a note that is wrong can be taken back', () => 
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return { actionBodies }
   }
@@ -1715,7 +1732,9 @@ describe('ProjectAlertingTab — catalog metric scope', () => {
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return patches
   }
@@ -1777,7 +1796,9 @@ describe('ProjectAlertingTab — narrowing a rule to one scan', () => {
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse(SCANS)
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return patches
   }
@@ -1864,7 +1885,7 @@ describe('ProjectAlertingTab — per-scan focus via ?scan=', () => {
   // scan that produced it.
   function mockWithDeliveryUrls(scans: unknown[]) {
     const deliveryUrls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/alert-deliveries')) {
         deliveryUrls.push(url)
@@ -1883,7 +1904,9 @@ describe('ProjectAlertingTab — per-scan focus via ?scan=', () => {
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse(scans)
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return deliveryUrls
   }
@@ -1972,7 +1995,7 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
 
   function mockDeliveryLog() {
     const deliveryUrls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/alert-deliveries')) {
         deliveryUrls.push(url)
@@ -1991,7 +2014,9 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return deliveryUrls
   }
@@ -2145,7 +2170,7 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
     // `section=`. Clearing that scan used to leave nothing that said "log",
     // and the page fell back to the Inbox.
     const deliveryUrls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/alert-deliveries')) {
         deliveryUrls.push(url)
@@ -2162,7 +2187,9 @@ describe('ProjectAlertingTab — the delivery log remembers where it was', () =>
         return jsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
       }
       if (url.includes('/scans')) return jsonResponse([{ id: '5c0a1d2e-0000-4000-8000-000000000001', name: 'Snowplow Events (iOS)' }])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -2353,7 +2380,7 @@ describe('ProjectAlertingTab — a config write reaches the incident views', () 
   /** Records every URL asked for, so a refetch is counted rather than assumed. */
   function mockCountedFetch() {
     const urls: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       urls.push(url)
       if (/\/projects\/[^/]+$/.test(url)) {
@@ -2372,7 +2399,9 @@ describe('ProjectAlertingTab — a config write reaches the incident views', () 
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return {
       urls,
@@ -2486,7 +2515,9 @@ describe('ProjectAlertingTab — guided setup lands step 2 on step 3', () => {
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return created
   }
@@ -2738,7 +2769,9 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/events')) return jsonResponse({ items: [], total: 0 })
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     return writes
   }
@@ -3098,7 +3131,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
 // so nothing can raise an incident" forever, with the list hidden.
 describe('ProjectAlertingTab — the Inbox when destinations will not load', () => {
   it('lists the incidents anyway and says what failed', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/alert-destinations')) {
         return new Response(JSON.stringify({ detail: 'Database unavailable' }), {
@@ -3117,7 +3150,9 @@ describe('ProjectAlertingTab — the Inbox when destinations will not load', () 
         return jsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
       }
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
     renderTab('inbox')
 
@@ -3227,7 +3262,9 @@ describe('ProjectAlertingTab — what is on screen survives a failed or changed 
       }
       if (url.includes('/event-types')) return jsonResponse([])
       if (url.includes('/scans')) return jsonResponse([])
-      throw new Error(`Unhandled fetch: ${url}`)
+      const ambient = matchAmbientGet(input, ['ai-status', 'anomaly-settings', 'members', 'users'], init)
+      if (ambient) return ambient
+      throw recordUnhandledFetch(url)
     })
   }
 

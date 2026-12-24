@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TopBar } from './top-bar'
+import { recordUnhandledFetch } from '@/test/fetchGuard'
 
 function mockJsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -235,7 +236,7 @@ function mockNotificationsFetch(
     // No branch for the event / event-type / metrics-catalog lookups on purpose:
     // names ride on the signals now, so any such request lands on the throw
     // below rather than being quietly served.
-    throw new Error(`Unhandled fetch: ${url}`)
+    throw recordUnhandledFetch(url)
   })
   return calls
 }
@@ -573,7 +574,7 @@ describe('TopBar notifications — all projects', () => {
       // asks for them on a workspace route too.
       if (url.endsWith('/api/v1/me/notifications/unread-count')) return mockJsonResponse({ unread: 0 })
       if (url.includes('/api/v1/me/notifications?')) return mockJsonResponse({ items: [], next_cursor: null })
-      throw new Error(`Unhandled fetch: ${url}`)
+      throw recordUnhandledFetch(url)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
