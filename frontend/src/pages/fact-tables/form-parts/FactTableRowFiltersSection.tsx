@@ -3,7 +3,7 @@ import { examplePlaceholder } from '@/components/forms/placeholders'
 import { SCard, TextInput } from '@/components/settings/kit'
 import { SqlEditor } from '@/components/sql-editor'
 import { errorAria, fieldErrorId, type FieldErrors } from '@/lib/fieldErrors'
-import type { FactTableRowFilter } from '@/types'
+import type { DbType, FactTableRowFilter } from '@/types'
 import { rowFilterFieldId, type RowFilterDraft } from './factTableFormHelpers'
 
 interface RowFilterTableSchema {
@@ -13,7 +13,7 @@ interface RowFilterTableSchema {
 
 interface FactTableRowFiltersSectionProps {
   rowFilters: RowFilterDraft[]
-  dialect?: string
+  dialect?: DbType
   tables: RowFilterTableSchema[]
   locked: boolean
   fieldErrors: FieldErrors

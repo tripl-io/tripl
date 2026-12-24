@@ -14,7 +14,7 @@ export const MONITORING_AMBIENT_GETS = [
   'event-type-owners', 'implementation-tickets', 'members', 'planned-events',
   'variable-drifts', 'property-drifts', 'properties', 'seasonality',
   'top-movers', 'subscriptions',
-]
+] as const
 
 /** The page writes its view state to the URL; this reads it back. */
 export function LocationProbe() {

@@ -10,6 +10,7 @@ import {
   initialScenarioState,
   type ChapterId,
   type ChapterState,
+  type ChapterStatus,
   type ScenarioHint,
   type ScenarioMetricArtifact,
   type ScenarioScanArtifact,

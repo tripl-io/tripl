@@ -56,6 +56,7 @@ import {
   invalidateMainPlan,
 } from '../branchQueryKeys'
 import type { ReviewerPickerIntent } from '../BranchReviewers'
+import { paramsWithTarget, targetFromParams } from '../mergedEventModel'
 
 export type Confirm = ReturnType<typeof useConfirm>['confirm']
 

@@ -23,7 +23,7 @@ export function useBranchTicketPrefill({
   slug: string
   branchId: string | null
   isNew: boolean
-  metaFields: readonly MetaFieldDefinition[]
+  metaFields: MetaFieldDefinition[]
   seed: EventSeed | undefined
   setDraft: Dispatch<SetStateAction<EventDraft>>
 }) {

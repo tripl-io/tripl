@@ -17,7 +17,7 @@ interface BranchChangesPanelProps {
   visibleEntries: PlanDiffEntry[]
   housekeepingEntries: PlanDiffEntry[]
   renamedTo: Map<string, string>
-  renamedEntityId: Map<string, string>
+  renamedEntityId: Map<string, string | null>
   revertBlockedBy: Map<string, PlanDiffEntry[]>
   landed: boolean
   canWrite: boolean

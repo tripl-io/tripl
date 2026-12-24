@@ -67,9 +67,9 @@ export function OverviewSourceHealthPanel({
 }: {
   slug: string | undefined
   sourcesCount: number
-  sortedSources: DataSource[]
-  freshnessItems: SourceFreshnessItem[]
-  lateScans: SourceFreshnessItem[]
+  sortedSources: readonly DataSource[]
+  freshnessItems: readonly SourceFreshnessItem[]
+  lateScans: readonly SourceFreshnessItem[]
   isError: boolean
   error: unknown
   isLoading: boolean

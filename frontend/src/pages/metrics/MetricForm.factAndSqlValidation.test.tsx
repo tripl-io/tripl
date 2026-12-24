@@ -100,7 +100,6 @@ import { metricsCatalogApi } from '@/api/metricsCatalog'
 import { factTablesApi } from '@/api/factTables'
 import { eventsApi } from '@/api/events'
 import { eventTypesApi } from '@/api/eventTypes'
-import { dataSourcesApi } from '@/api/dataSources'
 import { previewMetricSeries } from './catalogRequests'
 import {
   DATA_SOURCES,

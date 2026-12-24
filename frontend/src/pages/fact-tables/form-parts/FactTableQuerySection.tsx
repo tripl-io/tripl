@@ -3,13 +3,14 @@ import { sqlPlaceholder } from '@/components/forms/placeholders'
 import { Field, NativeSelect, SCard, type SelectOption } from '@/components/settings/kit'
 import { SqlEditor } from '@/components/sql-editor'
 import { errorAria, fieldErrorId, type FieldErrors } from '@/lib/fieldErrors'
+import type { DbType } from '@/types'
 
 interface FactTableQuerySectionProps {
   noDataSources: boolean
   dataSourceId: string
   dataSourceOptions: SelectOption[]
   sql: string
-  dialect?: string
+  dialect?: DbType
   tables?: Parameters<typeof SqlEditor>[0]['tables']
   locked: boolean
   fieldErrors: FieldErrors

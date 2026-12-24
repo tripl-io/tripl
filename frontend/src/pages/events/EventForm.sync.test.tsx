@@ -79,7 +79,7 @@ vi.mock('@/api/ai', () => ({
 let queryClient: QueryClient
 
 const wrapper = ({ children }: { children: ReactNode }) =>
-  createEventFormWrapper(queryClient)
+  createEventFormWrapper(queryClient)({ children })
 
 const renderForm = (
   event: TEvent | null,
