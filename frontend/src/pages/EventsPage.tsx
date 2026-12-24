@@ -86,6 +86,29 @@ interface EventsPageProps {
 }
 
 /**
+ * The rows to ask health for: every row the table has shown, while it stays
+ * loaded. Scores are fetched in index-aligned batches, so the list only grows
+ * at its end: following the column filters instead re-keyed every batch and
+ * blanked the scores on screen. Nothing is added while `paused`.
+ */
+function useHealthRows(
+  shown: readonly EventListItem[],
+  loaded: readonly EventListItem[],
+  paused: boolean,
+): readonly EventListItem[] {
+  const [rows, setRows] = useState<readonly EventListItem[]>([])
+  const next = useMemo(() => {
+    const loadedIds = new Set(loaded.map(event => event.id))
+    const kept = rows.filter(event => loadedIds.has(event.id))
+    const keptIds = new Set(kept.map(event => event.id))
+    const added = paused ? [] : shown.filter(event => !keptIds.has(event.id))
+    return added.length === 0 && kept.length === rows.length ? rows : [...kept, ...added]
+  }, [rows, shown, loaded, paused])
+  if (next !== rows) setRows(next)
+  return next
+}
+
+/**
  * `/events/:tab/:eventId` is a link to the editor. The redirect happens here,
  * before the list mounts: rendered inside the page it ran after every list,
  * tag, count, signal and metrics query had already been sent, all thrown away
@@ -442,7 +465,12 @@ function EventsListPage({ lockType, embedded = false }: EventsPageProps) {
   })
 
   const eventSignals = useEventRowSignals({ slug, events, virtualItems })
-  const healthByEvent = useEventsHealth({ slug, events, enabled: !hideHealth })
+  const healthRows = useHealthRows(
+    events,
+    rawEvents,
+    isScanningForMatches && !eventsQuery.isFetchNextPageError,
+  )
+  const healthByEvent = useEventsHealth({ slug, events: healthRows, enabled: !hideHealth })
 
   // Schema drift, once per event type. `drift_count` on a row is its
   // type's count, so the loaded rows name every drifting type they cover.

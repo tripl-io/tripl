@@ -1098,12 +1098,19 @@ function mockCatalogFetch({
   withFieldlessType = false,
   listFor,
   signalsStatus = 200,
+  healthScore,
 }: {
   signalsStatus?: number
+  /** Scores every event asked about; no health answer without it. */
+  healthScore?: number
   events: ReturnType<typeof makeEvent>[]
   listGate?: Promise<void>
   /** The list a request gets, when it depends on the request's filters. */
-  listFor?: (url: string) => { events: ReturnType<typeof makeEvent>[]; gate?: Promise<void> }
+  listFor?: (url: string) => {
+    events: ReturnType<typeof makeEvent>[]
+    gate?: Promise<void>
+    total?: number
+  }
   /** Adds a second type without the `screen` field, so on the All tab
    *  `screen` is a type-specific column that starts hidden. */
   withFieldlessType?: boolean
@@ -1113,6 +1120,23 @@ function mockCatalogFetch({
   const bulkUpdateBodies: unknown[] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
+    if (healthScore !== undefined && url.includes('health')) {
+      const ids = new URL(url, 'http://localhost').searchParams.toString().match(/event-\d+/g) ?? []
+      return mockJsonResponse({
+        items: ids.map((id) => ({
+          event_id: id,
+          event_type_id: 'type-1',
+          name: id,
+          score: healthScore,
+          grade: 'good',
+          renormalized: false,
+          excluded: [],
+          top_issue: null,
+          components: [],
+        })),
+        computed_at: '2026-01-01T00:00:00Z',
+      })
+    }
     if (url.endsWith('/api/v1/projects/demo/event-types')) {
       return mockJsonResponse([
         {
@@ -1186,7 +1210,7 @@ function mockCatalogFetch({
       listUrls.push(url)
       const list = listFor ? listFor(url) : { events, gate: listGate }
       if (list.gate) await list.gate
-      return mockJsonResponse({ items: list.events, total: list.events.length })
+      return mockJsonResponse({ items: list.events, total: list.total ?? list.events.length })
     }
     return mockJsonResponse({})
   })
@@ -1565,6 +1589,51 @@ describe('EventsPage late and failed answers', () => {
     await waitFor(() => expect(healthUrls().length).toBeGreaterThan(0))
     expect(healthUrls().join()).toContain('event-1')
     expect(healthUrls().join()).not.toMatch(/event-[23]/)
+  })
+
+  const healthUrls = () =>
+    vi
+      .mocked(globalThis.fetch)
+      .mock.calls.map(([input]) => String(input))
+      .filter((url) => url.includes('health'))
+
+  it('keeps a loaded health score on screen when a column filter is applied', async () => {
+    mockCatalogFetch({ events: catalog(), healthScore: 87 })
+    renderEventsPage()
+    await waitFor(() => expect(screen.getAllByText('87')).toHaveLength(3))
+    const asked = healthUrls().length
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter Screen' }))
+    fireEvent.change(screen.getByPlaceholderText('Contains…'), { target: { value: 'checkout' } })
+    await waitFor(() => expect(screen.queryByText('home_view')).not.toBeInTheDocument())
+
+    expect(screen.getAllByText('87')).toHaveLength(1)
+    expect(healthUrls()).toHaveLength(asked)
+  })
+
+  it('asks for health once the search for column-filter matches is over', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const later = screenEvent('event-4', 'pay_view', 'checkout')
+    const { listUrls } = mockCatalogFetch({
+      events: catalog(),
+      healthScore: 87,
+      listFor: (url) =>
+        /[?&]offset=[1-9]/.test(url)
+          ? { events: [later], total: 4, gate }
+          : { events: catalog(), total: 4 },
+    })
+    renderEventsPage(['/p/demo/events?f.screen=checkout'])
+    expect(await screen.findByText('checkout_view')).toBeInTheDocument()
+    await waitFor(() => expect(listUrls.some((url) => /offset=[1-9]/.test(url))).toBe(true))
+    expect(healthUrls()).toHaveLength(0)
+
+    await act(async () => release())
+
+    await waitFor(() => expect(screen.getAllByText('87')).toHaveLength(2))
+    expect(healthUrls()).toHaveLength(1)
   })
 
   it('names the event, not its id, to a screen reader dragging a row', async () => {
