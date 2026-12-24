@@ -543,6 +543,7 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       { name: 'Renamed' },
       {
         setup_preset: 'custom',
+        event_type_id: null,
         event_name_column: null,
         properties_column: null,
         event_type_column: 'event_name',
@@ -550,6 +551,78 @@ describe('ScanConfigDetail — unsaved configuration edits', () => {
       },
     ])
   })
+
+  it('clears the event type Event + properties was given on save when switched back to custom', async () => {
+    // As the backend does it: an empty event type under the preset becomes the
+    // preset's own, and only an explicit null takes it off again.
+    let server: ScanConfig = {
+      ...scanConfig,
+      event_type_column: 'event_name',
+      event_name_column: 'event_name',
+      properties_column: 'props',
+    }
+    const patches: Partial<ScanConfig>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/projects/demo/scans/scan-1') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as Partial<ScanConfig>
+        patches.push(body)
+        server = { ...server, ...body }
+        if (server.setup_preset === 'event_properties') server.event_type_id ??= 'et-events'
+        return mockJsonResponse(server)
+      }
+      if (url.endsWith('/projects/demo/scans')) return mockJsonResponse([server])
+      if (url.includes('/scans/scan-1/jobs')) return mockJsonResponse([])
+      if (url.includes('/data-sources')) return mockJsonResponse([])
+      if (url.includes('event-types')) return mockJsonResponse([])
+      throw new Error(`Unhandled fetch: ${method} ${url}`)
+    })
+    renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+
+    fireEvent.click(await screen.findByLabelText('Event + properties'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(server.event_type_id).toBe('et-events')
+
+    fireEvent.click(screen.getByLabelText('Custom'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(at(patches, 1)).toMatchObject({ setup_preset: 'custom', event_type_id: null })
+    expect(server.event_type_id).toBeNull()
+  })
+
+  it.each(['Discard', 'a tab switch'])(
+    'reopens on what was saved after %s when the refetch behind the save failed',
+    async way => {
+      const { patches, list } = setupTwoScans()
+      renderPage(`/p/${SLUG}/scans/scan-1?tab=configuration`)
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Renamed' } })
+      list.answer = () => new Response(JSON.stringify({ detail: 'Bad gateway' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(await screen.findByText('Could not refresh this scan. Showing older data.')).toBeInTheDocument()
+      expect(await screen.findByText('Saved.')).toBeInTheDocument()
+
+      if (way === 'Discard') {
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Half-typed' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      } else {
+        selectTab(screen.getByRole('tab', { name: 'Overview' }))
+        await waitFor(() => expect(screen.queryByLabelText('Name')).not.toBeInTheDocument())
+        selectTab(screen.getByRole('tab', { name: 'Configuration' }))
+      }
+      await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Renamed'))
+
+      // The old name is an edit again, so it can be saved back.
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Main scan' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(patches).toHaveLength(2))
+      expect(at(patches, 1).body).toEqual({ name: 'Main scan' })
+    },
+  )
 
   it('keeps the page and its unsaved edits when a background refresh of the list fails', async () => {
     const { first, second, list } = setupTwoScans()

@@ -32,10 +32,19 @@ import { DisabledReason, ReadOnlyNotice, disabledReasonAria } from '@/components
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { changedFields } from '@/lib/draftRebase'
 
-// How events are named is one answer in five fields: the backend refuses, or
-// derives over, a mix of two setups, so a change to one sends them all.
+// How events are named is one answer in six fields: the backend refuses, or
+// derives over, a mix of two setups, so a change to one sends them all. The
+// event type is one of them because Event + properties fills an empty one in on
+// save, and an event type left behind wins over the column picked after it.
 const PAYLOAD_UNITS: readonly (readonly (keyof ScanFormPayload)[])[] = [
-  ['setup_preset', 'event_name_column', 'properties_column', 'event_type_column', 'event_name_format'],
+  [
+    'setup_preset',
+    'event_type_id',
+    'event_name_column',
+    'properties_column',
+    'event_type_column',
+    'event_name_format',
+  ],
 ]
 
 // ─── Configuration tab (page-style edit, one Save for the whole form) ───
@@ -94,8 +103,13 @@ export function ScanConfigurationTab({
     meta: SILENT_ERROR_META,
     mutationFn: ({ patch }: { patch: Partial<ScanFormPayload>; sent: ScanFormPayload }) =>
       scansApi.update(slug, scanConfig.id, patch),
-    onSuccess: (_saved, { sent }) => {
+    onSuccess: (saved, { sent }) => {
       setSavedPayload(sent)
+      // Discard and a tab switch reopen the form from the cached list, so it has
+      // to hold what was saved even when the refetch below fails.
+      qc.setQueryData<ScanConfig[]>(scansKey(slug), current =>
+        current?.map(config => (config.id === saved.id ? saved : config)),
+      )
       // The single-scan read too: a new interval moves the next metrics run.
       void qc.invalidateQueries({ queryKey: scanConfigKey(slug, scanConfig.id) })
       return qc.invalidateQueries({ queryKey: scansKey(slug) })
