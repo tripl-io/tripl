@@ -19,11 +19,13 @@ test('creates a project, renders core routes without horizontal overflow, and op
   await dialog.getByLabel('Project name').fill(`Cross ${randomUUID().slice(0, 6)}`)
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await page.waitForURL(/\/p\/[a-z0-9-]+\/overview$/, { timeout: 60_000 })
-  const slug = /\/p\/([a-z0-9-]+)\//.exec(page.url())?.[1]
-  expect(slug, page.url()).toBeTruthy()
+  const projectBase = /((?:\/o\/[^/]+)?\/p\/[a-z0-9-]+)\/overview$/.exec(
+    new URL(page.url()).pathname,
+  )?.[1]
+  expect(projectBase, page.url()).toBeTruthy()
 
   for (const route of ['overview', 'events', 'alerting']) {
-    await page.goto(`/p/${slug}/${route}`)
+    await page.goto(`${projectBase}/${route}`)
     await expect(page.locator('main').first()).toBeVisible({ timeout: 60_000 })
     const overflow = await page.locator('html').evaluate((el) => ({
       scrollWidth: el.scrollWidth,
@@ -31,16 +33,21 @@ test('creates a project, renders core routes without horizontal overflow, and op
     }))
     expect(
       overflow.scrollWidth,
-      `horizontal overflow on /p/${slug}/${route}: ${overflow.scrollWidth} > ${overflow.innerWidth}`,
+      `horizontal overflow on ${projectBase}/${route}: ${overflow.scrollWidth} > ${overflow.innerWidth}`,
     ).toBeLessThanOrEqual(overflow.innerWidth + 1)
   }
 
   const width = page.viewportSize()?.width ?? 1280
   if (width < 768) {
-    await page.getByRole('button', { name: 'Open navigation' }).click()
-    const closeDrawer = page.getByRole('button', { name: 'Close navigation' })
+    const openNav = page.getByRole('button', { name: 'Open navigation' })
+    await expect(openNav).toHaveAttribute('aria-expanded', 'false')
+    await openNav.click()
+    const closeDrawer = page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .getByRole('button', { name: 'Close navigation' })
     await expect(closeDrawer).toBeVisible()
     await closeDrawer.click()
-    await expect(closeDrawer).toBeHidden()
+    await expect(openNav).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('#app-sidebar')).toHaveAttribute('inert', '')
   }
 })
