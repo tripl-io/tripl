@@ -78,7 +78,16 @@ describe('shared query keys', () => {
     // again with 'plan-branches' vs 'planBranches'. Nothing but a check like
     // this notices the third time.
     const offenders = sourceFiles(SRC)
-      .filter((path) => !path.endsWith('queryKeys.ts') && !path.endsWith('queryKeys.test.ts'))
+      .filter((path) => {
+        const rel = path.slice(SRC.length + 1).replaceAll('\\', '/')
+        return (
+          !path.endsWith('queryKeys.ts')
+          && !path.endsWith('queryKeys.test.ts')
+          && !rel.startsWith('lib/query-keys/')
+          && !rel.startsWith('test/')
+          && !rel.includes('.test-helpers.')
+        )
+      })
       .filter((path) => {
         const text = readFileSync(path, 'utf8')
         return (

@@ -359,11 +359,23 @@
     {
       "files": [
         "src/lib/queryKeys.ts",
+        "src/lib/query-keys/**/*.ts",
         "**/*.test.{ts,tsx}"
       ],
       "rules": {
         "tripl/no-query-key-literals": "off",
         "tripl/no-arbitrary-sizes": "off"
+      }
+    },
+    {
+      "files": [
+        "src/test/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "tripl/no-raw-select": "off",
+        "tripl/no-query-key-literals": "off",
+        "tripl/no-arbitrary-sizes": "off",
+        "react/only-export-components": "off"
       }
     },
     {
