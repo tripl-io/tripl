@@ -18,16 +18,17 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.services import org_deletion_service
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.org_delete.purge_organization",
     bind=True,
     max_retries=3,
+    lane="fast",
 )
 def purge_organization(self: Any, org_id: str) -> dict[str, object]:
     result: dict[str, object] = {"purged": False}
@@ -53,8 +54,9 @@ def purge_organization(self: Any, org_id: str) -> dict[str, object]:
     return result
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.org_delete.requeue_stranded_org_deletions",
+    lane="fast",
 )
 def requeue_stranded_org_deletions() -> dict[str, object]:
     """Queue the purge again for ``deleting`` organizations no job is working on.

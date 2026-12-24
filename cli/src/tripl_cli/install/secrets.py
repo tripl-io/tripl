@@ -23,9 +23,9 @@ import base64
 import secrets as _secrets
 from typing import Protocol
 
-# The four values `tripl install` generates. Order is the order they appear in
+# The three values `tripl install` generates. Order is the order they appear in
 # the generated .env, and `tests/test_contract.py` holds the docs to these names.
-REQUIRED_SECRETS = ("ENCRYPTION_KEY", "SECRET_KEY", "POSTGRES_PASSWORD", "RABBITMQ_PASSWORD")
+REQUIRED_SECRETS = ("ENCRYPTION_KEY", "SECRET_KEY", "POSTGRES_PASSWORD")
 
 # The three the operator supplies or the CLI defaults. Not secrets, but just as
 # required: compose.yaml interpolates APP_BASE_URL with `${APP_BASE_URL:?...}`,
@@ -71,15 +71,15 @@ def default_rng() -> Rng:
 def generate(rng: Rng = _secrets) -> dict[str, str]:
     """One fresh value per name in ``REQUIRED_SECRETS``.
 
-    The two passwords are HEX and that is load-bearing, not stylistic:
+    The password is HEX and that is load-bearing, not stylistic:
     compose.yaml builds
-    ``postgresql+asyncpg://tripl:${POSTGRES_PASSWORD}@postgres:5432/tripl`` and
-    ``amqp://tripl:${RABBITMQ_PASSWORD}@rabbitmq:5672//`` by plain string
-    interpolation, so a base64 password containing ``/``, ``+``, ``@`` or ``:``
-    silently corrupts the URL into something that fails to connect with an error
-    naming neither the password nor the encoding. Hex has no such character.
+    ``postgresql+asyncpg://tripl:${POSTGRES_PASSWORD}@postgres:5432/tripl`` by
+    plain string interpolation, so a base64 password containing ``/``, ``+``,
+    ``@`` or ``:`` silently corrupts the URL into something that fails to
+    connect with an error naming neither the password nor the encoding. Hex has
+    no such character.
 
-    Neither password can come out as ``tripl`` or ``guest``: the backend's
+    It cannot come out as ``tripl`` or ``guest``: the backend's
     ``assert_production_ready`` refuses those dev credentials outright, and 48
     hex characters cannot spell either.
     """
@@ -89,5 +89,4 @@ def generate(rng: Rng = _secrets) -> dict[str, str]:
         ),
         "SECRET_KEY": rng.token_urlsafe(SECRET_KEY_BYTES),
         "POSTGRES_PASSWORD": rng.token_hex(PASSWORD_BYTES),
-        "RABBITMQ_PASSWORD": rng.token_hex(PASSWORD_BYTES),
     }

@@ -1,62 +1,50 @@
-"""Celery startup and schedule regression tests."""
+"""Worker startup and schedule regression tests."""
 
 from __future__ import annotations
 
 from unittest.mock import Mock
 
 import pytest
-from celery.schedules import crontab
 
-from tripl.worker import celery_app as module
+from tripl.worker import app as module
+from tripl.worker.registry import DEFAULT_RETRY_DELAY
+from tripl.worker.schedules import CronSchedule
 
 
-def test_beat_schedule_uses_fixed_utc_boundaries() -> None:
-    assert module.celery_app.conf.timezone == "UTC"
-    schedule = module.celery_app.conf.beat_schedule
-    # Every Community entry sits on the crontab grid; the one interval entry,
-    # the audit webhook poller, is the Enterprise package's.
-    assert all(isinstance(entry["schedule"], crontab) for entry in schedule.values())
-    assert "deliver-audit-webhooks" not in schedule
-    assert schedule["check-metrics-due"]["schedule"].minute == set(range(0, 60, 5))
-    assert schedule["flush-due-alert-digests"]["schedule"].minute == set(range(60))
-    assert schedule["cleanup-scan-jobs"]["task"] == (
+def test_schedule_uses_fixed_utc_boundaries() -> None:
+    tasks, schedules = module.load_worker_registry()
+    assert all(isinstance(entry.schedule, CronSchedule) for entry in schedules.values())
+    assert "deliver-audit-webhooks" not in schedules
+    assert schedules["check-metrics-due"].schedule.minute == frozenset(range(0, 60, 5))  # type: ignore[union-attr]
+    assert schedules["flush-due-alert-digests"].schedule.minute == frozenset(range(60))  # type: ignore[union-attr]
+    assert schedules["cleanup-scan-jobs"].task == (
         "tripl.worker.tasks.maintenance.cleanup_scan_jobs"
     )
-    assert schedule["cleanup-distribution-drifts"]["task"] == (
+    assert schedules["cleanup-distribution-drifts"].task == (
         "tripl.worker.tasks.maintenance.cleanup_distribution_drifts"
     )
+    assert all(entry.task in tasks for entry in schedules.values())
 
 
-def test_default_task_retry_delay_is_applied_to_tasks() -> None:
-    assert module.celery_app.Task.default_retry_delay == 30
-    assert "task_default_retry_delay" not in module.celery_app.conf
+def test_default_task_retry_delay_is_30_seconds() -> None:
+    assert DEFAULT_RETRY_DELAY == 30
 
 
-def test_worker_startup_applies_overrides_before_instrumentation(
+def test_worker_startup_applies_overrides_before_tracing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
     monkeypatch.setattr(module, "apply_startup_service_overrides", lambda: calls.append("settings"))
     monkeypatch.setattr(module, "configure_logging", lambda: calls.append("logging"))
-    monkeypatch.setattr(module.settings, "prometheus_metrics_enabled", True)
-    monkeypatch.setattr(module, "install_celery_instrumentation", lambda: calls.append("metrics"))
     monkeypatch.setattr(module, "setup_worker_tracing", lambda: calls.append("tracing"))
-    module._configure_worker_runtime()
-    assert calls == ["settings", "logging", "metrics", "tracing"]
+    module.configure_worker_runtime()
+    assert calls == ["settings", "logging", "tracing"]
 
 
-def test_beat_startup_applies_overrides_and_logging(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(module, "apply_startup_service_overrides", lambda: calls.append("settings"))
-    monkeypatch.setattr(module, "configure_logging", lambda: calls.append("logging"))
-    module._configure_beat_runtime()
-    assert calls == ["settings", "logging"]
-
-
-def test_celery_logging_signal_configures_application_logging(
+def test_check_secret_cipher_exits_on_runtime_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    configure = Mock()
-    monkeypatch.setattr(module, "configure_logging", configure)
-    module._configure_celery_logging()
-    configure.assert_called_once_with()
+    monkeypatch.setattr(module, "check_cipher", Mock(side_effect=RuntimeError("bad cipher")))
+    with pytest.raises(SystemExit) as exc:
+        module.check_secret_cipher()
+    assert exc.value.code == 1

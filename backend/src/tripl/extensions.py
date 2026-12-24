@@ -22,7 +22,7 @@ entry point in the ``tripl.extensions`` group whose object is an
 * **audit** — every audit row as it is written, in the writing transaction;
 * **errors** — an extension may answer errors on paths it owns in a format of
   its own (:meth:`Extension.error_response`);
-* **worker** — Celery task modules and beat schedule entries;
+* **worker** — background task modules and schedule entries;
 * **stored secrets** — :meth:`Extension.secret_cipher` may replace how every
   stored secret is encrypted (``tripl.crypto``: the first extension returning a
   cipher wins, none keeps Fernet under ``ENCRYPTION_KEY``; the cipher's
@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from tripl.models.user import User
     from tripl.services.stored_secrets import SecretSlot
     from tripl.tenancy import TenancyPolicy
+    from tripl.worker.schedules import ScheduleEntry
 
 logger = logging.getLogger(__name__)
 
@@ -284,13 +285,13 @@ class Extension:
         return ()
 
     # -- worker ----------------------------------------------------------
-    def celery_task_modules(self) -> Sequence[str]:
-        """Modules to import so their Celery tasks register."""
+    def worker_task_modules(self) -> Sequence[str]:
+        """Modules to import so their ``@worker_task`` handlers register."""
         return ()
 
-    def beat_schedule(self) -> Mapping[str, Mapping[str, Any]]:
-        """Celery beat entries to add."""
-        return {}
+    def worker_schedules(self) -> Sequence[ScheduleEntry]:
+        """Periodic ``ScheduleEntry`` rows to reconcile into ``worker_schedules``."""
+        return ()
 
 
 _loaded: list[Extension] | None = None

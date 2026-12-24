@@ -54,15 +54,16 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import alert_owner_routing, app_settings_service
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.alert_owner_notify.notify_owners",
     bind=True,
+    lane="fast",
 )
 def notify_owners(self: object, delivery_id: str) -> dict[str, object]:
     session = _get_sync_session()

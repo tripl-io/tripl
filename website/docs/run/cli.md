@@ -88,10 +88,10 @@ Markdown docs catalog:
 Two act on a **host**, not on an instance — no URL, no API key, no HTTP except a
 `/health` poll at the end:
 
-- **`tripl install`** — writes `compose.yaml`, `infra/rabbitmq/rabbitmq.conf` and
-  a generated `0600` `.env` into a directory, runs `docker compose pull` and
-  `docker compose up -d` in it, and waits until the instance answers. This is the
-  executable form of [Self-hosting & Deployment](./deployment.md).
+- **`tripl install`** — writes `compose.yaml` and a generated `0600` `.env`
+  into a directory, runs `docker compose pull` and `docker compose up -d` in it,
+  and waits until the instance answers. This is the executable form of
+  [Self-hosting & Deployment](./deployment.md).
 - **`tripl upgrade`** — moves an installed stack to a new image tag: pull, move
   the `TRIPL_VERSION` pin, restart, wait.
 
@@ -536,8 +536,8 @@ pressing **Run now** in the app can neither trigger the backoff nor clear it.
 | `scan_backoff_active` (warn) | The scheduler has **deliberately** deferred the next attempt. | Nothing. This is expected behaviour — see [The retry backoff is not a hang](#the-retry-backoff-is-not-a-hang). |
 | `scan_watermark_stale` (warn) | Collection is *succeeding*, but the last run only wrote data through `evidence.time_to`, more than three intervals behind now. Not raised for a demo project, whose watermark freezes while the demo is paused. | The query works and the source table is producing no rows in the scan window. Check the upstream pipeline that fills that table, and the scan's filters. This is the shape of "events frozen with no error". |
 | `scan_history_window_full` (warn) | Every job in the fetched history window is a manual run, a replay or (on a server older than demo recipe 5) a demo tick, so whether scheduled collection runs at all could not be determined. | Not a fault by itself. Check the config's job history in the app, or trigger a scheduled collection and re-run. |
-| `scan_never_collected` (fail) | The config is older than two intervals and **no** scheduled job has ever run for it. Not raised for a demo project, for the same reason as `scan_not_dispatched`. | The beat scheduler is probably not running: `docker compose logs --tail=50 celery-beat`. See [Runbook → Health checks](./runbook.md#health-checks). |
-| `scan_not_dispatched` (fail) | Not failing, but nothing has been dispatched in over three intervals. Never raised for a **demo** project: the scheduler throttles demos and stops collecting a demo entirely while nobody opens it, so its silence is expected. | Same suspects as above — beat, the broker, or a worker that never picks the task up. See [Troubleshooting → RabbitMQ](../use/troubleshooting.md#rabbitmq-the-celery-broker). |
+| `scan_never_collected` (fail) | The config is older than two intervals and **no** scheduled job has ever run for it. Not raised for a demo project, for the same reason as `scan_not_dispatched`. | The worker scheduler is probably not running: `docker compose logs --tail=50 worker`. See [Runbook → Health checks](./runbook.md#health-checks). |
+| `scan_not_dispatched` (fail) | Not failing, but nothing has been dispatched in over three intervals. Never raised for a **demo** project: the scheduler throttles demos and stops collecting a demo entirely while nobody opens it, so its silence is expected. | Same suspects as above — the scheduler loop, PostgreSQL queue, or a worker that never picks the job up. See [Troubleshooting → Background worker queue](../use/troubleshooting.md#background-worker-queue). |
 | `scan_interval_unknown` (warn) | The backend reports an interval this CLI does not know. | Upgrade the CLI. Staleness and backoff for that config could not be judged, and doctor says so rather than judging with a wrong denominator. Whether it is *failing* needs no interval, so that is still reported alongside. |
 
 Suppression is intentional: a failing config is trivially also "not recently
@@ -555,7 +555,7 @@ The evidence is designed to be worked top to bottom:
    the worker log for the job named by `last_failed_job_id`:
 
    ```bash
-   docker compose logs celery-worker | grep -F '<last_failed_job_id>'
+   docker compose logs worker | grep -F '<last_failed_job_id>'
    ```
 
    When `last_error_is_generic` is `false`, the text *is* the curated cause and
@@ -3498,7 +3498,7 @@ usage: tripl install [-h] [--url URL] [--api-key KEY] [--config PATH]
 | `--telemetry`, `--no-telemetry` | Anonymous usage telemetry — one small ping a day, no names, emails, hosts or data ([what it holds](./telemetry.md)). Without either flag the new `.env` leaves `TELEMETRY_ENABLED` commented out, so the edition's default applies: **on in Community**, off in Enterprise; `install` then says on stderr that it is on and how to turn it off. Either flag writes `TELEMETRY_ENABLED=true` or `false` instead. Asked once, here: like `--version`, it does not change an existing `.env`; edit that file to change your mind. |
 | `--wait SECONDS` | How long to poll `/health` before giving up. Default `300`, range `0`–`3600`. **`0` skips waiting entirely** — it does not mean "probe once". |
 | `--no-start` | Write the files and run nothing. Also skips the Docker probe, so it works on a machine with no Docker at all. |
-| `--force` | Replace a `compose.yaml` or `rabbitmq.conf` that differs from the packaged one. **Never reaches `.env`.** |
+| `--force` | Replace a `compose.yaml` that differs from the packaged one. **Never reaches `.env`.** |
 | `--dry-run` | Print the plan; write nothing, run nothing. |
 | `--yes` | Skip the confirmation prompt. Required when stdin is not a terminal *and* a prompt would be asked — see [when it asks](#install-only-asks-in-one-case). |
 | `--json` | One JSON document on stdout, every human line on stderr. |
@@ -3543,10 +3543,9 @@ app url  https://tripl.example.com
 image    ghcr.io/tripl-io/tripl:latest
 
 files
-  compose.yaml                  create  0644
-  infra/rabbitmq/rabbitmq.conf  create  0644
-  .env                          create  0600
-  generated into .env, values never printed: ENCRYPTION_KEY, SECRET_KEY, POSTGRES_PASSWORD, RABBITMQ_PASSWORD
+  compose.yaml  create  0644
+  .env          create  0600
+  generated into .env, values never printed: ENCRYPTION_KEY, SECRET_KEY, POSTGRES_PASSWORD
 
 commands
   + cd /srv/tripl && docker compose pull
@@ -3575,12 +3574,11 @@ is the point of printing them.
 
 ### What it writes
 
-Three files, and only three.
+Two files, and only two.
 
 | Path (under `--dir`) | Mode | Contents |
 |----------------------|------|----------|
 | `compose.yaml` | `0644` | A **verbatim copy** of the production compose file this repository deploys, minus one block — see below. |
-| `infra/rabbitmq/rabbitmq.conf` | `0644` | A verbatim copy. Not optional: `compose.yaml` bind-mounts it, and Docker's answer to a missing bind-mount source is to create a *directory* there, after which RabbitMQ fails to start with an error naming neither tripl nor the mount. |
 | `.env` | `0600` | Generated. The only file that holds secrets. |
 
 There is deliberately **no data directory**. PostgreSQL lives in the named volume
@@ -3594,7 +3592,7 @@ table and in the `--json` document:
 |--------|---------|
 | `create` | It did not exist. Created with the mode above. |
 | `unchanged` | It exists and is byte-identical to the packaged copy. Nothing is opened. |
-| `kept` | It exists and **differs**. Yours is kept; the table says so. `--force` turns this into `replace` — for `compose.yaml` and `rabbitmq.conf` only. |
+| `kept` | It exists and **differs**. Yours is kept; the table says so. `--force` turns this into `replace` — for `compose.yaml` only. |
 | `replace` | Written beside the target and renamed over it, so a reader never sees a half-written file. |
 | `append` | `.env` only. New keys are appended under a dated comment; **nothing already in the file is changed**. |
 
@@ -3632,10 +3630,9 @@ TRIPL_VERSION=X.Y.Z
 ENCRYPTION_KEY=...
 SECRET_KEY=...
 POSTGRES_PASSWORD=...
-RABBITMQ_PASSWORD=...
 ```
 
-Eight variables, and that is the whole file. It is **not** a copy of
+Seven variables, and that is the whole file. It is **not** a copy of
 `.env.example`, which is the backend *development* template and is full of
 `localhost` URLs and keys `compose.yaml` never reads.
 
@@ -3647,15 +3644,14 @@ Eight variables, and that is the whole file. It is **not** a copy of
 | `ENCRYPTION_KEY` | 32 random bytes, url-safe base64 — 44 characters. This is exactly what a **Fernet** key is, which is what the backend builds from it at startup. |
 | `SECRET_KEY` | `secrets.token_urlsafe(48)` — 64 url-safe characters. |
 | `POSTGRES_PASSWORD` | `secrets.token_hex(24)` — 48 hex characters. |
-| `RABBITMQ_PASSWORD` | `secrets.token_hex(24)` — 48 hex characters. |
 | `TELEMETRY_ENABLED` | Commented out (the edition's default), or `true` / `false` with `--telemetry` / `--no-telemetry` ([telemetry](./telemetry.md)). |
 
-The two passwords are **hex on purpose**, not for looks. `compose.yaml` builds
+The database password is **hex on purpose**, not for looks. `compose.yaml` builds
 `postgresql+asyncpg://tripl:${POSTGRES_PASSWORD}@postgres:5432/tripl` by plain
 string interpolation, so a base64 password containing `/`, `+`, `@` or `:`
 corrupts the URL into something that fails to connect with an error naming
-neither the password nor the encoding. Hex has no such character. Neither
-password can come out as `tripl` or `guest`, the dev defaults the backend's
+neither the password nor the encoding. Hex has no such character. It cannot
+come out as `tripl` or `guest`, the dev defaults the backend's
 `assert_production_ready()` refuses outright.
 
 :::danger No generated value is ever printed, and you should keep it that way
@@ -3885,12 +3881,18 @@ to    1.5.0
 
 commands
   + cd /srv/tripl && TRIPL_VERSION=1.5.0 docker compose pull
-  + cd /srv/tripl && docker compose up -d
+  + cd /srv/tripl && docker compose up -d --remove-orphans
   the 1.5.0 pin is written to .env between the two, after the pull succeeds
   then poll /health for up to 300s
 
 dry run: nothing was written and nothing was run.
 ```
+
+`--remove-orphans` removes retired containers such as the old `rabbitmq`,
+`celery-worker`, and `celery-beat` services. If `compose.yaml` in `--dir`
+still defines `rabbitmq` or `celery-worker`, `tripl upgrade` refuses before
+running any command and tells you to refresh it first with
+`tripl install --force --dir <dir> --no-start` (which never touches `.env`).
 
 The current tag is read out of `.env`, and so is the origin to poll — you set
 `APP_BASE_URL` at install time and being asked for it again is one more chance to
@@ -5360,13 +5362,6 @@ A completed first run. Note the two absent keys — no `requests`, no `instance`
       "keys": []
     },
     {
-      "path": "infra/rabbitmq/rabbitmq.conf",
-      "action": "create",
-      "mode": "0644",
-      "note": "",
-      "keys": []
-    },
-    {
       "path": ".env",
       "action": "create",
       "mode": "0600",
@@ -5377,16 +5372,14 @@ A completed first run. Note the two absent keys — no `requests`, no `instance`
         "TRIPL_VERSION",
         "ENCRYPTION_KEY",
         "SECRET_KEY",
-        "POSTGRES_PASSWORD",
-        "RABBITMQ_PASSWORD"
+        "POSTGRES_PASSWORD"
       ]
     }
   ],
   "secrets_generated": [
     "ENCRYPTION_KEY",
     "SECRET_KEY",
-    "POSTGRES_PASSWORD",
-    "RABBITMQ_PASSWORD"
+    "POSTGRES_PASSWORD"
   ],
   "commands": [
     {

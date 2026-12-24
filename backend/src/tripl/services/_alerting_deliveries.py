@@ -64,10 +64,10 @@ from tripl.services._alerting_cursors import (
     encode_inbox_cursor,
 )
 from tripl.services._alerting_delivered_verdicts import still_flagged_by_item
-from tripl.services._celery_dispatch import dispatch
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS, status_agrees
 from tripl.services._signal_verdict_rows import delete_verdict_rows
 from tripl.services.project_lookup import resolve_project as _get_project
+from tripl.worker.queue import enqueue_in_tx
 from tripl.worker.tasks.alerts_pagerduty import queue_pagerduty_resolves_async
 
 logger = logging.getLogger(__name__)
@@ -440,16 +440,10 @@ async def retry_delivery(
     # existed) — not dependent on that release having run, which is exactly the
     # reason maintenance.py gives for its own copy.
     delivery.claimed_at = None
-    # Commit as pending BEFORE enqueueing: if dispatch raises (broker down) the
-    # row is already pending and requeue_stranded_alert_deliveries will pick it
-    # up, mirroring how deliveries are first dispatched.
-    await session.commit()
-
-    # Deferred import to avoid pulling the worker task graph into the API
-    # process at module load (matches scan_service's dispatch sites).
     from tripl.worker.tasks.alerts import send_alert_delivery
 
-    await dispatch(send_alert_delivery.delay, str(delivery_id))
+    await enqueue_in_tx(session, send_alert_delivery, str(delivery_id))
+    await session.commit()
 
     return await get_delivery(session, slug, delivery_id)
 

@@ -54,7 +54,7 @@ from httpx import AsyncClient
 # all survive. This file reaches into ``alerts_messages`` for the SEND-side
 # renderer, so it must enter the same way rather than rely on an alphabetically
 # earlier test file having done it.
-import tripl.worker.celery_app  # noqa: F401
+import tripl.worker.app  # noqa: F401
 from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,

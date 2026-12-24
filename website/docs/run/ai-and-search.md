@@ -206,7 +206,7 @@ Like all backend settings, these are read from the process environment or a
 `.env` file. Under Docker Compose, set them in the `.env` next to
 `compose.yaml`: its shared `x-app-environment` anchor already forwards every
 `AI_*` and `SEARCH_EMBEDDING*` variable, and `OPENAI_API_KEY`, to every service
-that runs the app image (`app` serves the API while `celery-worker` runs the
+that runs the app image (`app` serves the API while `worker` runs the
 embedding task, and both read these settings). Restart with
 `docker compose up -d` after a change.
 

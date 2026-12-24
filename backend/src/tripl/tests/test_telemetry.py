@@ -25,7 +25,7 @@ from tripl.services import safe_http, telemetry_service
 from tripl.tests._platform_world import build_world
 from tripl.tests._tenancy import use_public_demo
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.celery_app import celery_app
+from tripl.worker.app import COMMUNITY_SCHEDULES
 
 pytestmark = pytest.mark.asyncio
 
@@ -229,9 +229,9 @@ async def test_only_a_platform_admin_reads_it(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_it_runs_daily() -> None:
-    entry = celery_app.conf.beat_schedule["send-telemetry"]
-    assert entry["task"] == "tripl.worker.tasks.telemetry.send_telemetry"
-    assert entry["schedule"].hour == {7}
+    entry = {e.name: e for e in COMMUNITY_SCHEDULES}["send-telemetry"]
+    assert entry.task == "tripl.worker.tasks.telemetry.send_telemetry"
+    assert entry.schedule.hour == frozenset({7})  # type: ignore[union-attr]
 
 
 def test_startup_off_by_do_not_track_stays_silent(

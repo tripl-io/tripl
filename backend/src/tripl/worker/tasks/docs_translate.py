@@ -22,8 +22,8 @@ from tripl.services._docs_translation_rows import apply_text, mark_failed
 from tripl.services.docs_paths import content_bytes
 from tripl.services.docs_translate_text import TranslationError, translate_content
 from tripl.services.docs_translations import AI_OFF, MAX_TRANSLATION_BYTES, model_complete
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +35,9 @@ def _org_of(session: Session, doc: DocFile) -> uuid.UUID | None:
     return project.organization_id if project else None
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.docs_translate.translate_doc",
-    acks_late=True,
+    lane="fast",
 )
 def translate_doc(translation_id: str) -> str:
     tid = uuid.UUID(translation_id)

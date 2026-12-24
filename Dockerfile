@@ -63,7 +63,7 @@ ENV FRONTEND_DIST_DIR=/app/frontend_dist
 
 # The bytecode of the server, its migrations and every installed package. The
 # app user cannot write to the source or the virtualenv, so without it every
-# process (each uvicorn worker, Celery, the migrate one-shot) compiles everything
+# process (each uvicorn worker, the background worker, the migrate one-shot) compiles everything
 # it imports, in memory, at each start. uv's own bytecode option would skip the
 # editable /app/src. Tests are left out. A third-party file that does not
 # compile is skipped too (-qq, and its exit status ignored), as pip and uv do;

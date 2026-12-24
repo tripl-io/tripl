@@ -296,7 +296,7 @@ class SystemSettings(BaseModel):
     debug: bool
     database_url_configured: bool
     sync_database_url_configured: bool
-    rabbitmq_url_configured: bool
+    active_workers: int = 0
     redis_url_configured: bool
     encryption_key_configured: bool
     openai_api_key_configured: bool

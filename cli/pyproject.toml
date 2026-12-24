@@ -83,7 +83,7 @@ build-backend = "hatchling.build"
 # venv, for one.
 #
 # No `artifacts` entry is needed for src/tripl_cli/install/files/*: hatchling
-# copies a listed package wholesale, so compose.yaml and rabbitmq.conf ship as
+# copies a listed package wholesale, so compose.yaml ships as
 # package data already. Verified against a built wheel rather than assumed —
 # `uv build --wheel` then unzip, and both files are there. They
 # are read through importlib.resources, which is why this matters at all.

@@ -48,8 +48,8 @@ from tripl.services.org_tracker_defaults_service import (
     effective_jira,
     effective_linear,
 )
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks.alerts_channels import (
     _find_jira_issue_by_label,
     _get_jira_issue_status,
@@ -532,13 +532,14 @@ async def _sync_tickets(session: AsyncSession) -> None:
             logger.exception("Failed to sync implementation ticket %s", ticket_id)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.implementation_tickets.create_implementation_ticket",
     autoretry_for=(TransientTrackerError,),
     retry_backoff=True,
     retry_backoff_max=300,
     retry_jitter=True,
-    retry_kwargs={"max_retries": 5},
+    max_retries=5,
+    lane="fast",
 )
 def create_implementation_ticket(
     project_id: str,
@@ -554,8 +555,9 @@ def create_implementation_ticket(
     asyncio.run(_run())
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.implementation_tickets.sync_implementation_tickets",
+    lane="fast",
 )
 def sync_implementation_tickets() -> None:
     async def _run() -> None:
@@ -614,8 +616,9 @@ async def _comment_seen_in_data(
     )
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.implementation_tickets.comment_seen_in_data",
+    lane="fast",
 )
 def comment_seen_in_data(ticket_id: str, event_ids: list[str], seen_at_iso: str) -> None:
     """Celery entry for the auto-live ticket comment (GH #258).

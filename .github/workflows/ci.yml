@@ -1017,13 +1017,13 @@ jobs:
             workers: "2"
             prebuild_demo: "0"
             browsers: "chromium webkit"
-            celery_concurrency: "3"
+            worker_concurrency: "3"
           - suite: demo
             projects: "--project=demo-mutating"
             workers: "1"
             prebuild_demo: "1"
             browsers: "chromium"
-            celery_concurrency: "2"
+            worker_concurrency: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1062,7 +1062,7 @@ jobs:
       - name: Start the dev stack
         env:
           RATE_LIMIT_ENABLED: "false"
-          CELERY_WORKER_CONCURRENCY: ${{ matrix.celery_concurrency }}
+          WORKER_CONCURRENCY: ${{ matrix.worker_concurrency }}
         run: |
           cat > /tmp/compose.e2e.yaml <<'EOF'
           services:
@@ -1071,21 +1071,19 @@ jobs:
             api:
               image: tripl-e2e-backend:ci
               command: ["sh", "-c", "python -m tripl.migrate && uvicorn tripl.main:app --host 0.0.0.0 --port 8000"]
-            celery-worker:
+            worker:
               image: tripl-e2e-backend:ci
               mem_limit: 2g
-            celery-beat:
-              image: tripl-e2e-backend:ci
             frontend:
               image: tripl-e2e-frontend:ci
           EOF
-          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml up --no-build -d api celery-worker celery-beat frontend
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml up --no-build -d api worker frontend
           for i in $(seq 1 180); do
             curl -sf -o /dev/null http://127.0.0.1:5173/api/v1/auth/status && exit 0
             sleep 2
           done
           docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml ps
-          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 200 api celery-worker frontend
+          docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 200 api worker frontend
           exit 1
 
       - name: Install Bun
@@ -1142,7 +1140,7 @@ jobs:
       # when the logs and the report are needed most.
       - name: Stack logs
         if: ${{ failure() || cancelled() }}
-        run: docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 300 api celery-worker frontend
+        run: docker compose -f compose.dev.yaml -f /tmp/compose.e2e.yaml logs --no-color --tail 300 api worker frontend
 
       # Uploaded from green runs too: a test that passed on its retry leaves the
       # job green, and the first attempt's trace and video are only here. The
@@ -1192,7 +1190,6 @@ jobs:
           TRIPL_IMAGE=tripl
           TRIPL_VERSION=ci
           POSTGRES_PASSWORD=ci-runtime-smoke-pg-secret
-          RABBITMQ_PASSWORD=ci-runtime-smoke-rmq-secret
           ENCRYPTION_KEY=$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')
           SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
           APP_BASE_URL=http://localhost:8000

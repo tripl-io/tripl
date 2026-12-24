@@ -443,7 +443,7 @@ Tables in a dataset that is neither the default nor allowlisted are invisible to
 autocomplete; they still work if you type them.
 
 **[2] BigQuery honors the query timeout, in two places.** It previously had
-**none at all** — a pathological `base_query` pinned a Celery worker until the
+**none at all** — a pathological `base_query` pinned a worker slot until the
 55-minute hard limit killed it. It is now bounded on both sides of the wire:
 client-side by a `job.result(timeout=…)` deadline, and server-side by
 `job_timeout_ms` on the client's default job config, so BigQuery abandons the job

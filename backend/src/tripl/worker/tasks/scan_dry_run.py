@@ -52,8 +52,8 @@ from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.models.scan_job import ScanJobStatus
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _build_adapter, _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
 from tripl.worker.utils.event_types import event_type_name_rejection
 from tripl.worker.utils.name_warnings import dry_run_name_warnings
@@ -574,13 +574,14 @@ def _dry_run_config(session: Session, job: ScanDryRunJob) -> ScanConfig:
     )
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     # Wire identifier, NOT a module path: the broker routes on this string, so it
     # keeps the ``...tasks.scan...`` prefix even though the code now lives in
     # ``tasks.scan_dry_run``. Renaming it strands in-flight jobs.
     name="tripl.worker.tasks.scan.dry_run_scan_config_async",
     bind=True,
     max_retries=0,
+    lane="warehouse",
 )
 def dry_run_scan_config_async(self: object, job_id: str) -> dict[str, object]:
     """Compute "what would this scan create?" off the request path.

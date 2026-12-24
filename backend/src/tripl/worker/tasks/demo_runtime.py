@@ -83,8 +83,8 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.registry import worker_task
 from tripl.worker.utils.advisory_lock import release_advisory_lock, try_acquire_advisory_lock
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ def demo_retention_cutoff(now: datetime) -> datetime:
     return hour - timedelta(days=settings.demo_warehouse_retention_days)
 
 
-@celery_app.task(name="tripl.worker.tasks.demo_runtime.prune_demo_history")  # type: ignore[untyped-decorator]
+@worker_task(name="tripl.worker.tasks.demo_runtime.prune_demo_history", lane="fast")
 def prune_demo_history(now: datetime | None = None) -> dict[str, object]:
     """Delete every demo project's observed rows older than the retention horizon.
 

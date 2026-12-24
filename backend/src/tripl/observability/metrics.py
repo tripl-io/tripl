@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import os
 import socket
-from time import perf_counter
-from typing import Any
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -45,20 +43,38 @@ if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
 # fresh registry with MultiProcessCollector to avoid duplicate series.
 REGISTRY = CollectorRegistry()
 
-# Celery task instrumentation. `task` label is the dotted task name
-# (`tripl.worker.tasks.metrics.collect_metrics`, etc).
+# Worker task instrumentation. `task` label is the dotted task name
+# (`tripl.worker.tasks.metrics.collect_metrics`, etc). Legacy `tripl_celery_*`
+# series are kept updated as aliases for one release so existing dashboards
+# continue working across the cutover.
+worker_task_seconds = Histogram(
+    "tripl_worker_task_seconds",
+    "Background worker task execution time, by task name.",
+    labelnames=("task",),
+    buckets=(0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600),
+    registry=REGISTRY,
+)
+worker_tasks_total = Counter(
+    "tripl_worker_tasks_total",
+    "Background worker tasks completed, labelled by task name and outcome.",
+    labelnames=("task", "status"),
+    registry=REGISTRY,
+)
+worker_lost_leases_total = Counter(
+    "tripl_worker_lost_leases_total",
+    "Background worker jobs re-queued or failed after a lost lease or child crash.",
+    registry=REGISTRY,
+)
 celery_task_seconds = Histogram(
     "tripl_celery_task_seconds",
-    "Celery task execution time, by task name.",
+    "Legacy alias of tripl_worker_task_seconds.",
     labelnames=("task",),
-    # Buckets sized for the actual task profile: metric collection runs
-    # ~seconds, anomaly recompute ~tens of seconds, full scan ~minutes.
     buckets=(0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600),
     registry=REGISTRY,
 )
 celery_tasks_total = Counter(
     "tripl_celery_tasks_total",
-    "Celery tasks completed, labelled by task name and outcome.",
+    "Legacy alias of tripl_worker_tasks_total.",
     labelnames=("task", "status"),
     registry=REGISTRY,
 )
@@ -110,46 +126,10 @@ def render_metrics() -> tuple[bytes, str]:
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST
 
 
-# ---------------------------------------------------------------------------
-# Celery wire-up
-# ---------------------------------------------------------------------------
-
-_celery_instrumentation_installed = False
-
-
-def install_celery_instrumentation() -> None:
-    """Attach Prometheus instrumentation to celery signals.
-
-    Called from `tripl.worker.celery_app` only when metrics are enabled —
-    keeps the dev runner free of the import cost when it's not needed.
-    """
-    global _celery_instrumentation_installed
-
-    if _celery_instrumentation_installed:
-        return
-
-    from celery.signals import task_postrun, task_prerun
-
-    # Map task_id -> start time so prerun + postrun can pair up across signals.
-    _starts: dict[str, float] = {}
-
-    def _on_prerun(task_id: str = "", task: Any = None, **_: Any) -> None:
-        _starts[task_id] = perf_counter()
-
-    def _on_postrun(
-        task_id: str = "",
-        task: Any = None,
-        state: str = "SUCCESS",
-        **_: Any,
-    ) -> None:
-        start = _starts.pop(task_id, None)
-        task_name = getattr(task, "name", "<unknown>")
-        if start is not None:
-            celery_task_seconds.labels(task=task_name).observe(perf_counter() - start)
-        celery_tasks_total.labels(task=task_name, status=state.lower()).inc()
-
-    # Celery's default weak references would discard these local closures as
-    # soon as this installer returns, leaving the worker without task metrics.
-    task_prerun.connect(_on_prerun, weak=False)
-    task_postrun.connect(_on_postrun, weak=False)
-    _celery_instrumentation_installed = True
+def record_worker_task(task_name: str, duration_seconds: float, status: str) -> None:
+    """Record one background worker execution in both new and legacy series."""
+    normalized = status.lower()
+    worker_task_seconds.labels(task=task_name).observe(duration_seconds)
+    worker_tasks_total.labels(task=task_name, status=normalized).inc()
+    celery_task_seconds.labels(task=task_name).observe(duration_seconds)
+    celery_tasks_total.labels(task=task_name, status=normalized).inc()

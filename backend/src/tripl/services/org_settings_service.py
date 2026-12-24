@@ -47,7 +47,6 @@ from tripl import tenancy
 from tripl.alerting_validation import reject_private_host
 from tripl.config import refused_photo_mime, settings
 from tripl.services import app_settings_service, embedding_service, org_storage_csp
-from tripl.services._celery_dispatch import dispatch
 from tripl.services._org_settings_merge import (
     CEILING_FIELDS,
     CREDENTIAL_GROUPS,
@@ -68,6 +67,7 @@ from tripl.storage.photo_storage import (
     UnsafeServiceAccount,
     pinned_service_account_info,
 )
+from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -540,9 +540,7 @@ async def embedding_identity(session: AsyncSession, org_id: uuid.UUID) -> tuple[
 async def enqueue_org_search_reindex(org_id: uuid.UUID) -> bool:
     """Queue the reindex of ONE organization's projects; never raises."""
     try:
-        from tripl.worker.celery_app import celery_app
-
-        await dispatch(celery_app.send_task, ORG_REINDEX_TASK, args=[str(org_id)])
+        await enqueue_now(ORG_REINDEX_TASK, str(org_id))
     except Exception:
         logger.exception("Failed to queue the search reindex of organization %s", org_id)
         return False

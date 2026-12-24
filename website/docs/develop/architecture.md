@@ -11,7 +11,7 @@ For local setup, commands, and the source tree, see
 
 ## System shape
 
-tripl is three cooperating processes plus a database and a message broker:
+tripl is two cooperating processes plus a database (and optional Redis cache):
 
 ```
                       ┌─────────────┐
@@ -20,13 +20,13 @@ tripl is three cooperating processes plus a database and a message broker:
                              │ HTTP /api/v1
                       ┌──────▼──────┐        ┌──────────────┐
                       │     api     │◀──────▶│  PostgreSQL  │  system of record
-                      │  (FastAPI)  │        └──────▲───────┘
-                      └──────┬──────┘               │
-                             │ enqueue              │ read/write
-                      ┌──────▼──────┐        ┌──────┴───────┐
-                      │  RabbitMQ   │        │   workers    │
-                      │  (broker)   │◀──────▶│   (Celery)   │
-                      └─────────────┘        └──────┬───────┘
+                      │  (FastAPI)  │        │  + job queue │  (worker_jobs)
+                      └─────────────┘        └──────▲───────┘
+                                                    │ LISTEN/NOTIFY + SKIP LOCKED
+                                             ┌──────┴───────┐
+                                             │    worker    │  supervisor +
+                                             │  (processes) │  scheduler
+                                             └──────┬───────┘
                                                     │ read-only queries
                                              ┌──────▼───────┐
                                              │  warehouses  │  ClickHouse /
@@ -35,24 +35,26 @@ tripl is three cooperating processes plus a database and a message broker:
 ```
 
 - **api** — FastAPI service. Owns all HTTP, auth, and business logic; reads and
-  writes PostgreSQL; enqueues background work onto RabbitMQ.
-- **celery-worker** — runs scans, collects metrics, detects anomalies and drift,
-  and dispatches alerts. It is the only process that connects to the external
-  warehouses.
-- **celery-beat** — the scheduler. Triggers due metric-collection checks — for
-  both event counts and the **metric catalog** (a ~300 s due-check) — and the
-  schema, distribution-drift, and scan-job retention cleanup. It also polls implementation tickets, runs the daily lifecycle (sunset) watch, chases
-  stranded search embeddings, reaps stuck alert deliveries (retrying
-  transiently-failed ones for a bounded window), and runs periodic
+  writes PostgreSQL; enqueues background jobs transactionally into
+  `worker_jobs`.
+- **worker** — supervises forked child processes (`worker/supervisor.py`) that
+  claim jobs with `FOR UPDATE SKIP LOCKED` (woken via `LISTEN/NOTIFY`) to run
+  scans, collect metrics, detect anomalies and drift, and dispatch alerts. It is
+  the only process that connects to the external warehouses. It also hosts the
+  DB-leased periodic scheduler (`worker_schedules`), triggering due
+  metric-collection checks (a ~300 s due-check for both event counts and the
+  **metric catalog**), schema/distribution-drift/scan-job retention cleanup,
+  implementation-ticket polling, the daily lifecycle (sunset) watch, stranded
+  search embedding recovery, stuck alert delivery reaping, and periodic
   alert/maintenance tasks.
 - **PostgreSQL** — the system of record for the plan, metrics, anomalies, audit
-  log, and alert deliveries.
-- **RabbitMQ** — the broker between the api and the workers.
+  log, alert deliveries, and background job queue (`worker_jobs`,
+  `worker_schedules`, `worker_heartbeats`).
 - The **warehouses are external** and are never started by tripl; the worker
   only ever issues read queries against them.
 
 Locally, all of the above (except the warehouses) run under Docker Compose:
-`postgres`, `rabbitmq`, `api`, `celery-worker`, `celery-beat`, and `frontend`.
+`postgres`, `redis`, `api`, `worker`, and `frontend`.
 
 ---
 
@@ -67,9 +69,9 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   **adapters**, **analyzers** (anomaly/drift/scan logic), and interval helpers —
   lives in a neutral `src/tripl/core` kernel that imports neither `services` nor
   `worker`. This keeps `services` from importing `worker` at module level; the
-  request path reaches the worker only via lazy, runtime Celery dispatch.
+  request path reaches the worker only via the PostgreSQL job queue (`worker/queue.py`).
 - DB engine and pool configuration is centralized in `src/tripl/db_config.py`
-  (an async pooled engine for the API, a sync pooled engine for Celery; the
+  (an async pooled engine for the API, a sync pooled engine for the worker; the
   worker→async bridge uses a throwaway NullPool engine — see
   `worker/search_reindex.py`). PostgreSQL connections pin the session timezone
   to UTC for both asyncpg and psycopg.
@@ -121,7 +123,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 
 ## Worker (`backend/src/tripl/worker/`)
 
-- **Celery** app with a **RabbitMQ** broker.
+- **PostgreSQL-backed queue and supervisor** (`worker/queue.py`, `worker/supervisor.py`, `worker/registry.py`) with `fast` and `warehouse` lanes, per-org concurrency caps, fenced leases, and DB-leased periodic scheduling (`worker_schedules`).
 - **Warehouse adapters** (`core/adapters`) provide a common interface over
   **ClickHouse**, **BigQuery**, **Databricks**, **Snowflake**, and **PostgreSQL** source databases (PostgreSQL's adapter also serves **Greenplum** and **Amazon Redshift** through dialect subclasses), plus **Trino** and **Amazon Athena** (one Trino SQL layer, two drivers). A common
   interface is not the same as identical behavior, and it is emphatically not the
@@ -168,7 +170,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **Analyzers** (`core/analyzers`) hold the scan, anomaly, and drift logic.
   (Both live in the shared `core` kernel — see the Backend section — so the
   request path can reuse them without importing the worker package.)
-- **Tasks** (`worker/tasks`) are the Celery entrypoints for scans, metrics,
+- **Tasks** (`worker/tasks`) are the `@worker_task` entrypoints for scans, metrics,
   anomalies, and alert delivery.
 
 ### Detection
@@ -431,7 +433,7 @@ features show in Community as tagged teasers in Settings.
 
 1. The api creates or updates a `ScanConfig`.
 2. Running it creates a `ScanJob`.
-3. A Celery task executes the query against the warehouse via the adapter.
+3. A worker task executes the query against the warehouse via the adapter.
 4. A **grouped** run resolves each distinct value of the event name column to an
    `EventType` through the shared resolver
    (`worker.utils.event_types.ensure_event_type_with_fields`), creating the type
@@ -585,7 +587,7 @@ only when the filter is asked for.
 
 1. The api creates a `ScanDryRunJob` (table `scan_dry_run_jobs`) from either a
    saved `scan_config_id` or a draft, and answers `202`.
-2. The `dry_run_scan_config_async` Celery task runs the same `GROUP BY ALL` a
+2. The `dry_run_scan_config_async` worker task runs the same `GROUP BY ALL` a
    real scan runs, bounded by `sample_row_limit`.
 3. It resolves the target event type(s) exactly as `run_scan` does, then calls
    `plan_events` — never `generate_events`.
@@ -645,7 +647,7 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
 
 1. Anomaly items are matched against rule configuration.
 2. `AlertDelivery` and `AlertDeliveryItem` rows are written.
-3. A Celery task sends the formatted notification.
+3. A worker task sends the formatted notification.
 4. Delivery status becomes `pending`, `sent`, or `failed`.
 
 Separately, the weekly plan-digest beat task sends directly to every enabled
@@ -766,10 +768,11 @@ branch is searchable from the next request.
 
 - **Prometheus** — a `/metrics` endpoint, enabled with
   `PROMETHEUS_METRICS_ENABLED`, exposing scan, anomaly, alert-delivery,
-  schema-drift, and Celery task counters and histograms. Compose provides a
+  schema-drift, and worker task counters and histograms (`tripl_worker_*`, plus
+  legacy `tripl_celery_*` aliases). Compose provides a
   shared multiprocess directory for API and worker metrics and clears stale
-  files at deployment startup. A Celery failure is counted once.
-- **OpenTelemetry** — tracing for FastAPI + SQLAlchemy + Celery, enabled with
+  files at deployment startup. A task failure is counted once.
+- **OpenTelemetry** — tracing for FastAPI + SQLAlchemy + worker tasks, enabled with
   `OTEL_EXPORTER_OTLP_ENDPOINT`. The production image includes the tracing
   dependencies; a blank endpoint leaves tracing disabled.
 

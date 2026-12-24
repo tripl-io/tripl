@@ -779,7 +779,7 @@ def test_the_chaser_queues_a_purge_for_each_claimed_organization(
 
     assert queued == [str(org_id) for org_id in stranded]
     assert result == {"requeued": queued}
-    from tripl.worker.celery_app import celery_app
+    from tripl.worker.app import COMMUNITY_SCHEDULES
 
-    entry = celery_app.conf.beat_schedule["requeue-stranded-org-deletions"]
-    assert entry["task"] == org_delete.requeue_stranded_org_deletions.name
+    entry = {e.name: e for e in COMMUNITY_SCHEDULES}["requeue-stranded-org-deletions"]
+    assert entry.task == org_delete.requeue_stranded_org_deletions.name

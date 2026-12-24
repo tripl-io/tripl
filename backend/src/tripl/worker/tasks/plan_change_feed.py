@@ -36,8 +36,9 @@ from tripl.schemas.plan_revision import PlanChangelogItem
 from tripl.services import app_settings_service
 from tripl.services.plan_changelog import render_markdown, render_slack
 from tripl.services.project_links import project_url
-from tripl.worker.celery_app import celery_app
 from tripl.worker.db import _get_sync_session
+from tripl.worker.exceptions import DeferTask
+from tripl.worker.registry import worker_task
 from tripl.worker.tasks import alerts as alert_senders
 from tripl.worker.tasks._errors import is_transient_send_error
 from tripl.worker.tasks.alerts_channels import _decrypt_secret, _reject_private_target
@@ -193,9 +194,10 @@ def _check_still_allowed(destination: AlertDestination, project: Project) -> Non
     alert_senders._assert_egress_allowed(destination, project)
 
 
-@celery_app.task(  # type: ignore[untyped-decorator]
+@worker_task(
     name="tripl.worker.tasks.plan_change_feed.send_plan_change_delivery",
     bind=True,
+    lane="fast",
 )
 def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, object]:
     session = _get_sync_session()
@@ -204,10 +206,30 @@ def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, objec
         delivery = session.get(PlanChangeDelivery, row_id)
         if delivery is None:
             return {"status": "missing", "delivery_id": delivery_id}
-        # Celery may redeliver a task whose send already succeeded.
+        # At-least-once delivery: a row already sent is a no-op.
         if delivery.status == AlertDeliveryStatus.sent.value:
             return {"status": "sent", "delivery_id": delivery_id}
-        if not _claim(session, row_id, now=datetime.now(UTC)):
+        now = datetime.now(UTC)
+        if not _claim(session, row_id, now=now):
+            # Another worker may hold the 15-minute domain lease; defer until
+            # that lease lapses rather than reporting success and stranding the row.
+            session.refresh(delivery)
+            if delivery.status == AlertDeliveryStatus.sent.value:
+                return {"status": "sent", "delivery_id": delivery_id}
+            if delivery.status == AlertDeliveryStatus.pending.value and delivery.claimed_at:
+                claimed = (
+                    delivery.claimed_at
+                    if delivery.claimed_at.tzinfo is not None
+                    else delivery.claimed_at.replace(tzinfo=UTC)
+                )
+                wake_at = claimed.astimezone(UTC) + timedelta(
+                    minutes=CLAIM_LEASE_MINUTES, seconds=2
+                )
+                if (
+                    wake_at > now
+                    and getattr(getattr(self, "request", None), "id", "inline") != "inline"
+                ):
+                    raise DeferTask(wake_at, reason="domain lease held by another worker")
             return {"status": "skipped", "delivery_id": delivery_id}
         session.refresh(delivery)
         try:

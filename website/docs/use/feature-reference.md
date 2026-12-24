@@ -3212,7 +3212,7 @@ columns that carried data but had no matching field in the plan — a real
 coverage gap worth fixing. Run, replay, and apply-groups requests refuse to
 start a second live job for the same scan. Reaching a configured scan
 row limit fails that run rather than returning a partial successful result;
-successful summaries therefore do not carry a truncation flag. A stale Celery
+successful summaries therefore do not carry a truncation flag. A stale background
 connection-test task is no longer used: the data-source connection test runs
 through the API request path.
 It stays quiet about columns that were empty for

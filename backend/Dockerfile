@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # The backend's development image. compose.dev.yaml builds the `dev` target
-# for the api, celery-worker and celery-beat services and syncs ./src into it
+# for the api and worker services and syncs ./src into it
 # as you edit. The image tripl ships is the root Dockerfile's `runtime` target,
 # which serves the API and the SPA from one process.
 

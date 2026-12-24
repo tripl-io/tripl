@@ -79,8 +79,8 @@ no-op.
 | `secret_cipher()` | the first stored secret is encrypted or decrypted, or the API or worker starts | Return a `tripl.crypto.SecretCipher` (`encrypt`, `decrypt`, `check`) to encrypt every stored secret, or `None`. The first cipher returned wins; without one, secrets are Fernet under `ENCRYPTION_KEY`. `decrypt` raises `InvalidToken` for a value it cannot read; `check` runs when the API and the worker start and refuses startup when it raises. |
 | `stored_secret_slots()` | stored secrets are listed (`tripl.services.stored_secrets`) | Return the `ColumnSecret`s and `JsonSecret`s the extension's own tables hold, so re-encrypting every stored secret reaches them. A `*_encrypted` column no slot lists fails Community's tests. |
 | `plan_policy_violations(session, context)` | `POST /plan/validate` (`context.phase == "validate"`), a branch merge after the project's own gates (`"merge"`), and a write to the main plan (`"direct_edit"`) | Return `tripl.core.plan_policy.PolicyViolation`s. In `validate`, each one names its call by `item_ref` and is reported as a `policy_violation` finding (one naming no call is dropped). In `merge` and `direct_edit`, any `error` violation refuses the request with `409` and `policy_violations`; `warning` ones never block. The context carries the calls, the merge base and branch snapshots with who approved the current content, or just the project and actor. A `validate` asked with `merge_with_main` also carries the merged plan the calls were judged against as `branch_snapshot`; its events may carry main's ids. Read-only. |
-| `celery_task_modules()` | the Celery app is configured | Return modules to import so their tasks register. |
-| `beat_schedule()` | the Celery app is configured | Return beat entries to add. |
+| `worker_task_modules()` | the worker registry loads | Return modules to import so their tasks register. |
+| `worker_schedules()` | the worker registry loads | Return `ScheduleEntry` items to add to the DB-leased periodic scheduler. |
 
 The hooks that take a session run inside the caller's transaction. They must
 not commit: what they write commits or rolls back with the core's change.

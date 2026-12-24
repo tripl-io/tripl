@@ -14,7 +14,7 @@ const HEALTHY: SystemSettings = {
   debug: false,
   database_url_configured: true,
   sync_database_url_configured: true,
-  rabbitmq_url_configured: true,
+  active_workers: 1,
   redis_url_configured: true,
   encryption_key_configured: true,
   openai_api_key_configured: true,
@@ -67,10 +67,10 @@ describe('Instance System card', () => {
     expect(tile('Redis URL')).not.toHaveTextContent(/Required/i)
   })
 
-  it('calls an unset core dependency required', () => {
-    renderCard({ rabbitmq_url_configured: false })
+  it('warns when no background worker heartbeat is online', () => {
+    renderCard({ active_workers: 0 })
 
-    expect(tile('RabbitMQ URL')).toHaveTextContent(/Required/i)
+    expect(tile('Background worker')).toHaveTextContent(/No active worker/i)
   })
 
   /**
@@ -85,7 +85,7 @@ describe('Instance System card', () => {
     ['Debug mode', 'Off'],
     ['Database URL', 'Configured'],
     ['Sync database URL', 'Configured'],
-    ['RabbitMQ URL', 'Configured'],
+    ['Background worker', '1 online'],
     ['Redis URL', 'Configured'],
     ['Encryption key', 'Configured'],
     ['OpenAI fallback key', 'Configured'],
@@ -128,7 +128,7 @@ describe('Instance System card', () => {
     ['Debug mode', 'DEBUG'],
     ['Database URL', 'DATABASE_URL'],
     ['Sync database URL', 'SYNC_DATABASE_URL'],
-    ['RabbitMQ URL', 'RABBITMQ_URL'],
+    ['Background worker', 'tripl.worker'],
     ['Redis URL', 'REDIS_URL'],
     ['Encryption key', 'ENCRYPTION_KEY'],
     ['OpenAI fallback key', 'OPENAI_API_KEY'],
