@@ -1087,17 +1087,42 @@ describe('AlertingInbox — incidents can be picked for one decision', () => {
   })
 
   it('withdraws the control when the panel shows an error instead of cards', () => {
-    // The reachable case is a failed background refetch, not a cold failure:
-    // the inbox polls, and TanStack v5 sets status 'error' while KEEPING the
-    // last `data`. The body then renders only the error paragraph while `inbox`
-    // still holds the loaded page — so a header control derived from `inbox`
-    // read "Select all 2 shown" over an empty panel, and one click built a
-    // selection the bulk bar would then act on sight-unseen.
-    renderInbox({ inbox: twoIncidents, isError: true, loadError: new Error('boom') })
+    renderInbox({ inbox: undefined, isError: true, loadError: new Error('boom') })
 
     expect(screen.getByRole('alert')).toHaveTextContent(/Could not load the inbox/)
-    expect(screen.queryByRole('checkbox', { name: SELECT_ALL_SHOWN })).toBeNull()
     expect(screen.queryByText(/Select all \d+ shown/)).toBeNull()
+  })
+
+  it('keeps the cards, and says so, when only a refresh of them failed', () => {
+    const refetch = vi.fn(async () => {})
+    const error = new Error('boom')
+    renderInbox({
+      inbox: twoIncidents,
+      isError: true,
+      loadError: error,
+      refreshQuery: { isRefetchError: true, isFetching: false, error, refetch },
+    })
+
+    expect(screen.queryByText(/Could not load the inbox/)).toBeNull()
+    expect(screen.getByText('Select all 2 shown')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalled()
+  })
+
+  it('reports a failed "Show more" beside the button and retries it', () => {
+    const onLoadMore = vi.fn()
+    renderInbox({
+      inbox: makeInbox({ items: [makeGroup()], total: 2 }),
+      isError: true,
+      loadError: new Error('boom'),
+      hasMore: true,
+      loadMoreFailed: true,
+      onLoadMore,
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load more incidents: boom')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onLoadMore).toHaveBeenCalled()
   })
 
   it('reads mixed while only some of the page is picked', () => {

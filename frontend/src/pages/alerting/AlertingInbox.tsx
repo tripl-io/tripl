@@ -38,7 +38,7 @@ import {
 import { VIEWER_READ_ONLY_NOTICE, useCanWriteProject } from '@/lib/permissions'
 import { joinNames } from '@/lib/projectContacts'
 import { useProjectContacts } from '@/hooks/useProjectContacts'
-import { ReadOnlyNotice, SectionSkeleton } from '@/components/states'
+import { ReadOnlyNotice, SectionSkeleton, RefreshFailedNotice, type RefreshableQuery } from '@/components/states'
 import { countOf } from '@/lib/plural'
 import { cn, getErrorMessage } from '@/lib/utils'
 import type {
@@ -159,6 +159,10 @@ interface AlertingInboxProps {
   isLoading: boolean
   isError: boolean
   loadError: unknown
+  // The inbox query itself, for saying that a refresh of cards already on screen
+  // failed; and whether "Show more" was the request that failed.
+  refreshQuery?: RefreshableQuery
+  loadMoreFailed?: boolean
   // The `?incident=` group, fetched by id and pinned, when it is NOT in the
   // pages loaded below. An alert's own deep link used to dead-end: it only
   // pre-expanded a card that was never fetched.
@@ -245,6 +249,8 @@ export function AlertingInbox({
   isLoading,
   isError,
   loadError,
+  refreshQuery,
+  loadMoreFailed = false,
   pinnedGroup,
   hasRules,
   statusFilter,
@@ -272,6 +278,8 @@ export function AlertingInbox({
   focusIncidentId,
 }: AlertingInboxProps) {
   const items = inbox?.items ?? []
+  // A failed poll or "Show more" keeps the loaded pages, and the cards stay.
+  const loadFailed = isError && inbox === undefined
   const total = inbox?.total ?? 0
   // Every inbox action is editor-only server-side (deps.py `require_editor`),
   // and this page used to render all five buttons on all fifty rows to a viewer
@@ -316,16 +324,12 @@ export function AlertingInbox({
   // contract guarantees, so neither control can leave a selected id off screen.
   const selectableIds = useMemo(() => {
     // Empty in the loading and error branches, because the body renders zero
-    // cards in both. The error one is the reachable case: the inbox polls on an
-    // interval, and TanStack v5 sets status 'error' on a failed background
-    // refetch while KEEPING `data` — so `inbox` still holds the loaded pages
-    // under a panel that shows only "Could not load". Derived from `inbox`
-    // alone, the header offered "Select all 50 shown" over an empty panel, and
-    // one click built a selection of fifty incidents nobody could see.
-    if (isLoading || isError) return []
+    // cards in both: a header control over an empty panel would select
+    // incidents nobody can see.
+    if (isLoading || loadFailed) return []
     const loaded = (inbox?.items ?? []).map(group => group.correlation_group_id)
     return pinnedGroup ? [pinnedGroup.correlation_group_id, ...loaded] : loaded
-  }, [inbox, pinnedGroup, isLoading, isError])
+  }, [inbox, pinnedGroup, isLoading, loadFailed])
   const selectedShownCount = selectableIds.filter(id => selectedIncidents.has(id)).length
   // One string for the visible text and the accessible name (label-in-name).
   const selectAllLabel = pinnedGroup
@@ -537,10 +541,11 @@ export function AlertingInbox({
               </p>
             </DashedNote>
           )}
+          {refreshQuery && <RefreshFailedNotice queries={[refreshQuery]} what="the inbox" />}
           {isLoading ? (
             // Card-shaped, not a sentence in a dashed box (#237).
             <SectionSkeleton variant="list" rows={3} label="Loading incidents…" />
-          ) : isError ? (
+          ) : loadFailed ? (
             <InlineAlert tone="error">
               Could not load the inbox: {getErrorMessage(loadError)}
             </InlineAlert>
@@ -599,15 +604,27 @@ export function AlertingInbox({
               )}
               <div className="space-y-2">{items.map(group => renderCard(group, false))}</div>
               {hasMore && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="max-sm:h-9"
-                  disabled={isLoadingMore}
-                  onClick={onLoadMore}
-                >
-                  {isLoadingMore ? 'Loading…' : `Show more (${total - items.length} left)`}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="max-sm:h-9"
+                    disabled={isLoadingMore}
+                    onClick={onLoadMore}
+                  >
+                    {isLoadingMore ? 'Loading…' : `Show more (${total - items.length} left)`}
+                  </Button>
+                  {loadMoreFailed && !isLoadingMore && (
+                    <>
+                      <span role="alert" className="text-body-sm text-destructive">
+                        Could not load more incidents: {getErrorMessage(loadError)}
+                      </span>
+                      <Button variant="ghost" size="sm" className="max-sm:h-9" onClick={onLoadMore}>
+                        Retry
+                      </Button>
+                    </>
+                  )}
+                </div>
               )}
             </>
           )}

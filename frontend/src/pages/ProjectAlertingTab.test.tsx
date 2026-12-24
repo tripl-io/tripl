@@ -6,7 +6,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { alertingApi } from '@/api/alerting'
 import { AuthContext, type AuthContextValue } from '@/components/auth-context'
 import { formatDateTime } from '@/lib/datetime'
-import type { Role } from '@/types'
+import { alertInboxKey } from '@/lib/queryKeys'
+import type { AlertDelivery, AlertDestination, AlertInboxGroup, AlertRule, Role } from '@/types'
 
 import ProjectAlertingTab from './ProjectAlertingTab'
 import { failedWindowFrom } from './alerting/deliveryFilters'
@@ -71,7 +72,7 @@ function jsonResponse(body: unknown) {
   })
 }
 
-function makeRule(overrides: Record<string, unknown> = {}) {
+function makeRule(overrides: Partial<AlertRule> = {}): AlertRule {
   return {
     id: 'rule-1',
     destination_id: 'dest-1',
@@ -98,9 +99,10 @@ function makeRule(overrides: Record<string, unknown> = {}) {
     items_template: null,
     message_format: 'plain',
     filters: [],
-    // The delivery-health block the card grew reads all six
-    // of these unconditionally — `countOf(undefined, …)` throws, and these
-    // fixtures are untyped JSON, so tsc would not have caught it.
+    include_lifecycle: false,
+    include_property_drifts: false,
+    notify_owners: false,
+    scan_config_id: null,
     muted: false,
     muted_until: null,
     total_deliveries: 0,
@@ -113,7 +115,7 @@ function makeRule(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function makeDestination(overrides: Record<string, unknown> = {}) {
+function makeDestination(overrides: Partial<AlertDestination> = {}): AlertDestination {
   return {
     id: 'dest-1',
     project_id: 'proj-1',
@@ -141,7 +143,13 @@ function makeDestination(overrides: Record<string, unknown> = {}) {
     pagerduty_severity: null,
     teams_webhook_set: false,
     is_local: false,
-    // Same reason as the rule counters above: the card's subtitle prints both.
+    held_count: 0,
+    project_timezone: 'UTC',
+    weekly_digest_enabled: true,
+    plan_changes_enabled: false,
+    delivery_schedule_cron: null,
+    last_digest_at: null,
+    next_digest_at: null,
     delivery_count: 0,
     incident_count: 0,
     rules: [],
@@ -151,7 +159,7 @@ function makeDestination(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function makeInboxGroup(overrides: Record<string, unknown> = {}) {
+function makeInboxGroup(overrides: Partial<AlertInboxGroup> = {}): AlertInboxGroup {
   return {
     correlation_group_id: 'grp-1',
     status: 'open',
@@ -181,11 +189,14 @@ function makeInboxGroup(overrides: Record<string, unknown> = {}) {
     acted_at: null,
     acted_by: null,
     acted_by_name: null,
+    owners: [],
+    reopen_reason: null,
+    reopened_at: null,
     ...overrides,
   }
 }
 
-function makeDelivery(overrides: Record<string, unknown> = {}) {
+function makeDelivery(overrides: Partial<AlertDelivery> = {}): AlertDelivery {
   return {
     id: 'del-1',
     project_id: 'proj-1',
@@ -489,8 +500,8 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
    * smaller answer is what forces the accumulate path that "Show more" is.
    */
   function mockPagedInbox(
-    groups: Record<string, unknown>[],
-    { pageSize = 50, pinned = null as Record<string, unknown> | null } = {},
+    groups: AlertInboxGroup[],
+    { pageSize = 50, pinned = null as AlertInboxGroup | null } = {},
   ) {
     const inboxUrls: string[] = []
 
@@ -872,7 +883,7 @@ describe('ProjectAlertingTab — the Inbox is a queue you can get to the bottom 
 })
 
 describe('ProjectAlertingTab — an inbox action reports on its own row', () => {
-  function mockInboxWithHeldAction(groups: Record<string, unknown>[]) {
+  function mockInboxWithHeldAction(groups: AlertInboxGroup[]) {
     let releaseAction: ((value: Response) => void) | null = null
     const actionBodies: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -1003,7 +1014,7 @@ describe('ProjectAlertingTab — an open-ended mute is confirmed and sent explic
    * under test here — and keeps the success toast out of a test with no
    * `<Toaster />` mounted.
    */
-  function mockInboxCapturingAction(groups: Record<string, unknown>[]) {
+  function mockInboxCapturingAction(groups: AlertInboxGroup[]) {
     const actionBodies: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -1117,7 +1128,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
    * It filters by status like the real one, because dropping rows out from
    * under a selection is half of what is under test here.
    */
-  function mockInboxWithBulk(groups: Record<string, unknown>[]) {
+  function mockInboxWithBulk(groups: AlertInboxGroup[]) {
     const bulkBodies: Record<string, unknown>[] = []
     const singleActionUrls: string[] = []
     // How many times the LIST has been re-read. A note moves no status, so the
@@ -1527,7 +1538,7 @@ describe('ProjectAlertingTab — several incidents, one decision', () => {
 
 describe('ProjectAlertingTab — a note that is wrong can be taken back', () => {
   /** Records the action request body and never answers it */
-  function mockInboxCapturingAction(groups: Record<string, unknown>[]) {
+  function mockInboxCapturingAction(groups: AlertInboxGroup[]) {
     const actionBodies: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -1579,10 +1590,30 @@ describe('ProjectAlertingTab — a note that is wrong can be taken back', () => 
     renderInbox()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Clear note' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete note' }))
 
     await waitFor(() => expect(actionBodies).toHaveLength(1))
     expect(actionBodies[0]).toEqual({ action: 'note', note: '' })
     expect('note' in at(actionBodies, 0)).toBe(true)
+  })
+
+  it('asks before clearing, so a second press after a save cannot delete the note', async () => {
+    const { actionBodies } = mockInboxCapturingAction([
+      makeInboxGroup({ note: 'saved a moment ago' }),
+    ])
+    renderInbox()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear note' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    fireEvent.keyDown(screen.getByRole('textbox', { name: /^Note on payment_failed/ }), {
+      key: 'Enter',
+      ctrlKey: true,
+    })
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Delete the note')
+    expect(actionBodies).toHaveLength(0)
   })
 
   it('still leaves a stored note alone when some other action is taken', async () => {
@@ -1661,7 +1692,7 @@ describe('ProjectAlertingTab — demo projects are zero-egress', () => {
 describe('ProjectAlertingTab — catalog metric scope', () => {
   // Detection has always scored catalog metrics, but include_metrics had no box
   // on the rule form, so a metric-scope signal could not be routed anywhere.
-  function mockWithRulePatches(rule: Record<string, unknown>) {
+  function mockWithRulePatches(rule: AlertRule) {
     const patches: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -1723,7 +1754,7 @@ describe('ProjectAlertingTab — narrowing a rule to one scan', () => {
     { id: 'scan-web', name: 'Web' },
   ]
 
-  function mockWithScans(rule: Record<string, unknown>) {
+  function mockWithScans(rule: AlertRule) {
     const patches: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -2336,7 +2367,12 @@ describe('ProjectAlertingTab — a config write reaches the incident views', () 
       { key: 'Enter' },
     )
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete rule payment_failed spike' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    const confirmButton = await screen.findByRole('button', { name: 'Delete' })
+    // The confirm resolves a microtask after the click, so the write starts
+    // inside this act and not after it.
+    await act(async () => {
+      fireEvent.click(confirmButton)
+    })
   }
 
   it('refetches the delivery-history probe the moment a rule is deleted', async () => {
@@ -2410,7 +2446,7 @@ describe('ProjectAlertingTab — guided setup lands step 2 on step 3', () => {
       const url = String(input)
       if (url.includes('/alert-destinations') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as { name: string }
-        const destination = makeDestination({ id: 'dest-new', name: body.name, rules: [] })
+        const destination = makeDestination({ id: 'dest-new', name: String(body.name), rules: [] })
         created.push(destination)
         return jsonResponse(destination)
       }
@@ -2655,7 +2691,7 @@ describe('ProjectAlertingTab — the destination dialog (#197)', () => {
             headers: { 'Content-Type': 'application/json' },
           })
         }
-        return jsonResponse(makeDestination({ id: 'dest-new', name: body.name, rules: [] }))
+        return jsonResponse(makeDestination({ id: 'dest-new', name: String(body.name), rules: [] }))
       }
       if (/\/projects\/[^/]+$/.test(url)) {
         return jsonResponse({ id: 'proj-1', slug: 'demo', name: 'Demo', is_demo: isDemo, timezone: 'UTC' })
@@ -3125,5 +3161,162 @@ describe('ProjectAlertingTab — status counts reach the Status filter', () => {
     fireEvent.click(screen.getByRole('combobox', { name: /^Status filter/ }))
     expect(await screen.findByRole('option', { name: 'Open · 1' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Resolved · 4' })).toBeInTheDocument()
+  })
+})
+
+describe('ProjectAlertingTab — what is on screen survives a failed or changed refetch', () => {
+  interface Server {
+    list: () => Response
+    pinned?: () => Response
+    destinations?: AlertDestination[]
+    onDelete?: (url: string) => Promise<Response>
+  }
+
+  const failed = () => new Response(JSON.stringify({ detail: 'Bad gateway' }), { status: 502 })
+  const list = (items: AlertInboxGroup[]) => () =>
+    jsonResponse({ items, total: items.length, window_truncated_at: null, next_cursor: null })
+
+  function mockServer(server: Server) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (init?.method === 'DELETE' && server.onDelete) return server.onDelete(url)
+      if (url.endsWith('/bulk-actions')) {
+        return jsonResponse({ groups: [makeInboxGroup({ note: 'why' })] })
+      }
+      if (url.endsWith('/actions')) {
+        return jsonResponse({
+          group: makeInboxGroup({ note: 'why' }),
+          overrides_written: null,
+        })
+      }
+      if (/\/alert-inbox\/[^/?]+$/.test(url)) return (server.pinned ?? failed)()
+      if (url.includes('/alert-inbox')) return server.list()
+      if (/\/projects\/[^/]+$/.test(url)) {
+        return jsonResponse({ id: 'proj-1', slug: 'demo', name: 'Demo', is_demo: false })
+      }
+      if (url.includes('/alert-destinations')) {
+        return jsonResponse(server.destinations ?? [makeDestination({ rules: [makeRule()] })])
+      }
+      if (url.includes('/alert-deliveries')) return jsonResponse({ items: [], total: 0 })
+      if (url.includes('/monitors-summary')) {
+        return jsonResponse({ monitors: [], firing_count: 0, warning_count: 0, healthy_count: 0, total: 0 })
+      }
+      if (url.includes('/event-types')) return jsonResponse([])
+      if (url.includes('/scans')) return jsonResponse([])
+      throw new Error(`Unhandled fetch: ${url}`)
+    })
+  }
+
+  function renderAt(section: 'inbox' | 'destinations', focusIncidentId?: string) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/p/demo/alerting?section=${section}`]}>
+          <ProjectAlertingTab slug="demo" focusIncidentId={focusIncidentId} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return queryClient
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps the cards and the selection when a background refresh of the inbox fails', async () => {
+    let down = false
+    mockServer({ list: () => (down ? failed() : list([makeInboxGroup()])()) })
+    const queryClient = renderAt('inbox')
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select .* on payment_failed/ }))
+
+    down = true
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: alertInboxKey('demo') })
+    })
+
+    expect(await screen.findByText(/Could not refresh the inbox/)).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /^Select .* on payment_failed/ })).toBeChecked()
+    expect(screen.queryByText(/Could not load the inbox/)).toBeNull()
+  })
+
+  it('polls the incident opened by link, and drops it once it is gone', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let pinned = () => jsonResponse(makeInboxGroup({ correlation_group_id: 'grp-old', scope_names: ['first_name'] }))
+    mockServer({ list: list([makeInboxGroup()]), pinned: () => pinned() })
+    renderAt('inbox', 'grp-old')
+    expect(await screen.findByText('first_name')).toBeInTheDocument()
+
+    pinned = () => jsonResponse(makeInboxGroup({ correlation_group_id: 'grp-old', scope_names: ['later_name'] }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61_000)
+    })
+    expect(await screen.findByText('later_name')).toBeInTheDocument()
+
+    pinned = () => new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61_000)
+    })
+    await waitFor(() => expect(screen.queryByText('later_name')).toBeNull())
+  })
+
+  it('marks the other filters\' cached lists stale after a note is saved', async () => {
+    mockServer({ list: list([makeInboxGroup()]) })
+    const queryClient = renderAt('inbox')
+    const other = [...alertInboxKey('demo'), 'another-filter']
+    queryClient.setQueryData(other, { pages: [], pageParams: [] })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add note' }))
+    fireEvent.change(screen.getByRole('textbox', { name: /^Note on payment_failed/ }), {
+      target: { value: 'why' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+
+    await waitFor(() => expect(queryClient.getQueryState(other)?.isInvalidated).toBe(true))
+  })
+
+  it('marks the other cached lists stale after a note on a selection too', async () => {
+    mockServer({ list: list([makeInboxGroup()]) })
+    const queryClient = renderAt('inbox')
+    const other = [...alertInboxKey('demo'), 'another-filter']
+    queryClient.setQueryData(other, { pages: [], pageParams: [] })
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Select .* on payment_failed/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Add a note to 1 selected/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: /^Note on 1 selected/ }), {
+      target: { value: 'why' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^Save this note on 1 selected/ }))
+
+    await waitFor(() => expect(queryClient.getQueryState(other)?.isInvalidated).toBe(true))
+  })
+
+  it('sends a second destination delete while the first is still in flight', async () => {
+    const deleted: string[] = []
+    mockServer({
+      list: list([]),
+      destinations: [
+        makeDestination(),
+        makeDestination({ id: 'dest-2', name: 'Second Slack' }),
+      ],
+      onDelete: url => {
+        deleted.push(url)
+        return new Promise<Response>(() => {})
+      },
+    })
+    renderAt('destinations')
+
+    for (const name of ['Main Slack', 'Second Slack']) {
+      fireEvent.click(await screen.findByRole('button', { name: `Delete destination ${name}` }))
+      const dialog = await screen.findByRole('alertdialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    }
+
+    await waitFor(() => expect(deleted).toHaveLength(2))
+    for (const name of ['Main Slack', 'Second Slack']) {
+      expect(screen.getByRole('button', { name: `Delete destination ${name}` })).toBeDisabled()
+    }
   })
 })

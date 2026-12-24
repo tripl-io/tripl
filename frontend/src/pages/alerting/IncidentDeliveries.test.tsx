@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,8 +40,9 @@ function makeDelivery(overrides: Partial<AlertDelivery> = {}): AlertDelivery {
   } as AlertDelivery
 }
 
-function renderCard() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderCard(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
@@ -171,5 +172,41 @@ describe('IncidentDeliveries — more than one page', () => {
 
     expect(await screen.findByRole('columnheader', { name: 'What fired' })).toBeInTheDocument()
     expect(screen.queryByRole('columnheader', { name: 'Error / Preview' })).toBeNull()
+  })
+})
+
+describe('IncidentDeliveries — a failure after the list is up', () => {
+  it('keeps the rows when a refresh fails', async () => {
+    vi.mocked(alertingApi.listDeliveries).mockResolvedValue({
+      items: [makeDelivery()],
+      total: 1,
+      next_cursor: null,
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderCard(queryClient)
+    await screen.findByText('Ops Telegram')
+
+    vi.mocked(alertingApi.listDeliveries).mockRejectedValue(new Error('boom'))
+    await act(async () => {
+      await queryClient.refetchQueries()
+    })
+
+    expect(await screen.findByText(/Could not refresh these deliveries/)).toBeInTheDocument()
+    expect(screen.getByText('Ops Telegram')).toBeInTheDocument()
+  })
+
+  it('keeps the rows when "Show more" fails, and retries it', async () => {
+    vi.mocked(alertingApi.listDeliveries).mockImplementation(async (_slug, params) => {
+      if (params?.cursor) throw new Error('boom')
+      return { items: [makeDelivery()], total: 2, next_cursor: 'after-1' }
+    })
+    renderCard()
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more deliveries: boom')
+    expect(screen.getByText('Ops Telegram')).toBeInTheDocument()
+    const calls = vi.mocked(alertingApi.listDeliveries).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(alertingApi.listDeliveries).toHaveBeenCalledTimes(calls + 1))
   })
 })
