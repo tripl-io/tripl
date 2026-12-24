@@ -2415,7 +2415,7 @@ describe('MetricEditPage while the metric changes on the server', () => {
    * The editor opened on a cached copy (as after visiting the drilldown), with
    * the server's current metric arriving once the form is on screen.
    */
-  async function openOnCachedCopy() {
+  async function openOnCachedCopy(stored: MetricDefinitionDetailResponse = EDIT_METRIC) {
     let arrive!: (metric: MetricDefinitionDetailResponse) => void
     let fail!: (error: Error) => void
     vi.mocked(dataSourcesApi.list).mockResolvedValue(DATA_SOURCES)
@@ -2426,7 +2426,7 @@ describe('MetricEditPage while the metric changes on the server', () => {
       }),
     )
     const key = metricDefinitionKey('demo', 'metric-1')
-    queryClient.setQueryData(key, EDIT_METRIC)
+    queryClient.setQueryData(key, stored)
     await queryClient.invalidateQueries({ queryKey: key })
     const auth = authAs('member')
     render(
@@ -2442,12 +2442,18 @@ describe('MetricEditPage while the metric changes on the server', () => {
       </AuthContext.Provider>,
       { wrapper },
     )
-    await screen.findByLabelText('Metric SQL')
+    await screen.findByRole('radio', { name: /Custom SQL/ })
     return {
       // The query tells its readers on a timer of its own, one tick later.
       serverSends: (change: Partial<MetricDefinitionDetailResponse>) =>
         act(async () => {
-          arrive({ ...EDIT_METRIC, ...change })
+          arrive({ ...stored, ...change })
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }),
+      /** Any later version, after the first answer. */
+      serverSendsAgain: (change: Partial<MetricDefinitionDetailResponse>) =>
+        act(async () => {
+          queryClient.setQueryData(key, { ...stored, ...change })
           await new Promise(resolve => setTimeout(resolve, 10))
         }),
       serverFails: (error: Error) => act(async () => fail(error)),
@@ -2533,6 +2539,100 @@ describe('MetricEditPage while the metric changes on the server', () => {
       app_version_column: null,
       definition: { kind: 'event_composition' },
     })
+  })
+
+  const pickKind = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
+  /** Whether closing the tab now would ask about unsaved changes. */
+  const asksBeforeLeaving = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  describe.each([
+    ['while another kind is selected', true],
+    ['after coming back to the stored kind', false],
+  ])('a change that arrives %s', (_when, whileAway) => {
+    /** Look at another kind and come back, with the server's change landing on the way. */
+    async function visitAnotherKind(
+      stored: MetricDefinitionDetailResponse,
+      change: Partial<MetricDefinitionDetailResponse>,
+      whatElse: () => void = () => {},
+    ) {
+      const { serverSends } = await openOnCachedCopy(stored)
+      whatElse()
+      pickKind(/From a fact table/)
+      if (whileAway) await serverSends(change)
+      pickKind(/Custom SQL/)
+      if (!whileAway) await serverSends(change)
+    }
+
+    it.each<[string, Partial<MetricDefinitionDetailResponse>, Partial<MetricDefinitionDetailResponse>]>([
+      ['added breakdown', { breakdown_columns: ['platform'] }, {}],
+      ['removed breakdown', { breakdown_columns: [] }, { breakdown_columns: ['platform'] }],
+      ['app-version column', { app_version_column: 'app_version' }, {}],
+      ['platform column', { platform_column: 'platform' }, {}],
+      ['query', { config: { metric_sql: NEWER_SQL, time_column: 'bucket' } }, {}],
+      ['interval', { interval: '1d', replay_chunk_interval: '1d' }, {}],
+    ])("is kept by the save: a colleague's %s", async (_what, change, before) => {
+      await visitAnotherKind({ ...EDIT_METRIC, ...before }, change)
+
+      expect(asksBeforeLeaving()).toBe(false)
+      describeMetric('Paid orders')
+      submit()
+      expect(await sentPatch()).toEqual({ description: 'Paid orders' })
+    })
+
+    it("is joined with the author's own breakdown", async () => {
+      await visitAnotherKind(EDIT_METRIC, { breakdown_columns: ['platform'] }, () => {
+        showDimensions()
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Break down by country' }))
+      })
+      submit()
+      expect(await sentPatch()).toEqual({ breakdown_columns: ['platform', 'country'] })
+    })
+
+    it("does not replace the author's own query", async () => {
+      const mine = 'SELECT bucket, sum(1) AS value FROM events GROUP BY 1'
+      await visitAnotherKind(
+        EDIT_METRIC,
+        { config: { metric_sql: NEWER_SQL, time_column: 'bucket' } },
+        () => fireEvent.change(screen.getByLabelText('Metric SQL'), { target: { value: mine } }),
+      )
+      expect(screen.getByLabelText('Metric SQL')).toHaveValue(mine)
+    })
+  })
+
+  it('has nothing to save once an edit of a filtered fact metric is taken back after a refetch', async () => {
+    const operand = {
+      fact_table_id: 'ft-1',
+      row_filters: ['completed'],
+      conditions: [{ column: 'user_id', operator: 'eq', value: 'u-1' }],
+      filter_sql: 'amount > 0',
+    }
+    const { serverSends, serverSendsAgain } = await openOnCachedCopy({
+      ...EDIT_METRIC,
+      kind: 'fact',
+      data_source_id: null,
+      fact_table_id: 'ft-1',
+      replay_chunk_interval: null,
+      composition: 'single',
+      config: operand,
+    } as unknown as MetricDefinitionDetailResponse)
+    const setInterval = (value: string) =>
+      fireEvent.change(document.getElementById('metric-fact-interval')!, { target: { value } })
+
+    setInterval('1d')
+    // A scheduled collection finished: the same definition, a new object.
+    await serverSends({ updated_at: '2026-06-21T00:00:00Z' })
+    expect(asksBeforeLeaving()).toBe(true)
+    setInterval('1h')
+    expect(asksBeforeLeaving()).toBe(false)
+
+    // And a colleague's definition is taken in, not overwritten.
+    await serverSendsAgain({ config: { ...operand, filter_sql: 'amount > 5' } })
+    expect(screen.getByDisplayValue('amount > 5')).toBeInTheDocument()
+    expect(asksBeforeLeaving()).toBe(false)
   })
 
   it.each([

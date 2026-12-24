@@ -38,7 +38,7 @@ import { useProjectDataSources } from '@/hooks/useProjectDataSources'
 import { useServerDraft } from '@/hooks/useServerDraft'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { editPageTitle, usePageTitle } from '@/components/shell-chrome-context'
-import { mergeList, sameValue, type RebaseOptions } from '@/lib/draftRebase'
+import { sameValue } from '@/lib/draftRebase'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { isIntervalFinerThan } from '@/lib/metricFormat'
 import { getMetricMonitoringPath } from '@/lib/monitoring'
@@ -87,17 +87,21 @@ import { ColorSwatches } from './ColorSwatches'
 import { SeriesPreviewCard } from './SeriesPreviewCard'
 import { errorAria, focusField } from '@/lib/fieldErrors'
 import {
-  DEFINITION_FIELDS,
   NEW_METRIC_KIND,
   columnsOfReferencedTables,
   draftFromMetric,
   nextMetricColor,
-  savedDimensions,
   toIdentifier,
   validateDraft,
   type FactComposition,
   type MetricDraft,
 } from './metricDraft'
+import {
+  REBASE_OPTIONS,
+  REBASE_OPTIONS_OTHER_KIND,
+  switchKind,
+  type SetAsideKind,
+} from './kindSwitch'
 import { definitionDiffersFromStored } from './definitionChange'
 import {
   buildCreatePayload,
@@ -114,27 +118,6 @@ import {
 import { sqlPreviewKey, sqlPreviewRequest, type SqlPreviewRun } from './sqlPreview'
 import { useFactTableDetails } from './useFactTableDetails'
 import { currentOrgSlug, projectPath } from '@/lib/navigation'
-
-type KindDimensions = Pick<MetricDraft, 'breakdownColumns' | 'appVersionColumn' | 'platformColumn'>
-
-/**
- * How an open edit takes in a newer version of the metric. Breakdowns are a
- * list, so both sides' additions and removals survive.
- */
-const REBASE_OPTIONS: RebaseOptions<MetricDraft> = {
-  units: [DEFINITION_FIELDS],
-  merge: { breakdownColumns: mergeList },
-}
-
-/**
- * After a kind switch the draft's dimension columns belong to another source
- * than the stored metric's: nothing of the server's may be mixed into them.
- */
-const keepDraft = <V,>(draft: V): V => draft
-const REBASE_OPTIONS_OTHER_KIND: RebaseOptions<MetricDraft> = {
-  units: [DEFINITION_FIELDS],
-  merge: { breakdownColumns: keepDraft, appVersionColumn: keepDraft, platformColumn: keepDraft },
-}
 
 /** What a save sends, fixed when it is asked for: the confirm it waits on names this. */
 type SaveRequest = { create: MetricCreate } | { update: MetricDefinitionUpdate }
@@ -267,9 +250,9 @@ export function MetricForm({
   const isNew = !metric
 
   // Dimension columns each kind had in this session, set aside on a kind switch.
-  const [kindDimensions, setKindDimensions] = useState<
-    Partial<Record<MetricKind, KindDimensions>>
-  >({})
+  const [setAsideKinds, setSetAsideKinds] = useState<Partial<Record<MetricKind, SetAsideKind>>>({})
+  // Whether the draft is, right now, of another kind than the stored metric.
+  const [isOtherKind, setIsOtherKind] = useState(false)
 
   // A new metric takes the first colour no cached catalog metric uses.
   // An edited one is followed: a refetch may bring a status set in the catalog
@@ -281,8 +264,11 @@ export function MetricForm({
         stored,
         stored ? undefined : nextMetricColor(cachedCatalogItems(qc, slug).map(item => item.color)),
       ),
-    Object.keys(kindDimensions).length > 0 ? REBASE_OPTIONS_OTHER_KIND : REBASE_OPTIONS,
+    isOtherKind ? REBASE_OPTIONS_OTHER_KIND : REBASE_OPTIONS,
   )
+  // The hook takes its options before it returns the draft they depend on, so
+  // the answer is kept from the render before.
+  if (isOtherKind !== (draft.kind !== base.kind)) setIsOtherKind(draft.kind !== base.kind)
 
   // Tracks whether the user has typed the internal name directly; once they
   // have, we stop auto-deriving it from the display name.
@@ -501,25 +487,24 @@ export function MetricForm({
 
   // Switching kind swaps which config fields render. Dimension columns belong
   // to one kind's source (a data-source schema, or a fact table), so they are
-  // not carried across: the new kind gets back what it had earlier in
-  // this session, else what was saved for it.
+  // set aside rather than carried across.
   const applyKind = (next: MetricKind) => {
     setSubmitAttempted(false)
-    setKindDimensions(current => ({
+    setSetAsideKinds(current => ({
       ...current,
       [draft.kind]: {
-        breakdownColumns: draft.breakdownColumns,
-        appVersionColumn: draft.appVersionColumn,
-        platformColumn: draft.platformColumn,
+        dimensions: {
+          breakdownColumns: draft.breakdownColumns,
+          appVersionColumn: draft.appVersionColumn,
+          platformColumn: draft.platformColumn,
+        },
+        base,
       },
     }))
-    const dimensions = kindDimensions[next] ?? savedDimensions(metric, next)
-    setDraft(current => ({
-      ...current,
-      kind: next,
-      ...dimensions,
-      replayChunkInterval: savedReplayChunk(next, current.interval),
-    }))
+    setDraft(current => {
+      const switched = switchKind(current, next, setAsideKinds[next], metric, base)
+      return { ...switched, replayChunkInterval: savedReplayChunk(next, switched.interval) }
+    })
   }
   // The history-loss confirm moved to submit, where it covers every change of
   // meaning, not only this one.
