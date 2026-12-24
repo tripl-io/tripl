@@ -46,7 +46,10 @@ export default function ProjectScansPage() {
   const { slug, scanId } = useParams<{ slug: string; scanId?: string }>()
   if (!slug) return null
   if (scanId === NEW_SCAN_SEGMENT) return <NewScanRoute slug={slug} />
+  // Keyed by scan: one route serves every scan, so moving between two of them
+  // would otherwise keep the first one's configuration draft, replay dialog and
+  // run state under the second one's name, and Save would write them there.
   return scanId
-    ? <ScanConfigDetail slug={slug} scanConfigId={scanId} />
+    ? <ScanConfigDetail key={scanId} slug={slug} scanConfigId={scanId} />
     : <ScansTab slug={slug} />
 }
