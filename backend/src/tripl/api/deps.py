@@ -83,21 +83,23 @@ async def _resolve_api_key_user(request: Request, session: AsyncSession) -> User
             detail="Invalid or expired API key",
         )
     key_user = await session.get(User, api_key.user_id)
-    if key_user is not None:
-        _refuse_unverified(request, key_user)
+    if key_user is None or api_key.credential_epoch != key_user.credential_epoch:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired API key",
+        )
+    _refuse_unverified(request, key_user)
     # Stash on request.state so role/scope checks downstream can tell whether
     # the caller is a session user or an API-key client.
     request.state.api_key_id = api_key.id
     request.state.api_key_scope = api_key.scope
     request.state.api_key_project_id = api_key.project_id
     request.state.api_key_org_id = api_key.organization_id
-    user = key_user
-    if user is not None:
-        # The key's organization, bound before get_current_user runs the
-        # project-bound key fence: that fence resolves a slug (critique #2).
-        await _bind_request_org(request, session, user, key_org_id=api_key.organization_id)
-        await extensions.api_key_use_gate(request, session, user, api_key.organization_id, api_key)
-    return user
+    # The key's organization, bound before get_current_user runs the
+    # project-bound key fence: that fence resolves a slug (critique #2).
+    await _bind_request_org(request, session, key_user, key_org_id=api_key.organization_id)
+    await extensions.api_key_use_gate(request, session, key_user, api_key.organization_id, api_key)
+    return key_user
 
 
 #: Routes that act in no organization, so a cookie session skips org resolution
@@ -299,6 +301,9 @@ async def get_current_user(
     # Which session it is, so a long-lived response (the event stream) can
     # tell when it has been signed out.
     request.state.user_session_id = db_session.id
+    # Stamp minted API keys with the authenticating session's epoch so a key
+    # created by an in-flight request after a takeover/reset is rejected.
+    request.state.session_credential_epoch = db_session.credential_epoch
     # How this session signed in, for an organization's "SSO required" (F20).
     request.state.session_auth_method = db_session.auth_method
     request.state.session_sso_org_id = db_session.sso_organization_id
