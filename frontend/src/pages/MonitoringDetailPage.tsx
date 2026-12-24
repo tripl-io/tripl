@@ -16,6 +16,7 @@ import { DemoHistoryFillNotice } from '@/demo/DemoHistoryFillNotice'
 import { isHoldingSignals } from '@/lib/sourceFreshness'
 import { PageContainer } from '@/components/primitives/page-container'
 import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { EntityBranchBanner } from '@/components/EntityBranchBanner'
 import EventPhotosSection from '@/components/event-photos-section'
 import { EventValueDriftPanel } from '@/pages/events/EventValueDriftPanel'
@@ -661,6 +662,7 @@ export default function MonitoringDetailPage() {
           event={event}
           eventType={eventType}
           metrics={metrics}
+          metricsFailed={!metrics && !!chartError}
           // Branch-aware: a bare path would drop the branch out of the URL and
           // leave the editor relying on context alone.
           onEdit={canWrite ? () => {
@@ -702,7 +704,8 @@ export default function MonitoringDetailPage() {
       )}
 
       {/* The verdict on the flagged bucket, where it is investigated (#254). */}
-      {slug && latestSignal && (
+      {/* Mounted without a signal too: a draft outlives the signal closing. */}
+      {slug && (
         <SignalVerdictCard
           // One card per scope: it re-seeds itself from a newer signal, and
           // keeps an unsaved verdict on the bucket it was written for.
@@ -858,6 +861,14 @@ export default function MonitoringDetailPage() {
                 rangeDays={rangeDays}
                 timeRange={timeRange}
                 color={eventType?.color || 'var(--chart-3)'}
+              />
+            ) : metricsQuery.isPending ? (
+              <SectionSkeleton variant="chart" label="Loading heatmap…" />
+            ) : chartError && !metrics ? (
+              <ErrorState
+                title="Could not load the heatmap"
+                error={chartError}
+                onRetry={() => void metricsQuery.refetch()}
               />
             ) : (
               <Card>

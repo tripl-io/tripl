@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
@@ -52,13 +52,14 @@ function regression(overrides: Partial<ReleaseRegressionItem>): ReleaseRegressio
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <ReleaseRegressionPanel slug="demo" scanConfigId="scan-1" />
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return { ...view, client }
 }
 
 describe('ReleaseRegressionPanel', () => {
@@ -278,5 +279,26 @@ describe('ReleaseRegressionPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('Login')).toBeInTheDocument()
+  })
+})
+
+describe('ReleaseRegressionPanel when a refresh fails', () => {
+  it('keeps the loaded list under a notice', async () => {
+    vi.mocked(eventMetricsApi.getReleaseRegressions).mockResolvedValue({
+      scan_config_id: 'scan-1',
+      app_version_column: 'app_version',
+      latest_version: '2.1.0',
+      comparability: [verdict()],
+      items: [regression({})],
+    })
+    const { client } = renderPanel()
+    await screen.findByText('Login')
+
+    vi.mocked(eventMetricsApi.getReleaseRegressions).mockRejectedValue(new Error('502'))
+    await act(() => client.refetchQueries())
+
+    expect(await screen.findByText('Could not refresh release regressions. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByText('Login')).toBeInTheDocument()
+    expect(screen.queryByText('Release regressions unavailable')).not.toBeInTheDocument()
   })
 })

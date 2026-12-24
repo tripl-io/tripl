@@ -62,8 +62,9 @@ const INCIDENT_EFFECT: Record<SignalVerdictKind, string> = {
  *
  * Its choice and note are local, seeded from the signal's verdict and re-seeded
  * from a newer bucket or verdict. An unsaved edit is kept: the card stays on the
- * bucket it was written for and offers the newer one instead. The parent keys it
- * on the scope.
+ * bucket it was written for and offers the newer one instead, or says the signal
+ * has closed. With no signal and nothing unsaved it renders nothing. The parent
+ * keys it on the scope.
  */
 interface VerdictDraft {
   choice: SignalVerdictKind | null
@@ -95,6 +96,12 @@ function seedKeyOf(signal: MonitoringSignal): string {
   ].join('|')
 }
 
+/** The fields as first seeded from a signal. */
+function seededFrom(signal: MonitoringSignal) {
+  const seed = draftOf(signal)
+  return { key: seedKeyOf(signal), signal, seed, draft: seed }
+}
+
 export function SignalVerdictCard({
   slug,
   signal: latest,
@@ -103,7 +110,8 @@ export function SignalVerdictCard({
   showFact = true,
 }: {
   slug: string
-  signal: MonitoringSignal
+  /** Null once the scope has no open signal. */
+  signal: MonitoringSignal | null
   canWrite: boolean
   /** Opens the event's comment composer with this text; event scope only. */
   onOpenComment?: (draft: string) => void
@@ -120,15 +128,19 @@ export function SignalVerdictCard({
   const triage = useSignalTriage(slug)
   const { notifyStepCompleted } = useDemoScenarioActions()
   const { confirm, dialog } = useConfirm()
-  const [stored, setStored] = useState(() => {
-    const seed = draftOf(latest)
-    return { key: seedKeyOf(latest), signal: latest, seed, draft: seed }
-  })
+  const [stored, setStored] = useState(() => (latest ? seededFrom(latest) : null))
   let state = stored
-  const sameBucket = latest.bucket === stored.signal.bucket
-  const dirty = !sameValue(stored.draft, stored.seed)
+  const dirty = stored !== null && !sameValue(stored.draft, stored.seed)
   // Adjusted during render, so no frame shows the old bucket's fields.
-  if (latest !== stored.signal && (sameBucket || !dirty)) {
+  if (!latest) {
+    if (stored && !dirty) {
+      state = null
+      setStored(state)
+    }
+  } else if (!stored) {
+    state = seededFrom(latest)
+    setStored(state)
+  } else if (latest !== stored.signal && (latest.bucket === stored.signal.bucket || !dirty)) {
     const key = seedKeyOf(latest)
     const seed = key === stored.key ? stored.seed : draftOf(latest)
     const draft = key === stored.key
@@ -139,14 +151,15 @@ export function SignalVerdictCard({
     state = { key, signal: latest, seed, draft }
     setStored(state)
   }
+  if (!state) return null
   const signal = state.signal
   const { choice, reason, note } = state.draft
   const edit = (next: Partial<VerdictDraft>) =>
-    setStored((prev) => ({ ...prev, draft: { ...prev.draft, ...next } }))
+    setStored((prev) => prev && { ...prev, draft: { ...prev.draft, ...next } })
   // Once saved or cleared the fields are no longer an unsaved edit, so the
   // refetched verdict, or a newer bucket, may replace them.
-  const settle = (sent: VerdictDraft) => setStored((prev) => ({ ...prev, seed: sent }))
-  const newer = latest.bucket !== signal.bucket ? latest : null
+  const settle = (sent: VerdictDraft) => setStored((prev) => prev && { ...prev, seed: sent })
+  const newer = latest && latest.bucket !== signal.bucket ? latest : null
   const verdict = signal.verdict ?? null
 
   const incidentId = signalIncidentId(signal)
@@ -241,6 +254,17 @@ export function SignalVerdictCard({
             onClick={() => settle(state.draft)}
           >
             Discard and show the newer signal
+          </Button>
+        </div>
+      )}
+
+      {!latest && (
+        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-body-sm text-fg-secondary">
+          <span>
+            This signal has closed. Your unsaved verdict is for {formatTimestamp(signal.bucket)}.
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={() => settle(state.draft)}>
+            Discard
           </Button>
         </div>
       )}

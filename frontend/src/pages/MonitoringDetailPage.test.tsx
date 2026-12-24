@@ -3070,6 +3070,34 @@ describe('MonitoringDetailPage when a refresh fails', () => {
     expect(within(screen.getByTestId('signal-verdict-card')).getByRole('textbox')).toHaveValue('checking')
   })
 
+  it.each(['event', 'project-total'])(
+    'reports a failed first load on the heatmap tab of a %s page',
+    async scope => {
+      const fetchSpy = installEventDetailFetch()
+      const base = fetchSpy.getMockImplementation()!
+      fetchSpy.mockImplementation(async (input, init) => {
+        const url = String(input)
+        if (/\/metrics\/total|\/events\/event-1\/metrics\?/.test(url)) return errorResponse(502)
+        return base(input, init)
+      })
+      if (scope === 'event') renderEventDetail('?tab=heatmap')
+      else renderMonitoringPage('?tab=heatmap')
+
+      expect(await screen.findByText('Could not load the heatmap')).toBeInTheDocument()
+      expect(screen.queryByText('No scan for this scope yet')).not.toBeInTheDocument()
+    },
+  )
+
+  it('stops the event KPI strip waiting when the series fails on first load', async () => {
+    const failing = installFailing()
+    failing.pattern = /\/events\/event-1\/metrics\?/
+    renderEventDetail()
+
+    await screen.findByRole('heading', { name: 'checkout_completed' })
+    await waitFor(() => expect(screen.getAllByTitle('Could not load')).toHaveLength(2))
+    for (const stat of screen.getAllByTitle('Could not load')) expect(stat).toHaveTextContent('—')
+  })
+
   it('does not call the history empty while it is still loading', async () => {
     const fetchSpy = installEventDetailFetch()
     const base = fetchSpy.getMockImplementation()!
@@ -3165,7 +3193,7 @@ describe('MonitoringDetailPage tabs when a refresh fails', () => {
 })
 
 describe('MonitoringDetailPage By version tab when a refresh fails', () => {
-  it('keeps both version charts under their notices', async () => {
+  it('keeps both version charts and the regressions under their notices', async () => {
     let failing = false
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
@@ -3193,11 +3221,12 @@ describe('MonitoringDetailPage By version tab when a refresh fails', () => {
         return failing ? errorResponse(502) : mockJsonResponse(appVersionAdoptionResponse('scan-1'))
       }
       if (url.includes('/scans/scan-1/release-regressions')) {
-        return mockJsonResponse({
+        return failing ? errorResponse(502) : mockJsonResponse({
           scan_config_id: 'scan-1',
           app_version_column: 'app_version',
           latest_version: '2.10.0',
           items: [],
+          comparability: [],
         })
       }
       throw new Error(`Unhandled fetch: ${url}`)
@@ -3210,6 +3239,7 @@ describe('MonitoringDetailPage By version tab when a refresh fails', () => {
 
     expect(await screen.findByText('Could not refresh version metrics. Showing older data.')).toBeInTheDocument()
     expect(screen.getByText('Could not refresh version adoption. Showing older data.')).toBeInTheDocument()
+    expect(screen.getByText('Could not refresh release regressions. Showing older data.')).toBeInTheDocument()
     expect(screen.getAllByTestId('multi-chart')).toHaveLength(2)
   })
 })

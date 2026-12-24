@@ -37,6 +37,7 @@ export function EventDetailHero({
   event,
   eventType,
   metrics,
+  metricsFailed = false,
   onEdit,
   onOpenCharts,
   section,
@@ -50,6 +51,8 @@ export function EventDetailHero({
   eventType: EventType | undefined
   /** Undefined while the series loads: the KPI strip then waits, not "—". */
   metrics: EventMetricsResponse | undefined
+  /** The series failed with nothing to show: the strip says so instead of waiting. */
+  metricsFailed?: boolean
   /** Omitted for a viewer, who gets no Edit action. */
   onEdit?: () => void
   /** Brings the page's chart tabs into view, on the Volume chart. */
@@ -82,7 +85,14 @@ export function EventDetailHero({
         onDiscuss={onDiscuss}
         onMarkVerified={onMarkVerified}
         slug={slug}
-        stats={<EventStatStrip event={event} stats={stats} pending={metrics === undefined} />}
+        stats={(
+          <EventStatStrip
+            event={event}
+            stats={stats}
+            pending={metrics === undefined && !metricsFailed}
+            failed={metricsFailed}
+          />
+        )}
       />
       </div>
       {onSelectSection && (
@@ -438,11 +448,14 @@ function EventStatStrip({
   event,
   stats,
   pending,
+  failed,
 }: {
   event: TEvent
   stats: EventDetailStats
   /** The series has not arrived: no "—" / "No events" claim yet. */
   pending: boolean
+  /** The series could not be loaded: "—" is then no claim about the event. */
+  failed: boolean
 }) {
   const deltaTone: MiniStatTone | undefined = stats.delta24h == null
     ? undefined
@@ -458,7 +471,9 @@ function EventStatStrip({
           ? <StatValueSkeleton />
           : stats.volume24h == null ? '—' : formatNumber(stats.volume24h)}
         empty={!pending && stats.volume24h == null}
-        hint={!pending && stats.volume24h == null ? 'No events in the last 24h' : undefined}
+        hint={failed
+          ? 'Could not load'
+          : !pending && stats.volume24h == null ? 'No events in the last 24h' : undefined}
       />
       <EventStat
         label="Change vs prior 24h"
@@ -481,7 +496,7 @@ function EventStatStrip({
             : deltaText}
         tone={pending ? undefined : deltaTone}
         empty={!pending && stats.delta24h == null}
-        hint={pending ? undefined : stats.deltaHint}
+        hint={failed ? 'Could not load' : pending ? undefined : stats.deltaHint}
       />
       <EventStat
         label="Schema drifts"

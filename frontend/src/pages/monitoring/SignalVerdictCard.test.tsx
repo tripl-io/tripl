@@ -276,7 +276,7 @@ describe('SignalVerdictCard in the demo scenario', () => {
 describe('SignalVerdictCard under a newer signal', () => {
   function renderLive(first: MonitoringSignal) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const card = (signal: MonitoringSignal) => (
+    const card = (signal: MonitoringSignal | null) => (
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
           <SignalVerdictCard slug="demo" signal={signal} canWrite />
@@ -284,7 +284,7 @@ describe('SignalVerdictCard under a newer signal', () => {
       </QueryClientProvider>
     )
     const view = render(card(first))
-    return (next: MonitoringSignal) => view.rerender(card(next))
+    return (next: MonitoringSignal | null) => view.rerender(card(next))
   }
   const next = () => makeSignal({ bucket: '2026-09-25T19:00:00Z' })
   const save = () => screen.getByRole('button', { name: 'Save verdict' })
@@ -313,6 +313,26 @@ describe('SignalVerdictCard under a newer signal', () => {
 
     expect(screen.queryByText(/A newer signal arrived/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Real issue' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps an unsaved verdict when the signal closes, until it is discarded', async () => {
+    const update = renderLive(makeSignal())
+    fireEvent.click(screen.getByRole('button', { name: 'Real issue' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'checking' } })
+
+    update(null)
+
+    expect(screen.getByRole('textbox')).toHaveValue('checking')
+    expect(screen.getByText(/This signal has closed/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByTestId('signal-verdict-card')).not.toBeInTheDocument()
+  })
+
+  it('leaves with its signal when nothing was edited', () => {
+    const update = renderLive(makeSignal())
+    update(null)
+
+    expect(screen.queryByTestId('signal-verdict-card')).not.toBeInTheDocument()
   })
 
   it('follows a newer bucket at once when nothing was edited', () => {
