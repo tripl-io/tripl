@@ -374,6 +374,11 @@
         "src/test/*.{ts,tsx}",
         "src/test/**/*.{ts,tsx}"
       ],
+      "plugins": [
+        "typescript",
+        "react",
+        "jsx-a11y"
+      ],
       "rules": {
         "tripl/no-raw-select": "off",
         "tripl/no-query-key-literals": "off",
