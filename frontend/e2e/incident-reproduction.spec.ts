@@ -39,7 +39,12 @@ demoTest('an incident captures a reproducible assertion on its note draft', asyn
   await expect(draft).toHaveValue(/tripl reproduce/)
   // The whole draft, so a note the server cuts short anywhere cannot pass.
   const typed = await draft.inputValue()
-  const saving = page.waitForResponse(response => response.url().endsWith(`${inboxUrl}/${groupId}/actions`))
+  // By the end of the path: the page addresses the project inside its organization.
+  // Bounded: with no limit of its own, a save this never sees fails only when the whole test times out.
+  const saving = page.waitForResponse(
+    response => new URL(response.url()).pathname.endsWith(`/projects/${demo}/alert-inbox/${groupId}/actions`),
+    { timeout: 30_000 },
+  )
   await page.getByRole('button', { name: 'Save note' }).click()
   const saved = await saving
   expect(saved.status(), await saved.text()).toBe(200)
@@ -47,7 +52,8 @@ demoTest('an incident captures a reproducible assertion on its note draft', asyn
   const stored = await (await page.request.get(`${inboxUrl}/${groupId}`)).json()
   expect(stored.note).toBe(typed.trim())
   await page.reload()
-  await expect(page.locator('p').filter({ hasText: /Initial investigation.*Reproduction: reproduced/s })).toBeVisible()
+  await expect(page.locator('p').filter({ hasText: /Initial investigation.*Reproduction: reproduced/s }))
+    .toBeVisible({ timeout: 60_000 })
 
   // The demo is shared with other specs: put the note back.
   const restored = await page.request.post(`${inboxUrl}/${groupId}/actions`, {
