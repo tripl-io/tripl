@@ -19,14 +19,14 @@ WHEN, the assertions check that tripl's own pipeline saw it.
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
-from httpx import AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tripl.config import settings
 from tripl.core.analyzers.distribution_drift import PSI_BAND_MINOR, PSI_BAND_SIGNIFICANT
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import incidents_between, releases_between, roster
@@ -52,7 +52,11 @@ from tripl.services.demo.builders.branches import MERGED_BRANCH_NAME
 from tripl.services.demo.builders.catalog import REVENUE_BREAKDOWN_COLUMNS, REVENUE_METRIC_NAME
 from tripl.services.demo.builders.collaboration import DOCS, WATCHED
 from tripl.services.release_annotations import release_annotation_label
-from tripl.tests.conftest import TestSessionLocal
+from tripl.tests._full_demo_snapshot import (
+    FullDemoEnv,
+    ensure_full_demo_snapshot,
+    open_full_demo_env,
+)
 
 DEMO_COVERED_SURFACES: frozenset[str] = frozenset(
     {
@@ -211,9 +215,11 @@ def _seen(detected: set[tuple[str, str, datetime, str]], incident: Incident) -> 
     )
 
 
-async def _assert_the_replay_saw_the_calendar(project_id: uuid.UUID) -> None:
+async def _assert_the_replay_saw_the_calendar(
+    project_id: uuid.UUID, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
     """The observed half against the warehouse calendar and its own series."""
-    async with TestSessionLocal() as session:
+    async with session_factory() as session:
         seeded_at = await session.scalar(
             select(Project.demo_seeded_at).where(Project.id == project_id)
         )
@@ -337,17 +343,24 @@ async def _assert_the_replay_saw_the_calendar(project_id: uuid.UUID) -> None:
             )
 
 
+@pytest.fixture
+async def full_demo_env(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> AsyncIterator[FullDemoEnv]:
+    snapshot = await ensure_full_demo_snapshot(tmp_path_factory)
+    async with open_full_demo_env(snapshot, tmp_path) as env:
+        yield env
+
+
 @pytest.mark.asyncio
-async def test_demo_populates_every_advertised_surface(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The full story: the suite's default is a two-day history.
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
-    created = await client.post("/api/v1/projects/demo")
-    assert created.status_code == 202, created.text
-    assert created.json()["generation_status"] == "ready", created.json()
-    slug = created.json()["slug"]
-    project_id = uuid.UUID(created.json()["id"])
+async def test_demo_populates_every_advertised_surface(full_demo_env: FullDemoEnv) -> None:
+    # Shared full-history snapshot (copied per test for isolation).
+    snapshot = full_demo_env.snapshot
+    client = full_demo_env.client
+    assert snapshot.response_status == 202, snapshot.response_json
+    assert snapshot.response_json["generation_status"] == "ready", snapshot.response_json
+    slug = snapshot.slug
+    project_id = snapshot.project_id
 
     async def get(path: str) -> object:
         resp = await client.get(f"/api/v1/projects/{slug}{path}")
@@ -419,7 +432,7 @@ async def test_demo_populates_every_advertised_surface(
     assert _items(await get("/fact-tables"))
     covered.add("fact_tables")
 
-    async with TestSessionLocal() as session:
+    async with full_demo_env.session_factory() as session:
         drifted_type = await session.scalar(
             select(DistributionDrift.event_type_id)
             .join(EventType, EventType.id == DistributionDrift.event_type_id)
@@ -534,4 +547,4 @@ async def test_demo_populates_every_advertised_surface(
     # Every canonical surface was exercised.
     assert covered == DEMO_COVERED_SURFACES, DEMO_COVERED_SURFACES - covered
 
-    await _assert_the_replay_saw_the_calendar(project_id)
+    await _assert_the_replay_saw_the_calendar(project_id, full_demo_env.session_factory)
