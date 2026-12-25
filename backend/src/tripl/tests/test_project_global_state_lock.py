@@ -86,8 +86,8 @@ def test_one_ordered_locking_read_covers_every_project_global_state(
         sql = str(locked[0])
         assert "scan_config_id IS NULL" in sql
         assert (
-            "ORDER BY alert_rule_state.rule_id, alert_rule_state.scope_type, "
-            "alert_rule_state.scope_ref" in sql
+            "ORDER BY alert_rule_states.rule_id, alert_rule_states.scope_type, "
+            "alert_rule_states.scope_ref" in sql
         )
         bound = {
             item
