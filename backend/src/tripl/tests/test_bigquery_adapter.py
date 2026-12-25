@@ -233,8 +233,6 @@ def test_every_bucketed_read_path_normalizes_column_zero() -> None:
     named four read paths, and ``get_time_bucketed_multi_aggregate`` and
     ``..._multi_aggregate_breakdown`` also select ``{bucket_expr} AS _bucket`` as
     column 0 and feed ``metric_collect``'s batched fact path.
-    ``get_time_bucketed_breakdown_counts`` is absent deliberately — it re-projects
-    ``..._multi``'s rows and has its own test below.
     """
     naive = datetime(2026, 4, 2, 10, 30)
     aware = datetime(2026, 4, 2, 10, 30, tzinfo=UTC)
@@ -289,22 +287,6 @@ def test_every_bucketed_read_path_normalizes_column_zero() -> None:
     assert adapter.get_time_bucketed_breakdown_counts_multi(
         _BASE, "dt", "1h", ["event_name"], ["event_name"], [], None, _FROM, _TO
     )[2] == [(aware, "event_name", "click", 0, "click", 7)]
-
-
-def test_breakdown_counts_inherits_the_normalized_bucket_from_multi() -> None:
-    """The one bucketed method with no normalize call of its own, pinned.
-
-    It re-projects ``..._multi``'s rows and drops column 1; if it ever stops
-    delegating, this goes red rather than the defect coming back silently.
-    """
-    adapter, client = _bq()
-    client.rows = [(datetime(2026, 4, 2, 10, 30), "event_name", "click", 0, "click", 7)]
-
-    _cols, _values, rows = adapter.get_time_bucketed_breakdown_counts(
-        _BASE, "dt", "1h", "event_name", ["event_name"], [], None, _FROM, _TO
-    )
-
-    assert rows == [(datetime(2026, 4, 2, 10, 30, tzinfo=UTC), "click", 0, "click", 7)]
 
 
 def test_a_non_date_bucket_cell_is_left_alone() -> None:

@@ -36,7 +36,6 @@ from tripl.models.worker_queue import (
     WorkerJob,
 )
 from tripl.worker.registry import (
-    DEFAULT_MAX_RETRIES,
     TASKS,
     EnqueuedJob,
     LaneName,
@@ -84,30 +83,11 @@ def _capture_trace_context() -> dict[str, str] | None:
     return carrier or None
 
 
-def _resolve_task_meta(
-    task: TaskHandle | str,
-    *,
-    lane: LaneName | None = None,
-    max_retries: int | None = None,
-) -> tuple[str, LaneName, int]:
-    if isinstance(task, TaskHandle):
-        return (
-            task.name,
-            lane or task.lane,
-            max_retries if max_retries is not None else task.max_retries,
-        )
-    handle = TASKS.get(task)
+def _resolve_task_meta(task: TaskHandle | str) -> tuple[str, LaneName]:
+    handle = task if isinstance(task, TaskHandle) else TASKS.get(task)
     if handle is not None:
-        return (
-            handle.name,
-            lane or handle.lane,
-            max_retries if max_retries is not None else handle.max_retries,
-        )
-    return (
-        task,
-        lane if lane is not None else "fast",
-        max_retries if max_retries is not None else DEFAULT_MAX_RETRIES,
-    )
+        return handle.name, handle.lane
+    return str(task), "fast"
 
 
 def _compute_run_and_expiry(
@@ -132,7 +112,6 @@ def _compute_run_and_expiry(
 def _build_values(
     task_name: str,
     lane: LaneName,
-    max_retries: int,
     args: tuple[Any, ...],
     kwargs: dict[str, Any] | None,
     *,
@@ -166,7 +145,6 @@ def _build_values(
         "lease_until": None,
         "heartbeat_at": None,
         "retry_count": 0,
-        "max_retries": max_retries,
         "lost_lease_count": 0,
         "last_error": None,
         "created_at": now,
@@ -191,21 +169,14 @@ def _track_uncommitted_job(sync_session: Session, job_id: uuid.UUID, task_name: 
 
 
 def _insert_stmt(dialect_name: str, values: dict[str, Any], *, dedup_key: str | None) -> Any:
-    if dialect_name == "postgresql":
-        pg_stmt = pg_insert(WorkerJob).values(**values)
-        if dedup_key is not None:
-            return pg_stmt.on_conflict_do_nothing(
-                index_elements=["dedup_key"],
-                index_where=_ACTIVE_DEDUP_WHERE,
-            ).returning(WorkerJob.id)
-        return pg_stmt.returning(WorkerJob.id)
-    sq_stmt = sqlite_insert(WorkerJob).values(**values)
+    insert = pg_insert if dialect_name == "postgresql" else sqlite_insert
+    stmt = insert(WorkerJob).values(**values)
     if dedup_key is not None:
-        return sq_stmt.on_conflict_do_nothing(
+        stmt = stmt.on_conflict_do_nothing(
             index_elements=["dedup_key"],
             index_where=_ACTIVE_DEDUP_WHERE,
-        ).returning(WorkerJob.id)
-    return sq_stmt.returning(WorkerJob.id)
+        )
+    return stmt.returning(WorkerJob.id)
 
 
 def _wrap_spy_result(result: object) -> EnqueuedJob:
@@ -263,8 +234,6 @@ def enqueue_in_tx_sync(
     countdown: float | None = None,
     run_at: datetime | None = None,
     organization_id: uuid.UUID | None = None,
-    lane: LaneName | None = None,
-    max_retries: int | None = None,
     schedule_id: str | None = None,
     dedup_key: str | None = None,
     expires_seconds: int | None = None,
@@ -281,15 +250,12 @@ def enqueue_in_tx_sync(
     if spy_result is not None:
         return spy_result
 
-    task_name, resolved_lane, resolved_max_retries = _resolve_task_meta(
-        task, lane=lane, max_retries=max_retries
-    )
+    task_name, lane = _resolve_task_meta(task)
     if _enqueue_observer is not None:
         _enqueue_observer(task_name, args, kwargs or {})
     values = _build_values(
         task_name,
-        resolved_lane,
-        resolved_max_retries,
+        lane,
         args,
         kwargs,
         countdown=countdown,
@@ -327,8 +293,6 @@ async def enqueue_in_tx(
     countdown: float | None = None,
     run_at: datetime | None = None,
     organization_id: uuid.UUID | None = None,
-    lane: LaneName | None = None,
-    max_retries: int | None = None,
     schedule_id: str | None = None,
     dedup_key: str | None = None,
     expires_seconds: int | None = None,
@@ -345,15 +309,12 @@ async def enqueue_in_tx(
     if spy_result is not None:
         return spy_result
 
-    task_name, resolved_lane, resolved_max_retries = _resolve_task_meta(
-        task, lane=lane, max_retries=max_retries
-    )
+    task_name, lane = _resolve_task_meta(task)
     if _enqueue_observer is not None:
         _enqueue_observer(task_name, args, kwargs or {})
     values = _build_values(
         task_name,
-        resolved_lane,
-        resolved_max_retries,
+        lane,
         args,
         kwargs,
         countdown=countdown,
@@ -391,8 +352,6 @@ async def enqueue_now(
     countdown: float | None = None,
     run_at: datetime | None = None,
     organization_id: uuid.UUID | None = None,
-    lane: LaneName | None = None,
-    max_retries: int | None = None,
     schedule_id: str | None = None,
     dedup_key: str | None = None,
     expires_seconds: int | None = None,
@@ -423,8 +382,6 @@ async def enqueue_now(
             countdown=countdown,
             run_at=run_at,
             organization_id=organization_id,
-            lane=lane,
-            max_retries=max_retries,
             schedule_id=schedule_id,
             dedup_key=dedup_key,
             expires_seconds=expires_seconds,
@@ -440,8 +397,6 @@ def enqueue_sync(
     countdown: float | None = None,
     run_at: datetime | None = None,
     organization_id: uuid.UUID | None = None,
-    lane: LaneName | None = None,
-    max_retries: int | None = None,
     schedule_id: str | None = None,
     dedup_key: str | None = None,
     expires_seconds: int | None = None,
@@ -473,8 +428,6 @@ def enqueue_sync(
             countdown=countdown,
             run_at=run_at,
             organization_id=organization_id,
-            lane=lane,
-            max_retries=max_retries,
             schedule_id=schedule_id,
             dedup_key=dedup_key,
             expires_seconds=expires_seconds,

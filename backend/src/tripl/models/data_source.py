@@ -36,10 +36,9 @@ class DBType(enum.StrEnum):
     # Trino SQL engines; see core/adapters/trino.py and athena.py.
     trino = "trino"
     athena = "athena"
-    # Local, in-memory synthetic warehouse. Created ONLY by the demo seeder (never
-    # by the user-facing create path) and always scoped to a demo project. Its
-    # adapter serves a bounded, deterministic dataset with no network/filesystem
-    # access, so the normal warehouse-facing paths run against a fake source.
+    # The source of a demo built before the demo warehouse. Nothing creates or
+    # serves it any more: the demo opens read-only until someone resets it, and
+    # ``core/adapters/registry.py`` refuses to build an adapter for it.
     synthetic = "synthetic"
     # The demo warehouse (core/demo_warehouse): a PostgreSQL database on tripl's
     # own server, read as a read-only role, or its in-memory engine. Created ONLY
@@ -48,8 +47,8 @@ class DBType(enum.StrEnum):
     demo = "demo"
 
 
-#: The demo-only types: created by the demo seeder alone, never by a user, and
-#: never converted to or from another type (services/datasource_service.py).
+#: The demo-only types: never created by a user, and never
+#: converted to or from another type (services/datasource_service.py).
 DEMO_DB_TYPES: frozenset[DBType] = frozenset({DBType.synthetic, DBType.demo})
 
 
@@ -79,8 +78,8 @@ class DataSource(UUIDMixin, TimestampMixin, Base):
 
     # Ownership. NULL = workspace-global source (the normal case, shared across
     # projects). A non-NULL owner scopes this source to one project — used by
-    # generated demo projects so their synthetic warehouse is cleaned up with
-    # the project (ON DELETE CASCADE) instead of leaking a workspace-wide orphan.
+    # generated demo projects so their source is cleaned up with the project
+    # (ON DELETE CASCADE) instead of leaking a workspace-wide orphan.
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, default=None, index=True
     )

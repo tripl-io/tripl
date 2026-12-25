@@ -170,11 +170,11 @@ async def test_platform_admin_without_membership_sees_no_project_but_operates(
         await boss.post("/api/v1/projects", json={"name": "No", "slug": "no-org"})
     ).status_code == 403
 
-    settings = await boss.get("/api/v1/settings")
+    settings = await boss.get("/api/v1/platform/settings")
     assert settings.status_code == 200, settings.text
     assert settings.json()["system"] is not None
     operator = await boss.patch(
-        "/api/v1/settings", json={"security": {"registration_mode": "disabled"}}
+        "/api/v1/platform/settings", json={"security": {"registration_mode": "disabled"}}
     )
     assert operator.status_code == 200, operator.text
 
@@ -184,23 +184,22 @@ async def test_org_admin_edits_org_settings_but_not_operator_settings(people: Pe
     admin = await people.register("orgadmin")
     await _set_org_role(people.ids["orgadmin"], "admin")
 
-    settings = await admin.get("/api/v1/settings")
+    settings = await admin.get("/api/v1/orgs/default/settings")
     assert settings.status_code == 200, settings.text
-    assert settings.json()["system"] is None
 
     org_field = await admin.patch(
-        "/api/v1/settings", json={"runtime": {"scan_row_limit_default": 4321}}
+        "/api/v1/orgs/default/settings", json={"limits": {"scan_row_limit_default": 4321}}
     )
     assert org_field.status_code == 200, org_field.text
 
     operator = await admin.patch(
-        "/api/v1/settings", json={"security": {"registration_mode": "disabled"}}
+        "/api/v1/platform/settings", json={"security": {"registration_mode": "disabled"}}
     )
     assert operator.status_code == 403, operator.text
     assert operator.json()["detail"] == deps.PLATFORM_ADMIN_REQUIRED
 
     member = await people.register("plainmember")
-    assert (await member.get("/api/v1/settings")).status_code == 403
+    assert (await member.get("/api/v1/orgs/default/settings")).status_code == 403
 
 
 @pytest.mark.asyncio
@@ -208,7 +207,7 @@ async def test_admin_of_another_org_is_not_a_settings_admin(people: People) -> N
     await _add_acme()
     outsider = await people.register("acmeadmin")
     await _set_org_role(people.ids["acmeadmin"], "admin", ACME_ID)
-    assert (await outsider.get("/api/v1/settings")).status_code == 403
+    assert (await outsider.get("/api/v1/settings/ai/defaults")).status_code == 403
 
 
 @pytest.mark.asyncio

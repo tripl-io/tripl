@@ -171,7 +171,6 @@ def test_a_low_cardinality_column_reports_the_undocumented_value(sync_session: S
     )
 
     assert result.events_created == 0
-    assert result.value_drifts_detected == 1
     (drift,) = _drifts(sync_session, project)
     assert (drift.variable_id, drift.event_id) == (variable.id, event.id)
     assert drift.observed_values == ["prod_weekly"]
@@ -183,9 +182,8 @@ def test_documented_values_raise_nothing(sync_session: Session) -> None:
         sync_session, authored_value="${product_id}", allowed=["prod_monthly", "prod_annual"]
     )
 
-    result = _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_annual"])
+    _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_annual"])
 
-    assert result.value_drifts_detected == 0
     assert _drifts(sync_session, project) == []
 
 
@@ -194,9 +192,8 @@ def test_a_token_inside_other_text_is_not_read_as_the_variable(sync_session: Ses
         sync_session, authored_value="promo_${product_id}", allowed=["prod_monthly"]
     )
 
-    result = _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_weekly"])
+    _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_weekly"])
 
-    assert result.value_drifts_detected == 0
     assert _drifts(sync_session, project) == []
 
 
@@ -205,9 +202,9 @@ def test_no_documented_list_means_no_contract(sync_session: Session) -> None:
         sync_session, authored_value="${product_id}", allowed=[]
     )
 
-    result = _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_weekly"])
+    _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_weekly"])
 
-    assert result.value_drifts_detected == 0
+    assert _drifts(sync_session, project) == []
 
 
 def test_the_check_writes_no_variable_context(sync_session: Session) -> None:
@@ -240,9 +237,9 @@ def test_an_excluded_variable_is_not_judged(sync_session: Session) -> None:
     variable.excluded_from_scans = True
     sync_session.commit()
 
-    result = _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_weekly"])
+    _scan(sync_session, project, event_type, fields, ["prod_monthly", "prod_weekly"])
 
-    assert result.value_drifts_detected == 0
+    assert _drifts(sync_session, project) == []
 
 
 @pytest.mark.parametrize(
@@ -271,9 +268,8 @@ def test_a_typed_field_compares_values_not_spellings(
     variable.variable_type = variable_type
     sync_session.commit()
 
-    result = _scan(sync_session, project, event_type, fields, observed)
+    _scan(sync_session, project, event_type, fields, observed)
 
-    assert result.value_drifts_detected == (1 if novel else 0)
     assert [drift.observed_values for drift in _drifts(sync_session, project)] == (
         [novel] if novel else []
     )
@@ -287,9 +283,8 @@ def test_a_sensitive_field_is_never_copied_into_a_drift(sync_session: Session) -
     fields["product_id"].sensitivity = "pii"
     sync_session.commit()
 
-    result = _scan(sync_session, project, event_type, fields, ["prod_monthly", "jane@example.com"])
+    _scan(sync_session, project, event_type, fields, ["prod_monthly", "jane@example.com"])
 
-    assert result.value_drifts_detected == 0
     assert _drifts(sync_session, project) == []
 
 
@@ -308,7 +303,7 @@ def test_the_planners_observations_skip_a_sensitive_field_too(
     fields["product_id"].sensitivity = sensitivity
     sync_session.commit()
 
-    result = _scan(
+    _scan(
         sync_session,
         project,
         event_type,
@@ -317,7 +312,6 @@ def test_the_planners_observations_skip_a_sensitive_field_too(
         threshold=2,
     )
 
-    assert result.value_drifts_detected == drifts
     assert len(_drifts(sync_session, project)) == drifts
 
 

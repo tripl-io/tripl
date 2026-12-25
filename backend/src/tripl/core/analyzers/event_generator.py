@@ -164,11 +164,6 @@ class GenerationResult:
     # contract: the scan task publishes it in ``result_summary`` under
     # ``variable_values_written`` — do not rename.
     variable_values_written: int = 0
-    # EventFieldObservation rows this run inserted or replaced — fields whose
-    # breakdown rows disagreed. Not a pinned key.
-    field_observations_written: int = 0
-    value_drifts_detected: int = 0
-    property_drifts_detected: int = 0
     columns_analyzed: int = 0
     details: list[str] = field(default_factory=list)
     col_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -511,7 +506,7 @@ def generate_events(
     if record_observations:
         # After the merge pass: it may delete events observed above, and the
         # helper skips those instead of writing against a missing parent.
-        result.field_observations_written = record_field_observations(
+        record_field_observations(
             session,
             project_id=project_id,
             scan_config_id=scan_config_id,
@@ -566,7 +561,7 @@ def generate_events(
         cardinality_threshold=cardinality_threshold,
         field_definitions=definitions_by_id,
     )
-    result.value_drifts_detected = _detect_variable_value_drifts(
+    _detect_variable_value_drifts(
         session,
         project_id=project_id,
         branch_id=main_branch_id,
@@ -578,7 +573,7 @@ def generate_events(
             {**authored_observations, **variable_contexts}, definitions_by_id
         ),
     )
-    result.property_drifts_detected = detect_event_property_drifts(
+    detect_event_property_drifts(
         session,
         project_id=project_id,
         branch_id=main_branch_id,

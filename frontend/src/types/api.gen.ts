@@ -485,23 +485,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/data-sources/{ds_id}/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Data Source Stats */
-        get: operations["get_data_source_stats_api_v1_data_sources__ds_id__stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/data-sources/{ds_id}/test": {
         parameters: {
             query?: never;
@@ -1181,7 +1164,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Demo Project
-         * @description Delete a demo and its owned synthetic warehouse. Creator or owner only.
+         * @description Delete a demo and its owned data source. Creator or owner only.
          */
         delete: operations["delete_demo_project_api_v1_projects_demo__slug__delete"];
         options?: never;
@@ -1725,27 +1708,6 @@ export interface paths {
         post: operations["acknowledge_signal_api_v1_projects__slug__anomalies_signals_acknowledge_post"];
         /** Unacknowledge Signal */
         delete: operations["unacknowledge_signal_api_v1_projects__slug__anomalies_signals_acknowledge_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/anomalies/signals/expected": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Mark Signal Expected
-         * @description Record a known cause: annotate the signal's bucket and hide the signal.
-         */
-        post: operations["mark_signal_expected_api_v1_projects__slug__anomalies_signals_expected_post"];
-        /** Unmark Signal Expected */
-        delete: operations["unmark_signal_expected_api_v1_projects__slug__anomalies_signals_expected_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3921,7 +3883,7 @@ export interface paths {
         /**
          * List Event Properties
          * @description The event's property list (F23). Edit an entry through
-         *     ``PUT /variables/{variable_id}/event-overrides/{event_id}``.
+         *     ``PUT /properties/{variable_id}/event-overrides/{event_id}``.
          */
         get: operations["list_event_properties_api_v1_projects__slug__events__event_id__properties_get"];
         put?: never;
@@ -4088,8 +4050,7 @@ export interface paths {
          * Post Impact
          * @description What each planned delete / deprecate / rename would affect. Changes nothing.
          *
-         *     Always one hop: ``depth`` in the body is accepted for compatibility and
-         *     ignored (use ``GET /dependencies?depth=2`` to walk further).
+         *     Always one hop; ``GET /dependencies?depth=2`` walks further.
          */
         post: operations["post_impact_api_v1_projects__slug__impact_post"];
         delete?: never;
@@ -5888,366 +5849,6 @@ export interface paths {
         patch: operations["update_project_tracker_config_api_v1_projects__slug__tracker_config_patch"];
         trace?: never;
     };
-    "/api/v1/projects/{slug}/variables": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Variables
-         * @deprecated
-         */
-        get: operations["list_variables_api_v1_projects__slug__variables_get"];
-        put?: never;
-        /**
-         * Create Variable
-         * @deprecated
-         */
-        post: operations["create_variable_api_v1_projects__slug__variables_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/bulk-delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bulk Delete Variables
-         * @deprecated
-         */
-        post: operations["bulk_delete_variables_api_v1_projects__slug__variables_bulk_delete_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/bulk-update": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bulk Update Variables
-         * @deprecated
-         */
-        post: operations["bulk_update_variables_api_v1_projects__slug__variables_bulk_update_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/drifts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Value Drifts
-         * @deprecated
-         */
-        get: operations["list_value_drifts_api_v1_projects__slug__variables_drifts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/drifts/{drift_id}/action": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Apply Value Drift Action
-         * @deprecated
-         */
-        post: operations["apply_value_drift_action_api_v1_projects__slug__variables_drifts__drift_id__action_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/property-drifts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Property Drifts
-         * @deprecated
-         * @description New, missing-required and type-changed properties a scan saw (F23).
-         */
-        get: operations["list_property_drifts_api_v1_projects__slug__variables_property_drifts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/property-drifts/{drift_id}/action": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Apply Property Drift Action
-         * @deprecated
-         */
-        post: operations["apply_property_drift_action_api_v1_projects__slug__variables_property_drifts__drift_id__action_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Variable
-         * @deprecated
-         */
-        delete: operations["delete_variable_api_v1_projects__slug__variables__variable_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Update Variable
-         * @deprecated
-         */
-        patch: operations["update_variable_api_v1_projects__slug__variables__variable_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}/event-overrides": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Event Overrides
-         * @deprecated
-         */
-        get: operations["list_event_overrides_api_v1_projects__slug__variables__variable_id__event_overrides_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}/event-overrides/bulk": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bulk Upsert Event Overrides
-         * @deprecated
-         * @description Add the property to many events' lists, or apply one patch to each entry:
-         *     the single PUT's semantics, all or nothing (F23.8).
-         */
-        post: operations["bulk_upsert_event_overrides_api_v1_projects__slug__variables__variable_id__event_overrides_bulk_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}/event-overrides/bulk-delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bulk Delete Event Overrides
-         * @deprecated
-         * @description Take the property off many events' lists (F23.8). Events that do not
-         *     carry it are skipped, and the audit row names only the entries removed.
-         */
-        post: operations["bulk_delete_event_overrides_api_v1_projects__slug__variables__variable_id__event_overrides_bulk_delete_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}/event-overrides/{event_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Upsert Event Override
-         * @deprecated
-         */
-        put: operations["upsert_event_override_api_v1_projects__slug__variables__variable_id__event_overrides__event_id__put"];
-        post?: never;
-        /**
-         * Delete Event Override
-         * @deprecated
-         */
-        delete: operations["delete_event_override_api_v1_projects__slug__variables__variable_id__event_overrides__event_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Property Events
-         * @deprecated
-         * @description The events whose property list carries this property, with each entry's
-         *     required flag, override and last measured presence (F23.8).
-         */
-        get: operations["list_property_events_api_v1_projects__slug__variables__variable_id__events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{slug}/variables/{variable_id}/values": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Variable Values
-         * @deprecated
-         */
-        get: operations["list_variable_values_api_v1_projects__slug__variables__variable_id__values_get"];
-        put?: never;
-        post?: never;
-        /**
-         * Clear Variable Values
-         * @deprecated
-         * @description Drop the variable's observed contexts and keep the variable.
-         *
-         *     Deleting the variable was the only reset available and it takes the
-         *     description, documented values, bindings, overrides and drift triage with
-         *     it — none of which a scan rebuilds.
-         */
-        delete: operations["clear_variable_values_api_v1_projects__slug__variables__variable_id__values_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Service Settings
-         * @deprecated
-         */
-        get: operations["get_service_settings_api_v1_settings_get"];
-        /**
-         * Put Service Settings
-         * @deprecated
-         * @description Upsert service overrides. Intentionally identical to PATCH: unset fields
-         *     are left untouched (partial update), not reset. Kept as a stable alias for
-         *     clients that issue PUT; settings are a sparse override map with no full
-         *     "replace all" semantics.
-         */
-        put: operations["put_service_settings_api_v1_settings_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Patch Service Settings
-         * @deprecated
-         */
-        patch: operations["patch_service_settings_api_v1_settings_patch"];
-        trace?: never;
-    };
-    "/api/v1/settings/ai": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Ai Settings
-         * @deprecated
-         */
-        get: operations["get_ai_settings_api_v1_settings_ai_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/settings/ai/defaults": {
         parameters: {
             query?: never;
@@ -6268,50 +5869,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/settings/ai/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Test Ai Settings
-         * @deprecated
-         */
-        post: operations["test_ai_settings_api_v1_settings_ai_test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/email/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Test Email Settings
-         * @deprecated
-         * @description Send one probe message with the saved SMTP settings and report what happened.
-         *
-         *     Always 200: a relay refusing us is the answer the caller asked for, not a
-         *     server fault — the same reasoning the alert-destination test states.
-         */
-        post: operations["test_email_settings_api_v1_settings_email_test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/settings/photo-limits": {
         parameters: {
             query?: never;
@@ -6323,11 +5880,9 @@ export interface paths {
          * Get Photo Limits
          * @description The photo upload limits, readable by every signed-in user.
          *
-         *     The rest of this router is for settings admins; these values are not, because it is
-         *     an editor's upload they refuse and the browser should say so before the
-         *     upload rather than after. The caller's organization's limits
-         *     (F20 PR11), resolved like the rest of the legacy route; the operator's when
-         *     it resolves none. ``/orgs/{org}/settings/photo-limits`` names one.
+         *     It is an editor's upload they refuse, and the browser should say so before
+         *     the upload rather than after. The caller's organization's limits; the
+         *     operator's when it resolves none. ``/orgs/{org}/settings/photo-limits`` names one.
          */
         get: operations["get_photo_limits_api_v1_settings_photo_limits_get"];
         put?: never;
@@ -6349,12 +5904,10 @@ export interface paths {
          * Get Row Limit Defaults
          * @description The instance row caps a scan falls back to, readable by every signed-in user.
          *
-         *     Admin-only like the rest of this router would hide the real numbers from the
-         *     editors who fill in a scan's Limits, so the form hard-coded the shipped
-         *     defaults instead. Two integers, nothing about the connection.
+         *     Admin-only would hide the real numbers from the editors who fill in a scan's
+         *     Limits. Two integers, nothing about the connection.
          *
-         *     The caller's organization's caps (F20 PR9), resolved like the rest of the
-         *     legacy route; ``/orgs/{org}/settings/row-limits`` names one explicitly.
+         *     The caller's organization's caps; ``/orgs/{org}/settings/row-limits`` names one explicitly.
          */
         get: operations["get_row_limit_defaults_api_v1_settings_row_limits_get"];
         put?: never;
@@ -6658,16 +6211,6 @@ export interface components {
             search_embedding_provider: string;
             /** Search Embeddings Enabled */
             search_embeddings_enabled: boolean;
-        };
-        /** AiSettingsResponse */
-        AiSettingsResponse: {
-            ai: components["schemas"]["AiSettings"];
-            /** Overridden Fields */
-            overridden_fields: string[];
-            /** Sources */
-            sources: {
-                [key: string]: "env" | "override" | "default" | "org" | "disabled";
-            };
         };
         /** AiSettingsTestRequest */
         AiSettingsTestRequest: {
@@ -9458,31 +9001,6 @@ export interface components {
             name: string;
         };
         /**
-         * CombinedSettingsResponse
-         * @description The legacy ``/settings`` view (F20 PR9).
-         *
-         *     The operator's infrastructure sections are ``None`` for everyone but a
-         *     platform admin: an organization admin reading its own organization's
-         *     values has no business with the operator's server paths, buckets,
-         *     telemetry endpoint or security policy. ``/platform/settings`` answers
-         *     :class:`ServiceSettingsResponse` with every section filled in.
-         */
-        CombinedSettingsResponse: {
-            ai: components["schemas"]["AiSettings"];
-            email: components["schemas"]["EmailSettings"];
-            observability: components["schemas"]["ObservabilitySettings"] | null;
-            /** Overridden Fields */
-            overridden_fields: string[];
-            runtime: components["schemas"]["RuntimeSettings"];
-            security: components["schemas"]["SecuritySettings"] | null;
-            /** Sources */
-            sources: {
-                [key: string]: "env" | "override" | "default" | "org" | "disabled";
-            };
-            storage: components["schemas"]["StorageSettings"] | null;
-            system: components["schemas"]["SystemSettings"] | null;
-        };
-        /**
          * ComponentAverage
          * @description Mean component value over the events it applies to (null when none).
          */
@@ -9664,7 +9182,7 @@ export interface components {
          */
         DataSourceConnectionTest: {
             /** Connection Settings */
-            connection_settings?: components["schemas"]["ClickHouseSettings"] | components["schemas"]["PostgresSettings"] | components["schemas"]["BigQuerySettings"] | components["schemas"]["DatabricksSettings"] | components["schemas"]["SnowflakeSettings"] | components["schemas"]["TrinoSettings"] | components["schemas"]["AthenaSettings"] | components["schemas"]["SyntheticSettings"] | null;
+            connection_settings?: components["schemas"]["ClickHouseSettings"] | components["schemas"]["PostgresSettings"] | components["schemas"]["BigQuerySettings"] | components["schemas"]["DatabricksSettings"] | components["schemas"]["SnowflakeSettings"] | components["schemas"]["TrinoSettings"] | components["schemas"]["AthenaSettings"] | components["schemas"]["DemoSettings"] | null;
             /** Database Name */
             database_name: string;
             db_type: components["schemas"]["DBType"];
@@ -9710,7 +9228,7 @@ export interface components {
         /** DataSourceCreate */
         DataSourceCreate: {
             /** Connection Settings */
-            connection_settings?: components["schemas"]["ClickHouseSettings"] | components["schemas"]["PostgresSettings"] | components["schemas"]["BigQuerySettings"] | components["schemas"]["DatabricksSettings"] | components["schemas"]["SnowflakeSettings"] | components["schemas"]["TrinoSettings"] | components["schemas"]["AthenaSettings"] | components["schemas"]["SyntheticSettings"] | null;
+            connection_settings?: components["schemas"]["ClickHouseSettings"] | components["schemas"]["PostgresSettings"] | components["schemas"]["BigQuerySettings"] | components["schemas"]["DatabricksSettings"] | components["schemas"]["SnowflakeSettings"] | components["schemas"]["TrinoSettings"] | components["schemas"]["AthenaSettings"] | components["schemas"]["DemoSettings"] | null;
             /** Database Name */
             database_name: string;
             db_type: components["schemas"]["DBType"];
@@ -9821,20 +9339,6 @@ export interface components {
             /** Tables */
             tables: components["schemas"]["TableSchema"][];
         };
-        /**
-         * DataSourceStatsResponse
-         * @description Runtime activity for a data source, aggregated from EventMetric rollups.
-         */
-        DataSourceStatsResponse: {
-            /** Events Tracked */
-            events_tracked: number;
-            /** Throughput */
-            throughput: components["schemas"]["DataSourceThroughputPoint"][];
-            /** Volume Window */
-            volume_window: number;
-            /** Window Hours */
-            window_hours: number;
-        };
         /** DataSourceTestResponse */
         DataSourceTestResponse: {
             data_source: components["schemas"]["DataSourceResponse"];
@@ -9848,20 +9352,10 @@ export interface components {
              */
             tested_at: string;
         };
-        /** DataSourceThroughputPoint */
-        DataSourceThroughputPoint: {
-            /**
-             * Bucket
-             * Format: date-time
-             */
-            bucket: string;
-            /** Count */
-            count: number;
-        };
         /** DataSourceUpdate */
         DataSourceUpdate: {
             /** Connection Settings */
-            connection_settings?: components["schemas"]["ClickHouseSettings"] | components["schemas"]["PostgresSettings"] | components["schemas"]["BigQuerySettings"] | components["schemas"]["DatabricksSettings"] | components["schemas"]["SnowflakeSettings"] | components["schemas"]["TrinoSettings"] | components["schemas"]["AthenaSettings"] | components["schemas"]["SyntheticSettings"] | null;
+            connection_settings?: components["schemas"]["ClickHouseSettings"] | components["schemas"]["PostgresSettings"] | components["schemas"]["BigQuerySettings"] | components["schemas"]["DatabricksSettings"] | components["schemas"]["SnowflakeSettings"] | components["schemas"]["TrinoSettings"] | components["schemas"]["AthenaSettings"] | components["schemas"]["DemoSettings"] | null;
             /** Database Name */
             database_name?: string | null;
             db_type?: components["schemas"]["DBType"] | null;
@@ -9987,6 +9481,11 @@ export interface components {
          * @enum {string}
          */
         DemoHistoryStatus: "filling" | "complete" | "failed";
+        /**
+         * DemoSettings
+         * @description A demo's source has nothing to configure: its connection comes from settings.
+         */
+        DemoSettings: Record<string, never>;
         /**
          * DemoWarehouseStatus
          * @description The demo warehouse every demo reads (core/demo_warehouse/status.py).
@@ -12958,8 +12457,6 @@ export interface components {
              * @default false
              */
             reviewed: boolean;
-            /** Row Filter */
-            row_filter?: string | null;
             /** Row Filters */
             row_filters?: string[];
             /** @default draft */
@@ -12974,8 +12471,7 @@ export interface components {
          *     SINGLE (``composition=single``, the default): one operand given by the
          *     top-level ``fact_table_id`` + ``aggregation`` + the ``measure_column`` /
          *     ``distinct_column`` / ``row_filters`` / ``filter_sql`` / ``conditions``
-         *     config fields (the legacy single ``row_filter`` name is still accepted and
-         *     folded in).
+         *     config fields.
          *
          *     RATIO (``composition=ratio``): ``numerator`` / ``denominator`` operands (each
          *     a :class:`FactOperand`); the denominator MAY reference a different fact table.
@@ -13011,8 +12507,6 @@ export interface components {
             measure_column?: string | null;
             numerator?: components["schemas"]["FactOperand"] | null;
             replay_chunk_interval?: components["schemas"]["ScanInterval"] | null;
-            /** Row Filter */
-            row_filter?: string | null;
             /** Row Filters */
             row_filters?: string[];
         };
@@ -13031,9 +12525,6 @@ export interface components {
          *     (each resolved to its SQL fragment; membership checked in the service), and
          *     ``filter_sql`` is a free-text boolean WHERE fragment (SQL-safety-validated
          *     here). ``conditions`` is a list of visual column/operator/value conditions.
-         *     The legacy single ``row_filter`` name is still accepted on input and folded
-         *     into the effective named-filter set; new writes use ``row_filters`` +
-         *     ``filter_sql`` + ``conditions``.
          */
         FactOperand: {
             aggregation: components["schemas"]["MetricAggregation"];
@@ -13050,8 +12541,6 @@ export interface components {
             filter_sql?: string | null;
             /** Measure Column */
             measure_column?: string | null;
-            /** Row Filter */
-            row_filter?: string | null;
             /** Row Filters */
             row_filters?: string[];
         };
@@ -13508,12 +12997,6 @@ export interface components {
         ImpactRequest: {
             /** Changes */
             changes: components["schemas"]["ImpactChange"][];
-            /**
-             * Depth
-             * @default 1
-             * @enum {integer}
-             */
-            depth: 1 | 2;
         };
         /** ImpactResponse */
         ImpactResponse: {
@@ -14766,11 +14249,6 @@ export interface components {
         MetricSeriesResponse: {
             /** Data */
             data: components["schemas"]["MetricSeriesPoint"][];
-            /**
-             * Forecast
-             * @default []
-             */
-            forecast: components["schemas"]["ForecastPoint"][];
             interval?: components["schemas"]["ScanInterval"] | null;
             latest_signal?: components["schemas"]["MetricSignalResponse"] | null;
             /**
@@ -17969,7 +17447,7 @@ export interface components {
          * RowLimitDefaultsResponse
          * @description The instance's effective row caps for a scan with no limit of its own.
          *
-         *     Readable by every signed-in user, unlike the rest of ``/settings``: the scan
+         *     Readable by every signed-in user, unlike the settings pages: the scan
          *     form's Limits hints quote them to whoever is filling it in.
          */
         RowLimitDefaultsResponse: {
@@ -18046,12 +17524,6 @@ export interface components {
             app_version_active_share_min?: number | null;
             /** App Version Column */
             app_version_column?: string | null;
-            /**
-             * App Version Keep Releases
-             * @deprecated
-             * @description Deprecated compatibility mirror of Project.app_version_keep_releases; caller values are ignored.
-             */
-            app_version_keep_releases?: number | null;
             /** App Version Prerelease Pattern */
             app_version_prerelease_pattern?: string | null;
             /**
@@ -18130,12 +17602,6 @@ export interface components {
             app_version_active_share_min: number | null;
             /** App Version Column */
             app_version_column: string | null;
-            /**
-             * App Version Keep Releases
-             * @deprecated
-             * @description Deprecated compatibility mirror of Project.app_version_keep_releases.
-             */
-            app_version_keep_releases: number | null;
             /** App Version Prerelease Pattern */
             app_version_prerelease_pattern: string | null;
             /** Auto Create Events */
@@ -18268,12 +17734,6 @@ export interface components {
             app_version_active_share_min: number | null;
             /** App Version Column */
             app_version_column: string | null;
-            /**
-             * App Version Keep Releases
-             * @deprecated
-             * @description Deprecated compatibility mirror of Project.app_version_keep_releases.
-             */
-            app_version_keep_releases: number | null;
             /** App Version Prerelease Pattern */
             app_version_prerelease_pattern: string | null;
             /** Auto Create Events */
@@ -18370,12 +17830,6 @@ export interface components {
             app_version_active_share_min?: number | null;
             /** App Version Column */
             app_version_column?: string | null;
-            /**
-             * App Version Keep Releases
-             * @deprecated
-             * @description Deprecated compatibility mirror of Project.app_version_keep_releases; caller values are ignored.
-             */
-            app_version_keep_releases?: number | null;
             /** App Version Prerelease Pattern */
             app_version_prerelease_pattern?: string | null;
             /** Auto Create Events */
@@ -19283,7 +18737,7 @@ export interface components {
                 [key: string]: "env" | "override" | "default" | "org" | "disabled";
             };
             storage: components["schemas"]["StorageSettings"];
-            system: components["schemas"]["SystemSettings"] | null;
+            system: components["schemas"]["SystemSettings"];
         };
         /** ServiceSettingsUpdate */
         ServiceSettingsUpdate: {
@@ -19478,21 +18932,6 @@ export interface components {
          * @enum {string}
          */
         SignalExpectedReason: "campaign" | "release" | "seasonality" | "other";
-        /** SignalExpectedRequest */
-        SignalExpectedRequest: {
-            /**
-             * Bucket
-             * Format: date-time
-             */
-            bucket: string;
-            /** Note */
-            note?: string | null;
-            /** Scan Config Id */
-            scan_config_id?: string | null;
-            /** Scope Ref */
-            scope_ref: string;
-            scope_type: components["schemas"]["MetricScopeType"];
-        };
         /**
          * SignalIncidentBrief
          * @description The inbox incident a signal was routed into, for a status chip + link.
@@ -20100,11 +19539,6 @@ export interface components {
              */
             starts_at: string;
         };
-        /**
-         * SyntheticSettings
-         * @description The synthetic (demo) warehouse is in-memory: it has nothing to configure.
-         */
-        SyntheticSettings: Record<string, never>;
         /** SystemSettings */
         SystemSettings: {
             /**
@@ -20483,7 +19917,7 @@ export interface components {
             event_count: number;
             /**
              * Event Names
-             * @description Distinct names of the events this variable was observed in, alphabetical and capped at 20. 'event_count' carries the untruncated total; fetch /variables/{id}/values for the full per-event breakdown.
+             * @description Distinct names of the events this variable was observed in, alphabetical and capped at 20. 'event_count' carries the untruncated total; fetch /properties/{id}/values for the full per-event breakdown.
              * @default []
              */
             event_names: string[];
@@ -21633,57 +21067,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataSourceSchemaResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_data_source_stats_api_v1_data_sources__ds_id__stats_get: {
-        parameters: {
-            query?: {
-                window_hours?: number;
-            };
-            header?: never;
-            path: {
-                ds_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataSourceStatsResponse"];
                 };
             };
             /** @description No session or API key, or the API key is invalid, expired or revoked. */
@@ -26090,129 +25473,6 @@ export interface operations {
         };
     };
     unacknowledge_signal_api_v1_projects__slug__anomalies_signals_acknowledge_delete: {
-        parameters: {
-            query: {
-                scope_type: components["schemas"]["MetricScopeType"];
-                scope_ref: string;
-                bucket: string;
-                scan_config_id?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mark_signal_expected_api_v1_projects__slug__anomalies_signals_expected_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignalExpectedRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalTriageState"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    unmark_signal_expected_api_v1_projects__slug__anomalies_signals_expected_delete: {
         parameters: {
             query: {
                 scope_type: components["schemas"]["MetricScopeType"];
@@ -42703,1325 +41963,6 @@ export interface operations {
             };
         };
     };
-    list_variables_api_v1_projects__slug__variables_get: {
-        parameters: {
-            query?: {
-                /** @description How many items to skip, for paging. */
-                offset?: number;
-                limit?: number;
-                /** @description Narrow to the variables nothing refers to ('unused' — exactly the set the retirement sweep would take) or to their complement ('used'). Declared as an enum rather than a free string so an unknown value is a 422 and not a 500. */
-                usage?: "all" | "used" | "unused";
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableListResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_variable_api_v1_projects__slug__variables_post: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    bulk_delete_variables_api_v1_projects__slug__variables_bulk_delete_post: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableBulkDelete"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    bulk_update_variables_api_v1_projects__slug__variables_bulk_update_post: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableBulkUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_value_drifts_api_v1_projects__slug__variables_drifts_get: {
-        parameters: {
-            query?: {
-                variable_id?: string | null;
-                event_id?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableValueDriftListResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    apply_value_drift_action_api_v1_projects__slug__variables_drifts__drift_id__action_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-                drift_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableValueDriftActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableValueDriftResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_property_drifts_api_v1_projects__slug__variables_property_drifts_get: {
-        parameters: {
-            query?: {
-                variable_id?: string | null;
-                event_id?: string | null;
-                kind?: components["schemas"]["PropertyDriftKind"] | null;
-                active_only?: boolean;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PropertyDriftListResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    apply_property_drift_action_api_v1_projects__slug__variables_property_drifts__drift_id__action_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-                drift_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PropertyDriftActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PropertyDriftResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_variable_api_v1_projects__slug__variables__variable_id__delete: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_variable_api_v1_projects__slug__variables__variable_id__patch: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_event_overrides_api_v1_projects__slug__variables__variable_id__event_overrides_get: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableEventOverrideResponse"][];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    bulk_upsert_event_overrides_api_v1_projects__slug__variables__variable_id__event_overrides_bulk_post: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PropertyEventsBulkUpsert"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PropertyEventsBulkResult"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    bulk_delete_event_overrides_api_v1_projects__slug__variables__variable_id__event_overrides_bulk_delete_post: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PropertyEventsBulkDelete"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PropertyEventsBulkResult"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upsert_event_override_api_v1_projects__slug__variables__variable_id__event_overrides__event_id__put: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableEventOverrideUpsert"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableEventOverrideResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_event_override_api_v1_projects__slug__variables__variable_id__event_overrides__event_id__delete: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_property_events_api_v1_projects__slug__variables__variable_id__events_get: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PropertyEventResponse"][];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_variable_values_api_v1_projects__slug__variables__variable_id__values_get: {
-        parameters: {
-            query?: {
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VariableValueContextResponse"][];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_variable_values_api_v1_projects__slug__variables__variable_id__values_delete: {
-        parameters: {
-            query?: {
-                /** @description Clear one context row instead of all of them. The id is the `id` on VariableValueContextResponse — the same value /values already returns, so a client can scope the clear to a single (event, field). */
-                context_id?: string | null;
-                /** @description Plan branch id (UUID) to read and write instead of the main branch. */
-                branch?: string | null;
-            };
-            header?: never;
-            path: {
-                slug: string;
-                variable_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description No such project (or the caller is not a member of it), or no such object in it. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_service_settings_api_v1_settings_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CombinedSettingsResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    put_service_settings_api_v1_settings_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ServiceSettingsUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CombinedSettingsResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_service_settings_api_v1_settings_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ServiceSettingsUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CombinedSettingsResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_ai_settings_api_v1_settings_ai_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AiSettingsResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     get_ai_prompt_defaults_api_v1_settings_ai_defaults_get: {
         parameters: {
             query?: never;
@@ -44056,108 +41997,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    test_ai_settings_api_v1_settings_ai_test_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AiSettingsTestRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsTestResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    test_email_settings_api_v1_settings_email_test_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailSettingsTestRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsTestResponse"];
-                };
-            };
-            /** @description No session or API key, or the API key is invalid, expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Signed in, but this account or API key may not do this. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

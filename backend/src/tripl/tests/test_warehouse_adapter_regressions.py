@@ -35,7 +35,7 @@ import pytest
 # ``celery_app`` starts the load; entering any other way raises ImportError on a
 # partially initialised module.
 import tripl.worker.app  # noqa: F401
-from tripl.core.adapters import synthetic as synth
+from tripl.core.adapters import memory_sql
 from tripl.core.adapters.base import (
     AggregateSpec,
     ColumnInfo,
@@ -45,16 +45,17 @@ from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.databricks import DatabricksAdapter
 from tripl.core.adapters.databricks_sql import Params
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import dialect_for_db_type
 from tripl.core.adapters.postgres import _FINITE_NUMBER_RE, PostgresAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
 from tripl.core.adapters.snowflake_sql import Params as SnowflakeParams
-from tripl.core.adapters.synthetic import SyntheticAdapter, SyntheticCapabilityError
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.core.adapters.trino_sql import LiteralParams
 from tripl.core.bucketing import stored_bucket
 from tripl.models.domain_enums import MetricAggregation as MA
 from tripl.models.fact_table import FactTable
+from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 from tripl.worker.tasks.metrics._fact_conditions import (
     _FactCondition,
@@ -64,18 +65,16 @@ from tripl.worker.tasks.metrics._fact_conditions import (
 )
 
 ANCHOR = datetime(2026, 6, 1, tzinfo=UTC)
-HISTORY_DAYS = 30
-SEED = 7
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _PARITY_DOC = _REPO_ROOT / "website" / "docs" / "develop" / "warehouse-parity.md"
 
 _ORDERS_COLUMNS = "created_at, amount, currency, user_id, country, status"
 _ORDERS_SQL = f"SELECT {_ORDERS_COLUMNS} FROM orders"
-_DIALECT = dialect_for_db_type("synthetic")
+_DIALECT = dialect_for_db_type("demo")
 
 
-def _adapter() -> SyntheticAdapter:
-    return SyntheticAdapter(seed=SEED, anchor=ANCHOR, history_days=HISTORY_DAYS)
+def _adapter() -> RowsAdapter:
+    return RowsAdapter.month_before(ANCHOR)
 
 
 def _fact_table(sql: str) -> FactTable:
@@ -108,7 +107,7 @@ def _completed_operand(fact_table: FactTable) -> _FactOperand:
     )
 
 
-def _daily_sums(adapter: SyntheticAdapter, query: str) -> dict[datetime, object]:
+def _daily_sums(adapter: RowsAdapter, query: str) -> dict[datetime, object]:
     time_from, time_to = ANCHOR - timedelta(days=10), ANCHOR
     _cols, _json, rows = adapter.get_time_bucketed_aggregate(
         query, "created_at", "1d", MA.sum, "amount", [], [], None, time_from, time_to
@@ -117,7 +116,7 @@ def _daily_sums(adapter: SyntheticAdapter, query: str) -> dict[datetime, object]
 
 
 def _daily_spec_sums(
-    adapter: SyntheticAdapter, query: str, filter_sql: str | None
+    adapter: RowsAdapter, query: str, filter_sql: str | None
 ) -> dict[datetime, object]:
     time_from, time_to = ANCHOR - timedelta(days=10), ANCHOR
     spec = AggregateSpec(key="rev", aggregation=MA.sum, column="amount", filter_sql=filter_sql)
@@ -127,7 +126,7 @@ def _daily_spec_sums(
     return {bucket: value for bucket, value in rows if value is not None}
 
 
-def _ground_truth(adapter: SyntheticAdapter, keep: object) -> dict[datetime, float]:
+def _ground_truth(adapter: RowsAdapter, keep: object) -> dict[datetime, float]:
     """Daily ``sum(amount)`` over the orders ``keep`` selects, computed directly."""
     time_from, time_to = ANCHOR - timedelta(days=10), ANCHOR
     out: dict[datetime, float] = {}
@@ -196,14 +195,14 @@ def test_a_nested_where_the_scanner_cannot_read_is_refused() -> None:
         "SELECT created_at, amount FROM orders "
         "JOIN (SELECT user_id FROM orders WHERE status = 'completed') AS u ON TRUE"
     )
-    with pytest.raises(SyntheticCapabilityError, match="nested inside a subquery"):
-        synth._where_predicates(query)
+    with pytest.raises(WarehouseCapabilityError, match="nested inside a subquery"):
+        memory_sql._where_predicates(query)
     two_ctes = (
         "WITH a AS (SELECT * FROM orders WHERE status = 'completed'), b AS (SELECT 1) "
         "SELECT * FROM a"
     )
-    with pytest.raises(SyntheticCapabilityError, match="nested inside a subquery"):
-        synth._where_predicates(two_ctes)
+    with pytest.raises(WarehouseCapabilityError, match="nested inside a subquery"):
+        memory_sql._where_predicates(two_ctes)
 
 
 # --------------------------------------------------------------------------- #
@@ -248,10 +247,10 @@ def test_trailing_order_by_and_limit_end_the_predicate() -> None:
 
 
 def test_a_trailing_clause_that_reshapes_rows_is_refused_by_name() -> None:
-    with pytest.raises(SyntheticCapabilityError, match="GROUP BY clause after its WHERE"):
-        synth._where_predicates("SELECT * FROM orders WHERE status = 'x' GROUP BY country")
+    with pytest.raises(WarehouseCapabilityError, match="GROUP BY clause after its WHERE"):
+        memory_sql._where_predicates("SELECT * FROM orders WHERE status = 'x' GROUP BY country")
     # A value or a longer identifier is not a clause keyword.
-    assert synth._where_predicates("SELECT * FROM orders WHERE status = 'order by'") == [
+    assert memory_sql._where_predicates("SELECT * FROM orders WHERE status = 'order by'") == [
         "status = 'order by'"
     ]
 
@@ -325,7 +324,7 @@ class _RecordingSession:
         self.executed.append(statement)
 
 
-class _Re2LikeAdapter(SyntheticAdapter):
+class _Re2LikeAdapter(RowsAdapter):
     """The Python fallback, over fixed rows, with an RE2-like regex probe."""
 
     def __init__(self, rows: list[tuple[object, ...]]) -> None:  # no dataset needed

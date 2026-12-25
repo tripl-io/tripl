@@ -136,9 +136,6 @@ class Settings(BaseSettings):
     worker_max_warehouse_per_org: int = 2
     worker_db_pool_size: int = 2
     worker_db_max_overflow: int = 2
-    worker_lease_seconds: int = 90
-    worker_heartbeat_seconds: int = 20
-    worker_max_lost_leases: int = 3
     worker_paused: bool = False
     encryption_key: str = ""  # Fernet key for encrypting data source secrets
     # Application secret used to key HMAC over session tokens (see
@@ -283,10 +280,6 @@ class Settings(BaseSettings):
     # Scan previews and dry runs (scan_preview_jobs, scan_dry_run_jobs): an
     # answer the scan form polls for once, so a week is generous.
     scan_preview_retention_days: int = Field(default=7, ge=1)
-    # Soft time budget of one detector settings dry run (anomaly_settings_dry_run_jobs).
-    # Well below the 55-minute task default so a preview cannot hold a worker
-    # that scans need; scopes not scored by then are reported, not folded in.
-    anomaly_dry_run_budget_seconds: int = Field(default=900, ge=1)
     # Uploaded tripl check runs (check_runs): every run but the latest
     # default-branch run of each repository, which "used in code" shows.
     check_run_retention_days: int = Field(default=90, ge=1)

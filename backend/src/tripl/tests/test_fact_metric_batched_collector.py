@@ -230,14 +230,14 @@ def test_different_filters_share_one_scan(
             project,
             fact_table,
             aggregation=MetricAggregation.count,
-            config={"row_filter": "positive"},
+            config={"row_filters": ["positive"]},
         )
         metric_neg = _make_single_metric(
             session,
             project,
             fact_table,
             aggregation=MetricAggregation.count,
-            config={"row_filter": "negative"},
+            config={"row_filters": ["negative"]},
         )
         pos_id, neg_id = metric_pos.id, metric_neg.id
 
@@ -778,42 +778,6 @@ def test_structured_conditions_share_batched_filter_identity(
     assert {spec.filter_sql for spec in adapter.seen_specs[0]} == {combined}
     with sync_session_factory() as session:
         assert _values_for(session, def_id) == {(B10_UTC, 5.0)}
-
-
-def test_legacy_single_row_filter_still_works(
-    sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """A config written with the legacy single ``row_filter`` key still collects."""
-    with sync_session_factory() as session:
-        project, data_source = _seed_project_and_ds(session)
-        fact_table = _seed_fact_table(
-            session,
-            project,
-            data_source,
-            row_filters=[{"name": "positive", "sql": "amount > 0"}],
-        )
-        sql = fact_table.sql
-        metric = _make_single_metric(
-            session,
-            project,
-            fact_table,
-            aggregation=MetricAggregation.count,
-            config={"row_filter": "positive"},
-        )
-        def_id = metric.id
-
-    combined = "(amount > 0)"
-    adapter = _BatchAdapter(
-        spec_values={(sql, MetricAggregation.count, None, combined): {B10: 9.0}}
-    )
-    _patch(monkeypatch, sync_session_factory, adapter)
-
-    metric_collect.collect_fact_metrics_batch.run([str(def_id)])
-
-    assert {spec.filter_sql for spec in adapter.seen_specs[0]} == {combined}
-    with sync_session_factory() as session:
-        assert _values_for(session, def_id) == {(B10_UTC, 9.0)}
 
 
 # ── force: manual "collect now" includes non-active fact metrics ───────────────

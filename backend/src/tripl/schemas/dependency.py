@@ -98,11 +98,6 @@ class ImpactChange(BaseModel):
 class ImpactRequest(BaseModel):
     # 200 matches the frontend's ``IMPACT_MAX_CHANGES`` batch.
     changes: list[ImpactChange] = Field(min_length=1, max_length=200)
-    # Accepted for compatibility and IGNORED: an impact answer is always one
-    # hop (what a confirm dialog lists), whatever is sent. Two hops over a
-    # 200-change batch was the expensive path; ``GET /dependencies?depth=2``
-    # is the place to walk further.
-    depth: Literal[1, 2] = 1
 
 
 class ImpactItem(BaseModel):

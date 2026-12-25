@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -16,6 +17,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.models.worker_queue import WorkerJob
 from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alerts, alerts_pagerduty
 
@@ -36,14 +38,15 @@ def _capture_pagerduty(monkeypatch: pytest.MonkeyPatch, *, status: int = 202) ->
     return posted
 
 
-def _capture_enqueue(monkeypatch: pytest.MonkeyPatch) -> list[tuple[uuid.UUID, list[uuid.UUID]]]:
-    queued: list[tuple[uuid.UUID, list[uuid.UUID]]] = []
-    monkeypatch.setattr(
-        alerts_pagerduty,
-        "enqueue_resolve",
-        lambda project_id, group_ids: queued.append((project_id, list(group_ids))),
-    )
-    return queued
+QUEUED_RESOLVES = select(WorkerJob.args_json).where(
+    WorkerJob.task_name == alerts_pagerduty.RESOLVE_TASK_NAME
+)
+
+
+def _queued_resolves(factory: sessionmaker[Session]) -> list[list[Any]]:
+    """The committed resolve jobs' arguments: ``[project_id, [group_id, ...]]``."""
+    with factory() as session:
+        return list(session.scalars(QUEUED_RESOLVES))
 
 
 def _seed_delivery(

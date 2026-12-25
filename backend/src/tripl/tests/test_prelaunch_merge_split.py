@@ -135,5 +135,5 @@ def test_update_from_main_parks_renames_through_the_merges_own_pass() -> None:
     """
     assert (
         _plan_branch_update_apply.rename_variables_with_parking
-        is _plan_branch_merge_variables._rename_main_variables
+        is _plan_branch_merge_variables.rename_variables_with_parking
     )

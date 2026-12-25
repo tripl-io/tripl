@@ -378,11 +378,9 @@ def check_metrics_due() -> dict[str, int]:  # noqa: C901
         demo_activity_by_config: dict[
             uuid.UUID, tuple[datetime | None, datetime | None, str | None]
         ] = {row[0].id: (row[2], row[3], row[5]) for row in config_rows if row[1]}
-        # A demo built by an older recipe reads a per-demo ``synthetic`` source
-        # whose history was seeded into tripl and advanced by a synthetic tick
-        # that no longer exists. It is frozen until someone resets it (the app
-        # says so); collecting it would rewrite its seeded hours from an adapter
-        # that only reproduces its newest six at full volume.
+        # A demo built by an older recipe has a ``synthetic`` source that nothing
+        # serves: it is frozen until someone resets it (the app says so), and
+        # every collection dispatched for it would fail.
         legacy_demo_configs: set[uuid.UUID] = {
             row[0].id for row in config_rows if row[1] and row[4] == DBType.synthetic
         }
@@ -838,7 +836,7 @@ def _demo_projects_held(
     metrics: every demo while ``DEMO_RUNTIME_ENABLED`` is off (demos keep what
     provisioning built), a demo still seeding or filling its history (the
     build collects them itself), a paused one (nobody is looking), and a
-    legacy demo, frozen until someone resets it (it reads a per-demo
+    legacy demo, frozen until someone resets it (nothing serves its
     ``synthetic`` source).
     """
     if not project_ids:

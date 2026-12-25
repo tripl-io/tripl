@@ -1,7 +1,7 @@
 """Triage on open signals no rule routed to an incident.
 
-Covers the three verdicts (acknowledge, mute, mark as expected) and their
-undo: the editor gate, the 409 for a signal that is an incident, the NULL-space
+Covers acknowledge, mute, the "expected" verdict and their undo: the editor
+gate, the 409 for a signal that is an incident, the NULL-space
 uniqueness of the ``signal_triage`` key, the ``hidden`` flag on the expanded
 list, the collapsed list and the sidebar / Overview badge leaving hidden
 signals out, the chart annotation an "expected" verdict writes, mute expiry and
@@ -76,7 +76,6 @@ async def test_viewer_cannot_triage(client: AsyncClient) -> None:
         responses = [
             await client.post(f"{seeded.base}/acknowledge", json=seeded.event_type_scope()),
             await client.post(f"{seeded.base}/mute", json=seeded.event_type_scope(duration="24h")),
-            await client.post(f"{seeded.base}/expected", json=seeded.event_type_scope()),
             await client.delete(
                 f"{seeded.base}/mute",
                 params={"scope_type": "event_type", "scope_ref": seeded.event_type_id},
@@ -84,7 +83,7 @@ async def test_viewer_cannot_triage(client: AsyncClient) -> None:
         ]
     finally:
         app.dependency_overrides.pop(get_current_user, None)
-    assert [resp.status_code for resp in responses] == [403, 403, 403, 403]
+    assert [resp.status_code for resp in responses] == [403, 403, 403]
     async with TestSessionLocal() as session:
         assert (await session.execute(select(SignalTriage))).scalars().all() == []
 
@@ -116,10 +115,11 @@ async def test_signal_routed_to_an_incident_is_refused(
         return {key: _open_incident() for key in keys}
 
     monkeypatch.setattr(alerting_service, "incident_refs_for_signals", _routed)
-    resp = await client.post(f"{seeded.base}/expected", json=seeded.event_type_scope())
-    assert resp.status_code == 409, resp.text
+    for action, extra in (("acknowledge", {}), ("mute", {"duration": "24h"})):
+        resp = await client.post(f"{seeded.base}/{action}", json=seeded.event_type_scope(**extra))
+        assert resp.status_code == 409, resp.text
     async with TestSessionLocal() as session:
-        assert (await session.execute(select(ChartAnnotation))).scalars().all() == []
+        assert (await session.execute(select(SignalTriage))).scalars().all() == []
 
 
 # --- acknowledge ---------------------------------------------------------------
@@ -244,8 +244,8 @@ async def test_lapsed_mute_no_longer_hides(client: AsyncClient) -> None:
 async def test_expected_writes_an_annotation_and_hides_one_signal(client: AsyncClient) -> None:
     seeded = await _seed(client)
     resp = await client.post(
-        f"{seeded.base}/expected",
-        json=seeded.project_total_scope(note="  Spring campaign launch  "),
+        seeded.verdict_url,
+        json=seeded.project_total_scope(verdict="expected", note="  Spring campaign launch  "),
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["expected"] is True
@@ -265,7 +265,7 @@ async def test_expected_writes_an_annotation_and_hides_one_signal(client: AsyncC
 
     # Re-marking edits the note in place rather than stacking a second marker.
     again = await client.post(
-        f"{seeded.base}/expected", json=seeded.project_total_scope(note="Launch")
+        seeded.verdict_url, json=seeded.project_total_scope(verdict="expected", note="Launch")
     )
     assert again.status_code == 200
     async with TestSessionLocal() as session:
@@ -273,7 +273,7 @@ async def test_expected_writes_an_annotation_and_hides_one_signal(client: AsyncC
     assert [a.description for a in annotations] == ["Launch"]
 
     undo = await client.delete(
-        f"{seeded.base}/expected",
+        seeded.verdict_url,
         params={
             "scan_config_id": seeded.scan_config_id,
             "scope_type": "project_total",
@@ -324,8 +324,8 @@ async def test_every_write_is_audited(client: AsyncClient) -> None:
         client.delete(f"{seeded.base}/acknowledge", params=with_bucket),
         client.post(f"{seeded.base}/mute", json=seeded.event_type_scope(duration="24h")),
         client.delete(f"{seeded.base}/mute", params=params),
-        client.post(f"{seeded.base}/expected", json=seeded.event_type_scope(note="n")),
-        client.delete(f"{seeded.base}/expected", params=with_bucket),
+        client.post(seeded.verdict_url, json=seeded.event_type_scope(verdict="expected", note="n")),
+        client.delete(seeded.verdict_url, params=with_bucket),
     ]
     for call in calls:
         assert (await call).status_code in (200, 204)
@@ -347,8 +347,8 @@ async def test_every_write_is_audited(client: AsyncClient) -> None:
             "signal.unacknowledge",
             "signal.mute",
             "signal.unmute",
-            "signal.mark_expected",
-            "signal.unmark_expected",
+            "signal.verdict",
+            "signal.clear_verdict",
         ]
     )
 

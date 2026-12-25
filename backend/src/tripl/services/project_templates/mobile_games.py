@@ -257,17 +257,14 @@ TEMPLATE = ProjectTemplate(
         TemplateAlertSuggestion(
             "core_loop_volume_drop",
             "Volume drops on sessions and level starts.",
-            ("events", "metrics"),
         ),
         TemplateAlertSuggestion(
             "monetization_volume_drop",
             "Volume drops on purchases and ad impressions.",
-            ("events",),
         ),
         TemplateAlertSuggestion(
             "level_schema_drift",
             "Schema drift on level events after a client release.",
-            ("schema_drifts",),
         ),
     ),
 )

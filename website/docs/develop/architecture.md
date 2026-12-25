@@ -121,9 +121,10 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   (`deps.get_key_reachable_owner_user`): the
   [metrics replay](../integrate/agent-api-guide.md#replaying-metrics) accepts an
   org owner's or admin's `write`-scoped key, and a test pins the route list so
-  it stays one. `/settings` takes `deps.get_settings_admin_user` (a platform
-  admin, or owner/admin of the default organization), and a write touching an
-  operator field additionally needs `deps.require_platform_admin`.
+  it stays one. `/settings` only serves reads: the photo and row limits for
+  every signed-in user, and the AI prompt defaults behind
+  `deps.get_settings_admin_user` (a platform admin, or owner/admin of the
+  default organization).
 
 ---
 
@@ -315,8 +316,8 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   bucket syntax. Older BigQuery fact tables must be previewed and saved once to
   capture that metadata. Breakdown scans are
   deliberately omitted and the response marks that explicitly. The diagnostic
-  response is capped at 100 statements, 200 conditional aggregates per
-  statement, 1,000,000 SQL characters, and 10,000 repeated metric-ID references.
+  response is capped at 100 statements and 1,000,000 SQL characters; the
+  collection batch it discloses holds at most 25 metrics.
   The compiler applies an input-size budget before assembling each statement;
   fact operands and fact tables accept at most 100 structured/named filters, and
   each free-text filter fragment is capped at 32,768 characters. A large

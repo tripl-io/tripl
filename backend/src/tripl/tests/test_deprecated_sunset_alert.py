@@ -69,22 +69,6 @@ describes is already covered by test_alert_message_content.py
 (``test_the_digest_send_helper_refuses_a_demo_project_on_its_own`` and
 ``test_the_backstop_refuses_egress_rather_than_refusing_demos``). A second copy
 here would go green whatever the docstring said.
-
-``_build_delivery_snapshot``'s ``app_base_url`` paragraph (crosscut-6) is the
-same shape of correction. It claimed to be "the SECOND ``_build_item_paths``
-call" when ``dispatch._create_deliveries`` freezes the snapshot right after the
-flush and BEFORE the loop that mints the typed rows, and it justified the
-required argument by the snapshot not "disagree[ing] with the rows beside it
-about the same item" — which they always do for an ordinary scope, because the
-snapshot passes no ``correlation_group_id`` and the row call does, so the two
-take different arms of ``_build_item_paths``. The paragraph now states the
-reason that holds (one read of the setting, so the two encodings cannot
-disagree about the BASE) and names the shape divergence as deliberate. The
-divergence itself is already pinned by test_alert_dispatch_write_path.py's
-``test_the_typed_items_and_the_frozen_snapshot_cannot_disagree_about_a_link``,
-which counts six links for two items — two typed audit URLs plus the snapshot's
-event-details + monitoring pair each — and asserts they share one base. A test
-here would restate that and stay green whatever the docstring said.
 """
 
 from __future__ import annotations

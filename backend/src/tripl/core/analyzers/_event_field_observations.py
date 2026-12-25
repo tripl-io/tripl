@@ -89,7 +89,7 @@ def record_field_observations(
     scan_config_id: uuid.UUID | None,
     observed_fields: Mapping[uuid.UUID, Mapping[uuid.UUID, tuple[str, str]]],
     values_seen: ValuesSeen,
-) -> int:
+) -> None:
     """Replace or delete the observation of every (event, field) the run observed.
 
     ``observed_fields`` maps event id -> field definition id -> the
@@ -99,16 +99,14 @@ def record_field_observations(
     Called after the merge pass, which may have deleted some of those events —
     their rows went with them by ``ON DELETE CASCADE``, so they are filtered out
     here rather than written against a missing parent.
-
-    Returns the number of rows written (inserted or replaced).
     """
     if not observed_fields:
-        return 0
+        return
     event_ids = set(
         session.execute(select(Event.id).where(Event.id.in_(list(observed_fields)))).scalars()
     )
     if not event_ids:
-        return 0
+        return
     existing = {
         (row.event_id, row.field_definition_id): row
         for row in session.execute(
@@ -116,7 +114,6 @@ def record_field_observations(
         ).scalars()
     }
     observed_at = datetime.now(UTC)
-    written = 0
     for event_id in event_ids:
         for fd_id, key in observed_fields[event_id].items():
             counts = values_seen.get(key, {})
@@ -139,5 +136,3 @@ def record_field_observations(
             row.distinct_count = distinct_count
             row.total_count = total_count
             row.observed_at = observed_at
-            written += 1
-    return written

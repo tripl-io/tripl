@@ -544,7 +544,7 @@ describe('MetricsPage', () => {
       expect(await screen.findByTestId('edit-route')).toHaveTextContent('m-copy')
     })
 
-    it('duplicates a legacy fact metric with its named filter and a narrowed config', async () => {
+    it('duplicates a fact metric with its named filters and a narrowed config', async () => {
       mockList({
         items: [makeItem({ id: 'm-1', name: 'orders', display_name: 'Orders' })],
         total: 1,
@@ -560,8 +560,7 @@ describe('MetricsPage', () => {
           fact_table_id: 'ft-1',
           data_source_id: null,
           config: {
-            row_filter: 'completed',
-            row_filters: ['paid', 42],
+            row_filters: ['paid', 42, 'completed'],
             conditions: [{ column: 'amount', operator: 'gt', value: 3 }],
           },
         }),

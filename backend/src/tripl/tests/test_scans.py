@@ -113,49 +113,38 @@ class TestScanConfigsCRUD:
         assert data["replay_chunk_interval"] is None
         # App-version observation is off by default (inert when column unset).
         assert data["app_version_column"] is None
-        assert data["app_version_keep_releases"] is None
         assert "anomaly_detection_enabled" not in data
 
-    async def test_create_scan_config_with_app_version(
+    async def test_release_retention_is_the_projects_and_never_a_scans(
         self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
     ):
-        policy_resp = await client.patch(
-            f"/api/v1/projects/{project['slug']}",
-            json={"app_version_keep_releases": 3},
-        )
-        assert policy_resp.status_code == 200
-        resp = await client.post(
-            f"/api/v1/projects/{project['slug']}/scans",
+        scans_url = f"/api/v1/projects/{project['slug']}/scans"
+        created = await client.post(
+            scans_url,
             json={
                 "data_source_id": data_source["id"],
                 "name": "Versioned scan",
                 "base_query": "SELECT * FROM events",
                 "event_type_id": event_type["id"],
                 "app_version_column": "app_version",
-                "app_version_keep_releases": 5,
             },
         )
-        assert resp.status_code == 201
-        data = resp.json()
-        assert data["app_version_column"] == "app_version"
-        # The legacy field remains on the wire for rolling-deploy compatibility,
-        # but it is mirrored from the project and cannot override project policy.
-        assert data["app_version_keep_releases"] == 3
-
-        scan_override = await client.patch(
-            f"/api/v1/projects/{project['slug']}/scans/{data['id']}",
-            json={"app_version_keep_releases": 7},
+        assert created.status_code == 201, created.text
+        scan = created.json()
+        policy = await client.patch(
+            f"/api/v1/projects/{project['slug']}", json={"app_version_keep_releases": 3}
         )
-        assert scan_override.status_code == 200
-        assert scan_override.json()["app_version_keep_releases"] == 3
+        assert policy.status_code == 200
+        assert policy.json()["app_version_keep_releases"] == 3
+        updated = await client.patch(f"{scans_url}/{scan['id']}", json={"name": "Renamed"})
+        assert updated.status_code == 200
+        listed = (await client.get(scans_url)).json()
+        fetched = (await client.get(f"{scans_url}/{scan['id']}")).json()
 
-        project_update = await client.patch(
-            f"/api/v1/projects/{project['slug']}",
-            json={"app_version_keep_releases": 4},
-        )
-        assert project_update.status_code == 200
-        refreshed = await client.get(f"/api/v1/projects/{project['slug']}/scans/{data['id']}")
-        assert refreshed.json()["app_version_keep_releases"] == 4
+        assert len(listed) == 1
+        for body in (scan, updated.json(), fetched, *listed):
+            assert body["app_version_column"] == "app_version"
+            assert "app_version_keep_releases" not in body
 
     @pytest.mark.parametrize(
         ("overrides", "reason"),

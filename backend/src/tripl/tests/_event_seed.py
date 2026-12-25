@@ -38,7 +38,7 @@ async def _seed(client: AsyncClient, slug: str) -> tuple[str, str]:
     )
     assert event.status_code == 201, event.text
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={
             "name": "currency",
             "allowed_values": ["USD", "EUR"],

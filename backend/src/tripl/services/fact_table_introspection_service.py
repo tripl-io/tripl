@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.adapters.base import BaseAdapter, ColumnInfo
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import validate_select_sql_safety
 from tripl.models.data_source import DataSource
 from tripl.services.data_source_scope import (
@@ -302,6 +303,8 @@ def _run_introspection(data_source: DataSource, sql: str) -> list[ColumnInfo]:
 
     try:
         adapter = build_adapter(data_source)
+    except WarehouseCapabilityError as exc:
+        raise FactTableIntrospectionError(str(exc)) from exc
     except Exception as exc:
         # Log only the exception class at WARNING: driver connection errors can
         # embed host/username (and the constructor receives the decrypted

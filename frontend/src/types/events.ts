@@ -325,7 +325,7 @@ export interface Variable {
   event_refs?: { id: string; name: string }[]
 }
 
-/** Envelope returned by `GET /projects/{slug}/variables` (offset/limit paged). */
+/** Envelope returned by `GET /projects/{slug}/properties` (offset/limit paged). */
 export interface VariableListPage {
   items: Variable[]
   total: number

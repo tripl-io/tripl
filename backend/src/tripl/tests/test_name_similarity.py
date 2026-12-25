@@ -27,19 +27,24 @@ from tripl.core.analyzers.duplicate_matching import (
     ordered_pair,
     scored_pairs,
 )
-from tripl.core.analyzers.name_rules import compile_rule
+from tripl.core.analyzers.name_rules import NameRule, compile_rule
 from tripl.core.analyzers.name_similarity import (
     Convention,
     combined_score,
     detect_case,
     infer_convention,
-    lexical_score,
     lint_name,
     normalise,
-    rule_aware_score,
+    prepare_name,
+    prepared_score,
     suggest,
     with_prefix,
 )
+
+
+def _score(a: str, b: str, rule: NameRule | None = None) -> float:
+    return prepared_score(prepare_name(a, rule), prepare_name(b, rule))
+
 
 # ---------------------------------------------------------------------------
 # Normalisation
@@ -80,57 +85,55 @@ def test_normalise_is_unicode_aware() -> None:
 
 
 def test_identical_names_in_different_spellings_score_one() -> None:
-    assert lexical_score("Paywall View", "paywall_view") == 1.0
-    assert lexical_score("Paywall View", "View Paywall") == 1.0
-    assert lexical_score("экран_главная", "Экран Главная") == 1.0
+    assert _score("Paywall View", "paywall_view") == 1.0
+    assert _score("Paywall View", "View Paywall") == 1.0
+    assert _score("экран_главная", "Экран Главная") == 1.0
 
 
 def test_filler_word_is_a_near_duplicate_not_an_identity() -> None:
-    score = lexical_score("Paywall View", "Paywall Screen View")
+    score = _score("Paywall View", "Paywall Screen View")
     assert DUPLICATE_THRESHOLD <= score < 1.0
 
 
 def test_swapped_filler_is_not_a_duplicate() -> None:
     # Filler ADDED is padding; filler SWAPPED names another thing on the screen.
-    assert lexical_score("Paywall Screen View", "Paywall Button View") < DUPLICATE_THRESHOLD
-    assert lexical_score("Paywall View", "Paywall Button View") >= DUPLICATE_THRESHOLD
+    assert _score("Paywall Screen View", "Paywall Button View") < DUPLICATE_THRESHOLD
+    assert _score("Paywall View", "Paywall Button View") >= DUPLICATE_THRESHOLD
 
 
 def test_word_order_only_matches_when_a_verb_moved() -> None:
-    assert lexical_score("View Paywall", "Paywall View") == 1.0
-    assert lexical_score("home_to_profile", "profile_to_home") < MIN_LEXICAL_FOR_EMBEDDING
-    assert lexical_score("Cart Item Tap", "Item Cart Tap") < MIN_LEXICAL_FOR_EMBEDDING
+    assert _score("View Paywall", "Paywall View") == 1.0
+    assert _score("home_to_profile", "profile_to_home") < MIN_LEXICAL_FOR_EMBEDDING
+    assert _score("Cart Item Tap", "Item Cart Tap") < MIN_LEXICAL_FOR_EMBEDDING
     # A noun-ish verb does not count as the moved verb.
-    assert lexical_score("Search Home", "Home Search") < MIN_LEXICAL_FOR_EMBEDDING
+    assert _score("Search Home", "Home Search") < MIN_LEXICAL_FOR_EMBEDDING
 
 
 def test_typo_and_plural_score_high() -> None:
-    assert lexical_score("purchase_completed", "purchase_complete") >= DUPLICATE_THRESHOLD
+    assert _score("purchase_completed", "purchase_complete") >= DUPLICATE_THRESHOLD
 
 
 def test_numeric_substitution_is_capped() -> None:
-    assert lexical_score("Onboarding Step 1 View", "Onboarding Step 2 View") <= 0.5
+    assert _score("Onboarding Step 1 View", "Onboarding Step 2 View") <= 0.5
 
 
 def test_unrelated_names_score_low() -> None:
-    assert lexical_score("Home Screen View", "Paywall View") < 0.5
-    assert lexical_score("Settings Screen View", "Profile Screen View") < DUPLICATE_THRESHOLD
+    assert _score("Home Screen View", "Paywall View") < 0.5
+    assert _score("Settings Screen View", "Profile Screen View") < DUPLICATE_THRESHOLD
 
 
 def test_rule_aware_score_compares_slot_by_slot() -> None:
     rule = compile_rule("{category}:{action}:{label}")
     assert rule is not None
     # One slot with a different value is a different event under the rule.
-    assert rule_aware_score("shop:tap:hat", "shop:tap:scarf", rule) == 0.0
-    assert rule_aware_score("shop:tap:filter", "shop:tap:filters", rule) < DUPLICATE_THRESHOLD
+    assert _score("shop:tap:hat", "shop:tap:scarf", rule) == 0.0
+    assert _score("shop:tap:filter", "shop:tap:filters", rule) < DUPLICATE_THRESHOLD
     # A case-only difference in a value is still the same event.
-    assert rule_aware_score("shop:tap:hat", "Shop:Tap:Hat", rule) == 1.0
+    assert _score("shop:tap:hat", "Shop:Tap:Hat", rule) == 1.0
     # A name that does not follow the rule falls back to the whole-name score.
-    assert rule_aware_score("shop:tap", "shop:tap:hat", rule) == lexical_score(
-        "shop:tap", "shop:tap:hat"
-    )
+    assert _score("shop:tap", "shop:tap:hat", rule) == _score("shop:tap", "shop:tap:hat")
     # Without the rule, a plural is a near-duplicate.
-    assert lexical_score("shop:tap:filter", "shop:tap:filters") >= DUPLICATE_THRESHOLD
+    assert _score("shop:tap:filter", "shop:tap:filters") >= DUPLICATE_THRESHOLD
 
 
 def test_rule_split_is_non_greedy_and_case_insensitive() -> None:

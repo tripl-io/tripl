@@ -1277,7 +1277,7 @@ class ClickHouseAdapter(BaseAdapter):
         """Build the (breakdown_value, is_other) expressions with Other folding.
 
         Reuses the count path's top-values selection so the aggregate breakdown
-        buckets identically to get_time_bucketed_breakdown_counts.
+        buckets identically to get_time_bucketed_breakdown_counts_multi.
         """
         if values_limit is None:
             return raw_expr, "0"

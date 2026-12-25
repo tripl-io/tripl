@@ -35,7 +35,7 @@ _RESCAN_HOURS = 3
 
 async def _observed_values(client: AsyncClient, slug: str) -> dict[str, tuple[int, list[str]]]:
     """``{variable name: (event_count, sample_values)}`` — the Variables table's two columns."""
-    resp = await client.get(f"/api/v1/projects/{slug}/variables")
+    resp = await client.get(f"/api/v1/projects/{slug}/properties")
     assert resp.status_code == 200
     return {
         variable["name"]: (variable["event_count"], sorted(variable["sample_values"]))

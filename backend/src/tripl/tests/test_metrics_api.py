@@ -1185,9 +1185,6 @@ async def test_get_app_version_series_retention_is_window_stable(
             base_query="SELECT time, event_name, app_version FROM events",
             time_column="time",
             app_version_column="app_version",
-            # Deliberately conflicts with the project policy: runtime retention
-            # must no longer depend on the legacy per-scan value.
-            app_version_keep_releases=5,
             cardinality_threshold=100,
             interval="1h",
         )
@@ -2309,108 +2306,6 @@ async def test_overview_top_events_ranks_by_volume(client: AsyncClient):
     assert rows[0]["total_count"] == 500
     assert rows[1]["total_count"] == 20
     assert rows[0]["name"] == "Big"
-
-
-@pytest.mark.asyncio
-async def test_data_source_stats_aggregates_recent_metrics(client: AsyncClient):
-    ctx = await _setup_metrics_project(client, slug="ds-stats")
-    recent = datetime.now(UTC) - timedelta(hours=1)
-    old = datetime.now(UTC) - timedelta(days=10)
-    ds_id = uuid.uuid4()
-
-    async def _event(name: str) -> uuid.UUID:
-        resp = await client.post(
-            "/api/v1/projects/ds-stats/events",
-            json={
-                "event_type_id": ctx["page_type_id"],
-                "name": name,
-                "field_values": [{"field_definition_id": ctx["page_field_id"], "value": "x"}],
-            },
-        )
-        assert resp.status_code == 201
-        return uuid.UUID(resp.json()["id"])
-
-    # Real events so event_metrics.event_id satisfies its FK (matches Postgres).
-    ev1, ev2 = await _event("Ev1"), await _event("Ev2")
-
-    async with TestSessionLocal() as session:
-        data_source = DataSource(
-            id=ds_id,
-            name="DS stats",
-            db_type="clickhouse",
-            host="localhost",
-            port=8123,
-            database_name="default",
-            username="default",
-            password_encrypted="",
-        )
-        scan_config = ScanConfig(
-            id=uuid.uuid4(),
-            data_source_id=ds_id,
-            project_id=uuid.UUID(ctx["project_id"]),
-            event_type_id=None,
-            name="DS Config",
-            base_query="SELECT time, event_name FROM events",
-            event_type_column="event_name",
-            time_column="time",
-            cardinality_threshold=100,
-            interval="1h",
-        )
-        session.add_all([data_source, scan_config])
-        # Flush parents first: SQLite enforces FK per-statement and the unit of
-        # work has no ORM relationship linking scan_config to its metric/anomaly
-        # rows, so without this the children can be inserted before scan_configs.
-        await session.flush()
-        session.add_all(
-            [
-                EventMetric(
-                    id=uuid.uuid4(),
-                    scan_config_id=scan_config.id,
-                    event_id=ev1,
-                    event_type_id=None,
-                    bucket=recent,
-                    count=100,
-                ),
-                EventMetric(
-                    id=uuid.uuid4(),
-                    scan_config_id=scan_config.id,
-                    event_id=ev2,
-                    event_type_id=None,
-                    bucket=recent,
-                    count=50,
-                ),
-                # The type-level row every real chunk writes alongside the
-                # event-level ones: same bucket, same total, ``event_id`` NULL.
-                # The stats query used to sum BOTH levels and reported 300 for
-                # 150 events; it now counts only this one, so
-                # without this row the window would be empty.
-                EventMetric(
-                    id=uuid.uuid4(),
-                    scan_config_id=scan_config.id,
-                    event_id=None,
-                    event_type_id=uuid.UUID(ctx["page_type_id"]),
-                    bucket=recent,
-                    count=150,
-                ),
-                # Outside the window — excluded.
-                EventMetric(
-                    id=uuid.uuid4(),
-                    scan_config_id=scan_config.id,
-                    event_id=ev1,
-                    event_type_id=None,
-                    bucket=old,
-                    count=9999,
-                ),
-            ]
-        )
-        await session.commit()
-
-    resp = await client.get(f"/api/v1/data-sources/{ds_id}/stats?window_hours=48")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["volume_window"] == 150
-    assert body["events_tracked"] == 2
-    assert len(body["throughput"]) == 1
 
 
 @pytest.mark.asyncio

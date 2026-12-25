@@ -17,12 +17,9 @@ the tests is worth more than reading it four hundred lines above them.
 ``app_base_url`` used to be read back out of the database inside every URL
 builder in ``worker/tasks/metrics/urls.py``. ``get_runtime_config_sync`` has no
 cache, and called with no session it checks out a SECOND pooled connection and
-runs two ``app_settings`` SELECTs. ``_build_item_paths`` runs twice per alert
-item — once for the typed ``AlertDeliveryItem`` row, once for the frozen
-``payload_snapshot`` — so an ordinary item cost three of those reads and a
-24-item digest cost 48-72, all of them taken while ``alert_flush._build_digest``
-held FOR UPDATE locks on the whole buffer and the flush advisory lock on the
-first connection.
+runs two ``app_settings`` SELECTs, per item and while
+``alert_flush._build_digest`` held FOR UPDATE locks on the whole buffer and the
+flush advisory lock on the first connection.
 
 Two properties are pinned below, because the fix has two halves:
 
@@ -30,10 +27,8 @@ Two properties are pinned below, because the fix has two halves:
   on the session it was handed, however many items the delivery carries.
 * AGREEMENT. The read is fallible by design — ``get_runtime_config_sync``
   swallows every exception and falls back to the env config, whose
-  ``app_base_url`` defaults to ``""`` — so independent reads let one delivery
-  disagree with itself about the same item's link. This is the same class of
-  defect ``alert_payload._build_delivery_snapshot`` already carries a long
-  comment about for ``percent_delta``; here it is the links.
+  ``app_base_url`` defaults to ``""`` — so independent reads let the items of one
+  delivery link to different bases.
 
 ## Scope label width
 
@@ -142,7 +137,6 @@ from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import urls as metrics_urls
 from tripl.worker.tasks.metrics._helpers import SCOPE_SCHEMA_DRIFT
 from tripl.worker.tasks.metrics.alert_payload import _build_alert_scope_names
-from tripl.worker.tasks.metrics.urls import _build_item_paths
 
 # The base URL the caller hands in.
 GIVEN = "https://given.example"
@@ -189,93 +183,27 @@ class _ConfigReads:
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("scope_type", "correlation_group_id", "expected_links"),
-    [
-        # The incident arm. Every modern item takes it — ``_prepare_alert_deliveries``
-        # mints a correlation id for every anomaly — so this is the one read per
-        # item that the typed-row call used to pay for.
-        ("event", uuid.UUID(int=1), 1),
-        # The release-regression arm of the snapshot call, which passes no
-        # correlation id: one audit URL, one read.
-        ("release_regression", None, 1),
-        # The event/monitoring pair: TWO builders, so two reads per item before
-        # the fix, and the reason an ordinary scope cost three in total.
-        ("event", None, 2),
-    ],
-)
-def test_the_url_builders_use_the_base_they_are_given_and_read_no_settings(
-    monkeypatch: pytest.MonkeyPatch,
-    scope_type: str,
-    correlation_group_id: uuid.UUID | None,
-    expected_links: int,
+@pytest.mark.parametrize(("base", "linked"), [(GIVEN, True), ("", False)])
+@pytest.mark.parametrize("scope_type", list(MetricScopeType))
+def test_the_link_uses_the_base_it_is_given_and_reads_no_settings(
+    monkeypatch: pytest.MonkeyPatch, scope_type: MetricScopeType, base: str, linked: bool
 ) -> None:
-    """Every arm of ``_build_item_paths``, against a settings read that would lie.
-
-    Reverting the fix fails this on the signature alone (``app_base_url`` would
-    be an unexpected keyword), but the assertions are written so a PARTIAL
-    revert — keeping the parameter and re-reading the config anyway — fails too:
-    the stub returns ``STALE``, and every link here has to carry ``GIVEN``.
-    """
+    """An unconfigured instance has an empty base and gets no link at all."""
     reads = _ConfigReads(base=STALE)
     monkeypatch.setattr(app_settings_service, "get_runtime_config_sync", reads)
 
-    paths = _build_item_paths(
+    link = metrics_urls._build_alert_audit_url(
         SLUG,
+        uuid.uuid4(),
         org_slug="default",
-        app_base_url=GIVEN,
-        scope_type=scope_type,
+        app_base_url=base,
+        scope_type=scope_type.value,
         scope_ref=str(uuid.uuid4()),
-        event_id=uuid.uuid4(),
-        delivery_id=uuid.uuid4(),
-        correlation_group_id=correlation_group_id,
+        correlation_group_id=uuid.uuid4(),
     )
 
-    links = [path for path in paths if path is not None]
-    assert len(links) == expected_links
-    for link in links:
-        assert link.startswith(GIVEN)
-        assert STALE not in link
-
-    # The point is not that it read the right value. It is that it read nothing.
-    assert reads.count == 0
-    # And that it cannot: the module no longer imports the settings service at
-    # all. This survives a revert that reaches for the config under a different
-    # alias, which the call-count assertion above would not catch.
-    assert not hasattr(metrics_urls, "app_settings_service")
-
-
-def test_an_unconfigured_base_url_still_emits_no_link_at_all(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Parity at the empty string, which is what an unconfigured instance has.
-
-    ``RuntimeConfig.app_base_url`` is a non-optional ``str`` and ``config.py``
-    defaults it to ``""``, so "no base URL configured" reaches these builders as
-    an empty string rather than ``None``. Each one still guards for it, and the
-    guard is what makes the threaded value behaviour-preserving rather than a
-    quiet change to what an unconfigured instance sends.
-    """
-    reads = _ConfigReads(base=STALE)
-    monkeypatch.setattr(app_settings_service, "get_runtime_config_sync", reads)
-
-    for scope_type, group_id in (
-        ("event", None),
-        ("event", uuid.uuid4()),
-        ("release_regression", None),
-    ):
-        assert _build_item_paths(
-            SLUG,
-            org_slug="default",
-            app_base_url="",
-            scope_type=scope_type,
-            scope_ref=str(uuid.uuid4()),
-            event_id=uuid.uuid4(),
-            delivery_id=uuid.uuid4(),
-            correlation_group_id=group_id,
-        ) == (None, None)
-
-    # Not "fell back to the stub's base": there is no fallback left to take.
+    assert (link or "").startswith(base)
+    assert (link is not None) is linked
     assert reads.count == 0
 
 
@@ -346,7 +274,7 @@ def _seed(session: Session) -> tuple[ScanConfig, AlertDestination, AlertRule]:
 
 
 def _candidates(session: Session, config: ScanConfig, *, count: int) -> list[DriftAlertCandidate]:
-    """``count`` event-scoped candidates, the scope that costs three reads each."""
+    """``count`` event-scoped candidates, as many links as items."""
     return [
         DriftAlertCandidate(
             id=uuid.uuid4(),
@@ -385,8 +313,6 @@ def _mint(
             (candidate.scope_type, candidate.scope_ref): f"scope-{index}"
             for index, candidate in enumerate(candidates)
         },
-        # Every anomaly carries one on the modern path, which is
-        # what sends the typed row down the audit-URL branch.
         correlation_by_anomaly={id(candidate): uuid.uuid4() for candidate in candidates},
         scan_job_id=None,
     )
@@ -398,19 +324,9 @@ def test_one_settings_read_per_delivery_whatever_the_item_count(
 ) -> None:
     """Six items, one read — and the read happens on the caller's session.
 
-    Both halves catch a revert on their own:
-
-    * ``reads.count == 1`` was 18 before the fix (six items x three reads: one
-      for the typed row's audit link, two for the snapshot's event/monitoring
-      pair). Pinned as a constant rather than a bound, because a change that
-      merely halves it has not fixed anything.
-    * ``reads.sessions == [session]`` is the half that keeps the pool safe.
-      ``get_runtime_config_sync()`` called with NO session is the arm that opens
-      a second pooled connection, and on the digest path it did that while
-      ``_build_digest`` held FOR UPDATE locks on the buffer and the flush
-      advisory lock on the first one. Reverting to the per-link reads records
-      ``None`` here, not a Session, so this fails even if the count somehow did
-      not.
+    ``get_runtime_config_sync()`` called with NO session opens a second pooled
+    connection, on the digest path under row locks, so the session is asserted
+    beside the count.
     """
     reads = _ConfigReads()
     monkeypatch.setattr(app_settings_service, "get_runtime_config_sync", reads)
@@ -427,23 +343,16 @@ def test_one_settings_read_per_delivery_whatever_the_item_count(
         assert reads.sessions == [session]
 
 
-def test_the_typed_items_and_the_frozen_snapshot_cannot_disagree_about_a_link(
+def test_the_items_of_one_delivery_share_one_base_and_the_snapshot_carries_no_link(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One delivery, one base URL — even when every read would answer differently.
 
-    This is the correctness half, and it is not hypothetical: the real helper
-    catches every exception and falls back to the env config, where
-    ``app_base_url`` defaults to ``""``. A single failed read therefore used to
-    give an item's typed row a link and its own snapshot entry none, inside one
-    frozen audit record. ``_build_delivery_snapshot`` already carries a comment
-    about exactly this shape of self-disagreement for ``percent_delta``.
-
-    With the fix, ``_create_deliveries`` reads once and hands the same string to
-    both encodings, so the varying stub below can only ever be observed once.
-    Reverting the fix takes six reads for these two items and the assertion sees
-    four or five distinct bases.
+    The real helper catches every exception and falls back to the env config,
+    where ``app_base_url`` defaults to ``""``, so a second read could leave one
+    item with a link and its neighbour without. The typed row is the only place
+    a link is stored: nothing reads one out of ``payload_snapshot``.
     """
     reads = _ConfigReads(vary=True)
     monkeypatch.setattr(app_settings_service, "get_runtime_config_sync", reads)
@@ -472,18 +381,9 @@ def test_the_typed_items_and_the_frozen_snapshot_cannot_disagree_about_a_link(
         )
         assert len(rows) == 2
 
-        links = [row.details_path for row in rows]
-        links += [item["details_path"] for item in snapshot_items]
-        links += [item["monitoring_path"] for item in snapshot_items]
-        present = [link for link in links if link]
-        # Six links in total: two typed audit URLs, and the snapshot's
-        # event-details + monitoring pair for each of the two items.
-        assert len(present) == 6
-
-        bases = {link.split("/o/")[0] for link in present}
-        # One value, and specifically the value of the FIRST read — so a revert
-        # that reads again later cannot pass by coincidence.
-        assert bases == {"https://read-1.example"}
+        assert all((row.details_path or "").startswith("https://read-1.example/o/") for row in rows)
+        assert not any(row.monitoring_path for row in rows)
+        assert not any(key.endswith("_path") for item in snapshot_items for key in item)
 
 
 # --------------------------------------------------------------------------
@@ -1848,86 +1748,6 @@ def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
             stamped = session.get(AlertRuleState, state_id)
             assert to_utc(stamped.last_notified_at) == sent_at
             assert stamped.last_notified_delivery_id == delivery.id
-
-
-def test_dispatch_retires_a_metric_state_an_old_worker_anchored_on_a_config(
-    sync_session_factory: sessionmaker[Session],
-) -> None:
-    """The straggler no write path can reach is deleted, or it is counted forever.
-
-    ``migrate`` is a one-shot that app, celery-worker and celery-beat only WAIT
-    on, so the previous release's worker is still collecting while the collapse
-    commits and can insert one more config-anchored metric state after it — a row
-    the migration cannot clear, because it did not exist when the migration ran.
-    Neither state load in ``_prepare_alert_deliveries`` can see it (one demands
-    this config AND a non-metric scope, the other a NULL config), so the close
-    loop never closes it and ``_stamp_rule_state`` never stamps it, while
-    ``_alerting_monitors`` and ``project_service`` load EVERY state of a rule with
-    no scope or config predicate. Left alone it is one permanently active scope
-    and the monitor never reads "healthy" again — the earlier metric-scope rot,
-    re-created after the migration written to clear it.
-
-    The ROLLUP is asserted, not only the surviving rows, because the rollup is
-    the symptom. Drop the ``delete`` in ``_retire_config_anchored_metric_states``
-    or its call above the loads, and the project-global row still closes
-    correctly while this reads "warning" with ``active_scope_count == 1``.
-
-    The event-scope row is the other half of the predicate: a sweep that stopped
-    filtering on ``metric`` would delete the config-partitioned states every
-    other scope's cooldown is kept in.
-    """
-    from tripl.models.alert_rule_state import AlertRuleState
-    from tripl.services.monitoring_utils import summarize_monitor_states
-
-    with sync_session_factory() as session:
-        config, _destination, rule = _seed(session)
-        scope_ref = str(uuid.uuid4())
-        opened_at = _utc_now()
-
-        def _state(scan_config_id: uuid.UUID | None, scope_type: str) -> Any:
-            return AlertRuleState(
-                id=uuid.uuid4(),
-                rule_id=rule.id,
-                scan_config_id=scan_config_id,
-                scope_type=scope_type,
-                scope_ref=scope_ref,
-                is_active=True,
-                opened_at=opened_at,
-                last_anomaly_bucket=_BUCKET,
-            )
-
-        shared = _state(None, _METRIC_SCOPE)
-        # What a pre-0zpq.28 worker writes: the metric state anchored on a config.
-        straggler = _state(config.id, _METRIC_SCOPE)
-        event_scoped = _state(config.id, SCOPE_EVENT)
-        session.add_all([shared, straggler, event_scoped])
-        session.commit()
-        rule_id, shared_id, event_scoped_id = rule.id, shared.id, event_scoped.id
-
-        # Nothing is firing, so this collection only reconciles state: the rows
-        # dispatch CAN read close by the ordinary path and nothing is delivered.
-        assert metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
-        session.commit()
-
-    with sync_session_factory() as session:
-        # The Monitors screen's own load: every state of the rule, with no scope
-        # and no config predicate (``_alerting_monitors``, ``project_service``).
-        states = list(
-            session.execute(
-                select(AlertRuleState).where(AlertRuleState.rule_id == rule_id)
-            ).scalars()
-        )
-        assert {state.id for state in states} == {shared_id, event_scoped_id}, (
-            "the config-anchored metric row is unreadable by every write path, so "
-            "dispatch has to retire it — and it must retire nothing else"
-        )
-
-        rollup = summarize_monitor_states(states, now=_utc_now())
-        assert rollup.active_scope_count == 0
-        assert rollup.status == "healthy", (
-            "one unreachable state left open pins this monitor to 'warning' for "
-            "good, which is the symptom that was reported originally"
-        )
 
 
 # --------------------------------------------------------------------------

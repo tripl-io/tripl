@@ -1,4 +1,4 @@
-"""Hourly challengers with dev-only calibration against a common episode budget."""
+"""Hourly challenger models scored against Tripl."""
 
 from collections.abc import Iterator
 from math import sqrt
@@ -7,7 +7,6 @@ from typing import NamedTuple
 
 from .alternatives import _scale, _seasonal
 from .cases import Case
-from .episodes import score_episodes
 
 MODELS = ("rolling_z", "holt_winters", "cusum", "hybrid")
 
@@ -84,20 +83,3 @@ def detect(points: list[Point], model: str, threshold: float) -> list[bool]:
         if p.target:
             flags.append(hit)
     return flags
-
-
-def calibrate(
-    cases: list[Case], points: list[list[Point]], model: str, caps: list[int]
-) -> list[float | None]:
-    """Use only the unmatched count, never recall. Avoid assuming monotonic episode counts."""
-    if len(cases) != len(points):
-        raise ValueError("series mismatch")
-    best: list[tuple[int, float] | None] = [None] * len(caps)
-    for t in [i / 10 for i in range(10, 81)] + [9.0, 10.0, 12.0, 16.0, 24.0, 32.0, 64.0]:
-        flags = [v for series in points for v in detect(series, model, t)]
-        fp = score_episodes(cases, flags)[0]["fp"]
-        for j, cap in enumerate(caps):
-            previous = best[j]
-            if fp <= cap and (previous is None or (fp, t) > previous):
-                best[j] = (fp, t)
-    return [v[1] if v else None for v in best]

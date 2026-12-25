@@ -291,17 +291,14 @@ TEMPLATE = ProjectTemplate(
         TemplateAlertSuggestion(
             "core_funnel_volume_drop",
             "Volume drops on core funnel events (product views, checkouts, orders).",
-            ("events", "metrics"),
         ),
         TemplateAlertSuggestion(
             "checkout_schema_drift",
             "Schema drift on checkout and order events (new, missing or retyped fields).",
-            ("schema_drifts",),
         ),
         TemplateAlertSuggestion(
             "source_freshness",
             "The event table stops receiving new rows.",
-            ("source_freshness",),
         ),
     ),
 )

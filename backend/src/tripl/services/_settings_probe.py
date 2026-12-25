@@ -1,6 +1,6 @@
 """The "Test connection" / "Send test email" probes, for any settings scope.
 
-Shared by the legacy ``/settings``, ``/orgs/{org}/settings`` and
+Shared by the ``/orgs/{org}/settings`` and
 ``/platform/settings`` routes, which differ only in WHICH resolved config they
 hand in. Both always answer (ok, message) rather than raising: a provider or a
 relay refusing us is the answer the caller asked for, not a server fault.

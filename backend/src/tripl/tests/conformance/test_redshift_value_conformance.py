@@ -101,10 +101,10 @@ def test_bucketed_sums_match_the_reference(rs_real: RedshiftAdapter) -> None:
 def test_breakdowns_and_conditional_aggregates_match_the_reference(
     rs_real: RedshiftAdapter,
 ) -> None:
-    _, _, rows = rs_real.get_time_bucketed_breakdown_counts(
-        BASE, "ts", "1d", "event_name", ["event_name"], [], None, FROM_TIME, TO_TIME
+    _, _, rows = rs_real.get_time_bucketed_breakdown_counts_multi(
+        BASE, "ts", "1d", ["event_name"], ["event_name"], [], None, FROM_TIME, TO_TIME
     )
-    actual_breakdowns = {(_utc(row[0]), str(row[1])): int(str(row[-1])) for row in rows}
+    actual_breakdowns = {(_utc(row[0]), str(row[2])): int(str(row[-1])) for row in rows}
     expected_breakdowns: dict[tuple[datetime, str], int] = {}
     for fixture_row in in_window_rows():
         key = (floor_to_bucket(fixture_row.ts, "1d"), fixture_row.event_name)
@@ -148,11 +148,11 @@ def test_breakdowns_and_conditional_aggregates_match_the_reference(
 def test_top_n_keeps_the_most_frequent_value_and_folds_the_rest(
     rs_real: RedshiftAdapter,
 ) -> None:
-    _, _, rows = rs_real.get_time_bucketed_breakdown_counts(
+    _, _, rows = rs_real.get_time_bucketed_breakdown_counts_multi(
         BASE,
         "ts",
         "1w",
-        "event_name",
+        ["event_name"],
         ["event_name"],
         [],
         None,
@@ -160,7 +160,7 @@ def test_top_n_keeps_the_most_frequent_value_and_folds_the_rest(
         TO_TIME,
         values_limit=2,
     )
-    assert {str(row[1]) for row in rows} == {"click", "Other"}
+    assert {str(row[2]) for row in rows} == {"click", "Other"}
     assert sum(int(str(row[-1])) for row in rows) == len(IN_WINDOW_IDS)
 
 

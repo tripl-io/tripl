@@ -208,10 +208,10 @@ describe('MetricDefinitionCard filters', () => {
     )
   })
 
-  it('folds a legacy single row_filter name into the filter list', () => {
+  it('lists the named row filters', () => {
     renderCard(
       factDefinition({
-        config: { row_filter: 'Active sessions' },
+        config: { row_filters: ['Active sessions'] },
       }),
     )
 

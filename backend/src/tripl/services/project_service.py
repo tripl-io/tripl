@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, realtime
@@ -900,19 +900,6 @@ async def update_project(session: AsyncSession, slug: str, data: ProjectUpdate) 
         raise HTTPException(status_code=409, detail="Project with this slug already exists")
     for key, value in update_data.items():
         setattr(project, key, value)
-    # Keep the legacy per-scan field synchronized during the rolling-deploy
-    # compatibility window. New runtime reads use Project exclusively, while an
-    # older worker/API container still sees the same policy on versioned scans.
-    keep_releases = update_data.get("app_version_keep_releases")
-    if keep_releases is not None:
-        await session.execute(
-            update(ScanConfig)
-            .where(
-                ScanConfig.project_id == project.id,
-                ScanConfig.app_version_column.is_not(None),
-            )
-            .values(app_version_keep_releases=keep_releases)
-        )
     slug_changed = new_slug is not None and new_slug != slug
     await session.commit()
     await session.refresh(project)
@@ -943,7 +930,7 @@ async def purge_project_rows(session: AsyncSession, project: Project) -> None:
     seed its replacement inside a single transaction: if seeding fails, the
     rollback puts the old demo back untouched.
 
-    Data sources OWNED by this project (a demo's synthetic warehouse) are deleted
+    Data sources OWNED by this project (a demo's source) are deleted
     explicitly, ahead of the project row, so nothing leaks a workspace-wide
     orphan. Real, workspace-global sources carry project_id IS NULL and are
     untouched. The FK is ``ondelete="CASCADE"``, so

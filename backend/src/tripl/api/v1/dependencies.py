@@ -69,8 +69,7 @@ async def post_impact(
 ) -> ImpactResponse:
     """What each planned delete / deprecate / rename would affect. Changes nothing.
 
-    Always one hop: ``depth`` in the body is accepted for compatibility and
-    ignored (use ``GET /dependencies?depth=2`` to walk further).
+    Always one hop; ``GET /dependencies?depth=2`` walks further.
     """
     project_id = await resolve_project_id(session, slug)
     return await dependency_service.impact_response(

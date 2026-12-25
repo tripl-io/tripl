@@ -88,11 +88,10 @@ _AUTH_REASON = (
     "project slug"
 )
 _SETTINGS_REASON = (
-    "legacy combined settings view (F20 PR9): operator fields gated to platform "
-    "admins; organization fields act in the caller's own resolved organization "
-    "(deps.legacy_settings_org_id, never another), whose org-qualified form is "
-    "/orgs/{org}/settings, driven by the matrix; test_org_settings.py pins that "
-    "a hosted caller's legacy write lands in their own organization only"
+    "read-only and org-free: the built-in prompts, and two limits read from the "
+    "caller's own resolved organization (deps.legacy_settings_org_id, never "
+    "another), whose org-qualified form is /orgs/{org}/settings, driven by the "
+    "matrix; test_org_settings.py pins that a hosted caller reads their own only"
 )
 _PLATFORM_REASON = (
     "the operator console (F20 PR9): the operator scope, platform admins only "
@@ -135,13 +134,9 @@ PUBLIC_OR_INSTANCE_WIDE: dict[str, str] = {
         "state cookie bound to the browser; test_oidc_sign_in.py pins the flow"
     ),
     f"{API}/auth/me": _AUTH_REASON,
-    f"{API}/settings": _SETTINGS_REASON,
     f"{API}/settings/photo-limits": _SETTINGS_REASON,
     f"{API}/settings/row-limits": _SETTINGS_REASON,
     f"{API}/settings/ai/defaults": _SETTINGS_REASON,
-    f"{API}/settings/ai": _SETTINGS_REASON,
-    f"{API}/settings/ai/test": _SETTINGS_REASON,
-    f"{API}/settings/email/test": _SETTINGS_REASON,
     f"{API}/platform/settings": _PLATFORM_REASON,
     f"{API}/platform/settings/ai/test": _PLATFORM_REASON,
     f"{API}/platform/settings/email/test": _PLATFORM_REASON,
@@ -470,7 +465,7 @@ async def _seed_plan(seed: OrgSeed, p: str) -> None:
         )
     )
     ids["meta_field_id"] = meta["id"]
-    variable = await _ok(await c.post(f"{base}/variables", json={"name": f"{p}_plan"}))
+    variable = await _ok(await c.post(f"{base}/properties", json={"name": f"{p}_plan"}))
     ids["variable_id"] = variable["id"]
     annotation = await _ok(
         await c.post(
@@ -830,7 +825,7 @@ def _body(method: str, path: str, w: World) -> Any:
         f"{p}/monitors/{{rule_id}}/mute": {"muted_until": later},
         f"{p}/alert-inbox/{{correlation_group_id}}/actions": {"action": "acknowledge"},
         f"{p}/event-types/drifts/{{drift_id}}/actions": {"action": "accept"},
-        f"{p}/variables/drifts/{{drift_id}}/action": {"action": "accept"},
+        f"{p}/properties/drifts/{{drift_id}}/action": {"action": "accept"},
         f"{p}/event-types/{{event_type_id}}/owners": {"user_id": w.a.member_id},
         f"{p}/event-types/{{event_type_id}}/fields": {
             "name": "probe",
@@ -848,7 +843,7 @@ def _body(method: str, path: str, w: World) -> Any:
         f"{p}/events/{{event_id}}/photos/{{photo_id}}/comments": {"body": "probe"},
         f"{p}/events/{{event_id}}/comments": {"body": "probe"},
         f"{p}/events/{{event_id}}/comments/{{comment_id}}/actions": {"action": "resolve"},
-        f"{p}/variables/{{variable_id}}/event-overrides/{{event_id}}": {"values": ["probe"]},
+        f"{p}/properties/{{variable_id}}/event-overrides/{{event_id}}": {"values": ["probe"]},
         f"{p}/scans/{{scan_id}}/metrics/replay": {
             "time_from": (BUCKET - timedelta(days=1)).isoformat(),
             "time_to": BUCKET.isoformat(),
@@ -1000,7 +995,7 @@ async def _snapshot(w: World) -> dict[str, str]:
         f"{base}/events",
         f"{base}/relations",
         f"{base}/meta-fields",
-        f"{base}/variables",
+        f"{base}/properties",
         f"{base}/annotations",
         f"{base}/planned-events",
         f"{base}/branches",
@@ -1282,10 +1277,10 @@ def _body_probes(w: World) -> list[tuple[str, str, dict[str, Any], str]]:
             "ignore",
         ),
         ("PATCH", f"{base}/events/reorder", {"event_ids": [a["event_id"]]}, "ignore"),
-        ("POST", f"{base}/variables/bulk-delete", {"variable_ids": [a["variable_id"]]}, "ignore"),
+        ("POST", f"{base}/properties/bulk-delete", {"variable_ids": [a["variable_id"]]}, "ignore"),
         (
             "POST",
-            f"{base}/variables/bulk-update",
+            f"{base}/properties/bulk-update",
             {"variable_ids": [a["variable_id"]], "description": "x"},
             "ignore",
         ),

@@ -10,7 +10,7 @@ from tripl.tests._value_drift import _insert_drift, _seed
 async def test_action_preserves_omitted_note_and_clears_explicit_null(client: AsyncClient) -> None:
     variable_id, event_id = await _seed(client, "vvd-note-semantics")
     drift_id = await _insert_drift(variable_id, event_id, ["x"])
-    path = f"/api/v1/projects/vvd-note-semantics/variables/drifts/{drift_id}/action"
+    path = f"/api/v1/projects/vvd-note-semantics/properties/drifts/{drift_id}/action"
 
     snoozed = await client.post(
         path,

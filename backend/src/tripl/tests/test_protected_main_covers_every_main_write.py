@@ -108,7 +108,7 @@ async def _seed(client: AsyncClient, slug: str) -> _Plan:
     )
     variable_id = await _created(
         client.post(
-            f"{base}/variables",
+            f"{base}/properties",
             json={"name": "amount", "variable_type": "number", "bindings": ["payload.amount"]},
         )
     )
@@ -176,7 +176,7 @@ async def _drift_action_url(plan: _Plan, kind: str) -> str:
             kind="new_property",
             detail={"presence_rate": 0.3},
         )
-        path = "variables/property-drifts/{}/action"
+        path = "properties/property-drifts/{}/action"
     else:
         drift = VariableValueDrift(
             project_id=project_id,
@@ -184,7 +184,7 @@ async def _drift_action_url(plan: _Plan, kind: str) -> str:
             event_id=UUID(plan.event_id),
             observed_values=["42"],
         )
-        path = "variables/drifts/{}/action"
+        path = "properties/drifts/{}/action"
     async with TestSessionLocal() as session:
         session.add(drift)
         await session.commit()

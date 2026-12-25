@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, delete, func, select, true
+from sqlalchemy import ColumnElement, case, func, select, true
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -58,7 +58,7 @@ from tripl.worker.tasks.metrics.signals import (
     _get_source_freshness_candidates,
 )
 from tripl.worker.tasks.metrics.urls import (
-    _build_item_paths,
+    _build_alert_audit_url,
     _get_org_slug,
     _get_project_slug,
 )
@@ -621,60 +621,6 @@ def _delivery_chunks(
     return list(chunked(anomalies, limit))
 
 
-def _retire_config_anchored_metric_states(
-    session: Session,
-    destinations: list[AlertDestination],
-) -> None:
-    """Delete metric states an OLD worker anchored on a scan config.
-
-    Nothing in this tree writes one: ``_scope_partition_id`` answers NULL for a
-    ``metric`` scope, so every path that creates a state stores NULL. Such a row
-    can only arrive during a rolling deploy. ``migrate`` is a one-shot that app,
-    the worker merely WAITs on, so the previous release's worker
-    is still collecting while the migration commits, and one more collection under
-    the old code inserts a state anchored on ``min(config id)`` — legal, because
-    the partial unique index only covers the NULL space. The migration cannot
-    clear a row created after it ran.
-
-    That row is in NEITHER partition ``_prepare_alert_deliveries`` loads, so no
-    write path can reach it: it is never matched, never closed, and
-    ``_stamp_rule_state`` filters it out too. The READ paths have no scope or
-    config predicate at all — ``_alerting_monitors`` and ``project_service`` load
-    every state of a rule — so ``summarize_monitor_states`` counts it as one
-    permanently active scope and the monitor never returns to "healthy" again.
-    That is the rot the reset migration exists to clear, re-created after its migration.
-
-    DELETED rather than closed, for the reason ``collapse_metric_rule_states``
-    gives for dropping these rows instead of merging them: they are permanently
-    ``is_active=True`` with a frozen bucket, and a closed one would still sit in
-    the rollup as a second copy of a scope whose real row is the project-global
-    one beside it. Nothing is lost with it — the pre-fix ``_stamp_rule_state``
-    dropped the config filter for a metric scope, so any notification stamp this
-    row carries is on the project-global row as well, and that row is reconciled
-    by the ordinary open/close pass either way. No send decision can change:
-    every path that takes one already cannot see this row.
-
-    Scoped to the rules this run dispatches through, which is not a gap:
-    disabling or deleting a rule or its destination deletes every state of the
-    rule (``_alerting_destinations.clear_rule_states``), and deleting the rule
-    itself cascades them.
-    """
-    rule_ids = [
-        rule.id for destination in destinations for rule in destination.rules if rule.enabled
-    ]
-    if not rule_ids:
-        return
-    session.execute(
-        delete(AlertRuleState)
-        .where(
-            AlertRuleState.rule_id.in_(rule_ids),
-            AlertRuleState.scope_type == SCOPE_METRIC,
-            AlertRuleState.scan_config_id.is_not(None),
-        )
-        .execution_options(synchronize_session=False)
-    )
-
-
 # The four columns of ``uq_alert_rule_state_scope``, and the same key MINUS the
 # config for the partial ``uq_alert_rule_state_metric_scope``. Spelled out
 # because the claim below names them as conflict targets while the model names
@@ -850,11 +796,6 @@ def _prepare_alert_deliveries(  # noqa: C901
     # by ``include_lifecycle``. Every config emits them; their states live in
     # the project-global partition, so a multi-scan project alerts once.
     active_candidates.update(_get_lifecycle_candidates(session, config))
-    # Before the state loads below, because what it removes is exactly what
-    # neither of them can see — and one statement for the whole run, not one per
-    # rule, since it finds nothing on every collection but the first after a
-    # deploy that raced.
-    _retire_config_anchored_metric_states(session, destinations)
 
     now = datetime.now(UTC)
     project_slug = _get_project_slug(session, config.project_id)
@@ -928,14 +869,6 @@ def _prepare_alert_deliveries(  # noqa: C901
             # The scope guard on the first load is what keeps the two disjoint,
             # and the ``== config.id`` equality would exclude a NULL anyway —
             # both belts stay on purpose.
-            #
-            # A row in NEITHER partition — ``metric`` scope WITH a scan config,
-            # which only a pre-0zpq.28 worker writes — is unreachable from here
-            # by design. Relaxing either filter would NOT retire it: the second
-            # load overwrites the first's entry under the same
-            # ``(scope_type, scope_ref)`` key, so the close loop would still
-            # never see it. It is deleted before this loop instead, by
-            # ``_retire_config_anchored_metric_states``.
             #
             # What these two loads are NOT is a race-safe existence check. A
             # miss here only decides which branch the send gate takes; the row
@@ -1313,31 +1246,10 @@ def _create_deliveries(
     that keeps a Telegram message under its item cap. A second implementation
     for digests would be a second chance for them to disagree.
     """
-    # Resolved ONCE here, on the caller's own session, and used for every link
-    # of every item of every chunk below.
-    #
-    # Here rather than in the two callers precisely because of the paragraph
-    # above: this is the one place the immediate path and the scheduled flush
-    # meet, so one line fixes both and there is no parameter for a third caller
-    # to forget.
-    #
-    # It used to be read inside the URL builders, once per LINK — three reads
-    # per item for an ordinary scope, two for a release regression, since
-    # ``_build_item_paths`` runs once for the typed rows and again for the
-    # snapshot. ``get_runtime_config_sync`` has no cache, and called with no
-    # session it checks out a SECOND pooled connection for its two
-    # ``app_settings`` SELECTs. On the digest path it did that while
-    # ``alert_flush._build_digest`` held FOR UPDATE locks on the whole buffer
-    # and the flush advisory lock on the first connection.
-    # Passing ``session`` keeps the reads on the connection this transaction
-    # already holds, which is how ``worker/tasks/scan.py`` and
-    # ``metrics/tasks.py`` already call this helper.
-    #
-    # One read is the correctness boundary too, not just the cheap one: the
-    # helper swallows a failed read and falls back to the env config, where
-    # ``app_base_url`` defaults to ``""``. Independent reads therefore let this
-    # delivery's typed items and its frozen ``payload_snapshot`` disagree about
-    # the same item's link, with nothing but a warning in the log to say why.
+    # Once per call and on the caller's session: this read has no cache, and the
+    # digest flush calls in while it holds row locks, so a read per item would
+    # take a second connection under them. It also falls back to an empty base on
+    # failure, which must not differ between the items of one delivery.
     app_base_url = app_settings_service.get_runtime_config_sync(session).app_base_url
     # The organization every link of this delivery names (F20 PR8): a project
     # slug alone is unique only inside its organization. Once, like the base.
@@ -1351,33 +1263,14 @@ def _create_deliveries(
     detected_at_of = detected_at_by_anomaly or {}
     delivery_ids: list[uuid.UUID] = []
     for chunk in _delivery_chunks(anomalies, channel=destination.type, chunk_items=chunk_items):
-        delivery = AlertDelivery(
-            project_id=config.project_id,
-            scan_config_id=config.id,
-            scan_job_id=scan_job_id,
-            destination_id=destination.id,
-            rule_id=rule.id,
-            status=AlertDeliveryStatus.pending.value,
-            channel=destination.type,
-            matched_count=len(chunk),
-            payload_snapshot=None,
-        )
-        session.add(delivery)
-        session.flush()
-        # The snapshot is built AFTER the flush because it now contains
-        # links back to this delivery's own audit row, and those need
-        # the id. Whole-object assignment (not in-place mutation) so
-        # SQLAlchemy sees the JSON column change.
         snapshot = _build_delivery_snapshot(
             config,
             project_slug=project_slug,
-            app_base_url=app_base_url,
             org_slug=org_slug,
             rule=rule,
             destination=destination,
             anomalies=chunk,
             scope_names=scope_names,
-            delivery_id=delivery.id,
             attribution_lines=attribution_lines,
         )
         if not chunk_items:
@@ -1387,7 +1280,19 @@ def _create_deliveries(
             # cadence is already gone), and by send time the buffer rows are
             # gone. Recorded at creation, where the caller's intent is known.
             snapshot["digest"] = True
-        delivery.payload_snapshot = snapshot
+        delivery = AlertDelivery(
+            project_id=config.project_id,
+            scan_config_id=config.id,
+            scan_job_id=scan_job_id,
+            destination_id=destination.id,
+            rule_id=rule.id,
+            status=AlertDeliveryStatus.pending.value,
+            channel=destination.type,
+            matched_count=len(chunk),
+            payload_snapshot=snapshot,
+        )
+        session.add(delivery)
+        session.flush()
 
         for anomaly in chunk:
             absolute_delta = abs(anomaly.actual_count - anomaly.expected_count)
@@ -1441,22 +1346,8 @@ def _create_deliveries(
             # Add a reader, route it through the helper — do not re-derive the
             # ratio here or anywhere else.
             percent_delta = percent_delta_of(anomaly.actual_count, anomaly.expected_count)
-            details_path, monitoring_path = _build_item_paths(
-                project_slug,
-                org_slug=org_slug,
-                app_base_url=app_base_url,
-                scope_type=anomaly.scope_type,
-                scope_ref=anomaly.scope_ref,
-                event_id=anomaly.event_id,
-                delivery_id=delivery.id,
-                correlation_group_id=correlation_by_anomaly.get(id(anomaly)),
-            )
-            item_group_id = correlation_by_anomaly.get(id(anomaly))
-            prior_deliveries, first_delivered_at = (
-                group_history.get(item_group_id, (0, None))
-                if item_group_id is not None
-                else (None, None)
-            )
+            item_group_id = correlation_by_anomaly[id(anomaly)]
+            prior_deliveries, first_delivered_at = group_history.get(item_group_id, (0, None))
             session.add(
                 AlertDeliveryItem(
                     delivery_id=delivery.id,
@@ -1471,8 +1362,15 @@ def _create_deliveries(
                     expected_count=anomaly.expected_count,
                     absolute_delta=absolute_delta,
                     percent_delta=percent_delta,
-                    details_path=details_path,
-                    monitoring_path=monitoring_path,
+                    details_path=_build_alert_audit_url(
+                        project_slug,
+                        delivery.id,
+                        org_slug=org_slug,
+                        app_base_url=app_base_url,
+                        scope_type=anomaly.scope_type,
+                        scope_ref=anomaly.scope_ref,
+                        correlation_group_id=item_group_id,
+                    ),
                     drift_field=getattr(anomaly, "drift_field", None),
                     drift_type=getattr(anomaly, "drift_type", None),
                     sample_value=getattr(anomaly, "sample_value", None),
@@ -1494,15 +1392,14 @@ def _create_deliveries(
                     episodes=getattr(anomaly, "episodes", None),
                 )
             )
-            if item_group_id is not None:
-                _touch_correlation_state(
-                    session,
-                    project_id=config.project_id,
-                    correlation_group_id=item_group_id,
-                    # A digest line's ``bucket`` is its PEAK; the incident was
-                    # last seen at the end of its span.
-                    seen_at=getattr(anomaly, "span_to", None) or anomaly.bucket,
-                )
+            _touch_correlation_state(
+                session,
+                project_id=config.project_id,
+                correlation_group_id=item_group_id,
+                # A digest line's ``bucket`` is its PEAK; the incident was
+                # last seen at the end of its span.
+                seen_at=getattr(anomaly, "span_to", None) or anomaly.bucket,
+            )
         delivery_ids.append(delivery.id)
 
     return delivery_ids

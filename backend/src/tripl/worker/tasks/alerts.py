@@ -655,13 +655,6 @@ def _stamp_rule_state(session: Session, delivery: AlertDelivery) -> None:
         # webhook and email paths keep no delivered-marker to skip on the way
         # Telegram and the ticket channels do: the alert would ship twice
         # because a bookkeeping write raised after the send.
-        #
-        # It does not reach the row an old worker anchored on a config
-        # mid-deploy either: the ``.is_(None)`` arm above excludes that one on
-        # purpose, so it is never stamped — and stamping it is what used to keep
-        # it looking freshly notified forever. Retiring it is dispatch's job,
-        # not this one's: ``metrics.dispatch._retire_config_anchored_metric_states``
-        # deletes it on the next collection that dispatches the rule.
         for state in session.execute(select(AlertRuleState).where(*filters)).scalars():
             state.last_notified_at = delivery.sent_at
             state.last_notified_delivery_id = delivery.id

@@ -324,8 +324,7 @@ Routers currently registered:
 - `/projects/{slug}/event-types/{event_type_id}/fields`
 - `/projects/{slug}/relations`
 - `/projects/{slug}/meta-fields`
-- `/projects/{slug}/properties` (the same handlers still answer under the
-  deprecated `/projects/{slug}/variables` for older clients)
+- `/projects/{slug}/properties`
 - `/projects/{slug}/events`
 - `/data-sources`
 - `/projects/{slug}/scans`
@@ -616,7 +615,7 @@ Project-specific expectations:
 - **update the docs when you change files**: any change to behavior, the HTTP API, config/env, or a user-facing feature must update the documentation site under `website/docs/` in the SAME change; run `make sync-types` when the HTTP API changed.
 
 Operational assumptions to preserve unless intentionally changing them:
-- The job queue lives in PostgreSQL (`worker_jobs`); there is no message broker. A job is held under a lease (`worker_lease_seconds`) and re-claimed after a lost one, at most `worker_max_lost_leases` times, so tasks must be safe to re-run.
+- The job queue lives in PostgreSQL (`worker_jobs`); there is no message broker. A job is held under a lease (`SupervisorConfig.lease_seconds`) and re-claimed after a lost one, at most `SupervisorConfig.max_lost_leases` times, so tasks must be safe to re-run.
 - PostgreSQL is the system of record for catalog, metrics, anomalies, and alert deliveries.
 - Warehouses (ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, PostgreSQL) are read from external data sources and are not the app database.
 - API and worker should both be runnable together via Compose.

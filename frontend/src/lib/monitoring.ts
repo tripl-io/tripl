@@ -34,9 +34,7 @@ const SCOPES_WITH_MONITORING_ROUTE = new Set<string>([
  * A release regression compares a release COHORT against the previous release.
  * The event monitoring page charts every version over the chart's own range
  * against the seasonal baseline — a different numerator, denominator, window AND
- * estimator — so, in the words of the backend builder that refuses to emit this
- * same link (`_build_monitoring_url`, backend/src/tripl/worker/tasks/metrics/
- * urls.py), it "could not corroborate the alert even in principle". A reader who
+ * estimator — so it could not corroborate the alert even in principle. A reader who
  * follows it sees a chart that disagrees with the alert and cannot tell which
  * one is wrong. The backend made that call and the frontend was still sending
  * people there — one decision, made twice, in opposite

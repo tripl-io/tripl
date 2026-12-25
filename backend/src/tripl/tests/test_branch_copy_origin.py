@@ -171,16 +171,16 @@ async def test_merge_moves_an_override_onto_the_namesake_its_event_came_from(
     slug = "origin-merge-override"
     _, first, second = await _namesakes(client, slug)
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "plan", "variable_type": "string"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "plan", "variable_type": "string"}
     )
     assert created.status_code == 201, created.text
     branch_id = await _create_branch(client, slug)
     copies = await _copies(branch_id)
-    listed = await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")
+    listed = await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
     items = listed.json()["items"] if isinstance(listed.json(), dict) else listed.json()
     branch_variable = next(v["id"] for v in items if v["name"] == "plan")
     put = await client.put(
-        f"/api/v1/projects/{slug}/variables/{branch_variable}/event-overrides/"
+        f"/api/v1/projects/{slug}/properties/{branch_variable}/event-overrides/"
         f"{copies[first]}?branch={branch_id}",
         json={"values": ["gold"]},
     )
@@ -372,11 +372,11 @@ async def test_revert_restores_an_override_onto_the_copy_of_its_base_event(
     et_id = await _seed_plan(client, slug)
     tap = await _post_event(client, slug, et_id, "tap")
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "plan", "variable_type": "string"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "plan", "variable_type": "string"}
     )
     assert created.status_code == 201, created.text
     put = await client.put(
-        f"/api/v1/projects/{slug}/variables/{created.json()['id']}/event-overrides/{tap}",
+        f"/api/v1/projects/{slug}/properties/{created.json()['id']}/event-overrides/{tap}",
         json={"values": ["gold"]},
     )
     assert put.status_code == 200, put.text
@@ -395,7 +395,7 @@ async def test_revert_restores_an_override_onto_the_copy_of_its_base_event(
         )
     await _post_event(client, slug, str(branch_type), "tap", branch_id=branch_id)
     changed = await client.put(
-        f"/api/v1/projects/{slug}/variables/{branch_variable}/event-overrides/"
+        f"/api/v1/projects/{slug}/properties/{branch_variable}/event-overrides/"
         f"{copies[tap]}?branch={branch_id}",
         json={"values": ["silver"]},
     )

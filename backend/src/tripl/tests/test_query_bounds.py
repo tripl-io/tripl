@@ -3,8 +3,6 @@
 An over-ceiling value is a 422 that names the parameter; an in-range value is a 200.
 """
 
-import uuid
-
 import pytest
 from httpx import AsyncClient
 
@@ -29,11 +27,6 @@ async def _project(client: AsyncClient) -> None:
             "query.window_hours: Input should be less than",
         ),
         (f"{PROJECT}/overview/top-events?limit=999999", "query.limit: Input should be less than"),
-        # The bound is checked before the data source is loaded, so any id does.
-        (
-            f"/api/v1/data-sources/{uuid.UUID(int=0)}/stats?window_hours=99999",
-            "query.window_hours: Input should be less than",
-        ),
         (f"{PROJECT}/events?limit=999999", "query.limit: Input should be less than"),
         ("/api/v1/users?limit=999999", "query.limit: Input should be less than"),
         ("/api/v1/users?offset=-1", "query.offset: Input should be greater than"),

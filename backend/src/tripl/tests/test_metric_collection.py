@@ -307,14 +307,12 @@ def test_collect_fact_ratio_handles_divide_by_zero(
                     "aggregation": "count",
                     "measure_column": None,
                     "distinct_column": None,
-                    "row_filter": None,
                 },
                 "denominator": {
                     "fact_table_id": str(denominator_ft.id),
                     "aggregation": "count_distinct",
                     "measure_column": None,
                     "distinct_column": "user_id",
-                    "row_filter": None,
                 },
             },
             interval=ScanInterval.h1,
@@ -1674,17 +1672,3 @@ def test_per_metric_and_batch_filter_are_value_identical(dialect: SqlDialect) ->
     assert batch_filter is not None
     # The exact boolean expression used in both paths must be identical.
     assert per_metric_query.endswith(f"WHERE {batch_filter}")
-
-
-def test_effective_filter_names_folds_legacy_row_filter() -> None:
-    assert _fact_conditions._effective_filter_names({"row_filter": "positive"}) == ("positive",)
-
-
-def test_effective_filter_names_merges_list_and_legacy() -> None:
-    config = {"row_filters": ["positive"], "row_filter": "big"}
-    assert _fact_conditions._effective_filter_names(config) == ("positive", "big")
-
-
-def test_effective_filter_names_dedups_legacy_already_present() -> None:
-    config = {"row_filters": ["positive"], "row_filter": "positive"}
-    assert _fact_conditions._effective_filter_names(config) == ("positive",)

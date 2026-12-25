@@ -111,10 +111,8 @@ export function adaptMetricSeries(res: MetricSeriesResponse): EventMetricsRespon
     // The catalog serves its signals in the open-signal shape itself.
     latest_signal: res.latest_signal ?? null,
     data: res.data.map(metricPointToEventPoint),
-    // Per-metric forecasting renders a dashed tail that trends toward 0, which
-    // is misleading for fractional (ratio/avg) catalog metrics. Drop it for the
-    // metric scope; event-scope forecasts come from their own endpoint and are
-    // left untouched.
+    // The catalog serves no forecast: a tail trending toward 0 misleads on a
+    // fractional metric.
     forecast: [],
     // The project sigma narrowed by this metric's false-positive override,
     // the multiplier the detector scored it with.

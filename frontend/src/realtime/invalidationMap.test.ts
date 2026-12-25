@@ -105,12 +105,6 @@ describe('invalidationKeysFor', () => {
     expect(hasKey(keys, ['topbarNotifications', SLUG])).toBe(true)
     expect(hasKey(keys, ['alertDeliveries', SLUG])).toBe(true)
   })
-
-  it('project_summary.updated refreshes the project list and overview', () => {
-    const keys = invalidationKeysFor('project_summary.updated', SLUG)
-    expect(hasKey(keys, ['projects'])).toBe(true)
-    expect(hasKey(keys, ['project', SLUG])).toBe(true)
-  })
 })
 
 describe('invalidateForEvent', () => {
@@ -187,7 +181,7 @@ describe('bursts of events are coalesced', () => {
       client.setQueryData(overviewTopEventsKey(SLUG), [])
       await vi.advanceTimersByTimeAsync(0)
 
-      invalidateForEvent(client, 'project_summary.updated', SLUG)
+      invalidateForEvent(client, 'scan_job.updated', SLUG)
       await vi.advanceTimersByTimeAsync(0)
 
       expect(fast).toHaveBeenCalledTimes(2)
@@ -222,12 +216,12 @@ describe('bursts of events are coalesced', () => {
       answers[0]!()
       await vi.advanceTimersByTimeAsync(0)
 
-      invalidateForEvent(client, 'project_summary.updated', SLUG)
+      invalidateForEvent(client, 'signals.updated', SLUG)
       expect(queryFn).toHaveBeenCalledTimes(2)
       // Events keep arriving while that request is still out.
       for (let i = 0; i < 5; i++) {
         await vi.advanceTimersByTimeAsync(INVALIDATION_COALESCE_MS)
-        invalidateForEvent(client, 'project_summary.updated', SLUG)
+        invalidateForEvent(client, 'signals.updated', SLUG)
       }
       expect(queryFn).toHaveBeenCalledTimes(2)
       answers[1]!()

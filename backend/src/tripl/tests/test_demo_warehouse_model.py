@@ -27,8 +27,8 @@ from tripl.config import settings
 from tripl.core.adapters import registry
 from tripl.core.adapters.demo_memory import MAX_EVENTS_WINDOW, DemoMemoryAdapter
 from tripl.core.adapters.demo_postgres import DemoPostgresAdapter
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import SqlDialect, dialect_for_db_type
-from tripl.core.adapters.synthetic import SyntheticCapabilityError
 from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
     SeriesPoint,
@@ -45,6 +45,7 @@ from tripl.models.data_source import DEMO_DB_TYPES, DBType
 from tripl.schemas.data_source import CONNECTION_SETTINGS_MODELS
 from tripl.services.demo import noise, pipeline
 from tripl.services.release_annotations import releases_to_annotate
+from tripl.tests._demo_hour_counts import hour_counts
 
 HOUR = calendar.HOUR
 #: A fixed "now", mid-hour and mid-slice, so nothing depends on the wall clock.
@@ -68,7 +69,7 @@ def hourly_counts() -> dict[datetime, dict[tuple[str, str], int]]:
     counts: dict[datetime, dict[tuple[str, str], int]] = {}
     hour = END - timedelta(days=31)
     while hour < END:
-        counts[hour] = rows.hour_counts(hour)
+        counts[hour] = hour_counts(hour)
         hour += HOUR
     return counts
 
@@ -452,7 +453,7 @@ def cycle_paywall_counts() -> dict[datetime, int]:
     counts: dict[datetime, int] = {}
     while hour < _CYCLE_START + _CYCLE:
         counts[hour] = sum(
-            n for (name, _), n in rows.hour_counts(hour).items() if name == calendar.PROMO_EVENT
+            n for (name, _), n in hour_counts(hour).items() if name == calendar.PROMO_EVENT
         )
         hour += HOUR
     return counts
@@ -527,7 +528,7 @@ def incident_series() -> Callable[[str, str, datetime, datetime], list[SeriesPoi
     def totals(hour: datetime) -> dict[tuple[str, str], int]:
         if hour not in by_hour:
             counts: collections.Counter[tuple[str, str]] = collections.Counter()
-            for (name, _platform), n in rows.hour_counts(hour).items():
+            for (name, _platform), n in hour_counts(hour).items():
                 counts[("event", name)] += n
                 counts[("event_type", _EVENT_TYPE[name])] += n
             by_hour[hour] = {key: counts[key] for key in _INCIDENT_SERIES}
@@ -713,7 +714,7 @@ def test_row_counts_are_the_hour_counts_outside_regressions() -> None:
     counted = collections.Counter(
         (str(row["event_name"]), str(row["platform"])) for row in rows.events_for_hour(hour)
     )
-    for key, expected in rows.hour_counts(hour).items():
+    for key, expected in hour_counts(hour).items():
         if key[0] in regressed:
             assert counted[key] <= expected
         else:
@@ -759,18 +760,18 @@ def test_the_engine_counts_what_the_rows_hold(engine: DemoMemoryAdapter) -> None
 
 def test_property_breakdowns_read_the_unquoted_value(engine: DemoMemoryAdapter) -> None:
     t0, t1 = END - timedelta(hours=3), END
-    _, _, out = engine.get_time_bucketed_breakdown_counts(
+    _, _, out = engine.get_time_bucketed_breakdown_counts_multi(
         schema.EVENTS_SCAN_SQL,
         "event_time",
         "1h",
-        "properties.source",
+        ["properties.source"],
         ["event_type"],
         ["properties"],
         None,
         t0,
         t1,
     )
-    values = {row[1] for row in out if row[3] == "search"}
+    values = {row[2] for row in out if row[4] == "search"}
     assert {"typed", "voice"} <= values
     assert all(not str(value).startswith('"') for value in values)
 
@@ -797,7 +798,7 @@ def test_the_engine_answers_the_active_sessions_metric(engine: DemoMemoryAdapter
 
 
 def test_the_engine_is_bounded(engine: DemoMemoryAdapter) -> None:
-    with pytest.raises(SyntheticCapabilityError):
+    with pytest.raises(WarehouseCapabilityError):
         engine.get_time_bucketed_counts(
             schema.EVENTS_SCAN_SQL,
             "event_time",
@@ -818,20 +819,20 @@ def test_the_engine_is_bounded(engine: DemoMemoryAdapter) -> None:
 def test_the_engine_ranks_a_long_window_as_a_stream(engine: DemoMemoryAdapter) -> None:
     long_start = END - timedelta(days=12)
     with engine.top_n_ranking_window(long_start, END):
-        _, _, out = engine.get_time_bucketed_breakdown_counts(
+        _, _, out = engine.get_time_bucketed_breakdown_counts_multi(
             schema.EVENTS_SCAN_SQL,
             "event_time",
             "1h",
-            "country",
-            ["event_type"],
+            ["country"],
+            ["event_type", "country"],
             [],
             None,
             END - HOUR,
             END,
             values_limit=3,
         )
-    assert {row[1] for row in out} <= {"US", "IN", "Other", "GB", "BR"}
-    assert any(row[2] == 1 for row in out)
+    assert {row[2] for row in out} <= {"US", "IN", "Other", "GB", "BR"}
+    assert any(row[3] == 1 for row in out)
 
 
 # -- the data source type -------------------------------------------------------------

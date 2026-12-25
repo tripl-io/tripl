@@ -1,4 +1,4 @@
-"""The public payload of a settings resolution (what ``/settings`` answers).
+"""The public payload of a settings resolution (what ``/platform/settings`` answers).
 
 Private half of :mod:`tripl.services.app_settings_service`, which re-exports
 every name here; import from the facade.
@@ -32,22 +32,30 @@ from tripl.services._app_settings_sources import (
 
 logger = logging.getLogger(__name__)
 
+#: A worker silent for this long is not counted as active: three missed heartbeats
+#: of the supervisor (``SupervisorConfig.heartbeat_seconds``).
+_LIVE_WORKER_WINDOW = timedelta(seconds=60)
+
 
 async def service_settings_payload(
     session: AsyncSession, overrides: dict[str, Any]
 ) -> dict[str, Any]:
     """Public operator-scope settings for already-read overrides, plus migration status.
 
-    Every router path goes through here (or :func:`resolved_settings_payload`) so
-    GET and PATCH answer identically: the frontend writes the PATCH response
-    straight into its query cache, so a field present on one and absent from the
-    other blanks out on the next save.
+    Every router path goes through here so GET and PATCH answer identically:
+    the frontend writes the PATCH response straight into its query cache, so a
+    field present on one and absent from the other blanks out on the next save.
     """
-    return await resolved_settings_payload(session, resolve_settings(overrides, None))
+    return public_service_settings(
+        resolve_settings(overrides, None),
+        await migration_status_service.get_migration_status(session),
+        demo_warehouse=await asyncio.to_thread(_demo_warehouse_status),
+        active_workers=await _active_worker_count(session),
+    )
 
 
 async def _active_worker_count(session: AsyncSession) -> int:
-    cutoff = datetime.now(UTC) - timedelta(seconds=max(60, settings.worker_heartbeat_seconds * 3))
+    cutoff = datetime.now(UTC) - _LIVE_WORKER_WINDOW
     try:
         count = await session.scalar(
             select(func.count())
@@ -57,18 +65,6 @@ async def _active_worker_count(session: AsyncSession) -> int:
     except OperationalError, ProgrammingError:
         return 0
     return int(count or 0)
-
-
-async def resolved_settings_payload(
-    session: AsyncSession, resolved: ResolvedSettings
-) -> dict[str, Any]:
-    """The public payload of any resolution: operator, organization or combined."""
-    return public_service_settings(
-        resolved,
-        await migration_status_service.get_migration_status(session),
-        demo_warehouse=await asyncio.to_thread(_demo_warehouse_status),
-        active_workers=await _active_worker_count(session),
-    )
 
 
 def _demo_warehouse_status() -> dict[str, Any] | None:

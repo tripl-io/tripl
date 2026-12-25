@@ -196,7 +196,6 @@ def test_collapsing_rows_record_the_distribution(sync_session: Session, plan) ->
     assert row.distinct_count == 2
     assert row.total_count == 100
     assert row.observed_at is not None
-    assert result.field_observations_written == 1
     # The stored value is unchanged: the busiest row still wins.
     assert _stored_screen(sync_session, plan) == "map/main"
     # And the run summary's line keeps its wording.

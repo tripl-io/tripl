@@ -20,13 +20,14 @@ from decimal import Decimal
 
 import pytest
 
-from tripl.core.adapters import measure_validator, sql_common, synthetic
+from tripl.core.adapters import measure_validator, memory_sql, sql_common
 from tripl.core.adapters.athena import AthenaAdapter
 from tripl.core.adapters.base import BaseAdapter
 from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.databricks import DatabricksAdapter
 from tripl.core.adapters.deadline import StatementDeadline
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
@@ -40,7 +41,6 @@ from tripl.core.adapters.sql_common import (
     truncate_sql,
     validate_identifier_column,
 )
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.core.adapters.trino_expr import TrinoExpressions
 from tripl.models.domain_enums import MetricAggregation
@@ -275,7 +275,6 @@ _SHARED_ON_DIALECT_BASE = (
 
 #: Written once on ``BaseAdapter`` for every adapter.
 _SHARED_ON_BASE = (
-    "get_time_bucketed_breakdown_counts",
     "_query_deadline",
     "_validate_column",
     "_aggregate_value_sql",
@@ -354,15 +353,15 @@ def test_every_message_names_its_own_engine(cls: type[DialectSqlAdapter], label:
         adapter._key_list_decoder("props")("{not json")
 
 
-def test_the_single_breakdown_is_the_multi_breakdown_without_its_column_cell() -> None:
+def test_a_breakdown_row_names_its_column_and_carries_a_utc_bucket() -> None:
     bucket = datetime(2026, 4, 1, 6)
     cursor = StatementCursor(hang=False, rows=[(bucket, "country", "US", 0, "US", 3)])
     adapter = _trino(cursor, timeout=None)
-    names, json_value_names, rows = adapter.get_time_bucketed_breakdown_counts(
-        _BASE, "ts", "1h", "country", ["country"], [], None, _FROM, _TO
+    names, json_value_names, rows = adapter.get_time_bucketed_breakdown_counts_multi(
+        _BASE, "ts", "1h", ["country"], ["country"], [], None, _FROM, _TO
     )
     assert (names, json_value_names) == (["country"], [])
-    assert rows == [(bucket.replace(tzinfo=UTC), "US", 0, "US", 3)]
+    assert rows == [(bucket.replace(tzinfo=UTC), "country", "US", 0, "US", 3)]
     assert "GROUP BY GROUPING SETS" in cursor.statements[0]
 
 
@@ -389,8 +388,8 @@ def test_one_aggregate_builder_quotes_the_measure_per_dialect(
         adapter._aggregate_value_sql(MetricAggregation.max, "price")
 
 
-def test_the_synthetic_adapter_builds_no_sql_to_quote() -> None:
-    adapter = object.__new__(SyntheticAdapter)
+def test_the_in_memory_adapter_builds_no_sql_to_quote() -> None:
+    adapter = object.__new__(DemoMemoryAdapter)
     with pytest.raises(NotImplementedError):
         adapter._quote_ident("amount")
 
@@ -417,7 +416,7 @@ def test_databricks_sends_the_shared_shape_for_a_breakdown_without_keys() -> Non
 
 def test_every_adapter_holds_identifiers_to_one_grammar() -> None:
     assert measure_validator.IDENTIFIER_RE is sql_common.IDENTIFIER_RE
-    assert synthetic.IDENTIFIER_RE is sql_common.IDENTIFIER_RE
+    assert memory_sql.IDENTIFIER_RE is sql_common.IDENTIFIER_RE
     for adapter_cls in (PostgresAdapter, BigQueryAdapter, ClickHouseAdapter, TrinoAdapter):
         assert adapter_cls._validate_column is BaseAdapter._validate_column
 

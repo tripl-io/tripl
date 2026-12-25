@@ -12,7 +12,6 @@ from tripl.core.analyzers.release_regression import (
     REASON_POPULATION_MISMATCH,
     RegressionSettings,
     ReleaseRegressionReport,
-    detect_release_regressions,
     detect_release_regressions_by_scope,
 )
 
@@ -44,13 +43,13 @@ def _scenario(*, new_login: int, new_daily_total: int):
 
 
 def _report(release_total, all_traffic, scope_counts, settings=None):
-    return detect_release_regressions(
+    return detect_release_regressions_by_scope(
         release_total_by_bucket=release_total,
         all_traffic_by_bucket=all_traffic,
-        scope_counts=scope_counts,
+        scope_counts_by_scope_type={"event": scope_counts},
         latest_bucket=DAYS[-1],
         settings=settings or RegressionSettings(),
-    )
+    )["event"]
 
 
 def _run(release_total, all_traffic, scope_counts, settings=None):
@@ -844,13 +843,13 @@ def _train_report(
     train: _Train, settings: RegressionSettings | None = None
 ) -> ReleaseRegressionReport:
     release_total, all_traffic, scope_counts = train
-    return detect_release_regressions(
+    return detect_release_regressions_by_scope(
         release_total_by_bucket=release_total,
         all_traffic_by_bucket=all_traffic,
-        scope_counts=scope_counts,
+        scope_counts_by_scope_type={"event": scope_counts},
         latest_bucket=_TRAIN[-1],
         settings=settings,
-    )
+    )["event"]
 
 
 def _assert_not_handed_over(report: ReleaseRegressionReport) -> None:

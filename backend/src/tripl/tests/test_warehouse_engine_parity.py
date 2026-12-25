@@ -56,10 +56,10 @@ from tripl.core.adapters.greenplum import GreenplumAdapter
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.redshift import RedshiftAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.models.domain_enums import MetricAggregation
 from tripl.schemas.field_definition import FieldDefinitionCreate, FieldDefinitionUpdate
+from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 
@@ -69,11 +69,7 @@ _BASE = "SELECT time, event_name, amount FROM events"
 _ALLOWED = {"time", "event_name", "amount"}
 _SPECS = [AggregateSpec(key="k_cnt", aggregation=MetricAggregation.count)]
 
-# The synthetic dataset's own fixture values, copied from test_synthetic_adapter.py
-# so both files describe the same warehouse.
 _ANCHOR = datetime(2026, 6, 1, tzinfo=UTC)
-_HISTORY_DAYS = 30
-_SEED = 7
 
 
 # --------------------------------------------------------------------------- #
@@ -364,11 +360,9 @@ def _breakdown_counts(adapter: BaseAdapter) -> None:
     )
 
 
-# The ABC declares four ``values_limit`` methods, and all three SQL adapters
-# implement the single-column count one by delegating to the multi one, so these
-# three cover every distinct path into the top-values pre-query. Driving all of
-# them is the point: a fix applied to one entry point and missed on another is
-# the likely partial failure, and a single-method test would wave it by.
+# The ABC declares three ``values_limit`` methods, and these cover every path into
+# the top-values pre-query. Driving all of them is the point: a fix applied to one
+# entry point and missed on another is the likely partial failure.
 _ENTRY_POINTS: dict[str, Callable[[BaseAdapter], None]] = {
     "multi_aggregate_breakdown": _multi_aggregate_breakdown,
     "aggregate_breakdown": _aggregate_breakdown,
@@ -461,7 +455,7 @@ def test_all_breakdown_entry_points_share_one_ranking_query(engine: str) -> None
     assert _TIE_BREAK[engine] in statements[0]
 
 
-def test_synthetic_breakdown_keeps_values_limit_minus_one_real_values() -> None:
+def test_in_memory_breakdown_keeps_values_limit_minus_one_real_values() -> None:
     """The in-memory warehouse, end to end: 3 slots means 2 values plus 'Other'.
 
     The SQL adapters' cut is asserted on generated text above; this asserts the
@@ -471,7 +465,7 @@ def test_synthetic_breakdown_keeps_values_limit_minus_one_real_values() -> None:
     Red on revert of the ``- 1``: an unfolded run over this window returns six
     countries, so a cut of 3 would leave three non-'Other' values here.
     """
-    adapter = SyntheticAdapter(seed=_SEED, anchor=_ANCHOR, history_days=_HISTORY_DAYS)
+    adapter = RowsAdapter.month_before(_ANCHOR)
     time_from, time_to = _ANCHOR - timedelta(days=20), _ANCHOR
     specs = [AggregateSpec(key="cnt", aggregation=MetricAggregation.count)]
 
@@ -508,7 +502,7 @@ def test_the_tie_break_direction_the_sql_adapters_copy_is_the_in_memory_one() ->
     Red on revert: the SQL half asserts the ascending key is present, and before
     the fix there was no value key in any of the three statements.
     """
-    adapter = SyntheticAdapter(seed=_SEED, anchor=_ANCHOR, history_days=_HISTORY_DAYS)
+    adapter = RowsAdapter.month_before(_ANCHOR)
     tied = [{"c": "b"}, {"c": "b"}, {"c": "a"}, {"c": "z"}]
 
     kept = adapter._top_values(tied, "c", 3)
@@ -980,23 +974,13 @@ def _seeded_event(button_id: str | None, offset_minutes: int) -> dict[str, objec
     }
 
 
-def _adapter_over(counts: tuple[tuple[str | None, int], ...]) -> SyntheticAdapter:
-    """A synthetic adapter whose ``events`` table is exactly ``counts``.
-
-    The generated dataset has no column holding both NULL and ``''``, and no
-    cheap way to force a chosen count per value, so the rows are supplied
-    directly. Everything else — bucketing, folding, aggregation — is the real
-    adapter's.
-    """
-    adapter = SyntheticAdapter(seed=_SEED, anchor=_ANCHOR, history_days=_HISTORY_DAYS)
+def _adapter_over(counts: tuple[tuple[str | None, int], ...]) -> RowsAdapter:
+    """The in-memory engine over an ``events`` table that is exactly ``counts``."""
     values = [value for value, count in counts for _ in range(count)]
-    adapter._events = [_seeded_event(value, offset) for offset, value in enumerate(values)]
-    return adapter
+    return RowsAdapter(events=[_seeded_event(value, offset) for offset, value in enumerate(values)])
 
 
-def _button_breakdown(
-    adapter: SyntheticAdapter, values_limit: int | None
-) -> list[tuple[object, ...]]:
+def _button_breakdown(adapter: RowsAdapter, values_limit: int | None) -> list[tuple[object, ...]]:
     _cols, _json, rows = adapter.get_time_bucketed_aggregate_breakdown(
         "SELECT * FROM events",
         "event_time",
@@ -2462,7 +2446,7 @@ def test_the_in_memory_engine_declines_a_pattern_python_itself_refuses() -> None
     Red on revert: ``re.PatternError`` propagates out of
     ``validate_field_contracts`` instead of the expectation being skipped.
     """
-    adapter = SyntheticAdapter(seed=_SEED, anchor=_ANCHOR, history_days=_HISTORY_DAYS)
+    adapter = RowsAdapter.month_before(_ANCHOR)
     orders = "SELECT * FROM orders"
     uncompilable = FieldContractExpectation(
         field_name="country", drift_type="regex_violation", threshold=0.0, regex="["

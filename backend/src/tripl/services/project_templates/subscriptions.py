@@ -279,17 +279,14 @@ TEMPLATE = ProjectTemplate(
         TemplateAlertSuggestion(
             "subscription_volume_drop",
             "Volume drops on trial and subscription starts.",
-            ("events", "metrics"),
         ),
         TemplateAlertSuggestion(
             "payment_failure_spike",
             "Spike in failed payments.",
-            ("events",),
         ),
         TemplateAlertSuggestion(
             "billing_schema_drift",
             "Schema drift on subscription and billing events.",
-            ("schema_drifts",),
         ),
     ),
 )

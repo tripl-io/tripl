@@ -2,7 +2,7 @@
 
 These mirror the event-metric shapes in ``schemas.event_metric`` but carry a
 float ``value`` instead of an integer ``count`` — a catalog metric can be a
-ratio or average, not just a count — and reuse the shared ``ForecastPoint`` /
+ratio or average, not just a count — and reuse the shared
 ``MetricSignalResponse`` / ``AppVersionInfo`` models so the frontend renders a
 metric series with the same chart primitives it already uses for events.
 """
@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 from tripl.models.domain_enums import AnomalyDirection, ScanInterval
 from tripl.schemas.event_metric import (
     AppVersionInfo,
-    ForecastPoint,
     MetricSignalResponse,
     SignalVerdictInfo,
 )
@@ -55,7 +54,6 @@ class MetricSeriesResponse(BaseModel):
     # value cannot ship silently at 4.0.
     sigma_threshold: float
     data: list[MetricSeriesPoint]
-    forecast: list[ForecastPoint] = []
 
 
 class MetricBreakdownSeries(BaseModel):

@@ -10,7 +10,7 @@ Same table as the photo threads, a different anchor. Nothing here reaches
 index, because every one of those selects on ``photo_id``. The merge does one
 thing with it and only one: a thread hanging on a BRANCH row is moved to main —
 onto the twin that row already reads through, else the row the merge gives the
-event (``_move_event_threads_to_main``).
+event (``plan_branch_merge_service._hand_over_event_discussions``).
 """
 
 from __future__ import annotations

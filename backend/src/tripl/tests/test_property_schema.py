@@ -154,7 +154,7 @@ async def _project(client: AsyncClient, slug: str) -> None:
 
 async def _variable(client: AsyncClient, slug: str, name: str, branch: str | None = None) -> dict:
     query = f"?branch={branch}" if branch else ""
-    items = (await client.get(f"/api/v1/projects/{slug}/variables{query}")).json()["items"]
+    items = (await client.get(f"/api/v1/projects/{slug}/properties{query}")).json()["items"]
     return next(v for v in items if v["name"] == name)
 
 
@@ -162,7 +162,7 @@ async def _patch(
     client: AsyncClient, slug: str, var_id: str, body: dict, branch: str | None = None
 ) -> Any:
     query = f"?branch={branch}" if branch else ""
-    return await client.patch(f"/api/v1/projects/{slug}/variables/{var_id}{query}", json=body)
+    return await client.patch(f"/api/v1/projects/{slug}/properties/{var_id}{query}", json=body)
 
 
 @pytest.mark.asyncio
@@ -170,14 +170,14 @@ async def test_create_stores_and_returns_the_schema(client: AsyncClient) -> None
     slug = "schema-create"
     await _project(client, slug)
     resp = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "cart", "variable_type": "json", "json_schema": CART},
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["json_schema"] == CART
     assert (await _variable(client, slug, "cart"))["json_schema"] == CART
 
-    plain = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "plan"})
+    plain = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "plan"})
     assert plain.json()["json_schema"] is None
 
 
@@ -189,9 +189,9 @@ async def test_create_refuses_a_bad_or_contradicting_schema(client: AsyncClient)
         {"name": "a", "variable_type": "string", "json_schema": {"type": "integer"}},
         {"name": "b", "variable_type": "string", "json_schema": {"type": "string", "$ref": "x"}},
     ):
-        resp = await client.post(f"/api/v1/projects/{slug}/variables", json=body)
+        resp = await client.post(f"/api/v1/projects/{slug}/properties", json=body)
         assert resp.status_code == 422, resp.text
-    listed = (await client.get(f"/api/v1/projects/{slug}/variables")).json()
+    listed = (await client.get(f"/api/v1/projects/{slug}/properties")).json()
     assert listed["total"] == 0
 
 
@@ -200,7 +200,7 @@ async def test_update_judges_the_type_and_schema_as_one_pair(client: AsyncClient
     slug = "schema-update"
     await _project(client, slug)
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "amount", "variable_type": "number", "json_schema": {"type": "integer"}},
     )
     var_id = created.json()["id"]
@@ -230,16 +230,16 @@ async def test_bulk_retype_is_refused_whole_when_a_schema_disagrees(client: Asyn
     slug = "schema-bulk"
     await _project(client, slug)
     typed = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "qty", "variable_type": "number", "json_schema": {"type": "integer"}},
     )
     plain = await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "note", "variable_type": "number"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "note", "variable_type": "number"}
     )
     ids = [typed.json()["id"], plain.json()["id"]]
 
     resp = await client.post(
-        f"/api/v1/projects/{slug}/variables/bulk-update",
+        f"/api/v1/projects/{slug}/properties/bulk-update",
         json={"variable_ids": ids, "variable_type": "string"},
     )
     assert resp.status_code == 422
@@ -272,7 +272,7 @@ async def test_a_branch_copies_the_schema_and_a_merge_brings_it_to_main(
     slug = "schema-branch"
     await _project(client, slug)
     await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "cart", "variable_type": "json", "json_schema": CART},
     )
     branch_id = await _branch(client, slug)
@@ -297,7 +297,7 @@ async def _diverge(client: AsyncClient, slug: str) -> str:
     different columns — and taken together, a string typed as an integer."""
     await _project(client, slug)
     await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "qty", "variable_type": "number"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "qty", "variable_type": "number"}
     )
     branch_id = await _branch(client, slug)
     on_branch = await _variable(client, slug, "qty", branch_id)
@@ -368,7 +368,7 @@ async def test_update_from_main_brings_both_halves_of_mains_type(client: AsyncCl
     slug = "schema-ufm-clean"
     await _project(client, slug)
     await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "day", "variable_type": "string"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "day", "variable_type": "string"}
     )
     branch_id = await _branch(client, slug)
     on_main = await _variable(client, slug, "day")
@@ -391,7 +391,7 @@ async def test_reverting_either_half_restores_both(client: AsyncClient) -> None:
     slug = "schema-revert"
     await _project(client, slug)
     await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "amount", "variable_type": "number", "json_schema": {"type": "integer"}},
     )
     branch_id = await _branch(client, slug)

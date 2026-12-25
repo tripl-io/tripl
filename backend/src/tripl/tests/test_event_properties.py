@@ -29,7 +29,7 @@ async def _put(
     branch: str | None = None,
 ):
     return await client.put(
-        f"/api/v1/projects/{slug}/variables/{var_id}/event-overrides/{event_id}{_q(branch)}",
+        f"/api/v1/projects/{slug}/properties/{var_id}/event-overrides/{event_id}{_q(branch)}",
         json=body,
     )
 
@@ -48,7 +48,7 @@ async def _event_id(client: AsyncClient, slug: str, branch: str | None = None) -
 
 
 async def _var_id(client: AsyncClient, slug: str, branch: str | None = None) -> str:
-    items = (await client.get(f"/api/v1/projects/{slug}/variables{_q(branch)}")).json()["items"]
+    items = (await client.get(f"/api/v1/projects/{slug}/properties{_q(branch)}")).json()["items"]
     return next(v["id"] for v in items if v["name"] == "currency")
 
 
@@ -102,7 +102,7 @@ async def test_an_upsert_is_a_patch_of_the_entry(client: AsyncClient) -> None:
     assert refused.status_code == 422
 
     deleted = await client.delete(
-        f"/api/v1/projects/{slug}/variables/{var_id}/event-overrides/{event_id}"
+        f"/api/v1/projects/{slug}/properties/{var_id}/event-overrides/{event_id}"
     )
     assert deleted.status_code == 204
     assert await _properties(client, slug, event_id) == []
@@ -136,7 +136,7 @@ async def test_accepting_drift_for_the_event_seeds_an_entry_without_override(
         )
         session.add(drift)
     resp = await client.post(
-        f"/api/v1/projects/{slug}/variables/drifts/{drift.id}/action",
+        f"/api/v1/projects/{slug}/properties/drifts/{drift.id}/action",
         json={"action": "accept", "scope": "event"},
     )
     assert resp.status_code == 200, resp.text

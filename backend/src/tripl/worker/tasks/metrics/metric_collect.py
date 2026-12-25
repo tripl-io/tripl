@@ -99,7 +99,7 @@ from tripl.worker.tasks.metrics._fact_conditions import (
     _breakdown_population_filter,
     _conditions_from_config,
     _config_str,
-    _effective_filter_names,
+    _config_str_list,
     _fact_operand_measure,
     _FactOperand,
     _filtered_fact_query,
@@ -1080,7 +1080,7 @@ def _collect_fact_single(
         aggregation=coerce_aggregation(definition.aggregation),
         measure_column=_config_str(config, "measure_column"),
         distinct_column=_config_str(config, "distinct_column"),
-        row_filters=_effective_filter_names(config),
+        row_filters=tuple(_config_str_list(config, "row_filters")),
         filter_sql=_config_str(config, "filter_sql"),
         conditions=_conditions_from_config(config),
     )
@@ -1698,7 +1698,7 @@ def _plan_single_metric(
         aggregation=coerce_aggregation(definition.aggregation),
         measure_column=_config_str(config, "measure_column"),
         distinct_column=_config_str(config, "distinct_column"),
-        row_filters=_effective_filter_names(config),
+        row_filters=tuple(_config_str_list(config, "row_filters")),
         filter_sql=_config_str(config, "filter_sql"),
         conditions=_conditions_from_config(config),
     )

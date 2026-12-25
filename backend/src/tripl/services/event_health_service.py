@@ -63,8 +63,10 @@ from tripl.schemas.health import (
 )
 from tripl.services import health_weights as hw
 from tripl.services._id_chunks import chunked
-from tripl.services._open_event_signals import open_unverdicted_event_signals
-from tripl.services._open_signals import open_property_drift_counts_by_event
+from tripl.services._open_signals import (
+    open_property_drift_counts_by_event,
+    open_signal_counts_by_event,
+)
 from tripl.services.health_score import EventHealthFacts, grade_for, score_event
 from tripl.services.health_weights import HealthComponentKey
 from tripl.services.plan_branch_service import ensure_main_branch_id
@@ -400,7 +402,7 @@ async def load_facts(
         for event in events
         if detection_enabled and event.status in hw.SHIPPED_STATUSES and event.id in scheduled
     ]
-    open_signals = await open_unverdicted_event_signals(
+    open_signals = await open_signal_counts_by_event(
         session, project_id, signal_candidates, now=now
     )
     property_drifts = await open_property_drift_counts_by_event(

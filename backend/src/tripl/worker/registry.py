@@ -180,10 +180,6 @@ class TaskHandle:
 TASKS: dict[str, TaskHandle] = {}
 
 
-def get_task(name: str) -> TaskHandle:
-    return TASKS[name]
-
-
 @overload
 def worker_task(
     fn: Callable[..., Any],

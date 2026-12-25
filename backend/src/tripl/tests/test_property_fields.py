@@ -20,8 +20,9 @@ from pydantic import ValidationError
 from tripl.core.adapters.base import FieldContractExpectation, is_breakdown_field_of
 from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.postgres import PostgresAdapter
-from tripl.core.adapters.synthetic import SyntheticAdapter, SyntheticCapabilityError
 from tripl.core.property_contracts import (
     MAX_PROPERTY_CONTRACTS_PER_EVENT_TYPE,
     PropertyListing,
@@ -35,6 +36,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.schemas.scan_config import ScanConfigCreate, ScanConfigUpdate
 from tripl.services.event_health_service import _property_contract_expectations
+from tripl.tests._memory_rows import RowsAdapter
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 from tripl.worker.tasks.metrics.metric_rows import (
@@ -367,9 +369,9 @@ def test_bigquery_contract_on_a_property() -> None:
     assert adapter.take_skipped_field_contracts() == []
 
 
-def test_synthetic_refuses_a_property_breakdown_by_name() -> None:
-    adapter = SyntheticAdapter()
-    with pytest.raises(SyntheticCapabilityError, match="props.plan"):
+def test_the_in_memory_engine_refuses_a_property_of_an_unknown_column_by_name() -> None:
+    adapter = DemoMemoryAdapter()
+    with pytest.raises(WarehouseCapabilityError, match="Not a JSON column.*props"):
         adapter.get_time_bucketed_breakdown_counts_multi(
             "SELECT * FROM events",
             "event_time",
@@ -383,7 +385,7 @@ def test_synthetic_refuses_a_property_breakdown_by_name() -> None:
         )
 
 
-class _RowsAdapter(SyntheticAdapter):
+class _RowsAdapter(RowsAdapter):
     """The Python fallback of ``validate_field_contracts``, over fixed rows."""
 
     def __init__(self, rows: list[tuple[object, ...]]) -> None:
@@ -571,7 +573,7 @@ async def _seed_plan(client: AsyncClient, slug: str) -> tuple[str, str]:
         for name in ("purchase", "renewal")
     ]
     plan = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={
             "name": "plan",
             "variable_type": "string",
@@ -582,12 +584,12 @@ async def _seed_plan(client: AsyncClient, slug: str) -> tuple[str, str]:
     )
     assert plan.status_code == 201, plan.text
     unbound = await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "screen", "variable_type": "string"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "screen", "variable_type": "string"}
     )
     for event_id in events:
         for variable_id in (plan.json()["id"], unbound.json()["id"]):
             resp = await client.put(
-                f"/api/v1/projects/{slug}/variables/{variable_id}/event-overrides/{event_id}",
+                f"/api/v1/projects/{slug}/properties/{variable_id}/event-overrides/{event_id}",
                 json={"required": True},
             )
             assert resp.status_code == 200, resp.text

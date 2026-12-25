@@ -313,7 +313,7 @@ async def test_foreign_project_ids_resolve_to_nothing(client: AsyncClient) -> No
 async def test_meta_value_token_is_a_variable_reference(client: AsyncClient) -> None:
     s = await seed_dependency_plan(client, "dep-meta")
     base = f"/api/v1/projects/{s.slug}"
-    promo = uuid.UUID(str((await _post(client, f"{base}/variables", {"name": "promo"}))["id"]))
+    promo = uuid.UUID(str((await _post(client, f"{base}/properties", {"name": "promo"}))["id"]))
     meta = str(
         (
             await _post(

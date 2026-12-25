@@ -5586,9 +5586,7 @@ def test_property_drift_reports_new_and_missing_required_keys(
     second = analysis()
     second.results["payload"].json_path_combos = [("amount", "currency"), ("amount", "coupon")]
     second.rows = [("purchase", ("amount", "currency"), 90), ("purchase", ("amount", "coupon"), 10)]
-    result = generate_events(
-        sync_session, project.id, et.id, second, fds, event_name_format="{action}"
-    )
+    generate_events(sync_session, project.id, et.id, second, fds, event_name_format="{action}")
     sync_session.commit()
 
     drifts = {
@@ -5599,7 +5597,6 @@ def test_property_drift_reports_new_and_missing_required_keys(
         ("payload.coupon", "new_property"): {"presence_rate": 0.1},
         ("payload.currency", "missing_required"): {"presence_rate": 0.9, "threshold": 0.95},
     }
-    assert result.property_drifts_detected == 2
     # A lower threshold on the event clears the missing-required finding's cause.
     event.required_presence_threshold = 0.8
     sync_session.commit()

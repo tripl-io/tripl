@@ -7,7 +7,7 @@ what implementation tickets need on top:
 * the Linear backend — create, find-by-marker, status, comment — over Linear's
   GraphQL API, authenticated exactly as the Linear ALERT destination is (the
   raw API key in ``Authorization``);
-* a Jira comment call, so ``add_ticket_comment`` can post on either tracker.
+* a Jira comment call, so a ticket comment can post on either tracker.
 
 Every function takes the transport (``post_json``) as its first argument, like
 the helpers in ``alerts_channels``, so tests pass a fake and never open a

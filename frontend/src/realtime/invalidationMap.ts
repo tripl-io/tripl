@@ -39,7 +39,6 @@ import {
   projectEventsKey,
   projectEventTypesKey,
   projectEventWindowMetricsKey,
-  projectKey,
   projectMonitorHistoryKey,
   projectMonitoringBreakdownsKey,
   projectMonitoringSeriesKey,
@@ -59,7 +58,6 @@ export const PROJECT_EVENT_TYPES = [
   'metric_collection.updated',
   'activity.created',
   'signals.updated',
-  'project_summary.updated',
 ] as const
 
 export type ProjectEventType = (typeof PROJECT_EVENT_TYPES)[number]
@@ -137,7 +135,7 @@ export function invalidationKeysFor(type: ProjectEventType, slug: string): Query
         // This project's volume chart and top events only. Not the
         // Overview root: it matches every project's Overview, and the KPI
         // series counts event CREATIONS, which a metric collection does not
-        // change — scan_job.updated and project_summary.updated refresh it.
+        // change — scan_job.updated refreshes it.
         overviewVolumeRootKey(slug),
         overviewTopEventsKey(slug),
         ...activityKeys(slug),
@@ -169,8 +167,6 @@ export function invalidationKeysFor(type: ProjectEventType, slug: string): Query
         alertDeliveriesKey(slug),
         ...alertInboxKeys(slug),
       ]
-    case 'project_summary.updated':
-      return [projectsKey(), projectKey(slug), overviewRootKey()]
   }
 }
 

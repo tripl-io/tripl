@@ -21,6 +21,7 @@ from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN, validate_template_
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
+from tripl.models.domain_enums import MetricScopeType
 from tripl.models.event_photo import EventPhoto
 from tripl.models.incident_summary import IncidentSummary
 from tripl.models.organization import Organization
@@ -40,7 +41,7 @@ from tripl.services.project_links import (
 from tripl.tests._members import add_org_member
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.alerts_messages import _build_email_subject, _render_delivery_message
-from tripl.worker.tasks.metrics.urls import _build_item_paths
+from tripl.worker.tasks.metrics.urls import _build_alert_audit_url
 from tripl.worker.tasks.notification_producers import _url_forms
 
 ACME_ID = uuid.UUID("00000000-0000-0000-0000-0000000a8e01")
@@ -72,31 +73,19 @@ def test_qualify_project_path_only_touches_org_less_paths() -> None:
 # --- alert deep links -----------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("scope_type", "group", "expected"),
-    [
-        ("event", True, "/alerting/"),
-        ("release_regression", False, "/alerting/"),
-        ("event", False, "/monitoring/event/"),
-        ("metric", False, "/monitoring/metric/"),
-        ("project_total", False, "/monitoring/project-total/"),
-    ],
-)
-def test_every_alert_deep_link_names_the_org(scope_type: str, group: bool, expected: str) -> None:
-    details, monitoring = _build_item_paths(
+@pytest.mark.parametrize("scope_type", list(MetricScopeType))
+def test_every_alert_deep_link_names_the_org(scope_type: MetricScopeType) -> None:
+    link = _build_alert_audit_url(
         "web",
+        uuid.uuid4(),
         org_slug=ACME,
         app_base_url=BASE,
-        scope_type=scope_type,
+        scope_type=scope_type.value,
         scope_ref=str(uuid.uuid4()),
-        event_id=uuid.uuid4() if scope_type in {"event", "release_regression"} else None,
-        delivery_id=uuid.uuid4(),
-        correlation_group_id=uuid.uuid4() if group else None,
+        correlation_group_id=uuid.uuid4(),
     )
-    links = [link for link in (details, monitoring) if link]
-    assert links
-    assert all(link.startswith(f"{BASE}/o/{ACME}/p/web/") for link in links)
-    assert any(expected in link for link in links)
+    assert link is not None
+    assert link.startswith(f"{BASE}/o/{ACME}/p/web/alerting/")
 
 
 def test_org_slug_is_a_template_variable_beside_project_slug() -> None:

@@ -29,7 +29,6 @@ the band around it; reading every config mixes intervals that are not addable.
 
 from __future__ import annotations
 
-import asyncio
 import math
 import re
 import uuid
@@ -43,7 +42,6 @@ from tripl.core.analyzers.anomaly_detector import (
     SCOPE_METRIC,
     SeriesPoint,
     expand_series,
-    forecast_next_buckets,
 )
 from tripl.core.intervals import get_interval
 from tripl.metric_grid import grid_population_filter, metric_grid_stmt, metric_grids
@@ -56,7 +54,7 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.schemas.event_metric import AppVersionInfo, ForecastPoint, MetricSignalResponse
+from tripl.schemas.event_metric import AppVersionInfo, MetricSignalResponse
 from tripl.schemas.metric_series import (
     MetricBreakdownSeries,
     MetricBreakdownsResponse,
@@ -71,7 +69,6 @@ from tripl.semver import (
 )
 from tripl.services import anomaly_attribution_service, signal_verdict_service
 from tripl.services.metrics_service import (
-    _FORECAST_MAX_POINTS,
     _apply_scope_sigma_override,
     _get_project_recent_signal_window,
     _get_project_sigma_threshold,
@@ -402,66 +399,6 @@ def _build_metric_series_points(
     return points
 
 
-def _forecast_from_series(
-    *,
-    data: list[MetricSeriesPoint],
-    interval: str | None,
-) -> list[ForecastPoint]:
-    """One-step-ahead forecast off the densified catalog-metric series.
-
-    Bounded by the shared ``_FORECAST_MAX_POINTS`` cap for the COST half of the
-    reason spelled out where it is defined: ``forecast_next_buckets`` fits its
-    own robust STL/MSTL, and an hourly metric at the default 30d range is 720
-    points — a 1.75 s fit.
-
-    The roll-up half of that rationale does NOT apply here. A catalog-metric
-    drilldown never rolls up: ``MonitoringDetailPage`` picks the metric scope's
-    granularity from the collection interval regardless of range. The tail is
-    invisible for a blunter reason — ``adaptMetricSeries`` returns
-    ``forecast: []`` unconditionally for this scope, because a dashed tail
-    trending toward 0 is misleading on a fractional metric. So the cap bounds a
-    fit nothing currently reads; a future frontend that starts showing the tail
-    inherits the cost argument above and nothing else.
-
-    CPU-bound, so callers on the request path go through
-    ``_forecast_off_event_loop`` rather than calling this directly.
-    """
-    if not data or not interval or len(data) > _FORECAST_MAX_POINTS:
-        return []
-    delta = get_interval(interval).delta
-    # Floats, not ``round()``: ``SeriesPoint.count`` is float and the forecast is
-    # scale-aware, so a ratio series no longer collapses to all
-    # zeros before it is fitted. The ``isfinite`` guard is belt-and-braces —
-    # ``_densify_value_rows`` already drops non-finite buckets — because
-    # ``round()`` on a NaN/inf raised out of this line and 500'd the page.
-    series_points = [
-        SeriesPoint(bucket=point.bucket, count=point.value)
-        for point in data
-        if math.isfinite(point.value)
-    ]
-    return [
-        ForecastPoint(
-            bucket=point.bucket,
-            expected_count=point.expected_count,
-            stddev=point.stddev,
-        )
-        for point in forecast_next_buckets(series_points, interval=delta, horizon=1)
-    ]
-
-
-async def _forecast_off_event_loop(
-    *,
-    data: list[MetricSeriesPoint],
-    interval: str | None,
-) -> list[ForecastPoint]:
-    """``_forecast_from_series`` on a worker thread — see the event-scope twin
-    ``metrics_service._forecast_off_event_loop``. The cheap exits are taken here
-    so only a real fit pays for the hop."""
-    if not data or not interval or len(data) > _FORECAST_MAX_POINTS:
-        return []
-    return await asyncio.to_thread(_forecast_from_series, data=data, interval=interval)
-
-
 def _latest_signal(
     *,
     value_rows: list[tuple[datetime, float]],
@@ -574,7 +511,6 @@ async def get_metric_series(
             fallback=await _get_project_sigma_threshold(session, project.id),
         ),
         data=data,
-        forecast=await _forecast_off_event_loop(data=data, interval=interval),
     )
     # Verdicts ride along for the chart markers and the signal card (F01, #254).
     response = await signal_verdict_service.with_metric_series_verdicts(

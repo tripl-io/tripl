@@ -21,7 +21,7 @@ async def _seed(client: AsyncClient, slug: str) -> tuple[str, str]:
         json={"event_type_id": et.json()["id"], "name": "Onboarding"},
     )
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "variant", "allowed_values": ["a", "b"]},
     )
     return variable.json()["id"], event.json()["id"]

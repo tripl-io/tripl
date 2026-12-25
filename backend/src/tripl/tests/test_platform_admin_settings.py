@@ -1,18 +1,12 @@
-"""``/settings`` under organization roles and the platform admin (F20 PR4/PR9, GH #273).
+"""The settings routes under organization roles and the platform admin (F20 PR4/PR9, GH #273).
 
-* the settings admins are a platform admin, or an owner/admin of the default
-  organization — on this self-hosted instance the default organization's scope
-  IS the operator's (PR9, critique #17), so its admins' mail and AI values are
-  the instance's;
-* a write touching an operator-only field (``OPERATOR_FIELDS``) takes a platform
-  admin: an org admin gets 403 and nothing is written, even when the operator
-  field rides along with org fields;
+* a platform admin alone reads and writes ``/platform/settings``: an org admin
+  gets 403 there and nothing is written;
+* an owner/admin of the default organization writes its organization fields; on
+  this self-hosted instance that scope IS the operator's (PR9, critique #17);
 * on that operator alias the credential groups (SMTP relay, AI endpoint, key
   and model) still take a platform admin: the relay carries every user's
   password-reset mail;
-* the ``system``, ``security``, ``storage`` and ``observability`` blocks are
-  ``None`` for everyone but a platform admin, on reads and on write answers
-  alike;
 * a platform admin with no membership still operates the instance, but sees no
   project and reads every data source's connection redacted.
 """
@@ -161,32 +155,14 @@ def test_touches_operator_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_system_is_only_for_the_platform_admin(stand: Stand) -> None:
-    operator = await stand.operator.get("/api/v1/settings")
+async def test_the_operator_settings_are_only_for_the_platform_admin(stand: Stand) -> None:
+    operator = await stand.operator.get("/api/v1/platform/settings")
     assert operator.status_code == 200, operator.text
-    assert operator.json()["system"] is not None
-
-    for section in ("security", "storage", "observability"):
+    for section in ("system", "security", "storage", "observability"):
         assert operator.json()[section] is not None
 
-    admin = await stand.admin.get("/api/v1/settings")
-    assert admin.status_code == 200, admin.text
-    assert admin.json()["system"] is None
-    # The operator's infrastructure is withheld from an org admin...
-    for section in ("security", "storage", "observability"):
-        assert admin.json()[section] is None
-    assert admin.json()["ai"]["search_embedding_base_url"] == ""
-    assert not any(key.startswith("storage.") for key in admin.json()["sources"])
-    # ...the organization's own values are there.
-    assert admin.json()["email"] == operator.json()["email"]
-
-    written = await stand.admin.patch(
-        "/api/v1/settings", json={"runtime": {"scan_row_limit_default": 4321}}
-    )
-    assert written.status_code == 200, written.text
-    assert written.json()["system"] is None
-    assert written.json()["security"] is None
-    assert written.json()["runtime"]["scan_row_limit_default"] == 4321
+    for client in (stand.admin, stand.member):
+        assert (await client.get("/api/v1/platform/settings")).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -201,12 +177,8 @@ async def test_system_is_only_for_the_platform_admin(stand: Stand) -> None:
         {"storage": {"gcs_photo_bucket": "attacker-bucket"}},
         {"storage": {"gcs_photo_public": True}},
         {"storage": {"photo_allowed_mime": "image/png"}},
-        # The operator's embedding endpoint group and switch (PR10): the stand's
-        # organization is the operator alias, so these are every inheriting
-        # organization's search provider and need a platform admin.
         {"ai": {"search_embedding_api_key": "sk-x"}},
         {"ai": {"search_embeddings_enabled": True}},
-        # An operator field riding along with an org field refuses the whole write.
         {"ai": {"ai_model": "some-model"}, "security": {"registration_mode": "open"}},
     ],
 )
@@ -214,19 +186,18 @@ async def test_system_is_only_for_the_platform_admin(stand: Stand) -> None:
 async def test_org_admin_cannot_write_operator_fields(
     stand: Stand, payload: dict[str, Any]
 ) -> None:
-    before = await stand.operator.get("/api/v1/settings")
-    for method in ("PATCH", "PUT"):
-        refused = await stand.admin.request(method, "/api/v1/settings", json=payload)
-        assert refused.status_code == 403, refused.text
-        assert refused.json()["detail"] == deps.PLATFORM_ADMIN_REQUIRED
-    after = await stand.operator.get("/api/v1/settings")
+    before = await stand.operator.get("/api/v1/platform/settings")
+    refused = await stand.admin.patch("/api/v1/platform/settings", json=payload)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == deps.PLATFORM_ADMIN_REQUIRED
+    after = await stand.operator.get("/api/v1/platform/settings")
     assert after.json()["overridden_fields"] == before.json()["overridden_fields"]
 
 
 @pytest.mark.parametrize(
     "payload",
     [
-        {"runtime": {"scan_row_limit_default": 1234}},
+        {"limits": {"scan_row_limit_default": 1234}},
         {"ai": {"ai_timeout_seconds": 5, "describe_system_prompt": "Be brief."}},
         {"ai": {"ai_enabled": False}},
     ],
@@ -234,7 +205,7 @@ async def test_org_admin_cannot_write_operator_fields(
 @pytest.mark.asyncio
 async def test_org_admin_writes_org_fields(stand: Stand, payload: dict[str, Any]) -> None:
     for method in ("PATCH", "PUT"):
-        written = await stand.admin.request(method, "/api/v1/settings", json=payload)
+        written = await stand.admin.request(method, "/api/v1/orgs/default/settings", json=payload)
         assert written.status_code == 200, written.text
 
 
@@ -246,7 +217,7 @@ async def test_org_admin_writes_org_fields(stand: Stand, payload: dict[str, Any]
         {"ai": {"ai_base_url": "https://llm.example.com/v1", "ai_api_key": "sk-org"}},
         {"ai": {"ai_model": "some-model"}},
         # A credential field riding along with a scalar refuses the whole write.
-        {"runtime": {"scan_row_limit_default": 99}, "email": {"smtp_host": "x.example.com"}},
+        {"limits": {"scan_row_limit_default": 99}, "email": {"smtp_host": "x.example.com"}},
     ],
 )
 @pytest.mark.asyncio
@@ -255,18 +226,13 @@ async def test_org_admin_cannot_rewrite_the_operator_relay_or_ai_endpoint(
 ) -> None:
     """Self-hosted: the default organization IS the operator scope, whose SMTP
     relay carries every account's password-reset mail and whose AI endpoint
-    other organizations inherit — a platform admin's to change, by either route."""
-    before = await stand.operator.get("/api/v1/settings")
+    other organizations inherit — a platform admin's to change."""
+    before = await stand.operator.get("/api/v1/platform/settings")
     for method in ("PATCH", "PUT"):
-        for path in ("/api/v1/settings", "/api/v1/orgs/default/settings"):
-            body = payload
-            if path.startswith("/api/v1/orgs") and "runtime" in payload:
-                body = {**payload, "limits": payload["runtime"]}
-                del body["runtime"]
-            refused = await stand.admin.request(method, path, json=body)
-            assert refused.status_code == 403, (path, refused.text)
-            assert refused.json()["detail"] == deps.PLATFORM_ADMIN_REQUIRED
-    after = await stand.operator.get("/api/v1/settings")
+        refused = await stand.admin.request(method, "/api/v1/orgs/default/settings", json=payload)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"] == deps.PLATFORM_ADMIN_REQUIRED
+    after = await stand.operator.get("/api/v1/platform/settings")
     assert after.json()["overridden_fields"] == before.json()["overridden_fields"]
     # The platform admin may.
     written = await stand.operator.patch(
@@ -278,24 +244,23 @@ async def test_org_admin_cannot_rewrite_the_operator_relay_or_ai_endpoint(
 @pytest.mark.asyncio
 async def test_platform_admin_writes_operator_fields(stand: Stand) -> None:
     written = await stand.operator.patch(
-        "/api/v1/settings", json={"observability": {"otel_service_name": "tripl-test"}}
+        "/api/v1/platform/settings", json={"observability": {"otel_service_name": "tripl-test"}}
     )
     assert written.status_code == 200, written.text
     assert written.json()["observability"]["otel_service_name"] == "tripl-test"
 
 
 @pytest.mark.asyncio
-async def test_org_admin_reaches_the_org_settings_side_routes(stand: Stand) -> None:
-    assert (await stand.admin.get("/api/v1/settings/ai")).status_code == 200
+async def test_org_admin_reads_the_prompt_defaults(stand: Stand) -> None:
     assert (await stand.admin.get("/api/v1/settings/ai/defaults")).status_code == 200
 
 
 @pytest.mark.asyncio
 async def test_a_plain_member_gets_only_the_public_limits(stand: Stand) -> None:
-    for path in ("/api/v1/settings", "/api/v1/settings/ai", "/api/v1/settings/ai/defaults"):
+    for path in ("/api/v1/orgs/default/settings", "/api/v1/settings/ai/defaults"):
         assert (await stand.member.get(path)).status_code == 403, path
     refused = await stand.member.patch(
-        "/api/v1/settings", json={"email": {"smtp_host": "smtp.example.com"}}
+        "/api/v1/orgs/default/settings", json={"email": {"smtp_host": "smtp.example.com"}}
     )
     assert refused.status_code == 403
     assert (await stand.member.get("/api/v1/settings/photo-limits")).status_code == 200
@@ -310,9 +275,9 @@ async def test_a_platform_admin_key_cannot_touch_settings(stand: Stand) -> None:
     assert minted.status_code == 201, minted.text
     headers = {"Authorization": f"Bearer {minted.json()['token']}"}
     async with _new_client() as bearer:
-        assert (await bearer.get("/api/v1/settings", headers=headers)).status_code == 403
+        assert (await bearer.get("/api/v1/platform/settings", headers=headers)).status_code == 403
         refused = await bearer.patch(
-            "/api/v1/settings",
+            "/api/v1/platform/settings",
             json={"observability": {"otel_service_name": "x"}},
             headers=headers,
         )
@@ -359,10 +324,10 @@ async def test_platform_admin_without_membership(stand: Stand) -> None:
     admin_view = await stand.admin.get("/api/v1/data-sources")
     assert [row["host"] for row in admin_view.json()] == ["clickhouse.internal.example.com"]
 
-    settings = await stand.operator.get("/api/v1/settings")
+    settings = await stand.operator.get("/api/v1/platform/settings")
     assert settings.status_code == 200, settings.text
     assert settings.json()["system"] is not None
     operator = await stand.operator.patch(
-        "/api/v1/settings", json={"security": {"session_ttl_hours": 24}}
+        "/api/v1/platform/settings", json={"security": {"session_ttl_hours": 24}}
     )
     assert operator.status_code == 200, operator.text

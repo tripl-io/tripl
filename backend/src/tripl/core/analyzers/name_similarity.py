@@ -11,7 +11,7 @@ Three layers:
   the product meets: ``snake_case``, ``kebab-case``, ``camelCase``,
   ``PascalCase``, ``Title Case``, rule-shaped ``category:action:label`` and any
   script (``str`` methods are Unicode-aware; nothing assumes ASCII).
-* :func:`lexical_score` / :func:`combined_score` — similarity in ``0..1``.
+* :func:`prepared_score` / :func:`combined_score` — similarity in ``0..1``.
 * :func:`infer_convention` / :func:`lint_name` / :func:`suggest` — the naming
   convention a catalog already follows, and what a new name would have to
   change to follow it.
@@ -44,7 +44,7 @@ RULE_SEPARATORS: tuple[str, ...] = (":", ".", "/", "|")
 
 #: Words that pad a name without changing which event it is. They are KEPT by
 #: :func:`normalise` — every token counts for the plain Jaccard and trigram
-#: legs — and set aside only by the filler leg of :func:`lexical_score`, which
+#: legs — and set aside only by the filler leg of :func:`_token_score`, which
 #: makes "Paywall View" and "Paywall Screen View" the same event (filler
 #: ADDED) but not "Paywall Screen View" and "Paywall Button View" (swapped).
 FILLER_TOKENS: frozenset[str] = frozenset(
@@ -208,6 +208,13 @@ def prepare(tokens: Sequence[str]) -> Prepared:
 
 
 def _token_score(a: Prepared, b: Prepared) -> float:
+    """Similarity of two token lists in ``0..1``.
+
+    The max of three legs: token Jaccard, character-trigram Dice (typos, plurals,
+    run-together words) and a filler leg (:data:`FILLER_LEG_CAP`). Then two caps:
+    the same words in another order (:data:`ORDER_CAP`, unless only an action verb
+    moved) and a number differing on both sides (:data:`NUMERIC_SUBSTITUTION_CAP`).
+    """
     if not a.tokens and not b.tokens:
         return 1.0
     if not a.tokens or not b.tokens:
@@ -234,19 +241,6 @@ def _token_score(a: Prepared, b: Prepared) -> float:
     return score
 
 
-def lexical_score(a: str, b: str) -> float:
-    """Similarity of two names in ``0..1``.
-
-    The max of three legs over :func:`normalise` tokens: token Jaccard (case
-    and spelling style do not matter), character-trigram Dice (typos, plurals,
-    run-together words) and a filler leg (:data:`FILLER_LEG_CAP`) for names
-    that are identical except that one ADDS filler words. Then two caps: the
-    same words in another order (:data:`ORDER_CAP`, unless only an action verb
-    moved) and a number differing on both sides (:data:`NUMERIC_SUBSTITUTION_CAP`).
-    """
-    return round(_token_score(prepare(normalise(a)), prepare(normalise(b))), 4)
-
-
 @dataclass(frozen=True, slots=True)
 class PreparedName:
     """A name ready to score: whole-name tokens plus its slots under a rule."""
@@ -264,21 +258,16 @@ def prepare_name(name: str, rule: NameRule | None = None) -> PreparedName:
 
 
 def prepared_score(a: PreparedName, b: PreparedName) -> float:
-    """:func:`rule_aware_score` over :func:`prepare_name` results."""
-    if a.slots is not None and b.slots is not None and len(a.slots) == len(b.slots):
-        return round(min(_token_score(x, y) for x, y in zip(a.slots, b.slots, strict=True)), 4)
-    return round(_token_score(a.whole, b.whole), 4)
-
-
-def rule_aware_score(a: str, b: str, rule: NameRule | None = None) -> float:
-    """:func:`lexical_score`, slot by slot when both names follow one rule.
+    """Similarity of two names, slot by slot when both follow one rule.
 
     Under a naming rule every slot is part of the identity: ``shop:tap:hat``
     and ``shop:tap:scarf`` are two events that differ in one value, not one
     event spelled twice. So the score is the WEAKEST slot's similarity; when
     either name does not follow the rule the whole names are compared.
     """
-    return prepared_score(prepare_name(a, rule), prepare_name(b, rule))
+    if a.slots is not None and b.slots is not None and len(a.slots) == len(b.slots):
+        return round(min(_token_score(x, y) for x, y in zip(a.slots, b.slots, strict=True)), 4)
+    return round(_token_score(a.whole, b.whole), 4)
 
 
 def split_slots(name: str, separators: Sequence[str]) -> list[str]:

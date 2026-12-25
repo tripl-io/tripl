@@ -19,7 +19,7 @@ Regression tests for four findings in ``services/metric_series_service``:
 * a stored non-finite value 500'd the whole series read on
   ``round()``.
 
-and for four more in ``services/metrics_service``, the event-metrics read path:
+and for three more in ``services/metrics_service``, the event-metrics read path:
 
 * ``get_events_metrics`` filtered by the BRANCH copy's
   event-type id, which no metric row carries, so every tab's Dynamics card was
@@ -29,8 +29,6 @@ and for four more in ``services/metrics_service``, the event-metrics read path:
   parity badges unreachable.
 * ``get_platform_presence`` hydrated one row per (event,
   platform, bucket) of the scan's whole history to build a set.
-* ``get_data_source_stats`` summed event-level AND
-  type-level ``event_metrics`` rows, double-counting matched volume.
 
 and for five that span both plus ``services/metrics_insights_service``:
 
@@ -65,7 +63,7 @@ from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.scan_config import ScanConfig
-from tripl.services import metric_series_service, metrics_service
+from tripl.services import metrics_service
 from tripl.tests._event_metrics import (
     _seed_event_metrics_at,
     _seed_platform_scan,
@@ -567,14 +565,11 @@ class TestNonFiniteValues:
         ClickHouse returns ``inf`` for ``x/0`` in a user-written sql metric, and
         neither ``_coerce_value`` nor ``_build_metric_value_rows`` checks
         finiteness, so the value reaches the plain Float column verbatim. Before
-        the fix ``_forecast_from_series`` called ``round()`` on it and the
-        request died with ``OverflowError`` — a 500 on every visit until
-        retention dropped the row. Reverting the ``isfinite`` filter in
-        ``_densify_value_rows`` raises that error out of this request again, so
-        the test never reaches its assertions.
+        the ``isfinite`` filter in ``_densify_value_rows`` the page answered 500 on
+        every visit until retention dropped the row.
 
         ``inf`` rather than ``nan`` because SQLite silently rewrites a bound NaN
-        to NULL; both come back from Postgres, and both crashed ``round()``.
+        to NULL; both come back from Postgres.
         """
         slug = project["slug"]
         metric = await _create_sql_metric(client, slug, data_source["id"], "unguarded-divide")
@@ -868,74 +863,6 @@ class TestPlatformPresenceCost:
         assert all("SELECT DISTINCT" in sql for sql in presence_selects), presence_selects
 
 
-class TestDataSourceStatsRowKinds:
-    async def test_volume_counts_each_warehouse_row_once(self, client: AsyncClient):
-        """event-level and type-level rollups overlap.
-
-        Every collection chunk writes an event-level ``event_metrics`` row for
-        each matched plan event AND a type-level row that re-counts the same
-        warehouse rows, so summing the table flat reported matched volume twice.
-        Seeded the way a real chunk writes: 100 + 50 matched plus 20 that
-        matched no plan event, which is 170 rows of traffic and 320 if you add
-        both kinds. Dropping the ``type_level`` filter from
-        ``get_data_source_stats`` puts 320 back and reddens the volume and
-        throughput assertions.
-        """
-        ctx = await _setup_metrics_project(client, slug="batch6-ds-stats")
-
-        async def _event(name: str) -> str:
-            resp = await client.post(
-                "/api/v1/projects/batch6-ds-stats/events",
-                json={
-                    "event_type_id": ctx["page_type_id"],
-                    "name": name,
-                    "field_values": [{"field_definition_id": ctx["page_field_id"], "value": "x"}],
-                },
-            )
-            assert resp.status_code == 201, resp.text
-            return resp.json()["id"]
-
-        ev1, ev2 = await _event("Ev1"), await _event("Ev2")
-        recent = datetime.now(UTC) - timedelta(hours=1)
-        scan_config_id = await _seed_event_metrics_at(
-            ctx["project_id"], ev1, name="DS stats scan", points=[(recent, 100)]
-        )
-        async with TestSessionLocal() as session:
-            config = await session.get(ScanConfig, scan_config_id)
-            assert config is not None
-            data_source_id = config.data_source_id
-            session.add_all(
-                [
-                    EventMetric(
-                        id=uuid.uuid4(),
-                        scan_config_id=scan_config_id,
-                        event_id=uuid.UUID(ev2),
-                        event_type_id=None,
-                        bucket=recent,
-                        count=50,
-                    ),
-                    EventMetric(
-                        id=uuid.uuid4(),
-                        scan_config_id=scan_config_id,
-                        event_id=None,
-                        event_type_id=uuid.UUID(ctx["page_type_id"]),
-                        bucket=recent,
-                        count=170,
-                    ),
-                ]
-            )
-            await session.commit()
-
-        resp = await client.get(f"/api/v1/data-sources/{data_source_id}/stats?window_hours=48")
-
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["volume_window"] == 170
-        assert [point["count"] for point in body["throughput"]] == [170]
-        # events_tracked still reads the event-level rows: only they carry an id.
-        assert body["events_tracked"] == 2
-
-
 # ------------------------------------------------------------ forecast cost
 #
 # The four below are about WHEN the read path is allowed to fit an STL/MSTL
@@ -971,15 +898,9 @@ class _ForecastSpy:
 
 @pytest.fixture
 def forecast_spy(monkeypatch: pytest.MonkeyPatch) -> _ForecastSpy:
-    """Patch ``forecast_next_buckets`` in BOTH read services.
-
-    By module attribute, because each service does ``from
-    ...anomaly_detector import forecast_next_buckets`` at import time and so
-    holds its own reference — patching the detector module would not be seen.
-    """
+    """Patch the reference ``metrics_service`` imported, the only reader of a forecast."""
     spy = _ForecastSpy()
     monkeypatch.setattr(metrics_service, "forecast_next_buckets", spy)
-    monkeypatch.setattr(metric_series_service, "forecast_next_buckets", spy)
     return spy
 
 
@@ -987,17 +908,11 @@ class TestForecastCost:
     async def test_the_window_batch_skips_the_fit_the_drilldown_still_runs(
         self, client: AsyncClient, forecast_spy: _ForecastSpy
     ):
-        """the batch copies ``.data`` out and drops the rest.
+        """The batch draws sparklines: it needs points, no forecast and no signal.
 
-        ``get_events_window_metrics`` built a whole drilldown response per
-        requested event — the Events page asks for up to 100 at a time — and
-        every one of them fitted a fresh robust STL/MSTL whose ``forecast`` was
-        thrown away on the very next line, where only ``.data`` is read.
-
-        The second half of the test is what makes the first half mean something:
-        the same event, fetched through the drilldown that DOES render a
-        forecast, still fits exactly one. Dropping ``with_forecast=False`` from
-        the batch call takes the first assertion from 0 to 1.
+        The second half is what makes the first half mean something: the same
+        event, fetched through the drilldown that DOES render both, fits one
+        forecast and reads scan liveness.
         """
         slug = "batch6-window-forecast"
         ctx = await _setup_metrics_project(client, slug=slug)
@@ -1019,24 +934,31 @@ class TestForecastCost:
             points=[(base, 10), (base + timedelta(hours=1), 12), (base + timedelta(hours=2), 11)],
         )
 
-        batch = await client.post(
-            f"/api/v1/projects/{slug}/events/window-metrics",
-            json={
-                "event_ids": [event_id],
-                "time_from": "2026-01-01T09:00:00Z",
-                "time_to": "2026-01-01T13:00:00Z",
-            },
-        )
+        def liveness_reads(statements: list[str]) -> list[str]:
+            return [sql for sql in statements if "max(event_metrics.bucket)" in sql]
+
+        with captured_sql() as statements:
+            batch = await client.post(
+                f"/api/v1/projects/{slug}/events/window-metrics",
+                json={
+                    "event_ids": [event_id],
+                    "time_from": "2026-01-01T09:00:00Z",
+                    "time_to": "2026-01-01T13:00:00Z",
+                },
+            )
 
         assert batch.status_code == 200, batch.text
+        assert liveness_reads(statements) == []
         # The sparkline the batch exists for is unchanged...
         assert [point["count"] for point in batch.json()[0]["data"]] == [10, 12, 11]
         # ...and no model was fitted to produce it.
         assert forecast_spy.calls == 0
 
-        drilldown = await client.get(f"/api/v1/projects/{slug}/events/{event_id}/metrics")
+        with captured_sql() as statements:
+            drilldown = await client.get(f"/api/v1/projects/{slug}/events/{event_id}/metrics")
 
         assert drilldown.status_code == 200, drilldown.text
+        assert liveness_reads(statements)
         assert forecast_spy.calls == 1
 
     async def test_the_fit_runs_off_the_event_loop(
@@ -1128,42 +1050,20 @@ class TestForecastCost:
         assert len(resp.json()["data"]) == 402
         assert forecast_spy.calls == 0
 
-    async def test_a_catalog_series_obeys_the_same_cap(
-        self, client: AsyncClient, project: dict, forecast_spy: _ForecastSpy
-    ):
-        """the metric detail page pays it too.
-
-        ``get_metric_series`` is the endpoint whose forecast the UI provably
-        never draws — ``adaptMetricSeries`` replaces it with ``[]`` because a
-        dashed tail trending to 0 is misleading on a ratio — and an hourly
-        catalog metric at the default 30d range is a 720-point MSTL. The cap
-        removes exactly that, while a short series is still modelled.
-        """
+    async def test_a_catalog_series_serves_no_forecast(self, client: AsyncClient, project: dict):
+        """The metric page draws none: a tail trending to 0 misleads on a ratio."""
         slug, project_id = project["slug"], project["id"]
         scan_config_id = await _seed_scan_config(project_id, interval="1h")
-
-        narrow = await _seed_event_composition_metric(project_id, "narrow-series")
+        metric_id = await _seed_event_composition_metric(project_id, "narrow-series")
         await _seed_metric_values(
-            narrow, [(B0, 7.0), (B1, 8.0), (B2, 9.0)], scan_config_id=scan_config_id
-        )
-        wide = await _seed_event_composition_metric(project_id, "wide-series")
-        await _seed_metric_values(
-            wide,
-            [(B0 - timedelta(hours=401), 7.0), (B0, 9.0)],
-            scan_config_id=scan_config_id,
+            metric_id, [(B0, 7.0), (B1, 8.0), (B2, 9.0)], scan_config_id=scan_config_id
         )
 
-        narrow_resp = await client.get(f"{_metrics_url(slug)}/{narrow}/series")
+        resp = await client.get(f"{_metrics_url(slug)}/{metric_id}/series")
 
-        assert narrow_resp.status_code == 200, narrow_resp.text
-        assert forecast_spy.calls == 1
-
-        wide_resp = await client.get(f"{_metrics_url(slug)}/{wide}/series")
-
-        assert wide_resp.status_code == 200, wide_resp.text
-        assert len(wide_resp.json()["data"]) == 402
-        # Still 1: the wide read added no fit of its own.
-        assert forecast_spy.calls == 1
+        assert resp.status_code == 200, resp.text
+        assert [point["value"] for point in resp.json()["data"]] == [7.0, 8.0, 9.0]
+        assert "forecast" not in resp.json()
 
 
 # ------------------------------------------------------- the served band

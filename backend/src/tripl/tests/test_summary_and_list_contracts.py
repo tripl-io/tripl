@@ -499,7 +499,7 @@ async def test_variable_list_carries_event_refs(client: AsyncClient) -> None:
     )
     assert field.status_code == 201, field.text
     variable = await client.post(
-        "/api/v1/projects/au29/variables",
+        "/api/v1/projects/au29/properties",
         json={"name": "screen", "variable_type": "string"},
     )
     assert variable.status_code == 201, variable.text
@@ -521,7 +521,7 @@ async def test_variable_list_carries_event_refs(client: AsyncClient) -> None:
         )
         await session.commit()
 
-    resp = await client.get("/api/v1/projects/au29/variables")
+    resp = await client.get("/api/v1/projects/au29/properties")
     assert resp.status_code == 200, resp.text
     (row,) = [item for item in resp.json()["items"] if item["id"] == str(variable_id)]
     assert row["event_refs"] == [{"id": ids["event_id"], "name": "Landing Viewed"}]

@@ -243,10 +243,7 @@ async def test_post_impact_is_always_one_hop(client: AsyncClient) -> None:
     s = await seed_dependency_plan(client, "dep-api-impact-depth")
     resp = await client.post(
         f"/api/v1/projects/{s.slug}/impact",
-        json={
-            "changes": [{"kind": "event_type", "id": str(s.track), "change": "delete"}],
-            "depth": 2,
-        },
+        json={"changes": [{"kind": "event_type", "id": str(s.track), "change": "delete"}]},
     )
     assert resp.status_code == 200, resp.text
     item = _item_for(resp.json(), "event_type", s.track)

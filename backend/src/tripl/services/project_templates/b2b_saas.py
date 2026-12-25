@@ -260,17 +260,14 @@ TEMPLATE = ProjectTemplate(
         TemplateAlertSuggestion(
             "activation_volume_drop",
             "Volume drops on sign-ups and workspace creation.",
-            ("events", "metrics"),
         ),
         TemplateAlertSuggestion(
             "billing_schema_drift",
             "Schema drift on billing events.",
-            ("schema_drifts",),
         ),
         TemplateAlertSuggestion(
             "source_freshness",
             "The event table stops receiving new rows.",
-            ("source_freshness",),
         ),
     ),
 )

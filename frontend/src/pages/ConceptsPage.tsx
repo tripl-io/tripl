@@ -22,7 +22,7 @@ const API_NAMES: ReadonlyArray<{ app: string; api: string }> = [
   { app: 'Undocumented events', api: 'shadow events (/reconciliation/shadow-events)' },
   { app: 'Missing events', api: 'dead events (/reconciliation/dead-events)' },
   { app: 'Alert rule', api: 'rule, monitor (?section=monitors, /monitors/<id>)' },
-  { app: 'Property', api: 'variable (/variables)' },
+  { app: 'Property', api: 'variable (variable_id)' },
   { app: 'Alert', api: 'delivery' },
 ]
 

@@ -337,7 +337,7 @@ async def test_a_new_property_may_not_take_another_propertys_token(client: Async
     property sorts first."""
     project_id = await _project(client, "csv-token")
     renamed = await client.post(
-        "/api/v1/projects/csv-token/variables", json={"name": "page_identifier"}
+        "/api/v1/projects/csv-token/properties", json={"name": "page_identifier"}
     )
     assert renamed.status_code == 201, renamed.text
     # A scan-minted property renamed in the app keeps its scan identity.
@@ -347,7 +347,7 @@ async def test_a_new_property_may_not_take_another_propertys_token(client: Async
         variable.source_name = "page_id"
         await session.commit()
     bound = await client.post(
-        "/api/v1/projects/csv-token/variables",
+        "/api/v1/projects/csv-token/properties",
         json={"name": "zz_ref", "bindings": ["page_ref"]},
     )
     assert bound.status_code == 201, bound.text

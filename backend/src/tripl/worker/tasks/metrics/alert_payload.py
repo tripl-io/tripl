@@ -43,7 +43,6 @@ from tripl.services.attribution_text import (
 )
 
 from ._helpers import SCOPE_SCHEMA_DRIFT
-from .urls import _build_item_paths
 
 logger = logging.getLogger(__name__)
 
@@ -290,13 +289,11 @@ def _build_delivery_snapshot(
     config: ScanConfig,
     *,
     project_slug: str,
-    app_base_url: str,
     org_slug: str,
     rule: AlertRule,
     destination: AlertDestination,
     anomalies: list[AlertMatchCandidate],
     scope_names: dict[tuple[str, str], str],
-    delivery_id: uuid.UUID | None = None,
     attribution_lines: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, object]:
     """Freeze what this delivery said, for the audit log and the Inbox.
@@ -304,50 +301,9 @@ def _build_delivery_snapshot(
     ``attribution_lines`` (from ``_build_attribution_lines``) adds each volume
     item's stored "why" one-liner as ``attribution_line``; ``None`` for items
     without one, and for every item when the caller passes nothing.
-
-    ``delivery_id`` is threaded in because release-regression items link back
-    to this delivery's own audit row — the only surface that can show their
-    numbers for one scope. Callers flush the delivery first so the id exists;
-    ``None`` degrades to a link-less item rather than a wrong one.
-
-    ``app_base_url`` arrives the same way, and is required rather than
-    defaulted so that this snapshot and the typed ``AlertDeliveryItem`` rows
-    minted beside it come from ONE read of the setting rather than two.
-    ``app_settings_service.get_runtime_config_sync`` has no cache and swallows
-    a failed read, falling back to the env config whose ``app_base_url`` is
-    ``""`` — and every builder in ``urls.py`` returns ``None`` on an empty
-    base. Two independent reads could therefore hand this frozen blob a
-    different base from the rows it is frozen beside, or no links at all beside
-    rows that have them, with nothing but a ``logger.warning`` to say why.
-    ``dispatch._create_deliveries`` resolves the value once, before the chunk
-    loop, and hands that one string here and to the per-item
-    ``_build_item_paths`` call that mints the rows. ``org_slug`` is resolved
-    once beside it, for the same reason.
-
-    That buys agreement about the BASE, and deliberately nothing more. This is
-    the FIRST of the two ``_build_item_paths`` calls per item — the snapshot is
-    frozen right after the delivery flushes, before the loop that mints the
-    rows — and it passes no ``correlation_group_id``, which the row call does
-    pass (both mint paths fill that map for every anomaly). So for an ordinary
-    scope the two encodings carry different link SHAPES on purpose: the row
-    gets the incident-anchored audit URL and a ``None`` monitoring path, while
-    the frozen item keeps the pre-incident pair — event details plus a
-    monitoring page. Nothing renders a link out of this blob; the message, the
-    webhook body and the Inbox all read the typed rows (``alerts_messages``,
-    ``AlertDeliveryRow.tsx``), so re-shaping it would rewrite audit history for
-    no reader.
     """
     items: list[dict[str, object]] = []
     for anomaly in anomalies:
-        details_path, monitoring_path = _build_item_paths(
-            project_slug,
-            org_slug=org_slug,
-            app_base_url=app_base_url,
-            scope_type=anomaly.scope_type,
-            scope_ref=anomaly.scope_ref,
-            event_id=anomaly.event_id,
-            delivery_id=delivery_id,
-        )
         expected = anomaly.expected_count
         absolute_delta = abs(anomaly.actual_count - expected)
         # NOT rounded. Gate and output must read the same number, and the number
@@ -397,8 +353,6 @@ def _build_delivery_snapshot(
                     percent_delta_of(anomaly.actual_count, expected),
                     expected,
                 ),
-                "details_path": details_path,
-                "monitoring_path": monitoring_path,
                 "drift_field": getattr(anomaly, "drift_field", None),
                 "drift_type": getattr(anomaly, "drift_type", None),
                 "sample_value": getattr(anomaly, "sample_value", None),
@@ -409,8 +363,7 @@ def _build_delivery_snapshot(
         )
     return {
         "project_slug": project_slug,
-        # The organization the links above name (F20 PR8). Beside the project
-        # slug, which on its own names a project only inside one organization.
+        # The project slug on its own names a project only inside one organization.
         "org_slug": org_slug,
         "scan_name": config.name,
         "destination_name": destination.name,

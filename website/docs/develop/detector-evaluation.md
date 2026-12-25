@@ -214,43 +214,20 @@ an offset where the unchanged run was negative. Tripl gets its usual two
 settling hours. Offsets measure eligible decisions, not delivery latency.
 These synthetic tests do not establish precision on real incidents.
 
-### Comparing detection at a common alert budget
-
-From the backend directory, run the budget experiment against the complete
-hourly bundle. The optional stress file is the JSON member from the paired
-stress archive for that same bundle.
-
-```bash
-.venv/bin/python -m scripts.detector_eval.budget \
-  "$BUNDLE/results/$RUN_ID" "$OUTPUT" --stress "$BUNDLE/stress-results.json"
-```
-
-The candidates are rolling z, additive 24-hour Holt–Winters, seasonal
-CUSUM and a hybrid. The hybrid tests the absolute standardized
-Holt–Winters forecast error against a threshold and accumulates signed
-errors with a two-sided CUSUM (allowance 0.5, reset at 1.25 times the
-threshold). For counts, two zeros following 24 positive hours whose
-average reaches the volume gate also trigger a signal.
-
-Thresholds are chosen on the development series alone. The three caps are
-one and four unmatched episode starts per series-week and the observed
-development count for the unchanged Tripl detector. For each cap, use the
-closest count from below, breaking ties in favour of the higher threshold.
-A missing configuration means no grid point met the cap. Recall plays no
-role in selection. Reuse those thresholds on the reserved series and
-the private replay. Achieved rates can differ on both. Prior experiments
-have already inspected the reserved series, so results are exploratory.
-
-The private report counts episodes on unchanged data and new responses to
-paired interventions separately. With the stress file, lost and gained
-counts compare intervention-level detections against Tripl. These counts
-do not establish false-positive rates on unlabelled traffic.
-
 ### Independent hourly challenge
 
 Run `bash run.sh` inside the independent v4 bundle. The frozen detector
-and the four candidate thresholds come from the earlier four-episode
-development cap. The reference detector keeps its original settings.
+and the four candidate thresholds come from an earlier development-split
+calibration capped at four unmatched episode starts per series-week. The
+reference detector keeps its original settings.
+
+The candidates are rolling z, additive 24-hour Holt–Winters, seasonal CUSUM
+and a hybrid. The hybrid signals when the absolute standardized Holt–Winters
+error reaches the threshold, or when a two-sided CUSUM of those errors
+(allowance 0.5) reaches 1.25 times the threshold and resets. For counts, two
+zeros following 24 positive hours whose average reaches the volume gate also
+trigger it.
+
 The bundle includes the unchanged [UCI Bike Sharing Dataset](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset)
 by Hadi Fanaee-T and records its SHA-256 digest. The experiment uses the
 local hourly grid and skips windows with missing observations. It samples

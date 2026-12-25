@@ -33,7 +33,7 @@ from sqlalchemy import func, select
 
 from tripl.config import settings
 from tripl.core.adapters.demo_memory import DemoMemoryAdapter
-from tripl.core.adapters.synthetic import SyntheticAdapter
+from tripl.core.adapters.memory_sql import InMemorySqlAdapter
 from tripl.core.demo_warehouse import (
     DEAD_EVENT,
     EVENTS_SCAN_SQL,
@@ -433,7 +433,7 @@ _ROW_COLUMNS = [
 def test_the_engine_counts_an_hour_at_a_time_as_the_rows_would(
     interval: str, breakdowns: list[str] | None
 ) -> None:
-    """Same rows, keys and order as ``SyntheticAdapter``, on a window that cuts hours."""
+    """Same rows, keys and order as ``InMemorySqlAdapter``, on a window that cuts hours."""
     now = datetime(2026, 10, 14, 9, 30, tzinfo=UTC)
     time_to = datetime(2026, 10, 14, 8, 40, tzinfo=UTC)
     time_from = time_to - timedelta(hours=3, minutes=25)
@@ -446,6 +446,6 @@ def test_the_engine_counts_an_hour_at_a_time_as_the_rows_would(
         name = "get_time_bucketed_breakdown_counts_multi"
     args = (*args, ["properties"], paths, time_from, time_to)
     fast = getattr(DemoMemoryAdapter(now=now), name)(*args)
-    by_row = getattr(SyntheticAdapter, name)(DemoMemoryAdapter(now=now), *args)
+    by_row = getattr(InMemorySqlAdapter, name)(DemoMemoryAdapter(now=now), *args)
     assert fast[-1]
     assert fast == by_row

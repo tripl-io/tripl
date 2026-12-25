@@ -88,7 +88,7 @@ class NameIndex:
 
     ``formats_by_type`` holds each event type's naming rule
     (``event_name_format``) so a pair under one rule is scored slot by slot
-    (:func:`name_similarity.rule_aware_score`). Every entry is normalised and
+    (:func:`name_similarity.prepared_score`). Every entry is normalised and
     split ONCE here; scoring reads the cached tokens.
     """
 
@@ -126,9 +126,6 @@ class NameIndex:
             found.update(posting)
         return found
 
-    def neighbours(self, name: str) -> set[int]:
-        return self._neighbours_by_keys(_blocking_keys(normalise(name)))
-
     def neighbours_of(self, position: int) -> set[int]:
         """Neighbours of a catalog entry, from its cached blocking keys."""
         return self._neighbours_by_keys(self._keys[position])
@@ -145,15 +142,6 @@ class NameIndex:
         if self.entries[first].event_type_id != self.entries[second].event_type_id:
             a, b = PreparedName(a.whole), PreparedName(b.whole)
         return prepared_score(a, b)
-
-    def score_pair(self, name: str, event_type_id: uuid.UUID | None, position: int) -> float:
-        """An outside ``name`` of ``event_type_id`` against one catalog entry."""
-        entry = self._prepared[position]
-        same_type = event_type_id is not None and (
-            event_type_id == self.entries[position].event_type_id
-        )
-        candidate = prepare_name(name, self.rule_for(event_type_id) if same_type else None)
-        return prepared_score(candidate, entry if same_type else PreparedName(entry.whole))
 
     def find(
         self,

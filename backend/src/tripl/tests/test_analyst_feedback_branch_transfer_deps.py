@@ -272,7 +272,7 @@ def test_a_removed_event_pairs_by_origin_despite_a_namesake() -> None:
 def test_rename_write_fields_are_the_name_and_every_other_edit() -> None:
     old = _var("currency", description="ISO")
     new = _var("currency_code", side="s", description="ISO 4217")
-    assert rename_write_fields(new, old) == ["name", "description"]
+    assert rename_write_fields(new, old, "variable") == ["name", "description"]
     assert rename_write_fields(_var("b", side="s"), _var("a"), "variable") == ["name"]
 
 

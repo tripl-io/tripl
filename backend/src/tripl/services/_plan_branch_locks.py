@@ -61,10 +61,9 @@ fixed order, and waits for nothing else while holding them. Anything new that
 takes a working branch's row while holding another one must take them in the
 same order.
 
-PostgreSQL only, like ``demo_runtime._acquire_project_xact_lock``: SQLite (the
-unit suite) has one writer at a time and no row locks, so the lock clause is
-left off there. The row is still read afresh, so callers see the same row either
-way.
+PostgreSQL only: SQLite (the unit suite) has one writer at a time and no row
+locks, so the lock clause is left off there. The row is still read afresh, so
+callers see the same row either way.
 """
 
 from __future__ import annotations

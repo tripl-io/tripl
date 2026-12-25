@@ -136,7 +136,7 @@ async def _seed(client: AsyncClient, slug: str) -> tuple[str, str, str]:
         json={"event_type_id": et.json()["id"], "name": EVENT},
     )
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "amount", "variable_type": "number", "bindings": ["payload.amount"]},
     )
     assert variable.status_code == 201, variable.text
@@ -160,7 +160,7 @@ async def _drift(var_id: str, event_id: str | None, kind: str, detail: dict) -> 
 
 async def _act(client: AsyncClient, slug: str, drift_id: str, body: dict):
     return await client.post(
-        f"/api/v1/projects/{slug}/variables/property-drifts/{drift_id}/action", json=body
+        f"/api/v1/projects/{slug}/properties/property-drifts/{drift_id}/action", json=body
     )
 
 
@@ -170,7 +170,9 @@ async def test_accepting_a_new_property_puts_it_on_the_list(client: AsyncClient)
     var_id, event_id, _ = await _seed(client, slug)
     drift_id = await _drift(var_id, event_id, "new_property", {"presence_rate": 0.3})
 
-    listed = await client.get(f"/api/v1/projects/{slug}/variables/property-drifts?active_only=true")
+    listed = await client.get(
+        f"/api/v1/projects/{slug}/properties/property-drifts?active_only=true"
+    )
     assert listed.status_code == 200, listed.text
     [item] = listed.json()["items"]
     assert (item["kind"], item["variable_name"], item["event_name"]) == (
@@ -184,7 +186,7 @@ async def test_accepting_a_new_property_puts_it_on_the_list(client: AsyncClient)
     assert resp.json()["status"] == "accepted"
     props = (await client.get(f"/api/v1/projects/{slug}/events/{event_id}/properties")).json()
     assert [(p["name"], p["required"], p["values"]) for p in props] == [("amount", False, None)]
-    after = await client.get(f"/api/v1/projects/{slug}/variables/property-drifts?active_only=true")
+    after = await client.get(f"/api/v1/projects/{slug}/properties/property-drifts?active_only=true")
     assert after.json()["total"] == 0
 
 
@@ -195,7 +197,7 @@ async def test_accepting_a_missing_required_property_makes_it_optional(
     slug = "pdrift-missing"
     var_id, event_id, _ = await _seed(client, slug)
     await client.put(
-        f"/api/v1/projects/{slug}/variables/{var_id}/event-overrides/{event_id}",
+        f"/api/v1/projects/{slug}/properties/{var_id}/event-overrides/{event_id}",
         json={"required": True},
     )
     drift_id = await _drift(
@@ -220,7 +222,7 @@ async def test_accepting_a_type_change_retypes_the_variable(client: AsyncClient)
     resp = await _act(client, slug, drift_id, {"action": "accept"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["event_id"] is None
-    items = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    items = (await client.get(f"/api/v1/projects/{slug}/properties")).json()["items"]
     assert items[0]["variable_type"] == "string"
 
 
@@ -257,9 +259,9 @@ async def test_a_mixed_type_history_cannot_be_accepted(client: AsyncClient) -> N
         " single type can be accepted. Dismiss it as a false positive or exclude the"
         " property from scans."
     )
-    [variable] = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    [variable] = (await client.get(f"/api/v1/projects/{slug}/properties")).json()["items"]
     assert variable["variable_type"] == "number"
-    [drift] = (await client.get(f"/api/v1/projects/{slug}/variables/property-drifts")).json()[
+    [drift] = (await client.get(f"/api/v1/projects/{slug}/properties/property-drifts")).json()[
         "items"
     ]
     assert drift["status"] == "open"
@@ -283,7 +285,7 @@ async def test_accepting_writes_the_type_that_admits_the_whole_history(
 
     resp = await _act(client, slug, drift_id, {"action": "accept"})
     assert resp.status_code == 200, resp.text
-    [variable] = (await client.get(f"/api/v1/projects/{slug}/variables")).json()["items"]
+    [variable] = (await client.get(f"/api/v1/projects/{slug}/properties")).json()["items"]
     assert (variable["variable_type"], variable["json_schema"]) == (written, schema)
 
 
@@ -305,7 +307,7 @@ async def test_suggested_required_follows_the_events_threshold(client: AsyncClie
     slug = "pdrift-suggest"
     var_id, event_id, field_id = await _seed(client, slug)
     await client.put(
-        f"/api/v1/projects/{slug}/variables/{var_id}/event-overrides/{event_id}", json={}
+        f"/api/v1/projects/{slug}/properties/{var_id}/event-overrides/{event_id}", json={}
     )
     [prop] = (await client.get(f"/api/v1/projects/{slug}/events/{event_id}/properties")).json()
     assert prop["suggested_required"] is None

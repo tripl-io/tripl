@@ -26,7 +26,6 @@ import tripl.worker.app  # noqa: F401
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.registry import set_adapter_factory
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.analyzers import anomaly_detector
 from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
@@ -34,7 +33,8 @@ from tripl.core.analyzers.anomaly_detector import (
     TrendShiftResult,
     _detect_trend_shift,
     _present_series,
-    _rolling_anomaly_at,
+    _rolling_baseline_at,
+    _score_against_baseline,
     detect_anomalies,
     expand_series,
     forecast_next_buckets,
@@ -55,6 +55,7 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.semver import compare_versions, latest_previous_versions, order_versions
 from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._fact_metrics import _make_single_metric, _seed_fact_table, _seed_project_and_ds
+from tripl.tests._memory_rows import RowsAdapter
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import metric_collect
@@ -144,11 +145,11 @@ def test_a_nan_z_score_is_not_an_anomaly() -> None:
     """``abs(nan) < sigma`` is False, so the old gate emitted a NaN-z row."""
     counts = [10.0] * 14 + [math.nan]
 
-    anomaly = _rolling_anomaly_at(
-        counts, 14, SeriesPoint(bucket=_bucket(14), count=math.nan), _FRACTIONAL
-    )
+    baseline = _rolling_baseline_at(counts, 14, _FRACTIONAL)
+    assert baseline is not None
 
-    assert anomaly is None
+    point = SeriesPoint(bucket=_bucket(14), count=math.nan)
+    assert _score_against_baseline(point, baseline, _FRACTIONAL, kind="rolling") is None
 
 
 def test_a_nan_bucket_in_a_fractional_series_emits_no_row() -> None:
@@ -398,14 +399,12 @@ def _platform_rows() -> list[dict[str, object]]:
     return rows
 
 
-def _explicit_values(
-    adapter: SyntheticAdapter, chunk_from: datetime, chunk_to: datetime
-) -> set[object]:
-    _cols, _json, rows = adapter.get_time_bucketed_breakdown_counts(
+def _explicit_values(adapter: RowsAdapter, chunk_from: datetime, chunk_to: datetime) -> set[object]:
+    _cols, _json, rows = adapter.get_time_bucketed_breakdown_counts_multi(
         "SELECT * FROM events",
         "event_time",
         "1d",
-        "platform",
+        ["platform"],
         [],
         [],
         None,
@@ -413,13 +412,11 @@ def _explicit_values(
         chunk_to,
         values_limit=3,
     )
-    return {row[1] for row in rows if not row[2]}
+    return {row[2] for row in rows if not row[3]}
 
 
-def test_every_chunk_keeps_the_whole_windows_top_values(monkeypatch: MonkeyPatch) -> None:
-    adapter = SyntheticAdapter(history_days=2)
-    rows = _platform_rows()
-    monkeypatch.setattr(adapter, "_scan_rows", lambda base_query, table, *_window: rows)
+def test_every_chunk_keeps_the_whole_windows_top_values() -> None:
+    adapter = RowsAdapter(events=_platform_rows())
     week_one = (_START, _START + timedelta(days=7))
     week_two = (_START + timedelta(days=7), _START + timedelta(days=14))
 

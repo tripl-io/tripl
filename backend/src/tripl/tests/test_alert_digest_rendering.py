@@ -32,6 +32,7 @@ from tripl.alert_templates import (
     get_default_items_template,
     get_digest_items_template,
 )
+from tripl.alert_timeline import bucket_clock
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -232,14 +233,15 @@ def test_the_window_is_stated_in_the_project_clock() -> None:
     telling them the window in UTC makes them redo the arithmetic."""
     items = [_item("a", 1, 2, "drop", hour=6), _item("b", 1, 2, "drop", hour=16)]
 
-    label = am._digest_window_label(items, "Europe/Moscow")
+    label = bucket_clock(items, "Europe/Moscow").window_label(items)
 
     assert "Europe/Moscow" in label
     assert "09:00" in label and "19:00" in label
 
 
 def test_an_unusable_project_zone_degrades_rather_than_raising() -> None:
-    assert "UTC" in am._digest_window_label([_item("a", 1, 2, "drop")], "Mars/Olympus_Mons")
+    items = [_item("a", 1, 2, "drop")]
+    assert "UTC" in bucket_clock(items, "Mars/Olympus_Mons").window_label(items)
 
 
 # ── escaping: a parse error rejects the WHOLE message ─────────────────────

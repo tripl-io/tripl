@@ -58,7 +58,7 @@ remain credential-free.
 | **Amazon Redshift** (Preview) | **Mocked on every PR; values executed on release tags once an endpoint is configured.** `test_greenplum_redshift_adapters.py` and the shared parity suites assert the SQL `RedshiftAdapter` sends. The credentialed value suite (`conformance/test_redshift_value_conformance.py`, marker `redshift_value`) runs against a real Serverless workgroup or cluster in `redshift-value-conformance.yml` on stable release tags when `REDSHIFT_VALUE_CONFORMANCE_ENABLED` is set. It has not yet been run against a live endpoint. | Today: the SQL shape. Once the value suite has run: bucket counts on every interval over `timestamptz` and `timestamp`, half-open windows, sums and breakdowns, multi-aggregates with CASE-folded filters, top-N folding, field-contract counts, literal quoting. | That Redshift accepts the SQL or computes the reference values: until the value suite passes against a real endpoint, every Redshift cell is believed, not proven. No JSON: Redshift sources do not support JSON columns. |
 | **Trino** (Preview) | **EXECUTED.** The value suite (`conformance/test_trino_value_conformance.py`, marker `trino_value`) runs against a real `trinodb/trino` **483** coordinator in the `trino` CI job, over a table-less fixture built from `VALUES`. `test_trino_adapter.py` and the shared parity suites pin the SQL on every PR as well. | SQL validity **and** computed values: bucket timestamps on every interval over `timestamp(6) with time zone`, `timestamp(3) with time zone`, `timestamp` and `date`, half-open windows, sums and breakdowns, multi-aggregates, top-N folding, `json` paths, shapes and properties, JSON in `varchar` columns, field-contract counts, regex probing, literal quoting, the coordinator-side timeout. | Starburst's own additions and the connectors behind a catalog (Hive, Iceberg, Delta): the fixture is table-less, so the SQL is proven, not every connector's type mapping. |
 | **Amazon Athena** (Preview) | **Mocked on every PR; values executed on release tags once an account is configured.** `test_athena_adapter.py` drives the real adapter against a fake `pyathena` connection; its SQL is the Trino adapter's, which the `trino` job executes. The credentialed value suite (`conformance/test_athena_value_conformance.py`, marker `athena_value`) runs the same tests as Trino's in `athena-value-conformance.yml` on stable release tags when `ATHENA_VALUE_CONFORMANCE_ENABLED` is set. It has not yet been run against a live account. | Today: the SQL (through Trino) and the driver wiring. Once the value suite has run: the same cells as Trino, on Athena engine version 3. | That Athena's engine (version 3, a Trino fork) agrees with upstream Trino on every function tripl uses: until the value suite passes against a real account, Athena-specific behaviour is believed, not proven. |
-| synthetic | In-memory fixture, not a warehouse. | Nothing about a real warehouse. | — |
+| demo (in-memory) | In-memory engine, not a warehouse. | Nothing about a real warehouse. | — |
 
 **Why emulator values are never used.** The emulator's *analyzer* is Google's;
 its *evaluator* is not. It computes some expressions wrongly —
@@ -341,21 +341,21 @@ table above: adapter capabilities covered by the credentialed suite have exact
 value proof; pipeline-derived capabilities execute in the credentialed release
 gate while pull requests retain analysis-only coverage.
 
-The `synthetic` column is the in-memory adapter (`DBType.synthetic`) that demos
-built by an older version read. It opens no socket, serves a bounded
-deterministic fixture (a 30-day history, hard capped at 65,000 rows per table),
-and raises `SyntheticCapabilityError` rather than fabricating an answer it cannot
-honestly compute. It is included because it must satisfy the same contract, not
-because it is a shipping warehouse. Today's demos read the
-[demo warehouse](../use/demo-workspace.md#the-demo-warehouse) (`DBType.demo`):
-PostgreSQL through `PostgresAdapter` as a read-only role, or an in-memory engine
-built on this adapter's machinery that serves the same rows.
+The `demo (in-memory)` column is the engine a
+[demo source](../use/demo-workspace.md#the-demo-warehouse) (`DBType.demo`) runs
+on when the demo's PostgreSQL warehouse is not available; when it is, the source
+is read through `PostgresAdapter` as a read-only role. The in-memory engine opens
+no socket, computes the same rows, and raises `WarehouseCapabilityError` rather
+than fabricating an answer it cannot honestly compute. It is included because it
+must satisfy the same contract, not because it is a shipping warehouse. A demo
+built by an older version has a `synthetic` source instead; no engine serves it,
+and every query against it answers that the demo has to be reset.
 
 The first table covers ClickHouse, BigQuery, Databricks, PostgreSQL and the
-synthetic source; [the second](#the-matrix-the-other-five-engines) covers
+in-memory demo engine; [the second](#the-matrix-the-other-five-engines) covers
 Greenplum, Amazon Redshift, Snowflake, Trino and Amazon Athena.
 
-| Capability | Adapter surface | ClickHouse | BigQuery | Databricks | PostgreSQL | synthetic |
+| Capability | Adapter surface | ClickHouse | BigQuery | Databricks | PostgreSQL | demo (in-memory) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Connection test | `test_connection` | full | full | full | full [7] | full [10] |
 | Schema browse (autocomplete) | `get_schema_tables` | full | **bounded [1]** | **bounded [14]** | full | full |
@@ -368,8 +368,7 @@ Greenplum, Amazon Redshift, Snowflake, Trino and Amazon Athena.
 | Event generation | bucketed methods | full | full | full | full | full |
 | Variables and bindings | derived from scan output | full | full | full | full | full |
 | Event metrics (bucketed counts) | `get_time_bucketed_counts` | full | full | full | full | full |
-| Event metric breakdowns (single) | `get_time_bucketed_breakdown_counts` | full | full | full | full | full |
-| Event metric breakdowns (multi) | `…_breakdown_counts_multi` | full | full | full | full | full |
+| Event metric breakdowns | `get_time_bucketed_breakdown_counts_multi` | full | full | full | full | full |
 | Top-N + `Other` folding (ranked once over the caller's whole window, not per chunk) | `values_limit` on breakdown methods, `top_n_ranking_window` | full | full | full | full | full |
 | SQL metrics (free-text) | `get_preview_rows` | full [9] | full [9] | full [9] | full [9] | bounded [10] |
 | SQL metric starter templates | frontend `metricTemplates.ts` | full | full | full | full | n/a |
@@ -381,7 +380,7 @@ Greenplum, Amazon Redshift, Snowflake, Trino and Amazon Athena.
 | Structured fact filters | `AggregateSpec.filter_sql` | full | full | full | full | bounded [10] |
 | Schema drift | derived from scan output | full | full | full | full | full |
 | Value / distribution drift | derived from scan output | full | full | full | full | full |
-| Properties as breakdowns, drift fields and contracts (`<json_column>.<path>`) | `_field_value_expression` / `_field_operand` | full: JSON subcolumn; one `Map` key and named `Tuple` element by hand only, not execution-verified [8] | full: `JSON_VALUE` (JSON), declared STRUCT field | full: `` `c`:['a']['b'] `` (`VARIANT`), declared STRUCT field, one `MAP` key | full: `#>>` (`json`/`jsonb`) | **none** — no JSON columns; a property breakdown raises `SyntheticCapabilityError` [10] |
+| Properties as breakdowns, drift fields and contracts (`<json_column>.<path>`) | `_field_value_expression` / `_field_operand` | full: JSON subcolumn; one `Map` key and named `Tuple` element by hand only, not execution-verified [8] | full: `JSON_VALUE` (JSON), declared STRUCT field | full: `` `c`:['a']['b'] `` (`VARIANT`), declared STRUCT field, one `MAP` key | full: `#>>` (`json`/`jsonb`) | full: the value in the row's document |
 | Text columns parsed as JSON (`json_string_columns`) | `json_string_source`, resolved once per adapter by `core.json_string_columns` | full: `SELECT * REPLACE (CAST(if(isValidJSON(s) AND JSONType(s) = 'Object', s, '{}'), 'JSON') AS c)` — needs the `JSON` type (25.x) | full: `SELECT * REPLACE (IF(JSON_TYPE(SAFE.PARSE_JSON(c, wide_number_mode => 'round')) = 'object', …, NULL) AS c)` | full: `CASE WHEN startswith(schema_of_variant(try_parse_json(c)), 'OBJECT') THEN try_parse_json(c) END` — needs `VARIANT` (Databricks SQL, DBR 15.3+) | **none** — no non-failing text→`jsonb` cast before PG 16; the API refuses the setting (`422`) and the adapter raises `WarehouseCapabilityError` | **none** — refused like PostgreSQL |
 | **Field contracts** (required/enum/regex/range) | `validate_field_contracts` | **full** | **full** (warehouse-side, full window) | **full** (warehouse-side, full window, one scan; Java regex, see "Regex contracts") | **full** (warehouse-side, full window; range compares in exact decimal, see "PostgreSQL range contracts compare exactly") | bounded [10] |
 | Anomaly detection | none (post-hoc) | full [11] | full [11] | full [11] | full [11] | full [11] |
@@ -595,22 +594,17 @@ worker with the warehouse's own (sanitised) error until someone edits its SQL.
 The lint catches only the functions it knows about; preview a free-text SQL
 metric before you save it to catch the rest.
 
-**[10] The synthetic adapter is a fixture, not a warehouse.**
-`test_connection` is an honest *local* check — both in-memory tables hold rows —
+**[10] The in-memory demo engine is not a warehouse.**
+`test_connection` is an honest *local* check — the demo's rows can be generated —
 and never claims a network connection. It recognizes only the scan shapes it can
-compute over its fixture and raises `SyntheticCapabilityError` for anything else,
-rather than inventing a plausible number. Its dataset is held to **65,000 rows
-per table**, checked once when the tables are generated rather than on every scan
-(the old per-scan check compared the generators' output against itself and could
-not fire), so its sampled paths happen to be exact *for it* — an accident of
-size, not a guarantee.
+compute over its rows and raises `WarehouseCapabilityError` for anything else,
+rather than inventing a plausible number.
 
 Three things it does *not* do like a warehouse, and each one is a refusal rather
 than a guess:
 
 - **A SQL metric is matched by exact statement text**, not by probing for
-  fragments. The demo's seeded active-sessions statement (and its pre-`GROUP BY`
-  spelling, which existing demos still carry) is computed from the dataset;
+  fragments. The demo's seeded active-sessions statement is computed from the rows;
   editing that SQL — adding a `WHERE`, dividing by two, reading another table —
   raises the capability error instead of returning the unfiltered series under
   the new query's name.
@@ -628,14 +622,13 @@ than a guess:
   `OFFSET` or `FETCH` after the `WHERE` is ignored, as it already is without a
   `WHERE`, because the adapter applies its own ordering and row cap. A trailing
   `GROUP BY`, `HAVING`, `WINDOW`, `QUALIFY` or set operation is refused by name.
-- **There is no query timer.** The data source's timeout is accepted and ignored:
-  the dataset is built in the constructor and every scan is an in-memory pass over
-  at most the row cap.
+- **There is no query timer.** The data source's timeout is accepted and ignored.
+  The window bounds the work instead: a query reads at most 8 days of `events` or
+  45 days of `orders`, and a longer one is refused.
 
 Its aggregates follow the SQL engines. In particular, `sum` over a bucket whose
 rows all have a NULL measure is NULL, not `0`, so the bucket is a gap in the
-stored series as it is on ClickHouse, PostgreSQL and BigQuery. The demo used to
-store a zero there.
+stored series as it is on ClickHouse, PostgreSQL and BigQuery.
 
 **[11] Anomalies and alerts are warehouse-agnostic.**
 They are computed after collection, in Python, from the `MetricValue` rows already
@@ -823,9 +816,8 @@ Greenplum and Redshift, a result deadline plus `job_timeout_ms` on BigQuery,
 `STATEMENT_TIMEOUT` plus a client-side cancel on Databricks,
 `STATEMENT_TIMEOUT_IN_SECONDS` plus a client-side cancel on Snowflake,
 `query_max_run_time` plus a client-side cancel on Trino, a client-side
-`StopQueryExecution` on Athena). The synthetic source
-accepts the setting and ignores it — there is no wall clock to guard over an
-in-memory fixture (caveat [10]).
+`StopQueryExecution` on Athena). The in-memory
+demo engine accepts the setting and ignores it (caveat [10]).
 
 ---
 
@@ -872,7 +864,7 @@ the ClickHouse/PostgreSQL spelling is a hard error on BigQuery
 (`A valid date part name is required but found created_at`).
 
 ```sql
--- ClickHouse  (and the synthetic demo warehouse)
+-- ClickHouse
 SELECT toStartOfInterval(created_at, INTERVAL 1 DAY, 'UTC') AS bucket,
        count(DISTINCT user_id) AS value
 FROM events

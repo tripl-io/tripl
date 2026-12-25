@@ -76,7 +76,7 @@ def test_fact_metric_roundtrips(sync_session_factory: sessionmaker[Session]) -> 
             config={
                 "measure_column": None,
                 "distinct_column": "user_id",
-                "row_filter": "exclude_test",
+                "row_filters": ["exclude_test"],
             },
         )
         session.add(metric)
@@ -99,7 +99,7 @@ def test_fact_metric_roundtrips(sync_session_factory: sessionmaker[Session]) -> 
         assert loaded.fact_table_id == fact_table_id
         assert loaded.breakdown_columns == ["country", "plan"]
         assert loaded.config["distinct_column"] == "user_id"
-        assert loaded.config["row_filter"] == "exclude_test"
+        assert loaded.config["row_filters"] == ["exclude_test"]
 
 
 def test_sql_metric_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:

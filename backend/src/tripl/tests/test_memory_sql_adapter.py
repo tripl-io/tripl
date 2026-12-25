@@ -1,9 +1,7 @@
-"""Contract tests for the local synthetic warehouse adapter.
+"""The in-memory SQL engine answers in the return shapes of the real adapters.
 
-The synthetic adapter serves a bounded, deterministic in-memory dataset and must
-honour the same return shapes as the real warehouse adapters (ClickHouse /
-Postgres / BigQuery) so the normal preview / scan / collect paths run unchanged —
-with NO network or filesystem access.
+The engine evaluates the adapter contract over rows held as dicts; each answer is
+compared with the same grouping computed directly from those rows.
 """
 
 from __future__ import annotations
@@ -13,24 +11,22 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tripl.core.adapters.base import AggregateSpec
-from tripl.core.adapters.synthetic import (
-    SYNTHETIC_MAX_ROWS,
-    SyntheticAdapter,
-    SyntheticCapabilityError,
-)
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
+from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.demo_warehouse import schema
 from tripl.models.domain_enums import MetricAggregation as MA
+from tripl.tests._memory_rows import RowsAdapter
 
 ANCHOR = datetime(2026, 6, 1, tzinfo=UTC)
 HISTORY_DAYS = 30
-SEED = 7
 
 # A window comfortably wider than the whole dataset.
 FULL_FROM = ANCHOR - timedelta(days=HISTORY_DAYS + 5)
 FULL_TO = ANCHOR + timedelta(days=2)
 
 
-def _adapter(seed: int = SEED) -> SyntheticAdapter:
-    return SyntheticAdapter(seed=seed, anchor=ANCHOR, history_days=HISTORY_DAYS)
+def _adapter() -> RowsAdapter:
+    return RowsAdapter.month_before(ANCHOR)
 
 
 def _day(dt: datetime) -> datetime:
@@ -42,21 +38,6 @@ def _day(dt: datetime) -> datetime:
 # --------------------------------------------------------------------------- #
 
 
-def test_schema_tables_lists_events_and_orders() -> None:
-    tables = {t.name: [c.name for c in t.columns] for t in _adapter().get_schema_tables()}
-    assert set(tables) == {"events", "orders"}
-    assert tables["events"][0] == "event_time"
-    assert "session_id" in tables["events"]
-    assert tables["orders"] == [
-        "created_at",
-        "amount",
-        "currency",
-        "user_id",
-        "country",
-        "status",
-    ]
-
-
 def test_get_columns_selects_table_from_query() -> None:
     adapter = _adapter()
     orders_cols = [c.name for c in adapter.get_columns("SELECT * FROM orders")]
@@ -65,12 +46,8 @@ def test_get_columns_selects_table_from_query() -> None:
     event_cols = [c.name for c in adapter.get_columns("SELECT * FROM events")]
     assert "session_id" in event_cols and "platform" in event_cols
 
-    # Column validation is keyed on the QUERY's table, and this adapter keeps no
-    # memory of the last introspection: `session_id` exists on `events`, was just
-    # returned by the call above, and is still refused for an `orders` query on the
-    # same instance. This replaces an assertion on a `_allowed_columns` attribute
-    # that `get_columns` wrote and nothing read — its comment claimed the allowlist
-    # fed "downstream measure validation", which `_validate_table_column` never consulted.
+    # Validation is keyed on the QUERY's table: a column of ``events`` is refused
+    # for an ``orders`` query on the same instance.
     with pytest.raises(ValueError, match="not found in orders query result"):
         adapter.get_preview_rows("SELECT * FROM orders", limit=1, time_column="session_id")
 
@@ -111,34 +88,8 @@ def test_preview_time_window_is_a_strict_subset() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# sql-metric support + capability errors
+# sql metrics + capability errors
 # --------------------------------------------------------------------------- #
-
-_ACTIVE_SESSIONS_SQL = (
-    "SELECT toStartOfDay(event_time) AS ts, count(DISTINCT session_id) AS value FROM events"
-)
-
-
-def test_active_sessions_sql_metric_computes_distinct_sessions_per_day() -> None:
-    adapter = _adapter()
-    cols, rows = adapter.get_preview_rows(
-        _ACTIVE_SESSIONS_SQL,
-        limit=1000,
-        time_column="ts",
-        time_from=ANCHOR - timedelta(days=7),
-        time_to=ANCHOR,
-    )
-    assert cols == ["ts", "value"]
-    assert len(rows) == 7  # one row per day in the 7-day window
-    for ts, value in rows:
-        assert ts == _day(ts)  # day-aligned buckets
-        assert ANCHOR - timedelta(days=7) <= ts < ANCHOR
-        assert isinstance(value, int) and value > 0
-
-    # Independently verify the newest day's distinct-session count.
-    newest = max(ts for ts, _ in rows)
-    expected = len({r["session_id"] for r in adapter._events if _day(r["event_time"]) == newest})
-    assert dict(rows)[newest] == expected
 
 
 @pytest.mark.parametrize(
@@ -152,8 +103,28 @@ def test_active_sessions_sql_metric_computes_distinct_sessions_per_day() -> None
 )
 def test_unsupported_sql_raises_capability_error(sql: str) -> None:
     # Unsupported SQL must raise — never fabricate a fallback result.
-    with pytest.raises(SyntheticCapabilityError):
+    with pytest.raises(WarehouseCapabilityError):
         _adapter().get_preview_rows(sql, time_column="ts")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        schema.ACTIVE_SESSIONS_SQL.replace("GROUP BY", "WHERE platform = 'ios' GROUP BY"),
+        schema.ACTIVE_SESSIONS_SQL.replace("session_id)", "session_id) / 2"),
+        schema.ACTIVE_SESSIONS_SQL.replace("FROM events", "FROM events_archive"),
+    ],
+)
+def test_an_edited_active_sessions_statement_is_refused(sql: str) -> None:
+    """The seeded statement is matched whole: an edit asks a different question."""
+    assert sql != schema.ACTIVE_SESSIONS_SQL
+    with pytest.raises(WarehouseCapabilityError):
+        DemoMemoryAdapter(now=ANCHOR).get_preview_rows(sql, time_column="ts")
+
+
+def test_the_active_sessions_statement_survives_punctuation_and_whitespace() -> None:
+    noisy = "  " + schema.ACTIVE_SESSIONS_SQL.replace(" FROM", "\n  from") + " ;  "
+    assert DemoMemoryAdapter(now=ANCHOR)._is_active_sessions_query(noisy)
 
 
 # --------------------------------------------------------------------------- #
@@ -176,43 +147,14 @@ def test_time_bucketed_counts_sum_to_windowed_rows() -> None:
         assert bucket == _day(bucket) and count > 0
 
 
-def test_anchor_advances_to_current_hour_so_live_window_is_covered() -> None:
-    """A live scan's current window must never read 0 events.
-
-    The adapter floors its anchor to the current HOUR, so the newest event bucket
-    is the last COMPLETE hour — exactly the newest bucket a live scan evaluates
-    (its window ends at the half-open ``floor(now, interval)``). Flooring the
-    anchor to the start of the *day* instead left every hour of "today" empty, so
-    a scan after midnight read 0 for every series and the detector stamped a
-    z=-20 drop-to-zero flood. A mid-day, mid-hour anchor makes the two flooring
-    strategies diverge, so this pins the fix: the last complete hour carries rows.
-    """
-    anchor = datetime(2026, 6, 1, 14, 37, 11, tzinfo=UTC)
-    adapter = SyntheticAdapter(seed=SEED, anchor=anchor, history_days=HISTORY_DAYS)
-    interval = timedelta(hours=1)
-    # What _resolve_collection_window computes for a live (non-manual) scan:
-    # time_to = floor(now, interval); the window is half-open [time_from, time_to).
-    time_to = anchor.replace(minute=0, second=0, microsecond=0)
-    last_complete = time_to - interval
-    time_from = time_to - timedelta(hours=6)
-    _cols, _json, rows = adapter.get_time_bucketed_counts(
-        "SELECT * FROM events", "event_time", "1h", [], [], None, time_from, time_to
-    )
-    counts_by_bucket = {bucket: count for bucket, count in rows}
-    # Under the old day-flooring the newest event bucket was yesterday 23:00, so
-    # every hour of "today" (including last_complete) was absent -> 0 events.
-    assert last_complete in counts_by_bucket, "last complete hour missing: data did not reach 'now'"
-    assert counts_by_bucket[last_complete] > 0
-
-
 def test_bucketed_breakdown_counts_topn_folds_other() -> None:
     adapter = _adapter()
     tf, tt = ANCHOR - timedelta(days=5), ANCHOR
-    _cols, _json, rows = adapter.get_time_bucketed_breakdown_counts(
+    _cols, _json, rows = adapter.get_time_bucketed_breakdown_counts_multi(
         "SELECT * FROM events",
         "event_time",
         "1d",
-        "platform",
+        ["platform"],
         [],
         [],
         None,
@@ -220,12 +162,12 @@ def test_bucketed_breakdown_counts_topn_folds_other() -> None:
         tt,
         values_limit=2,
     )
-    # Row layout: (_bucket, breakdown_value, is_other, count).
-    non_other = {r[1] for r in rows if r[2] == 0}
+    # Row layout: (_bucket, breakdown_column, breakdown_value, is_other, count).
+    non_other = {r[2] for r in rows if r[3] == 0}
     assert len(non_other) <= 1  # top (values_limit - 1) kept
-    assert all(r[2] in (0, 1) for r in rows)
-    assert any(r[2] == 1 for r in rows)  # platform has 3 values -> some fold to Other
-    assert all(r[1] == "Other" for r in rows if r[2] == 1)
+    assert all(r[3] in (0, 1) for r in rows)
+    assert any(r[3] == 1 for r in rows)  # platform has 3 values -> some fold to Other
+    assert all(r[2] == "Other" for r in rows if r[3] == 1)
 
 
 def test_bucketed_breakdown_counts_multi_covers_each_column() -> None:
@@ -255,7 +197,7 @@ def test_bucketed_breakdown_counts_multi_covers_each_column() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _orders_in(adapter: SyntheticAdapter, tf: datetime, tt: datetime) -> list[dict]:
+def _orders_in(adapter: RowsAdapter, tf: datetime, tt: datetime) -> list[dict]:
     return [r for r in adapter._orders if tf <= r["created_at"] < tt]
 
 
@@ -402,14 +344,14 @@ def test_unsupported_filter_sql_raises_capability_error() -> None:
             filter_sql="user_id IN (SELECT user_id FROM orders)",
         )
     ]
-    with pytest.raises(SyntheticCapabilityError):
+    with pytest.raises(WarehouseCapabilityError):
         adapter.get_time_bucketed_multi_aggregate(
             "SELECT * FROM orders", "created_at", "1d", specs, tf, tt
         )
 
 
 # --------------------------------------------------------------------------- #
-# limits / determinism / isolation / safety
+# limits
 # --------------------------------------------------------------------------- #
 
 
@@ -435,59 +377,6 @@ def test_row_limit_and_time_window_are_honoured() -> None:
     assert empty == []
 
 
-def test_dataset_is_bounded() -> None:
-    adapter = _adapter()
-    assert 0 < len(adapter._events) <= SYNTHETIC_MAX_ROWS
-    assert 0 < len(adapter._orders) <= SYNTHETIC_MAX_ROWS
-
-
-def test_determinism_same_seed_and_anchor_are_identical() -> None:
-    a, b = _adapter(), _adapter()
-    assert a._events == b._events
-    assert a._orders == b._orders
-    # Identical method output too, not just identical raw data.
-    tf, tt = ANCHOR - timedelta(days=5), ANCHOR
-    args = ("SELECT * FROM orders", "created_at", "1d", MA.sum, "amount", [], [], None, tf, tt)
-    assert a.get_time_bucketed_aggregate(*args) == b.get_time_bucketed_aggregate(*args)
-
-
-def test_isolation_between_two_synthetic_sources() -> None:
-    # Two demo projects -> two sources with distinct seeds -> independent datasets.
-    a, b = _adapter(seed=101), _adapter(seed=202)
-    assert a._orders != b._orders
-    _c, rows_a = a.get_preview_rows(
-        "SELECT * FROM orders",
-        limit=100000,
-        time_column="created_at",
-        time_from=FULL_FROM,
-        time_to=FULL_TO,
-    )
-    _c, rows_b = b.get_preview_rows(
-        "SELECT * FROM orders",
-        limit=100000,
-        time_column="created_at",
-        time_from=FULL_FROM,
-        time_to=FULL_TO,
-    )
-    assert rows_a != rows_b
-    # Each source stays internally consistent (re-query is stable).
-    _c, rows_a2 = a.get_preview_rows(
-        "SELECT * FROM orders",
-        limit=100000,
-        time_column="created_at",
-        time_from=FULL_FROM,
-        time_to=FULL_TO,
-    )
-    assert rows_a == rows_a2
-
-
-def test_test_connection_is_local_and_close_is_noop() -> None:
-    adapter = _adapter()
-    # Honest local check — no host contacted — and close never raises.
-    assert adapter.test_connection() is True
-    assert adapter.close() is None
-
-
 def test_unknown_column_is_rejected() -> None:
     adapter = _adapter()
     tf, tt = ANCHOR - timedelta(days=2), ANCHOR
@@ -495,48 +384,3 @@ def test_unknown_column_is_rejected() -> None:
         adapter.get_time_bucketed_counts(
             "SELECT * FROM events", "event_time", "1d", ["nope"], [], None, tf, tt
         )
-
-
-# --------------------------------------------------------------------------- #
-# ongoing (live-scan) volume
-# --------------------------------------------------------------------------- #
-
-
-def test_ongoing_window_carries_seeded_scale_per_event_volume() -> None:
-    """The most-recent hours carry each event at roughly its ``ongoing_base``.
-
-    A live scan reads back its current window from this dataset; if the ongoing
-    per-event volume sat at the old ~3-8 rows/hour TOTAL it read as a huge drop
-    against the demo's seeded 200-1800/hour baseline. Each
-    seeded event must now appear in the newest hour near its base scale.
-    """
-    from tripl.core.adapters.synthetic import _EVENT_DEFS
-
-    adapter = _adapter()
-    newest = ANCHOR - timedelta(hours=1)
-    _cols, _json, rows = adapter.get_time_bucketed_counts(
-        "SELECT * FROM events", "event_time", "1h", ["event_name"], [], None, newest, ANCHOR
-    )
-    counts = {name: count for _bucket, name, count in rows}
-    # Retired identities emit nothing by design.
-    bases = {ev.event_name: ev.ongoing_base for ev in _EVENT_DEFS if not ev.retired}
-
-    for name, base in bases.items():
-        assert name in counts, f"{name} absent from the ongoing window"
-        # Within the daily/weekly envelope of its base — never the tiny old scale.
-        assert 0.4 * base <= counts[name] <= 1.6 * base, (name, counts[name], base)
-    assert sum(counts.values()) > 1000, "ongoing window must be at seeded scale, not ~3-8/hour"
-
-
-def test_ongoing_window_is_shaped_not_flat() -> None:
-    """The ongoing series has a daily shape (mild noise), not a flat line."""
-    from tripl.core.adapters.synthetic import SYNTHETIC_ONGOING_HOURS
-
-    adapter = _adapter()
-    window_start = ANCHOR - timedelta(hours=SYNTHETIC_ONGOING_HOURS)
-    _cols, _json, rows = adapter.get_time_bucketed_counts(
-        "SELECT * FROM events", "event_time", "1h", ["event_name"], [], None, window_start, ANCHOR
-    )
-    home_by_bucket = {bucket: count for bucket, name, count in rows if name == "Home Screen View"}
-    assert len(home_by_bucket) >= 2
-    assert len(set(home_by_bucket.values())) > 1, "ongoing volume must vary hour to hour, not flat"

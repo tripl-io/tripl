@@ -134,7 +134,6 @@ const scanConfig = {
   scan_row_limit: null,
   metrics_row_limit: null,
   app_version_column: 'app_version',
-  app_version_keep_releases: 5,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 }

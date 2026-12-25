@@ -40,7 +40,7 @@ async def test_every_door_that_adds_values_holds_the_cap(
     var_id, event_id = await _seed(client, slug)
     held = _values(MAX_ALLOWED_VALUES - 10)
     added = _values(10 if fits else 11, "new")
-    variables = f"/api/v1/projects/{slug}/variables"
+    variables = f"/api/v1/projects/{slug}/properties"
     async with TestSessionLocal() as session, session.begin():
         variable = await session.get(Variable, uuid.UUID(var_id))
         assert variable is not None

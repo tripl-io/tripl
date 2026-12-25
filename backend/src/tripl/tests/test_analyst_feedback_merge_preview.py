@@ -656,13 +656,13 @@ async def _seed(client: AsyncClient, slug: str) -> dict[str, str]:
         assert event.status_code == 201, event.text
         ids[event_name] = event.json()["id"]
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "plan", "allowed_values": ["free"]}
+        f"/api/v1/projects/{slug}/properties", json={"name": "plan", "allowed_values": ["free"]}
     )
     assert variable.status_code == 201, variable.text
     ids["plan"] = variable.json()["id"]
     for event_name in ("checkout_started", "checkout_done"):
         resp = await client.put(
-            f"/api/v1/projects/{slug}/variables/{ids['plan']}/event-overrides/{ids[event_name]}",
+            f"/api/v1/projects/{slug}/properties/{ids['plan']}/event-overrides/{ids[event_name]}",
             json={"values": ["free"]},
         )
         assert resp.status_code == 200, resp.text
@@ -671,7 +671,7 @@ async def _seed(client: AsyncClient, slug: str) -> dict[str, str]:
 
 async def _branch_ids(client: AsyncClient, slug: str, branch_id: str) -> dict[str, Any]:
     events = (await client.get(f"/api/v1/projects/{slug}/events?branch={branch_id}")).json()
-    variables = (await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")).json()
+    variables = (await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")).json()
     out: dict[str, Any] = {e["name"]: e for e in events["items"]}
     out["plan"] = next(v["id"] for v in variables["items"] if v["name"] == "plan")
     return out
@@ -714,7 +714,7 @@ async def _clean_branch(client: AsyncClient, slug: str) -> tuple[dict[str, str],
     assert resp.status_code == 200, resp.text
     for event_name in ("checkout_started", "checkout_done"):
         resp = await client.put(
-            f"/api/v1/projects/{slug}/variables/{on_branch['plan']}/event-overrides/"
+            f"/api/v1/projects/{slug}/properties/{on_branch['plan']}/event-overrides/"
             f"{on_branch[event_name]['id']}?branch={branch_id}",
             json={"values": ["free", "pro"]},
         )
@@ -943,12 +943,12 @@ async def test_parity_the_preview_blocks_exactly_what_the_merge_refuses(
     assert resp.status_code == 200, resp.text
     # plan's override list: the branch edits checkout_done's, main checkout_started's.
     await client.put(
-        f"/api/v1/projects/{slug}/variables/{on_branch['plan']}/event-overrides/"
+        f"/api/v1/projects/{slug}/properties/{on_branch['plan']}/event-overrides/"
         f"{on_branch['checkout_done']['id']}?branch={branch_id}",
         json={"values": ["free", "pro"]},
     )
     await client.put(
-        f"/api/v1/projects/{slug}/variables/{ids['plan']}/event-overrides/"
+        f"/api/v1/projects/{slug}/properties/{ids['plan']}/event-overrides/"
         f"{ids['checkout_started']}",
         json={"values": ["free", "team"]},
     )

@@ -122,8 +122,6 @@ FACT_PREVIEW_ROW_LIMIT = 1
 # JSON to an authenticated viewer.
 MAX_GENERATED_SQL_QUERIES = 100
 MAX_GENERATED_SQL_CHARS = 1_000_000
-MAX_GENERATED_AGGREGATE_SPECS = 200
-MAX_GENERATED_METRIC_ID_REFERENCES = 10_000
 MAX_SAVED_FACT_FILTERS = 100
 MAX_SAVED_FACT_FILTER_CHARS = 32768
 
@@ -375,32 +373,10 @@ def _consume_generated_sql_size(current_chars: int, sql: str) -> int:
     return next_chars
 
 
-def _consume_generated_metric_id_references(current_count: int, metric_count: int) -> int:
-    """Bound UUID metadata repeated across generated replay-chunk statements."""
-    next_count = current_count + metric_count
-    if next_count > MAX_GENERATED_METRIC_ID_REFERENCES:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Generated SQL exceeds the 10,000 metric-reference preview limit. "
-                "Reduce the metric dependency graph or replay window."
-            ),
-        )
-    return next_count
-
-
 def _ensure_generated_sql_compile_budget(
     *, current_chars: int, base_query: str, filter_sqls: list[str | None]
 ) -> None:
     """Reject oversized aggregate inputs before constructing a large SQL string."""
-    if len(filter_sqls) > MAX_GENERATED_AGGREGATE_SPECS:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Generated SQL exceeds the 200-aggregate preview limit. "
-                "Reduce the metric dependency graph."
-            ),
-        )
     # The compiler repeats each filter once and adds bounded syntax/aliases per
     # aggregate. This conservative estimate blocks huge stored legacy filters or
     # base queries before string assembly; the exact post-build limit remains the
@@ -1059,7 +1035,6 @@ async def get_saved_fact_metric_sql(
 
     queries: list[MetricGeneratedSqlQuery] = []
     generated_sql_chars = 0
-    generated_metric_id_references = 0
     saved_column_types: dict[uuid.UUID, dict[str, str]] = {}
     saved_fact_tables: dict[uuid.UUID, FactTable] = {}
     for interval_code, raw_definitions in by_interval.items():
@@ -1191,10 +1166,6 @@ async def get_saved_fact_metric_sql(
             for fact_table_id, registry in registries.items():
                 _ensure_generated_sql_query_capacity(len(queries))
                 metric_ids = metric_ids_by_fact[fact_table_id]
-                generated_metric_id_references = _consume_generated_metric_id_references(
-                    generated_metric_id_references,
-                    len(metric_ids),
-                )
                 fact_table = fact_tables[fact_table_id]
                 data_source_id = fact_table.data_source_id
                 assert data_source_id is not None

@@ -116,7 +116,6 @@ class Closure:
     selected: list[Unit]
     # (unit, the label of the row it is needed by)
     carried: list[tuple[Unit, str]]
-    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -293,17 +292,13 @@ def _first_difference(entity_type: str, a: Mapping[str, Any], b: Mapping[str, An
 
 
 def rename_write_fields(
-    new_item: Mapping[str, Any], base_old: Mapping[str, Any], entity_type: str | None = None
+    new_item: Mapping[str, Any], base_old: Mapping[str, Any], entity_type: str
 ) -> list[str]:
     """What a rename pair writes: the name, and every other key the source edited.
 
     Neither half of the pair carries ``field_changes`` (the diff shows a
-    removal and an addition), so the keys are read off the two rows. Only
-    variables and events pair as renames; without ``entity_type`` the row's
-    shape says which.
+    removal and an addition), so the keys are read off the two rows.
     """
-    if entity_type is None:
-        entity_type = "variable" if "variable_type" in new_item else "event"
     return [
         key
         for key in _keys(entity_type)
@@ -891,7 +886,7 @@ def plan_transfer(
 ) -> TransferPlan:
     """The closure, then every unit of it as an op, a skip or a refusal."""
     closure = transfer_closure(selected, units, mode=mode)
-    plan = TransferPlan(closure=closure, warnings=list(closure.warnings))
+    plan = TransferPlan(closure=closure)
     every = [*closure.selected, *(unit for unit, _ in closure.carried)]
     present = _Present(sides, every)
     needed_by = {unit.uid: why for unit, why in closure.carried}

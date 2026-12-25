@@ -134,7 +134,7 @@ async def test_served_document_never_advertises_app_base_url(
     """
     monkeypatch.setattr(settings, "app_base_url", "https://from-env.example")
     patched = await client.patch(
-        "/api/v1/settings",
+        "/api/v1/platform/settings",
         json={"runtime": {"app_base_url": "https://from-override.example"}},
     )
     assert patched.status_code == 200

@@ -150,8 +150,8 @@ def require_operator_credential_writer(
 ) -> None:
     """403 unless a platform admin writes the OPERATOR scope's credential groups.
 
-    Reached through a self-hosted default organization (the operator alias) or
-    the legacy ``/settings``: an owner/admin of that organization may change the
+    Reached through a self-hosted default organization (the operator alias): an
+    owner/admin of that organization may change the
     operator's limits and prompts, but not the relay that carries every user's
     password-reset mail nor the endpoint other organizations' AI text goes to.
     """

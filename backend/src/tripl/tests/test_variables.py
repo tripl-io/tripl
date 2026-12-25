@@ -32,7 +32,7 @@ async def _setup_project(client: AsyncClient, slug: str = "var-proj"):
 async def test_create_variable(client: AsyncClient):
     await _setup_project(client, "var-create")
     resp = await client.post(
-        "/api/v1/projects/var-create/variables",
+        "/api/v1/projects/var-create/properties",
         json={"name": "user_id", "variable_type": "string", "description": "User ID"},
     )
     assert resp.status_code == 201
@@ -47,7 +47,7 @@ async def test_create_variable(client: AsyncClient):
 async def test_create_variable_invalid_name(client: AsyncClient):
     await _setup_project(client, "var-invalid")
     resp = await client.post(
-        "/api/v1/projects/var-invalid/variables",
+        "/api/v1/projects/var-invalid/properties",
         json={"name": "Invalid Name!", "variable_type": "string"},
     )
     assert resp.status_code == 422
@@ -57,11 +57,11 @@ async def test_create_variable_invalid_name(client: AsyncClient):
 async def test_create_variable_duplicate(client: AsyncClient):
     await _setup_project(client, "var-dup")
     await client.post(
-        "/api/v1/projects/var-dup/variables",
+        "/api/v1/projects/var-dup/properties",
         json={"name": "dup_var", "variable_type": "number"},
     )
     resp = await client.post(
-        "/api/v1/projects/var-dup/variables",
+        "/api/v1/projects/var-dup/properties",
         json={"name": "dup_var", "variable_type": "string"},
     )
     assert resp.status_code in (400, 409)
@@ -71,14 +71,14 @@ async def test_create_variable_duplicate(client: AsyncClient):
 async def test_list_variables(client: AsyncClient):
     await _setup_project(client, "var-list")
     await client.post(
-        "/api/v1/projects/var-list/variables",
+        "/api/v1/projects/var-list/properties",
         json={"name": "var_a", "variable_type": "string"},
     )
     await client.post(
-        "/api/v1/projects/var-list/variables",
+        "/api/v1/projects/var-list/properties",
         json={"name": "var_b", "variable_type": "number"},
     )
-    resp = await client.get("/api/v1/projects/var-list/variables")
+    resp = await client.get("/api/v1/projects/var-list/properties")
     assert resp.status_code == 200
     assert resp.json()["total"] == 2
     assert len(resp.json()["items"]) == 2
@@ -89,21 +89,21 @@ async def test_list_variables_honours_limit_and_offset(client: AsyncClient):
     await _setup_project(client, "var-page")
     for name in ("var_a", "var_b", "var_c"):
         await client.post(
-            "/api/v1/projects/var-page/variables",
+            "/api/v1/projects/var-page/properties",
             json={"name": name, "variable_type": "string"},
         )
 
-    first = await client.get("/api/v1/projects/var-page/variables?limit=1")
+    first = await client.get("/api/v1/projects/var-page/properties?limit=1")
     assert first.status_code == 200
     assert first.json()["total"] == 3
     assert [item["name"] for item in first.json()["items"]] == ["var_a"]
 
-    page_two = await client.get("/api/v1/projects/var-page/variables?limit=2&offset=1")
+    page_two = await client.get("/api/v1/projects/var-page/properties?limit=2&offset=1")
     assert page_two.status_code == 200
     assert page_two.json()["total"] == 3
     assert [item["name"] for item in page_two.json()["items"]] == ["var_b", "var_c"]
 
-    past_end = await client.get("/api/v1/projects/var-page/variables?offset=99")
+    past_end = await client.get("/api/v1/projects/var-page/properties?offset=99")
     assert past_end.status_code == 200
     assert past_end.json() == {"items": [], "total": 3}
 
@@ -112,7 +112,7 @@ async def test_list_variables_honours_limit_and_offset(client: AsyncClient):
 @pytest.mark.parametrize("query", ["limit=abc", "limit=-5", "limit=0", "offset=-1", "limit=999999"])
 async def test_list_variables_rejects_invalid_paging(client: AsyncClient, query: str):
     await _setup_project(client, "var-page-bad")
-    resp = await client.get(f"/api/v1/projects/var-page-bad/variables?{query}")
+    resp = await client.get(f"/api/v1/projects/var-page-bad/properties?{query}")
     assert resp.status_code == 422
 
 
@@ -130,7 +130,7 @@ async def test_variable_responses_include_observed_value_summary(client: AsyncCl
     )
     field_id = field_resp.json()["id"]
     variable_resp = await client.post(
-        "/api/v1/projects/var-values/variables",
+        "/api/v1/projects/var-values/properties",
         json={"name": "user_id", "variable_type": "string"},
     )
     event_resp = await client.post(
@@ -163,7 +163,7 @@ async def test_variable_responses_include_observed_value_summary(client: AsyncCl
             )
         )
 
-    list_resp = await client.get("/api/v1/projects/var-values/variables")
+    list_resp = await client.get("/api/v1/projects/var-values/properties")
     assert list_resp.status_code == 200
     variable = list_resp.json()["items"][0]
     assert variable["event_count"] == 1
@@ -172,10 +172,10 @@ async def test_variable_responses_include_observed_value_summary(client: AsyncCl
     assert variable["high_context_count"] == 0
     assert variable["sample_values"] == ["u1", "u2"]
     # Event names ride along with the list so a client does not need one
-    # /variables/{id}/values request per row to label the variable.
+    # /properties/{id}/values request per row to label the variable.
     assert variable["event_names"] == ["Profile View"]
 
-    values_resp = await client.get(f"/api/v1/projects/var-values/variables/{variable_id}/values")
+    values_resp = await client.get(f"/api/v1/projects/var-values/properties/{variable_id}/values")
     assert values_resp.status_code == 200
     contexts = values_resp.json()
     assert contexts[0]["event_name"] == "Profile View"
@@ -204,7 +204,7 @@ async def test_sample_values_stay_capped_however_many_contexts_feed_them(client:
     per context, so every context past the first slipped one more novel value in
     before the length was tested: three full contexts here, and on production a
     variable with a hundred of them shipped 119 values under a schema that calls
-    the cap hard. The row is a preview — ``/variables/{id}/values`` is where the
+    the cap hard. The row is a preview — ``/properties/{id}/values`` is where the
     full list lives — and this is the endpoint whose paging exists to keep
     clients off a multi-hundred-KB payload.
     """
@@ -218,7 +218,7 @@ async def test_sample_values_stay_capped_however_many_contexts_feed_them(client:
         f"/api/v1/projects/{slug}/event-types/{et.json()['id']}/fields",
         json={"name": "screen", "display_name": "Screen", "field_type": "string"},
     )
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "variant"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "variant"})
     variable_id = uuid.UUID(created.json()["id"])
 
     # Three contexts, each on its own event because a context is unique per
@@ -256,7 +256,7 @@ async def test_sample_values_stay_capped_however_many_contexts_feed_them(client:
         # each context that re-entered an already-full accumulator.
         assert len(variable.sample_values) == SUMMARY_VALUE_LIMIT
 
-    listed = await client.get(f"/api/v1/projects/{slug}/variables")
+    listed = await client.get(f"/api/v1/projects/{slug}/properties")
     assert listed.status_code == 200
     assert len(listed.json()["items"][0]["sample_values"]) == SUMMARY_VALUE_LIMIT
 
@@ -265,12 +265,12 @@ async def test_sample_values_stay_capped_however_many_contexts_feed_them(client:
 async def test_update_variable(client: AsyncClient):
     await _setup_project(client, "var-upd")
     create = await client.post(
-        "/api/v1/projects/var-upd/variables",
+        "/api/v1/projects/var-upd/properties",
         json={"name": "upd_var", "variable_type": "string"},
     )
     var_id = create.json()["id"]
     resp = await client.patch(
-        f"/api/v1/projects/var-upd/variables/{var_id}",
+        f"/api/v1/projects/var-upd/properties/{var_id}",
         json={"variable_type": "boolean", "description": "Updated"},
     )
     assert resp.status_code == 200
@@ -283,15 +283,15 @@ async def test_update_variable(client: AsyncClient):
 async def test_delete_variable(client: AsyncClient):
     await _setup_project(client, "var-del")
     create = await client.post(
-        "/api/v1/projects/var-del/variables",
+        "/api/v1/projects/var-del/properties",
         json={"name": "del_var", "variable_type": "json"},
     )
     var_id = create.json()["id"]
-    resp = await client.delete(f"/api/v1/projects/var-del/variables/{var_id}")
+    resp = await client.delete(f"/api/v1/projects/var-del/properties/{var_id}")
     assert resp.status_code == 204
 
     # verify it's gone
-    list_resp = await client.get("/api/v1/projects/var-del/variables")
+    list_resp = await client.get("/api/v1/projects/var-del/properties")
     assert list_resp.json() == {"items": [], "total": 0}
 
 
@@ -308,7 +308,7 @@ async def test_delete_variable_does_not_scan_the_whole_variable_list(
     await _setup_project(client, "var-del-cost")
     ids = []
     for name in ("del_a", "del_b", "del_c"):
-        created = await client.post("/api/v1/projects/var-del-cost/variables", json={"name": name})
+        created = await client.post("/api/v1/projects/var-del-cost/properties", json={"name": name})
         ids.append(created.json()["id"])
 
     def _forbidden(*_args: object, **_kwargs: object) -> None:
@@ -316,10 +316,10 @@ async def test_delete_variable_does_not_scan_the_whole_variable_list(
 
     monkeypatch.setattr(variable_service, "list_variables", _forbidden)
 
-    resp = await client.delete(f"/api/v1/projects/var-del-cost/variables/{ids[1]}")
+    resp = await client.delete(f"/api/v1/projects/var-del-cost/properties/{ids[1]}")
     assert resp.status_code == 204
 
-    missing = await client.delete(f"/api/v1/projects/var-del-cost/variables/{uuid.uuid4()}")
+    missing = await client.delete(f"/api/v1/projects/var-del-cost/properties/{uuid.uuid4()}")
     assert missing.status_code == 404
 
     audit = await client.get("/api/v1/projects/var-del-cost/audit")
@@ -341,7 +341,7 @@ async def test_variable_types(client: AsyncClient):
         "number_array",
     ]:
         resp = await client.post(
-            "/api/v1/projects/var-types/variables",
+            "/api/v1/projects/var-types/properties",
             json={"name": f"v_{vt}", "variable_type": vt},
         )
         assert resp.status_code == 201, f"Failed for type {vt}"
@@ -352,7 +352,7 @@ async def test_variable_types(client: AsyncClient):
 async def test_create_variable_with_values_and_bindings(client: AsyncClient):
     await _setup_project(client, "var-vals")
     resp = await client.post(
-        "/api/v1/projects/var-vals/variables",
+        "/api/v1/projects/var-vals/properties",
         json={
             "name": "variant",
             "variable_type": "string",
@@ -365,7 +365,7 @@ async def test_create_variable_with_values_and_bindings(client: AsyncClient):
     assert data["allowed_values"] == ["a", "b", "c"]
     assert data["bindings"] == ["page_data.extra.variant"]
 
-    list_resp = await client.get("/api/v1/projects/var-vals/variables")
+    list_resp = await client.get("/api/v1/projects/var-vals/properties")
     assert list_resp.json()["items"][0]["allowed_values"] == ["a", "b", "c"]
 
 
@@ -373,7 +373,7 @@ async def test_create_variable_with_values_and_bindings(client: AsyncClient):
 async def test_create_variable_invalid_binding_path(client: AsyncClient):
     await _setup_project(client, "var-badbind")
     resp = await client.post(
-        "/api/v1/projects/var-badbind/variables",
+        "/api/v1/projects/var-badbind/properties",
         json={"name": "v_bad", "bindings": ["not a path!"]},
     )
     assert resp.status_code == 422
@@ -389,7 +389,7 @@ async def test_create_variable_binding_trailing_newline(
 ):
     await _setup_project(client, "var-bindnl")
     resp = await client.post(
-        "/api/v1/projects/var-bindnl/variables",
+        "/api/v1/projects/var-bindnl/properties",
         json={"name": "v_nl", "bindings": [binding]},
     )
     assert resp.status_code == status
@@ -408,9 +408,9 @@ async def test_update_variable_binding_trailing_newline(
     client: AsyncClient, binding: str, status: int
 ):
     await _setup_project(client, "var-updnl")
-    created = await client.post("/api/v1/projects/var-updnl/variables", json={"name": "v_nl"})
+    created = await client.post("/api/v1/projects/var-updnl/properties", json={"name": "v_nl"})
     resp = await client.patch(
-        f"/api/v1/projects/var-updnl/variables/{created.json()['id']}",
+        f"/api/v1/projects/var-updnl/properties/{created.json()['id']}",
         json={"bindings": [binding]},
     )
     assert resp.status_code == status
@@ -425,12 +425,12 @@ async def test_update_variable_resends_stored_binding(
     client: AsyncClient, binding: str, status: int
 ):
     await _setup_project(client, "var-storednl")
-    created = await client.post("/api/v1/projects/var-storednl/variables", json={"name": "v_nl"})
+    created = await client.post("/api/v1/projects/var-storednl/properties", json={"name": "v_nl"})
     async with TestSessionLocal() as session, session.begin():
         var = await session.get(Variable, uuid.UUID(created.json()["id"]))
         var.bindings = [binding]
     resp = await client.patch(
-        f"/api/v1/projects/var-storednl/variables/{created.json()['id']}",
+        f"/api/v1/projects/var-storednl/properties/{created.json()['id']}",
         json={"bindings": [binding]},
     )
     assert resp.status_code == status
@@ -440,11 +440,11 @@ async def test_update_variable_resends_stored_binding(
 async def test_binding_conflict_returns_409(client: AsyncClient):
     await _setup_project(client, "var-binddup")
     await client.post(
-        "/api/v1/projects/var-binddup/variables",
+        "/api/v1/projects/var-binddup/properties",
         json={"name": "variant", "bindings": ["page_data.extra.variant"]},
     )
     resp = await client.post(
-        "/api/v1/projects/var-binddup/variables",
+        "/api/v1/projects/var-binddup/properties",
         json={"name": "variant_two", "bindings": ["page_data.extra.variant"]},
     )
     assert resp.status_code == 409
@@ -452,10 +452,10 @@ async def test_binding_conflict_returns_409(client: AsyncClient):
 
     # And via update on a third variable
     third = await client.post(
-        "/api/v1/projects/var-binddup/variables", json={"name": "variant_three"}
+        "/api/v1/projects/var-binddup/properties", json={"name": "variant_three"}
     )
     upd = await client.patch(
-        f"/api/v1/projects/var-binddup/variables/{third.json()['id']}",
+        f"/api/v1/projects/var-binddup/properties/{third.json()['id']}",
         json={"bindings": ["page_data.extra.variant"]},
     )
     assert upd.status_code == 409
@@ -464,12 +464,12 @@ async def test_binding_conflict_returns_409(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_binding_conflicts_with_other_variable_source_name(client: AsyncClient):
     await _setup_project(client, "var-bindsrc")
-    created = await client.post("/api/v1/projects/var-bindsrc/variables", json={"name": "scanned"})
+    created = await client.post("/api/v1/projects/var-bindsrc/properties", json={"name": "scanned"})
     async with TestSessionLocal() as session, session.begin():
         var = await session.get(Variable, uuid.UUID(created.json()["id"]))
         var.source_name = "raw.path.token"
     resp = await client.post(
-        "/api/v1/projects/var-bindsrc/variables",
+        "/api/v1/projects/var-bindsrc/properties",
         json={"name": "manual", "bindings": ["raw.path.token"]},
     )
     assert resp.status_code == 409
@@ -481,7 +481,7 @@ async def test_new_bindings_reopen_the_scans_type_check(client: AsyncClient):
     point it at other paths clear the stamp, and any other edit keeps it."""
     await _setup_project(client, "var-typecheck")
     created = await client.post(
-        "/api/v1/projects/var-typecheck/variables",
+        "/api/v1/projects/var-typecheck/properties",
         json={"name": "plan", "bindings": ["payload.user.plan"]},
     )
     var_id = uuid.UUID(created.json()["id"])
@@ -501,14 +501,14 @@ async def test_new_bindings_reopen_the_scans_type_check(client: AsyncClient):
 
     await stamp()
     same = await client.patch(
-        f"/api/v1/projects/var-typecheck/variables/{var_id}",
+        f"/api/v1/projects/var-typecheck/properties/{var_id}",
         json={"bindings": ["payload.user.plan"], "allowed_values": ["pro"]},
     )
     assert same.status_code == 200
     assert await stamped()
 
     moved = await client.patch(
-        f"/api/v1/projects/var-typecheck/variables/{var_id}",
+        f"/api/v1/projects/var-typecheck/properties/{var_id}",
         json={"bindings": ["payload.account.plan"]},
     )
     assert moved.status_code == 200
@@ -519,11 +519,13 @@ async def test_new_bindings_reopen_the_scans_type_check(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_rename_to_dotted_name_rejected_but_legacy_editable(client: AsyncClient):
     await _setup_project(client, "var-legacy")
-    created = await client.post("/api/v1/projects/var-legacy/variables", json={"name": "plain_var"})
+    created = await client.post(
+        "/api/v1/projects/var-legacy/properties", json={"name": "plain_var"}
+    )
     var_id = created.json()["id"]
     # Renaming TO a dotted name is rejected by the service
     resp = await client.patch(
-        f"/api/v1/projects/var-legacy/variables/{var_id}",
+        f"/api/v1/projects/var-legacy/properties/{var_id}",
         json={"name": "page_data.extra.variant"},
     )
     assert resp.status_code == 422
@@ -533,7 +535,7 @@ async def test_rename_to_dotted_name_rejected_but_legacy_editable(client: AsyncC
         var = await session.get(Variable, uuid.UUID(var_id))
         var.name = "page_data.extra.variant"
     resp = await client.patch(
-        f"/api/v1/projects/var-legacy/variables/{var_id}",
+        f"/api/v1/projects/var-legacy/properties/{var_id}",
         json={"name": "page_data.extra.variant", "description": "still editable"},
     )
     assert resp.status_code == 200
@@ -566,7 +568,7 @@ async def test_renaming_rewrites_the_token_in_meta_values_as_well_as_field_value
         f"/api/v1/projects/{slug}/meta-fields",
         json={"name": "owner_note", "display_name": "Owner note", "field_type": "string"},
     )
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "old_name"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "old_name"})
     var_id = created.json()["id"]
 
     event = await client.post(
@@ -589,7 +591,7 @@ async def test_renaming_rewrites_the_token_in_meta_values_as_well_as_field_value
     event_id = event.json()["id"]
 
     renamed = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{var_id}",
+        f"/api/v1/projects/{slug}/properties/{var_id}",
         json={"name": "new_name"},
     )
     assert renamed.status_code == 200
@@ -620,38 +622,38 @@ async def test_event_override_crud(client: AsyncClient):
     await _setup_project(client, "var-ovr")
     _, event_id = await _setup_event(client, "var-ovr")
     created = await client.post(
-        "/api/v1/projects/var-ovr/variables",
+        "/api/v1/projects/var-ovr/properties",
         json={"name": "variant", "allowed_values": ["a", "b"]},
     )
     var_id = created.json()["id"]
 
     put = await client.put(
-        f"/api/v1/projects/var-ovr/variables/{var_id}/event-overrides/{event_id}",
+        f"/api/v1/projects/var-ovr/properties/{var_id}/event-overrides/{event_id}",
         json={"values": ["x", "y"]},
     )
     assert put.status_code == 200
     assert put.json()["values"] == ["x", "y"]
     assert put.json()["event_name"] == "Onboarding Screen"
 
-    listed = await client.get(f"/api/v1/projects/var-ovr/variables/{var_id}/event-overrides")
+    listed = await client.get(f"/api/v1/projects/var-ovr/properties/{var_id}/event-overrides")
     assert listed.status_code == 200
     assert len(listed.json()) == 1
 
     # PUT again replaces (upsert), no duplicate row
     put2 = await client.put(
-        f"/api/v1/projects/var-ovr/variables/{var_id}/event-overrides/{event_id}",
+        f"/api/v1/projects/var-ovr/properties/{var_id}/event-overrides/{event_id}",
         json={"values": ["z"]},
     )
     assert put2.status_code == 200
     assert put2.json()["values"] == ["z"]
-    listed2 = await client.get(f"/api/v1/projects/var-ovr/variables/{var_id}/event-overrides")
+    listed2 = await client.get(f"/api/v1/projects/var-ovr/properties/{var_id}/event-overrides")
     assert len(listed2.json()) == 1
 
     deleted = await client.delete(
-        f"/api/v1/projects/var-ovr/variables/{var_id}/event-overrides/{event_id}"
+        f"/api/v1/projects/var-ovr/properties/{var_id}/event-overrides/{event_id}"
     )
     assert deleted.status_code == 204
-    listed3 = await client.get(f"/api/v1/projects/var-ovr/variables/{var_id}/event-overrides")
+    listed3 = await client.get(f"/api/v1/projects/var-ovr/properties/{var_id}/event-overrides")
     assert listed3.json() == []
 
 
@@ -702,21 +704,21 @@ async def test_bulk_delete_audit_row_names_only_the_variables_that_existed(clien
     ids: list[str] = []
     for name in ("real_one", "real_two"):
         created = await client.post(
-            "/api/v1/projects/var-bulk-audit/variables",
+            "/api/v1/projects/var-bulk-audit/properties",
             json={"name": name, "variable_type": "string"},
         )
         assert created.status_code == 201
         ids.append(created.json()["id"])
 
     refused = await client.post(
-        "/api/v1/projects/var-bulk-audit/variables/bulk-delete",
+        "/api/v1/projects/var-bulk-audit/properties/bulk-delete",
         json={"variable_ids": [ids[0], str(uuid.uuid4())]},
     )
     assert refused.status_code == 404, refused.text
     assert await _variable_audit_rows("variable.bulk_delete") == []
 
     resp = await client.post(
-        "/api/v1/projects/var-bulk-audit/variables/bulk-delete",
+        "/api/v1/projects/var-bulk-audit/properties/bulk-delete",
         json={"variable_ids": ids},
     )
     assert resp.status_code == 204, resp.text
@@ -746,13 +748,13 @@ async def test_override_rows_name_the_variable_and_carry_the_event(client: Async
     await _setup_project(client, "var-ovr-audit")
     _, event_id = await _setup_event(client, "var-ovr-audit")
     created = await client.post(
-        "/api/v1/projects/var-ovr-audit/variables",
+        "/api/v1/projects/var-ovr-audit/properties",
         json={"name": "variant", "allowed_values": ["a", "b"]},
     )
     var_id = created.json()["id"]
 
     put = await client.put(
-        f"/api/v1/projects/var-ovr-audit/variables/{var_id}/event-overrides/{event_id}",
+        f"/api/v1/projects/var-ovr-audit/properties/{var_id}/event-overrides/{event_id}",
         json={"values": ["a"]},
     )
     assert put.status_code == 200, put.text
@@ -765,7 +767,7 @@ async def test_override_rows_name_the_variable_and_carry_the_event(client: Async
     assert (set_rows[0].payload or {})["values"] == ["a"]
 
     removed = await client.delete(
-        f"/api/v1/projects/var-ovr-audit/variables/{var_id}/event-overrides/{event_id}"
+        f"/api/v1/projects/var-ovr-audit/properties/{var_id}/event-overrides/{event_id}"
     )
     assert removed.status_code == 204, removed.text
 
@@ -793,13 +795,13 @@ async def test_only_a_rename_records_the_previous_name(client: AsyncClient):
     """
     await _setup_project(client, "var-rename-audit")
     created = await client.post(
-        "/api/v1/projects/var-rename-audit/variables",
+        "/api/v1/projects/var-rename-audit/properties",
         json={"name": "old_name", "variable_type": "string"},
     )
     var_id = created.json()["id"]
 
     renamed = await client.patch(
-        f"/api/v1/projects/var-rename-audit/variables/{var_id}",
+        f"/api/v1/projects/var-rename-audit/properties/{var_id}",
         json={"name": "new_name"},
     )
     assert renamed.status_code == 200, renamed.text
@@ -810,7 +812,7 @@ async def test_only_a_rename_records_the_previous_name(client: AsyncClient):
     assert (rows[0].payload or {})["previous_name"] == "old_name"
 
     described = await client.patch(
-        f"/api/v1/projects/var-rename-audit/variables/{var_id}",
+        f"/api/v1/projects/var-rename-audit/properties/{var_id}",
         json={"description": "Now described"},
     )
     assert described.status_code == 200, described.text
@@ -830,22 +832,22 @@ async def test_only_a_rename_records_the_previous_name(client: AsyncClient):
 async def test_event_override_404s(client: AsyncClient):
     await _setup_project(client, "var-ovr404")
     _, event_id = await _setup_event(client, "var-ovr404")
-    created = await client.post("/api/v1/projects/var-ovr404/variables", json={"name": "variant"})
+    created = await client.post("/api/v1/projects/var-ovr404/properties", json={"name": "variant"})
     var_id = created.json()["id"]
     missing = str(uuid.uuid4())
 
     resp = await client.put(
-        f"/api/v1/projects/var-ovr404/variables/{missing}/event-overrides/{event_id}",
+        f"/api/v1/projects/var-ovr404/properties/{missing}/event-overrides/{event_id}",
         json={"values": ["a"]},
     )
     assert resp.status_code == 404
     resp = await client.put(
-        f"/api/v1/projects/var-ovr404/variables/{var_id}/event-overrides/{missing}",
+        f"/api/v1/projects/var-ovr404/properties/{var_id}/event-overrides/{missing}",
         json={"values": ["a"]},
     )
     assert resp.status_code == 404
     resp = await client.delete(
-        f"/api/v1/projects/var-ovr404/variables/{var_id}/event-overrides/{event_id}"
+        f"/api/v1/projects/var-ovr404/properties/{var_id}/event-overrides/{event_id}"
     )
     assert resp.status_code == 404
 
@@ -856,13 +858,13 @@ async def test_bulk_update_variables(client: AsyncClient):
     ids = []
     for n in ["bulk_a", "bulk_b", "bulk_c"]:
         resp = await client.post(
-            "/api/v1/projects/var-bulk/variables",
+            "/api/v1/projects/var-bulk/properties",
             json={"name": n, "allowed_values": ["keep", "drop"]},
         )
         ids.append(resp.json()["id"])
 
     resp = await client.post(
-        "/api/v1/projects/var-bulk/variables/bulk-update",
+        "/api/v1/projects/var-bulk/properties/bulk-update",
         json={
             "variable_ids": ids[:2],
             "variable_type": "number",
@@ -874,7 +876,7 @@ async def test_bulk_update_variables(client: AsyncClient):
 
     listed = {
         v["name"]: v
-        for v in (await client.get("/api/v1/projects/var-bulk/variables")).json()["items"]
+        for v in (await client.get("/api/v1/projects/var-bulk/properties")).json()["items"]
     }
     for n in ["bulk_a", "bulk_b"]:
         assert listed[n]["variable_type"] == "number"
@@ -888,18 +890,18 @@ async def test_bulk_update_variables(client: AsyncClient):
 async def test_bulk_update_requires_an_operation_and_known_ids(client: AsyncClient):
     await _setup_project(client, "var-bulk-val")
     created = await client.post(
-        "/api/v1/projects/var-bulk-val/variables", json={"name": "only_var"}
+        "/api/v1/projects/var-bulk-val/properties", json={"name": "only_var"}
     )
     var_id = created.json()["id"]
 
     no_op = await client.post(
-        "/api/v1/projects/var-bulk-val/variables/bulk-update",
+        "/api/v1/projects/var-bulk-val/properties/bulk-update",
         json={"variable_ids": [var_id]},
     )
     assert no_op.status_code == 422
 
     unknown = await client.post(
-        "/api/v1/projects/var-bulk-val/variables/bulk-update",
+        "/api/v1/projects/var-bulk-val/properties/bulk-update",
         json={"variable_ids": [var_id, str(uuid.uuid4())], "description": "x"},
     )
     assert unknown.status_code == 404
@@ -910,15 +912,15 @@ async def test_bulk_delete_variables(client: AsyncClient):
     await _setup_project(client, "var-bulk-del")
     ids = []
     for n in ["del_a", "del_b", "del_keep"]:
-        resp = await client.post("/api/v1/projects/var-bulk-del/variables", json={"name": n})
+        resp = await client.post("/api/v1/projects/var-bulk-del/properties", json={"name": n})
         ids.append(resp.json()["id"])
 
     resp = await client.post(
-        "/api/v1/projects/var-bulk-del/variables/bulk-delete",
+        "/api/v1/projects/var-bulk-del/properties/bulk-delete",
         json={"variable_ids": ids[:2]},
     )
     assert resp.status_code == 204
-    remaining = (await client.get("/api/v1/projects/var-bulk-del/variables")).json()
+    remaining = (await client.get("/api/v1/projects/var-bulk-del/properties")).json()
     assert [v["name"] for v in remaining["items"]] == ["del_keep"]
     assert remaining["total"] == 1
 
@@ -931,7 +933,7 @@ async def test_retirement_plan_asks_for_contexts_by_id_and_never_loads_them(clie
     Loading ``Variable.value_contexts`` here would pull the project's entire
     context table and every field definition it references into memory, to answer
     a question the indexed ``with_contexts`` id set below already answers. This
-    runs on every ``GET /variables?usage=used|unused``, not only in the danger
+    runs on every ``GET /properties?usage=used|unused``, not only in the danger
     zone.
     """
     slug = "var-plan-reads"
@@ -948,7 +950,7 @@ async def test_retirement_plan_asks_for_contexts_by_id_and_never_loads_them(clie
         f"/api/v1/projects/{slug}/events",
         json={"event_type_id": et.json()["id"], "name": "Profile View"},
     )
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "variant"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "variant"})
     variable_id = uuid.UUID(created.json()["id"])
     # The project_id comes off the response rather than a session load: loading
     # the Variable's contexts here would add the very read this test counts.
@@ -1020,7 +1022,7 @@ async def test_listing_variables_does_not_hydrate_their_observed_contexts(client
         f"/api/v1/projects/{slug}/events",
         json={"event_type_id": et.json()["id"], "name": "Profile View"},
     )
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "variant"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "variant"})
     variable_id = uuid.UUID(created.json()["id"])
 
     async with TestSessionLocal() as session, session.begin():
@@ -1098,7 +1100,7 @@ async def variable_history(client: AsyncClient) -> _VariableHistory:
         )
         event_ids[event_name] = uuid.UUID(created_event.json()["id"])
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "variant", "allowed_values": ["a"], "bindings": ["screen"]},
     )
     variable_id = uuid.UUID(created.json()["id"])
@@ -1148,7 +1150,7 @@ async def variable_history(client: AsyncClient) -> _VariableHistory:
 
 
 async def _variable_row(client: AsyncClient, slug: str) -> dict[str, Any]:
-    listed = await client.get(f"/api/v1/projects/{slug}/variables")
+    listed = await client.get(f"/api/v1/projects/{slug}/properties")
     assert listed.status_code == 200
     return listed.json()["items"][0]
 
@@ -1167,21 +1169,23 @@ async def test_excluding_a_variable_keeps_its_values_and_every_drift_verdict(
     slug, variable_id = variable_history
 
     resp = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}",
         json={"excluded_from_scans": True},
     )
     assert resp.status_code == 200
     assert resp.json()["excluded_from_scans"] is True
     assert resp.json()["allowed_values"] == ["a"]
 
-    values = await client.get(f"/api/v1/projects/{slug}/variables/{variable_id}/values")
+    values = await client.get(f"/api/v1/projects/{slug}/properties/{variable_id}/values")
     assert values.status_code == 200
     assert [(c["event_name"], c["values"]) for c in values.json()] == [
         ("Checkout", ["c"]),
         ("Onboarding", ["a", "b"]),
     ]
 
-    drifts = await client.get(f"/api/v1/projects/{slug}/variables/drifts?variable_id={variable_id}")
+    drifts = await client.get(
+        f"/api/v1/projects/{slug}/properties/drifts?variable_id={variable_id}"
+    )
     assert drifts.status_code == 200
     assert {(d["event_name"], d["status"]) for d in drifts.json()["items"]} == {
         ("Onboarding", "open"),
@@ -1209,7 +1213,7 @@ async def test_excluding_zeroes_the_drift_badge_and_no_other_count(
     assert before["open_drift_count"] == 1
 
     resp = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}",
         json={"excluded_from_scans": True},
     )
     assert resp.status_code == 200
@@ -1237,12 +1241,12 @@ async def test_un_excluding_restores_the_variable_without_a_rescan(
     slug, variable_id = variable_history
 
     excluded = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}",
         json={"excluded_from_scans": True},
     )
     assert excluded.status_code == 200
     restored = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}",
         json={"excluded_from_scans": False},
     )
     assert restored.status_code == 200
@@ -1254,7 +1258,7 @@ async def test_un_excluding_restores_the_variable_without_a_rescan(
     # The badge comes back with it, because the drift it counts never left.
     assert row["open_drift_count"] == 1
 
-    values = await client.get(f"/api/v1/projects/{slug}/variables/{variable_id}/values")
+    values = await client.get(f"/api/v1/projects/{slug}/properties/{variable_id}/values")
     assert [c["values"] for c in values.json()] == [["c"], ["a", "b"]]
 
 
@@ -1352,7 +1356,7 @@ async def test_clearing_observed_values_keeps_everything_a_person_put_there(clie
     )
     field_id = field_resp.json()["id"]
     variable_resp = await client.post(
-        "/api/v1/projects/var-clear/variables",
+        "/api/v1/projects/var-clear/properties",
         json={
             "name": "variant",
             "variable_type": "string",
@@ -1372,7 +1376,7 @@ async def test_clearing_observed_values_keeps_everything_a_person_put_there(clie
     )
     event_id = uuid.UUID(event_resp.json()["id"])
     override = await client.put(
-        f"/api/v1/projects/var-clear/variables/{variable_id}/event-overrides/{event_id}",
+        f"/api/v1/projects/var-clear/properties/{variable_id}/event-overrides/{event_id}",
         json={"values": ["a"]},
     )
     assert override.status_code in (200, 201)
@@ -1394,13 +1398,13 @@ async def test_clearing_observed_values_keeps_everything_a_person_put_there(clie
             )
         )
 
-    resp = await client.delete(f"/api/v1/projects/var-clear/variables/{variable_id}/values")
+    resp = await client.delete(f"/api/v1/projects/var-clear/properties/{variable_id}/values")
     assert resp.status_code == 204
 
-    values_resp = await client.get(f"/api/v1/projects/var-clear/variables/{variable_id}/values")
+    values_resp = await client.get(f"/api/v1/projects/var-clear/properties/{variable_id}/values")
     assert values_resp.json() == []
 
-    listed = await client.get("/api/v1/projects/var-clear/variables")
+    listed = await client.get("/api/v1/projects/var-clear/properties")
     variable_row = listed.json()["items"][0]
     assert variable_row["name"] == "variant"
     assert variable_row["description"] == "Which layout the user saw"
@@ -1409,7 +1413,7 @@ async def test_clearing_observed_values_keeps_everything_a_person_put_there(clie
     assert variable_row["context_count"] == 0
 
     overrides = await client.get(
-        f"/api/v1/projects/var-clear/variables/{variable_id}/event-overrides"
+        f"/api/v1/projects/var-clear/properties/{variable_id}/event-overrides"
     )
     assert [row["values"] for row in overrides.json()] == [["a"]]
 
@@ -1428,7 +1432,7 @@ async def test_clearing_one_context_leaves_the_others(client: AsyncClient):
     )
     field_id = field_resp.json()["id"]
     variable_resp = await client.post(
-        "/api/v1/projects/var-clear-one/variables",
+        "/api/v1/projects/var-clear-one/properties",
         json={"name": "variant", "variable_type": "string"},
     )
     variable_id = uuid.UUID(variable_resp.json()["id"])
@@ -1462,22 +1466,22 @@ async def test_clearing_one_context_leaves_the_others(client: AsyncClient):
                 )
             )
 
-    before = await client.get(f"/api/v1/projects/var-clear-one/variables/{variable_id}/values")
+    before = await client.get(f"/api/v1/projects/var-clear-one/properties/{variable_id}/values")
     assert len(before.json()) == 2
     doomed = next(row for row in before.json() if row["event_name"] == "Profile View")
 
     resp = await client.delete(
-        f"/api/v1/projects/var-clear-one/variables/{variable_id}/values",
+        f"/api/v1/projects/var-clear-one/properties/{variable_id}/values",
         params={"context_id": doomed["id"]},
     )
     assert resp.status_code == 204
 
-    after = await client.get(f"/api/v1/projects/var-clear-one/variables/{variable_id}/values")
+    after = await client.get(f"/api/v1/projects/var-clear-one/properties/{variable_id}/values")
     assert [row["event_name"] for row in after.json()] == ["Spot View"]
 
 
 @pytest.mark.asyncio
 async def test_clearing_values_on_an_unknown_variable_is_a_404(client: AsyncClient):
     await _setup_project(client, "var-clear-404")
-    resp = await client.delete(f"/api/v1/projects/var-clear-404/variables/{uuid.uuid4()}/values")
+    resp = await client.delete(f"/api/v1/projects/var-clear-404/properties/{uuid.uuid4()}/values")
     assert resp.status_code == 404

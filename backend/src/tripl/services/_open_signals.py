@@ -2,7 +2,7 @@
 
 The sidebar / ProjectsPage badge (``project_service._populate_monitoring_signals``)
 and the F15 health score's "signals" component
-(``_open_event_signals.open_unverdicted_event_signals``) both count "the signals
+(:func:`open_signal_counts_by_event`) both count "the signals
 the Anomalies page shows by default" for scan-backed scopes. They used to carry
 two copies of that rule; both now call :func:`open_counted_scan_signals`, which
 applies, in order:
@@ -378,6 +378,28 @@ async def open_counted_scan_signals(
     return [
         row for row in open_rows if signal_key(row.anomaly) not in hidden.get(row.project_id, set())
     ]
+
+
+async def open_signal_counts_by_event(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    event_ids: Sequence[uuid.UUID],
+    *,
+    now: datetime | None = None,
+) -> dict[uuid.UUID, int]:
+    """Per event, how many of its event-scope signals the badge would count.
+
+    Events with none are absent from the mapping.
+    """
+    wanted = {str(event_id): event_id for event_id in event_ids}
+    rows = await open_counted_scan_signals(
+        session, [project_id], (SCOPE_EVENT,), event_ids=list(wanted.values()), now=now
+    )
+    counts: dict[uuid.UUID, int] = {}
+    for row in rows:
+        event_id = wanted[row.anomaly.scope_ref]
+        counts[event_id] = counts.get(event_id, 0) + 1
+    return counts
 
 
 def _open_property_drifts_stmt(now: datetime) -> Select[*tuple[Any, ...]]:

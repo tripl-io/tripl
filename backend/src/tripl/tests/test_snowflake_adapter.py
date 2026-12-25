@@ -326,8 +326,8 @@ def test_top_n_values_are_bound_never_inlined() -> None:
     hostile = "x') OR 1=1 --"
     conn.answers = [([], [("EVENT_NAME", hostile)]), ([], [])]
 
-    adapter.get_time_bucketed_breakdown_counts(
-        _BASE, "TIME", "1h", "EVENT_NAME", ["EVENT_NAME"], [], None, _FROM, _TO, values_limit=3
+    adapter.get_time_bucketed_breakdown_counts_multi(
+        _BASE, "TIME", "1h", ["EVENT_NAME"], ["EVENT_NAME"], [], None, _FROM, _TO, values_limit=3
     )
 
     top_sql, top_params = conn.statements[0]

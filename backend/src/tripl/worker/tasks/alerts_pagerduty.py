@@ -26,14 +26,12 @@ what makes an Inbox Resolve followed by the automatic close send ONE resolve.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
-from sqlalchemy import event as sa_event
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -262,19 +260,11 @@ def recorded_keys(snapshot: object, key: str) -> list[str]:
 # ``AlertRuleState``) and a person pressing Resolve in the Inbox
 # (``_alerting_deliveries._apply_inbox_action_to_state``). Neither may be held
 # up by PagerDuty, and neither should page anyone's phone about a decision that
-# then rolled back — so both only QUEUE the ids on the session, and the task is
-# published after the COMMIT, the pattern ``collect._queue_seen_in_data_comments``
-# set for tracker comments.
+# then rolled back — so both only insert the task row into their own transaction.
 
-_PENDING_KEY = "tripl.pagerduty_resolve_pending"
-_LISTENING_KEY = "tripl.pagerduty_resolve_listening"
 # Registered in ``worker.tasks.alerts`` (which the worker app loads); named here
 # so the API side can publish it without importing the worker task graph.
 RESOLVE_TASK_NAME = "tripl.worker.tasks.alerts.resolve_pagerduty_incidents"
-
-# Strong references to the publishes scheduled on the API's event loop: the
-# loop keeps only a weak one, and a task collected mid-flight is a lost resolve.
-_BACKGROUND: set[asyncio.Task[Any]] = set()
 
 
 def _triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> Any:
@@ -306,9 +296,6 @@ def queue_pagerduty_resolves(
     ids = sorted(set(group_ids), key=str)
     if not ids or not session.execute(_triggered_here(project_id, ids)).scalar():
         return
-    if enqueue_resolve is not _DEFAULT_ENQUEUE_RESOLVE:
-        _register(session, project_id, set(ids))
-        return
     from tripl.worker.queue import enqueue_in_tx_sync
 
     org_id = session.scalar(select(Project.organization_id).where(Project.id == project_id))
@@ -329,9 +316,6 @@ async def queue_pagerduty_resolves_async(
     ids = sorted(set(group_ids), key=str)
     if not ids or not await session.scalar(_triggered_here(project_id, ids)):
         return
-    if enqueue_resolve is not _DEFAULT_ENQUEUE_RESOLVE:
-        _register(session.sync_session, project_id, set(ids))
-        return
     from tripl.worker.queue import enqueue_in_tx
 
     org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
@@ -343,61 +327,6 @@ async def queue_pagerduty_resolves_async(
             [str(group_id) for group_id in ids],
             organization_id=org_id,
         )
-
-
-def _register(session: Session, project_id: uuid.UUID, ids: set[uuid.UUID]) -> None:
-    pending: dict[uuid.UUID, set[uuid.UUID]] | None = session.info.get(_PENDING_KEY)
-    if pending is None:
-        pending = defaultdict(set)
-        session.info[_PENDING_KEY] = pending
-    pending[project_id] |= ids
-    if not session.info.get(_LISTENING_KEY):
-        session.info[_LISTENING_KEY] = True
-        sa_event.listen(session, "after_commit", _publish_pending)
-        sa_event.listen(session, "after_rollback", _drop_pending)
-
-
-def _drop_pending(session: Session) -> None:
-    session.info.pop(_PENDING_KEY, None)
-
-
-def _publish_pending(session: Session) -> None:
-    pending: dict[uuid.UUID, set[uuid.UUID]] = session.info.pop(_PENDING_KEY, None) or {}
-    for project_id, ids in pending.items():
-        enqueue_resolve(project_id, sorted(ids, key=str))
-
-
-def enqueue_resolve(project_id: uuid.UUID, group_ids: list[uuid.UUID]) -> None:
-    """Publish the resolve task in its own short transaction; never raises."""
-    from tripl.worker.queue import enqueue_sync
-
-    args = (str(project_id), [str(group_id) for group_id in group_ids])
-
-    def publish() -> None:
-        enqueue_sync(RESOLVE_TASK_NAME, *args)
-
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    try:
-        if loop is None:
-            publish()
-            return
-        task = loop.create_task(asyncio.to_thread(publish))
-        _BACKGROUND.add(task)
-        task.add_done_callback(_finish_background)
-    except Exception:  # a lost resolve must not fail the close
-        logger.exception("Could not queue the PagerDuty resolve for project %s", project_id)
-
-
-_DEFAULT_ENQUEUE_RESOLVE = enqueue_resolve
-
-
-def _finish_background(task: asyncio.Task[Any]) -> None:
-    _BACKGROUND.discard(task)
-    if not task.cancelled() and task.exception() is not None:
-        logger.error("Could not queue a PagerDuty resolve", exc_info=task.exception())
 
 
 def resolve_incidents(

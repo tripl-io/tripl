@@ -38,7 +38,6 @@ from typing import NotRequired, TypedDict, Unpack
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
 from tripl.middleware.org_context import require_org_id
 from tripl.models.notification import Notification, NotificationKind
@@ -240,12 +239,6 @@ async def _bell_project_ids(session: AsyncSession, user: User) -> set[uuid.UUID]
     return await member_project_ids(session, user, require_org_id())
 
 
-def _visible(visible: set[uuid.UUID] | None) -> ColumnElement[bool] | None:
-    if visible is None:
-        return None
-    return Notification.project_id.in_(visible)
-
-
 async def list_notifications(
     session: AsyncSession,
     user: User,
@@ -259,20 +252,17 @@ async def list_notifications(
     Only from projects of that organization the caller can see now.
     """
     visible = await _bell_project_ids(session, user)
-    if visible is not None and not visible:
+    if not visible:
         return NotificationPage(items=[], next_cursor=None)
     limit = max(1, min(limit, MAX_NOTIFICATIONS_PAGE))
     stmt = (
         select(Notification, Project.slug, Project.name, User)
         .join(Project, Project.id == Notification.project_id)
         .outerjoin(User, User.id == Notification.actor_user_id)
-        .where(Notification.user_id == user.id)
+        .where(Notification.user_id == user.id, Notification.project_id.in_(visible))
         .order_by(Notification.created_at.desc(), Notification.id.desc())
         .limit(limit + 1)
     )
-    scope = _visible(visible)
-    if scope is not None:
-        stmt = stmt.where(scope)
     if unread:
         stmt = stmt.where(Notification.read_at.is_(None))
     if cursor:
@@ -316,15 +306,14 @@ async def list_notifications(
     return NotificationPage(items=items, next_cursor=next_cursor)
 
 
-async def _unread_count(session: AsyncSession, user: User, visible: set[uuid.UUID] | None) -> int:
-    if visible is not None and not visible:
+async def _unread_count(session: AsyncSession, user: User, visible: set[uuid.UUID]) -> int:
+    if not visible:
         return 0
     stmt = select(func.count(Notification.id)).where(
-        Notification.user_id == user.id, Notification.read_at.is_(None)
+        Notification.user_id == user.id,
+        Notification.read_at.is_(None),
+        Notification.project_id.in_(visible),
     )
-    scope = _visible(visible)
-    if scope is not None:
-        stmt = stmt.where(scope)
     return int(await session.scalar(stmt) or 0)
 
 
@@ -340,16 +329,17 @@ async def mark_read(session: AsyncSession, user: User, data: MarkReadRequest) ->
     """
     visible = await _bell_project_ids(session, user)
     updated = 0
-    if visible is None or visible:
+    if visible:
         stmt = (
             update(Notification)
-            .where(Notification.user_id == user.id, Notification.read_at.is_(None))
+            .where(
+                Notification.user_id == user.id,
+                Notification.read_at.is_(None),
+                Notification.project_id.in_(visible),
+            )
             .values(read_at=datetime.now(UTC))
             .execution_options(synchronize_session=False)
         )
-        scope = _visible(visible)
-        if scope is not None:
-            stmt = stmt.where(scope)
         if not data.all:
             stmt = stmt.where(Notification.id.in_(data.ids))
         result = await session.execute(stmt)

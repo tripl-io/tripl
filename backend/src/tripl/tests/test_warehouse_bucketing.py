@@ -4,7 +4,7 @@
 Every adapter translates an interval *code* into its own dialect, and each
 translation has to agree with :func:`floor_to_bucket` for the same UTC instant.
 Nothing here mocks the contract — ``floor_to_bucket`` is called for real, and the
-synthetic adapter (the in-memory reference) is *executed* against it rather than
+in-memory adapter (the in-memory reference) is *executed* against it rather than
 having its SQL inspected.
 
 The real adapters cannot be executed without a container, so their conformance is
@@ -33,7 +33,6 @@ from tripl.core.adapters.databricks import DatabricksAdapter
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.core.bucketing import (
     EPOCH,
@@ -43,6 +42,7 @@ from tripl.core.bucketing import (
     to_utc,
 )
 from tripl.core.intervals import INTERVALS, get_interval
+from tripl.tests._memory_rows import RowsAdapter
 
 #: Every interval code the contract defines. Parametrizing off the production table
 #: means a newly added code cannot skip this suite by being forgotten here.
@@ -273,18 +273,18 @@ def test_unknown_interval_code_is_rejected(bad: str) -> None:
 _ANCHOR = datetime(2026, 6, 1, tzinfo=UTC)
 
 
-def _synthetic() -> SyntheticAdapter:
-    return SyntheticAdapter(seed=7, anchor=_ANCHOR, history_days=30)
+def _in_memory() -> RowsAdapter:
+    return RowsAdapter.month_before(_ANCHOR)
 
 
 def test_window_is_half_open_row_on_from_is_in_row_on_to_is_out() -> None:
     """A row exactly on ``time_from`` is IN; a row exactly on ``time_to`` is OUT.
 
     This is what lets adjacent windows tile without double-counting the boundary row.
-    Executed against the synthetic adapter, whose window filter is the same one every
+    Executed against the in-memory adapter, whose window filter is the same one every
     scan path uses.
     """
-    adapter = _synthetic()
+    adapter = _in_memory()
     times = sorted({r["event_time"] for r in adapter._events})
     # Two real row timestamps to use as the exact window bounds.
     t_from, t_to = times[10], times[40]
@@ -309,7 +309,7 @@ def test_window_is_half_open_row_on_from_is_in_row_on_to_is_out() -> None:
 
 def test_adjacent_windows_tile_without_double_counting() -> None:
     """Splitting a window at any instant partitions its rows exactly once each."""
-    adapter = _synthetic()
+    adapter = _in_memory()
     lo = _ANCHOR - timedelta(days=10)
     mid = _ANCHOR - timedelta(days=5)
     hi = _ANCHOR
@@ -328,28 +328,28 @@ def test_adjacent_windows_tile_without_double_counting() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# synthetic adapter conformance — the one adapter we can actually execute
+# in-memory adapter conformance — the one adapter we can actually execute
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize("code", CODES)
-def test_synthetic_bucket_start_delegates_to_the_contract(code: str) -> None:
+def test_in_memory_bucket_start_delegates_to_the_contract(code: str) -> None:
     """The adapter's own flooring is the contract's, not a second implementation."""
-    adapter = _synthetic()
+    adapter = _in_memory()
     for row in adapter._events[:200]:
         moment = row["event_time"]
         assert adapter._bucket_start(moment, code) == floor_to_bucket(moment, code)
 
 
 @pytest.mark.parametrize("code", CODES)
-def test_synthetic_bucketed_counts_agree_with_floor_to_bucket(code: str) -> None:
+def test_in_memory_bucketed_counts_agree_with_floor_to_bucket(code: str) -> None:
     """End-to-end: the buckets a real scan returns are the ones the contract predicts.
 
     Not a spot-check of a helper — this runs the adapter's normal bucketed-count path
     over its whole in-memory dataset and rebuilds the same grouping independently from
     ``floor_to_bucket``. Bucket keys *and* per-bucket counts must match exactly.
     """
-    adapter = _synthetic()
+    adapter = _in_memory()
     time_from = _ANCHOR - timedelta(days=21)
     time_to = _ANCHOR
 
@@ -382,9 +382,9 @@ def test_synthetic_bucketed_counts_agree_with_floor_to_bucket(code: str) -> None
         assert floor_to_bucket(bucket, code) == bucket
 
 
-def test_synthetic_week_buckets_are_mondays() -> None:
+def test_in_memory_week_buckets_are_mondays() -> None:
     """The Monday anchor survives the full adapter path, not just the helper."""
-    adapter = _synthetic()
+    adapter = _in_memory()
     _cols, _json, rows = adapter.get_time_bucketed_counts(
         "SELECT * FROM events",
         "event_time",

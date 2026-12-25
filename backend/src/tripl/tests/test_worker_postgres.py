@@ -377,7 +377,6 @@ def test_crash_recovery_and_lease_fencing_with_max_retries_zero(
         )
         assert claimed is not None
         stale_gen = claimed.lease_generation
-        assert claimed.max_retries == 0
 
     reaped = None
     with pg_factory() as session:

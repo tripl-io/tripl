@@ -189,7 +189,7 @@ async def _load_branch(session: AsyncSession, project: Project, branch_id: uuid.
     return branch
 
 
-async def _base_payload(session: AsyncSession, branch: PlanBranch) -> dict[str, Any]:
+async def base_payload_for(session: AsyncSession, branch: PlanBranch) -> dict[str, Any]:
     """The snapshot a revert restores to, in the shape the diff reads it.
 
     Legacy branches opened before base snapshots existed have nothing to restore
@@ -221,7 +221,7 @@ async def _base_payload(session: AsyncSession, branch: PlanBranch) -> dict[str, 
     return with_snapshot_defaults(revision.payload or {})
 
 
-def _find_entry(diff: PlanBranchDiff, data: BranchRevertRequest) -> PlanDiffEntry:
+def find_diff_entry(diff: PlanBranchDiff, data: BranchRevertRequest) -> PlanDiffEntry:
     """The diff entry the request names.
 
     By its ``entity_id`` as well when the request carries one: two namesakes
@@ -1130,7 +1130,7 @@ async def _recreate_entity(
             display_name=_required(base_item, "display_name"),
             field_type=_required(base_item, "field_type"),
             is_required=base_item.get("is_required", False),
-            # An older snapshot predates the key. ``_base_payload`` fills it
+            # An older snapshot predates the key. ``base_payload_for`` fills it
             # in through with_snapshot_defaults; the
             # fallback only restates the column default.
             allow_multiple=base_item.get("allow_multiple", False),
@@ -1251,7 +1251,7 @@ async def _restore_field(
     raise HTTPException(status_code=400, detail=f"Reverting '{field}' is not supported")
 
 
-async def _apply_revert(
+async def apply_revert_entry(
     session: AsyncSession,
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -1375,13 +1375,13 @@ async def revert_change(
     # i.e. ``MissingGreenlet``, and the bare 500 this handler exists to replace.
     # ``plan_branch_merge_service._commit_merged_plan`` learned this the hard way.
     project_id = project.id
-    base_payload = await _base_payload(session, branch)
+    base_payload = await base_payload_for(session, branch)
 
     diff = await plan_branch_service.diff_branch(session, slug, branch_id)
-    entry = _find_entry(diff, data)
+    entry = find_diff_entry(diff, data)
 
     try:
-        await _apply_revert(session, project_id, branch_id, data, entry, base_payload)
+        await apply_revert_entry(session, project_id, branch_id, data, entry, base_payload)
         await session.commit()
     except IntegrityError as exc:
         # A revert can only break a uniqueness rule by putting a name or a scan
@@ -1636,35 +1636,6 @@ async def recreate_from_snapshot(
     return await _recreate_entity(
         session, project_id, branch_id, _request_for(entity_type, item, parent), item, payload
     )
-
-
-# --- the revert's addressing, shared with moving changes between branches ----
-#
-# A move undoes each moved row on the source exactly as "Undo" on that row
-# would. These wrappers expose the revert's own steps; ``revert_change`` keeps
-# calling the private ones and behaves as before.
-
-
-def find_diff_entry(diff: PlanBranchDiff, data: BranchRevertRequest) -> PlanDiffEntry:
-    """The diff entry ``data`` names: 404 when gone, 409 when ambiguous."""
-    return _find_entry(diff, data)
-
-
-async def base_payload_for(session: AsyncSession, branch: PlanBranch) -> dict[str, Any]:
-    """The branch's base snapshot, defaults filled; 409 when it has none."""
-    return await _base_payload(session, branch)
-
-
-async def apply_revert_entry(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    data: BranchRevertRequest,
-    entry: PlanDiffEntry,
-    base_payload: dict[str, Any],
-) -> None:
-    """Undo one diff entry on the branch, committing nothing."""
-    await _apply_revert(session, project_id, branch_id, data, entry, base_payload)
 
 
 async def row_renamed_from(

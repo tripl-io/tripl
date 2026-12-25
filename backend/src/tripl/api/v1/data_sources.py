@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
 from tripl.api.deps import (
     CurrentUserDep,
@@ -17,7 +17,6 @@ from tripl.schemas.data_source import (
     DataSourceConnectionTestResponse,
     DataSourceCreate,
     DataSourceResponse,
-    DataSourceStatsResponse,
     DataSourceTestResponse,
     DataSourceUpdate,
 )
@@ -26,7 +25,6 @@ from tripl.services import (
     audit_service,
     datasource_schema_service,
     datasource_service,
-    metrics_service,
     project_access,
 )
 from tripl.services.project_access import member_project_ids
@@ -72,7 +70,7 @@ _own_warehouses_refused = Depends(refuse_on_public_demo("connect to warehouses o
 #                   never reach the response at all)
 #   name          — the label in the scan/metric pickers and cards
 #   db_type       — selects the SQL dialect for the measure/filter editors
-#   is_synthetic  — badges a demo's in-memory warehouse
+#   is_synthetic  — badges a demo's source
 #   last_test_*   — the health pill (status/timestamp only, never the message,
 #                   which quotes hosts, ports and driver errors verbatim)
 #   created_at / updated_at — ordering and "last changed" labels
@@ -177,17 +175,6 @@ async def get_data_source(
         session, ds_id, visible_project_ids=await member_project_ids(session, current_user)
     )
     return _visible_to(ds, await project_access.is_org_admin(session, current_user))
-
-
-# Org owner/admin-only: nothing in the product reads this. No frontend caller
-# exists (`dataSourcesApi` has no stats method) and no MCP tool exposes it, so it is a
-# pure diagnostic surface — there is no role below org admin whose workflow
-# it would break, and it reports per-source ingestion volume.
-@router.get("/{ds_id}/stats", response_model=DataSourceStatsResponse, dependencies=_owner_required)
-async def get_data_source_stats(
-    session: SessionDep, ds_id: uuid.UUID, window_hours: int = Query(48, ge=1, le=720)
-) -> DataSourceStatsResponse:
-    return await metrics_service.get_data_source_stats(session, ds_id, window_hours=window_hours)
 
 
 @router.get(

@@ -12,9 +12,9 @@ every event.
 
 Properties are tripl's typed event properties: the keys an event's JSON carries,
 each with a type, a description and documented values. They were formerly
-called **variables**. The API still answers the former `/variables` paths as a
-deprecated alias for older clients; use `/properties`. `tripl plan variables`
-still works as a second name for `tripl plan properties`.
+called **variables**. The API serves them under `/properties` only; the former
+`/variables` paths answer `404`. `tripl plan variables` still works as a second
+name for `tripl plan properties`.
 
 Use **More › Plan › Properties** to create and review them. Properties are part of the
 active plan branch, so edits follow the same review and merge workflow as
@@ -620,8 +620,7 @@ column.
 - The JSON column has to be one the scan's query returns. A property of any
   other column is skipped at collection time with a warning.
 - The demo warehouse's `properties` column is JSON, so a demo can record and
-  break down by a property; a demo built by an older version, on the
-  in-memory *synthetic* source, has no JSON columns and cannot.
+  break down by a property.
 
 **Contracts.** A typed property is checked like a field contract, in the same
 scan and with the same findings: a `SchemaDrift` row of kind

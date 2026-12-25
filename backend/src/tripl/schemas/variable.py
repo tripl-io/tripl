@@ -205,7 +205,7 @@ class VariableResponse(BaseModel):
         description=(
             "Distinct names of the events this variable was observed in, alphabetical"
             " and capped at 20. 'event_count' carries the untruncated total; fetch"
-            " /variables/{id}/values for the full per-event breakdown."
+            " /properties/{id}/values for the full per-event breakdown."
         ),
     )
     event_refs: list[VariableEventRef] = Field(

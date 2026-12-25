@@ -586,11 +586,6 @@ class SignalMuteRequest(SignalTriageScope):
     duration: SignalMuteDuration
 
 
-class SignalExpectedRequest(SignalTriageScope):
-    # Also the chart annotation's description, so the marker explains itself.
-    note: str | None = Field(default=None, max_length=2000)
-
-
 class SignalTriageState(BaseModel):
     """The triage fields of one signal after a write, as the list would show them."""
 

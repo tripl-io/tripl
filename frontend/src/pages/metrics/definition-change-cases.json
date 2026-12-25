@@ -427,7 +427,7 @@
       "form_round_trip": true
     },
     {
-      "name": "fact: a legacy row_filter folded into row_filters",
+      "name": "fact: named row filters, other config keys absent",
       "stored": {
         "kind": "fact",
         "composition": "single",
@@ -441,7 +441,9 @@
         "denominator_event_id": null,
         "denominator_event_type_id": null,
         "config": {
-          "row_filter": "exclude_test"
+          "row_filters": [
+            "exclude_test"
+          ]
         }
       },
       "submitted": {
@@ -463,7 +465,7 @@
       "form_round_trip": true
     },
     {
-      "name": "fact: a legacy row_filter already listed",
+      "name": "fact: a repeated named row filter",
       "stored": {
         "kind": "fact",
         "composition": "single",
@@ -479,9 +481,9 @@
         "config": {
           "row_filters": [
             "a",
-            "exclude_test"
-          ],
-          "row_filter": "exclude_test"
+            "exclude_test",
+            "a"
+          ]
         }
       },
       "submitted": {
@@ -805,7 +807,7 @@
       "form_round_trip": false
     },
     {
-      "name": "fact ratio: unchanged, legacy row_filter on the denominator",
+      "name": "fact ratio: unchanged, other denominator keys absent",
       "stored": {
         "kind": "fact",
         "composition": "ratio",
@@ -831,7 +833,9 @@
           "denominator": {
             "fact_table_id": "44444444-4444-4444-8444-444444444444",
             "aggregation": "count",
-            "row_filter": "completed"
+            "row_filters": [
+              "completed"
+            ]
           }
         }
       },
@@ -891,7 +895,9 @@
           "denominator": {
             "fact_table_id": "44444444-4444-4444-8444-444444444444",
             "aggregation": "count",
-            "row_filter": "completed"
+            "row_filters": [
+              "completed"
+            ]
           }
         }
       },

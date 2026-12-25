@@ -50,7 +50,7 @@ def _mask(value: Any, swap: dict[str, str], keys: frozenset[str] = _VOLATILE_KEY
         f"/projects/{SLUG}",
         f"/projects/{SLUG}/event-types",
         f"/projects/{SLUG}/events",
-        f"/projects/{SLUG}/variables",
+        f"/projects/{SLUG}/properties",
         f"/projects/{SLUG}/meta-fields",
         f"/projects/{SLUG}/health",
         f"/projects/{SLUG}/tracker-config",
@@ -93,7 +93,7 @@ async def test_reads_are_identical(client: AsyncClient, path: str) -> None:
         ),
         (
             "POST",
-            f"/projects/{SLUG}/variables",
+            f"/projects/{SLUG}/properties",
             {"name": "legacy_var"},
             {"name": "org_var"},
             {"org_var": "legacy_var"},

@@ -1215,7 +1215,7 @@ async def test_template_warnings_read_three_columns_not_the_variable_graph(
     field = await _field(client, slug, event_type, "screen")
 
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "screen_name", "variable_type": "string", "bindings": ["page.screen"]},
     )
     assert variable.status_code == 201, variable.text

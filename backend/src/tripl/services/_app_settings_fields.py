@@ -146,9 +146,6 @@ SECRET_FIELDS = frozenset(
 )
 
 
-AI_SECRET_FIELDS = frozenset({"ai_api_key", "search_embedding_api_key"})
-
-
 # The chat half of the AI section.
 AI_CHAT_FIELDS: tuple[str, ...] = (
     "ai_enabled",
@@ -223,8 +220,7 @@ ORG_FIELDS: frozenset[str] = frozenset(
 # at all) and the two storage server paths (critique 12). Everything editable
 # that an organization may not set for itself. The operator's own storage
 # values (its bucket, its ceilings) are still written only by a platform admin:
-# see ``org_settings_service.OPERATOR_ALIAS_PLATFORM_FIELDS`` and the legacy
-# ``/settings`` storage section, which is always the operator's.
+# see ``org_settings_service.OPERATOR_ALIAS_PLATFORM_FIELDS``.
 OPERATOR_FIELDS: frozenset[str] = EDITABLE_FIELDS - ORG_FIELDS
 
 

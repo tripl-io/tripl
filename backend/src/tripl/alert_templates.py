@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import re
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -545,6 +546,17 @@ def get_supported_message_formats(destination_type: str) -> tuple[str, ...]:
     return ALERT_MESSAGE_FORMATS_BY_DESTINATION.get(destination_type, (ALERT_MESSAGE_FORMAT_PLAIN,))
 
 
+def _reject_unknown_placeholders(
+    template: str | None, allowed: Collection[str], template_name: str
+) -> None:
+    unknown = sorted(set(_ALERT_TEMPLATE_VAR_RE.findall(template or "")) - set(allowed))
+    if unknown:
+        raise ValueError(
+            f"Unknown placeholders in the {template_name} template: "
+            + ", ".join("${" + name + "}" for name in unknown)
+        )
+
+
 def validate_template_configuration(
     *,
     destination_type: str,
@@ -560,34 +572,9 @@ def validate_template_configuration(
         )
 
     normalized_template = normalize_message_template(message_template)
-    if normalized_template is not None:
-        unknown_variables = sorted(
-            {
-                match.group(1)
-                for match in _ALERT_TEMPLATE_VAR_RE.finditer(normalized_template)
-                if match.group(1) not in ALERT_TEMPLATE_VARIABLES
-            }
-        )
-        if unknown_variables:
-            raise ValueError(
-                "Unknown placeholders in the message template: "
-                + ", ".join("${" + name + "}" for name in unknown_variables)
-            )
-
+    _reject_unknown_placeholders(normalized_template, ALERT_TEMPLATE_VARIABLES, "message")
     normalized_items_template = normalize_message_template(items_template)
-    if normalized_items_template is not None:
-        unknown_item_variables = sorted(
-            {
-                match.group(1)
-                for match in _ALERT_TEMPLATE_VAR_RE.finditer(normalized_items_template)
-                if match.group(1) not in ALERT_ITEM_TEMPLATE_VARIABLES
-            }
-        )
-        if unknown_item_variables:
-            raise ValueError(
-                "Unknown placeholders in the item template: "
-                + ", ".join("${" + name + "}" for name in unknown_item_variables)
-            )
+    _reject_unknown_placeholders(normalized_items_template, ALERT_ITEM_TEMPLATE_VARIABLES, "item")
 
     return normalized_format, normalized_template, normalized_items_template
 

@@ -836,13 +836,13 @@ see, across tabs:
   last 7 days, at hourly granularity or the metric's collection interval if
   that is coarser. Granularities that would draw more than 500 points over the
   selected range are not offered, except the collection interval itself: a
-  15-minute metric can always be read at 15 minutes, with its anomaly band and
-  forecast. When you pick a coarser granularity, event
+  15-minute metric can always be read at 15 minutes, with its anomaly band.
+  When you pick a coarser granularity, event
   volumes and additive metrics (counts and sums) add up, while ratios,
   averages, percentages and distinct counts are averaged, so a conversion rate
   stays on its own scale. The range, granularity, tab and filters are kept in
   the page address, so a link or a refresh reopens the same view. The chart
-  includes a short **forecast** of where
+  of an event, an event type or the total volume includes a short **forecast** of where
   the next native-interval point should land — a hollow point with a whisker for
   its likely range — only when the selected granularity matches that collection
   interval, plus a strip summarizing the latest signal (**Flagged bucket**,

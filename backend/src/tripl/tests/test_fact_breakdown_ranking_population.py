@@ -18,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -29,6 +28,7 @@ from tripl.models.domain_enums import (
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.tests._fact_metrics import _seed_fact_table, _seed_project_and_ds
+from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics._fact_conditions import _breakdown_population_filter
 
@@ -49,26 +49,25 @@ ORDERS = {
 }
 
 
-class _OrdersWarehouse(SyntheticAdapter):
-    """The synthetic engine over ``ORDERS``; counts its breakdown scans."""
+class _OrdersWarehouse(RowsAdapter):
+    """The in-memory engine over ``ORDERS``; counts its breakdown scans."""
 
     def __init__(self) -> None:
-        super().__init__(anchor=BUCKET, history_days=1)
+        super().__init__(
+            orders=[
+                {
+                    "created_at": BUCKET,
+                    "amount": 1.0,
+                    "currency": "USD",
+                    "user_id": "u1",
+                    "country": country,
+                    "status": status,
+                }
+                for (status, country), count in ORDERS.items()
+                for _ in range(count)
+            ]
+        )
         self.breakdown_scans = 0
-
-    def _rows_for_table(self, *args: Any, **kwargs: Any) -> list[dict[str, object]]:
-        return [
-            {
-                "created_at": BUCKET,
-                "amount": 1.0,
-                "currency": "USD",
-                "user_id": "u1",
-                "country": country,
-                "status": status,
-            }
-            for (status, country), count in ORDERS.items()
-            for _ in range(count)
-        ]
 
     def get_time_bucketed_multi_aggregate_breakdown(self, *args: Any, **kwargs: Any) -> Any:
         self.breakdown_scans += 1

@@ -104,7 +104,7 @@ async def _project_with_event(client: AsyncClient, slug: str, field_value: str) 
 async def _scan_variable(client: AsyncClient, slug: str, name: str, source_name: str) -> str:
     """A variable shaped exactly the way ``ensure_variable`` writes one."""
     response = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={
             "name": name,
             "variable_type": "string",
@@ -142,7 +142,7 @@ async def _retire(client: AsyncClient, slug: str, mode: str = "delete") -> dict[
 
 
 async def _variable_names(client: AsyncClient, slug: str, usage: str = "all") -> list[str]:
-    response = await client.get(f"/api/v1/projects/{slug}/variables?usage={usage}")
+    response = await client.get(f"/api/v1/projects/{slug}/properties?usage={usage}")
     assert response.status_code == 200, response.text
     return sorted(item["name"] for item in response.json()["items"])
 
@@ -593,7 +593,7 @@ async def test_the_unused_filter_returns_exactly_what_retirement_would_take(
     assert await _variable_names(client, slug, usage="all") == ["gone", "kept"]
 
     preview = await _preview(client, slug)
-    unused = await client.get(f"/api/v1/projects/{slug}/variables?usage=unused")
+    unused = await client.get(f"/api/v1/projects/{slug}/properties?usage=unused")
     assert unused.json()["total"] == preview["retirable"]
 
 
@@ -601,5 +601,5 @@ async def test_an_unknown_usage_value_is_a_422_not_a_500(client: AsyncClient) ->
     """Free-string enum params were once a defect; this one is declared."""
     slug = "retire-enum"
     await _project_with_event(client, slug, "{}")
-    response = await client.get(f"/api/v1/projects/{slug}/variables?usage=maybe")
+    response = await client.get(f"/api/v1/projects/{slug}/properties?usage=maybe")
     assert response.status_code == 422, response.text

@@ -35,7 +35,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from tripl.core.bucketing import to_utc
-from tripl.services.release_annotations import releases_to_annotate
 from tripl.services.version_activation import (
     DEFAULT_ACTIVATION_MIN_BUCKETS,
     DEFAULT_ACTIVE_SHARE_MIN,
@@ -322,7 +321,7 @@ def release_context_at(
     window: timedelta,
     prerelease_pattern: re.Pattern[str] | None = None,
 ) -> ReleaseContext | None:
-    """``release_context`` for one flagged bucket, from once-per-run activations.
+    """The release that activated within ``window`` before the flagged bucket.
 
     Only activations already visible at the flagged bucket (``known_at``) and
     reached inside ``window`` before it count; the most recent one wins. The
@@ -363,60 +362,6 @@ def release_context_at(
         previous_version=previous,
         share=_clip01(share),
         reached_at=reached_at,
-    )
-
-
-def release_context(
-    per_bucket_totals_by_version: Mapping[str, Mapping[datetime, float]],
-    all_by_bucket: Mapping[datetime, float],
-    *,
-    anomaly_bucket: datetime,
-    window: timedelta,
-    share_min: float = DEFAULT_ACTIVE_SHARE_MIN,
-    min_buckets: int = DEFAULT_ACTIVATION_MIN_BUCKETS,
-    min_volume: float = DEFAULT_MIN_RELEASE_VOLUME,
-    prerelease_pattern: re.Pattern[str] | None = None,
-) -> ReleaseContext | None:
-    """The release that activated within ``window`` before the flagged bucket.
-
-    Uses the release-marker rule (``releases_to_annotate``: absent when the slice
-    begins, then clears the activation gate) over the slice that ENDS at the
-    flagged bucket, so nothing after the anomaly can influence it. When several
-    releases qualify the most recent activation wins. ``share`` is the release's
-    share of traffic at the flagged bucket (or the newest bucket before it that
-    had traffic); ``previous_version`` is the released version that carried the
-    most traffic before the new one activated.
-
-    The one-bucket reference form; the worker computes ``release_activations``
-    once per run and calls ``release_context_at`` per bucket, which gives the
-    same answer.
-    """
-    traffic = {bucket: total for bucket, total in all_by_bucket.items() if bucket <= anomaly_bucket}
-    if not traffic:
-        return None
-    by_version = {
-        version: {bucket: count for bucket, count in series.items() if bucket <= anomaly_bucket}
-        for version, series in per_bucket_totals_by_version.items()
-    }
-    activated = releases_to_annotate(
-        by_version,
-        traffic,
-        share_min=share_min,
-        min_buckets=min_buckets,
-        min_volume=min_volume,
-        prerelease_pattern=prerelease_pattern,
-    )
-    activations = {
-        version: ReleaseActivation(version=version, reached_at=reached_at, known_at=reached_at)
-        for version, reached_at in activated.items()
-    }
-    return release_context_at(
-        activations,
-        by_version,
-        traffic,
-        anomaly_bucket=anomaly_bucket,
-        window=window,
-        prerelease_pattern=prerelease_pattern,
     )
 
 

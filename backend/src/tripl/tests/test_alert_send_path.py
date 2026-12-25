@@ -730,7 +730,7 @@ def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
     assert f"worst {delivered_names[0]} down {_WORST_PERCENT_DELTA:.0f}%" in headline, headline
     # ...and states the window every item falls in. Derived from the same two
     # constants rather than written out, so what this pins is the SPAN — the
-    # contract — and not ``_digest_window_label``'s wording or the runner's
+    # contract — and not ``window_label``'s wording or the runner's
     # locale.
     last_bucket = _DIGEST_FIRST_BUCKET + timedelta(hours=_DIGEST_ITEM_COUNT - 1)
     first_pending_bucket = _DIGEST_FIRST_BUCKET + timedelta(hours=_DIGEST_DELIVERED)

@@ -324,26 +324,9 @@ class ServiceSettingsResponse(BaseModel):
     observability: ObservabilitySettings
     email: EmailSettings
     ai: AiSettings
-    # ``None`` for everyone but a platform admin (F20 PR4): the process
-    # environment and migration state are operator information.
-    system: SystemSettings | None
+    system: SystemSettings
     overridden_fields: list[str]
     sources: dict[str, SettingSource]
-
-
-class CombinedSettingsResponse(ServiceSettingsResponse):
-    """The legacy ``/settings`` view (F20 PR9).
-
-    The operator's infrastructure sections are ``None`` for everyone but a
-    platform admin: an organization admin reading its own organization's
-    values has no business with the operator's server paths, buckets,
-    telemetry endpoint or security policy. ``/platform/settings`` answers
-    :class:`ServiceSettingsResponse` with every section filled in.
-    """
-
-    security: SecuritySettings | None  # type: ignore[assignment]
-    storage: StorageSettings | None  # type: ignore[assignment]
-    observability: ObservabilitySettings | None  # type: ignore[assignment]
 
 
 class ServiceSettingsUpdate(BaseModel):
@@ -353,12 +336,6 @@ class ServiceSettingsUpdate(BaseModel):
     observability: ObservabilitySettingsUpdate | None = None
     email: EmailSettingsUpdate | None = None
     ai: AiSettingsUpdate | None = None
-
-
-class AiSettingsResponse(BaseModel):
-    ai: AiSettings
-    overridden_fields: list[str]
-    sources: dict[str, SettingSource]
 
 
 class AiPromptDefaultsResponse(BaseModel):
@@ -376,7 +353,7 @@ class AiPromptDefaultsResponse(BaseModel):
 class RowLimitDefaultsResponse(BaseModel):
     """The instance's effective row caps for a scan with no limit of its own.
 
-    Readable by every signed-in user, unlike the rest of ``/settings``: the scan
+    Readable by every signed-in user, unlike the settings pages: the scan
     form's Limits hints quote them to whoever is filling it in.
     """
 
